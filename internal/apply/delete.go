@@ -145,6 +145,12 @@ func uninstallComponents(mc *ctx, d *config.Doc, m config.Machine, purge bool) e
 			fmt.Printf("[ok] component %s container removed\n", c.Name)
 			continue
 		}
+		if c.Kind == config.KindSync {
+			if err := uninstallSync(mc, c); err != nil {
+				return fmt.Errorf("uninstall sync %s: %w", c.Name, err)
+			}
+			continue
+		}
 		if c.Uninstall == "" {
 			continue
 		}

@@ -305,17 +305,15 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
   is no `stratum sources update`.
 - Provider-side secret delivery (instabox `secrets select`) - the
   capability is declared; the kit-side wiring lands with the adapter.
-- Sync-component uninstall: `kind = "sync"` apply is implemented
-  (archive/git/s3 -> mirror/copy with receipt+backup), but `delete
-  --uninstall-first` still skips sync components because receipt/backup
-  teardown is not wired yet.
+- Sync uninstall covers `mode = "copy"` only: it restores the receipt's
+  backups and removes the files the kit created. `mode = "mirror"` has no
+  receipt, so there is nothing safe to remove by name and it is a no-op.
 
 ## Known gaps in this drop
 
-- `dotfiles` is `kind = "sync"` whose uninstall is not wired yet, and its
-  `source = "archive:dotfiles"` has no archive shipped yet, so `apply`
-  fails on it until the dotfiles question is settled.
-  `delete --uninstall-first` skips sync components silently.
+- `dotfiles` has no archive shipped yet (`source = "archive:dotfiles"`
+  resolves nowhere), so `apply` fails on it until the dotfiles question is
+  settled. Its uninstall IS wired (copy mode, receipt+backup).
 - `magpie-agent-routing`'s uninstall does not unroute: magpie's verb for
   removing a routing group is not known, so it reports that the
   routing is left in place rather than guessing.
