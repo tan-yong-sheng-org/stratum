@@ -20,6 +20,12 @@ from t3code, not an alternative to it.**
 Both can be done. They are not the same thing, and stratum should treat them
 as two independent client plugins if both are wanted.
 
+**Status: verified end to end.** The t3code path has been driven to
+completion against a live Instabox sandbox - mint, link, live
+`reachable` status, and unlink - with no Tailscale and no human
+approval. See "The fix: a Host-forcing reverse proxy" below for the one
+mechanism that made it work.
+
 ## t3code
 
 ### Environment vs Linked Environment
@@ -436,20 +442,46 @@ operator's own loopback - nothing is listening there. Hence "answered in a
 shape this version does not understand".
 
 This is not a proxy artefact: the same loopback metadata is served
-directly from the target (`http://127.0.0.1:3773/...`). The server
-computes its advertised origin from how it was started, not from the
-request that reached it. From the upstream source:
+directly from the target (`http://127.0.0.1:3773/...`).
+
+**Correction (2026-12-03, verified from the shipped bundle).** The earlier
+reading of this section - that the server derives its advertised origin
+from its bind configuration and that nothing can change it - was wrong.
+The OAuth issuer is derived from the **incoming request's Host header**.
+From the bundled server source:
 
 ```js
-resolveDirectPairingBaseUrl = (state, platform) =>
-  state.devUrl ?? resolveHeadlessConnectionString(state.host, state.port, {
-    privateNetworkOnly: state.privateNetworkOnly, platform
+requestUrls$1 = (request) => {
+  const origin = match$9(requestUrl(request), {
+    onNone: () => "http://localhost",
+    onSome: (url) => url.origin
   });
+  return { issuer: origin, resource: `${origin}/mcp` };
+};
 ```
 
-and `resolveHeadlessConnectionString` returns
-`` `http://${formatHostForUrl(connectionHost)}:${port}` `` - it derives
-the host from the bind address.
+and `requestUrl` is:
+
+```js
+requestUrl = (request) => toURL(
+  request.headers["x-forwarded-proto"] === "https" && request.protocol !== "https"
+    ? request.modify({ protocol: "https" })
+    : request
+);
+```
+
+So the scheme comes from `x-forwarded-proto` and the host from the Host
+header. That makes the advertised origin a property of the **request
+path**, not of the server's configuration. Verified directly:
+
+```
+$ curl -s http://127.0.0.1:3773/.well-known/oauth-protected-resource/mcp
+{"resource":"http://127.0.0.1:3773/mcp", ...}
+
+$ curl -s -H "Host: peer.example.com" \
+    http://127.0.0.1:3773/.well-known/oauth-protected-resource/mcp
+{"resource":"http://peer.example.com/mcp", ...}
+```
 
 What was tried and did **not** change the advertised origin:
 
@@ -460,10 +492,19 @@ What was tried and did **not** change the advertised origin:
 | `t3 serve --mode web` | ignored |
 | `T3CODE_MODE=web` + `T3CODE_HOST=<url>` in the unit | ignored |
 | `t3 up --lan --yes` | server binds `0.0.0.0` but still advertises `http://127.0.0.1:3773` |
+| `t3 serve --dev-url <url>` | a *dev proxy* mode, not a public-origin override |
 
-The one thing that *is* supported is `t3 serve --tailscale-serve`, which
-configures Tailscale Serve and makes the tailnet URL the advertised
-origin. That is the path Tailscale-only pairing should use.
+`--dev-url` and `state.devUrl` are not the lever here. `devUrl` only
+changes the **pairing URL** the mint suggests (and switches the state
+directory to `dev/`); it does not change the OAuth issuer. The issuer is
+the request's Host header, full stop.
+
+The consequence is the fix: **whatever terminates the connection must
+send the Host the control plane will use.** Tailscale Serve does that
+natively (the tailnet hostname reaches the backend intact). A generic
+HTTPS reverse proxy does not - it rewrites Host to the loopback address it
+dials. That is exactly what Instabox's port publisher does, which is why
+the published URL still advertised `https://127.0.0.1:3773`.
 
 ### 3. Tailscale on the sandbox is not logged in
 
@@ -489,33 +530,148 @@ Tailscale authenticated into the tailnet first - `tailscale up` with a
 login key, which is an origin-plugin responsibility (a component step,
 not a client step).
 
-## What the end-to-end attempt proved
+## The fix: a Host-forcing reverse proxy
 
-Everything except the final hop is now verified working:
+Since the issuer is the request's Host header, the fix is a small
+reverse proxy on the target that sits between Instabox's publisher and
+the T3 server, and **forwards a fixed, correct Host**.
 
-- `instabox port publish` gives a stable public URL that reaches a
-  loopback-bound T3 server (`HTTP=200`, real app HTML).
-- `t3 auth pairing create --json --base-url <url>` mints a token and
-  returns `credential` **and** `pairUrl`.
-- The Labs flag is a writable settings file, not an approval.
-- The peer is reachable, speaks MCP, and serves OAuth metadata.
-- `t3 environment list --json` returns `environmentId`, which is what
-  `t3 environment unlink` takes.
+```
+control plane --HTTPS--> instabox publisher --HTTPS--> :3774  [forcing proxy] --HTTP--> :3773  [t3]
+                          (rewrites Host to             (forces Host to
+                           127.0.0.1:3774)               the public hostname)
+```
 
-The remaining work is to make the peer advertise the URL the control plane
-actually reaches. Two candidate mechanisms, both legitimate:
+Two properties of the Instabox publisher force this design:
 
-1. **Tailscale Serve** (`t3 serve --tailscale-serve`): the tailnet URL
-   becomes the advertised origin, and the operator reaches it on the same
-   tailnet. Requires the target's Tailscale to be logged in.
-2. **A proxy-aware origin**: run the server so its advertised origin
-   matches the published URL. Upstream's `state.devUrl` path is the
-   supported way to do this - `devUrl` is the one origin input the code
-   honours - but it is a dev-server concept and needs verification.
+1. **It rewrites Host.** The published URL reaches the backend with
+   `Host: 127.0.0.1:<port>`, so the backend advertises loopback no
+   matter what the operator requests. A proxy that *preserves* the
+   incoming Host is therefore not enough - it must *set* it.
+2. **It does not forward `Content-Encoding`.** The backend gzips some
+   responses; dropping the header hands the client gzip bytes it tries
+   to parse as text. The proxy must either forward the encoding or
+   request plain bytes (`Accept-Encoding: identity`). The latter is
+   simpler and was what worked.
 
-The Tailscale route is the one to build first: it is a supported flag, it
-is the option the user chose, and it makes the advertised URL and the
-reachable URL the same thing by construction.
+The proxy is ~90 lines of stdlib Python (`http.server` +
+`http.client`), which matters because the Instabox sandbox has `python3`
+but no nginx, caddy or socat.
+
+### Verified end to end
+
+With the proxy running on the target and port 3774 published:
+
+```
+$ curl -s https://3774-<machine>.instabox.tech/.well-known/oauth-protected-resource/mcp
+{"resource":"https://3774-<machine>.instabox.tech/mcp",
+ "authorization_servers":["https://3774-<machine>.instabox.tech"], ...}
+
+$ curl -s https://3774-<machine>.instabox.tech/.well-known/t3/environment
+{"environmentId":"5ce7f625-c551-43f9-b456-857af9f7d6fb",
+ "label":"instabox-build-runner","serverVersion":"0.1.14-nightly.20261203.5677", ...}
+```
+
+Mint, link, and unlink all succeed:
+
+```
+$ t3 auth pairing create --json --base-url https://3774-<machine>.instabox.tech \
+    --ttl 30m --label stratum-test
+{ "credential": "S6XFZHFA2VMR", ..., "pairUrl": "https://3774-<machine>.instabox.tech/pair#token=..." }
+
+$ t3 environment link https://3774-<machine>.instabox.tech --pairing-code <cred> \
+    --access approval-required
+Linked instabox-build-runner (5ce7f625-c551-43f9-b456-857af9f7d6fb) with approval-required access, until 2027-01-02T22:15:54.770Z.
+
+$ t3 environment list
+instabox-build-runner (5ce7f625-c551-43f9-b456-857af9f7d6fb)
+  reachable, access approval-required, expires 2027-01-02T22:15:54.770Z
+  https://3774-<machine>.instabox.tech
+
+$ t3 environment unlink 5ce7f625-c551-43f9-b456-857af9f7d6fb
+Forgot 5ce7f625-c551-43f9-b456-857af9f7d6fb and ended its session there.
+```
+
+**This is a complete, headless link/unlink round trip over a public
+HTTPS URL with no Tailscale and no human approval.** The `reachable`
+status comes from the control plane's own live probe of the peer.
+
+### The other probe endpoint
+
+The control plane decides "is this a T3 environment" by fetching
+`/.well-known/t3/environment`:
+
+```js
+EnvironmentMetadataHttpApi = class extends make$2("metadata").add(
+  get("descriptor", "/.well-known/t3/environment", { success: ExecutionEnvironmentDescriptor })
+) {};
+```
+
+and the descriptor carries `environmentId`, `serverVersion`,
+`orchestrationProtocolVersion` and a `capabilities` map. The probe is
+tolerant of extra fields but not of a missing descriptor, which is why
+the SPA HTML served for unknown paths produced:
+
+```
+ERROR
+  https://3774-<machine>.instabox.tech answered, but not as a T3 Code
+  environment this version understands.
+```
+
+The `capabilities` map also gates linking: `linkLimitsHold` requires
+`mcpModeLimitHeader` and `linkFence` to both be true.
+
+### Two corrections to this doc's earlier claims
+
+- **"The peer's advertised origin cannot be changed without
+  Tailscale."** False. It is the request's Host header, so a proxy that
+  sets it works, and that is what the Instabox path needs.
+- **`state.devUrl` is the supported way to set the public origin.** Also
+  false, for the issuer. `devUrl` only affects the pairing URL the mint
+  suggests and switches the state directory to `dev/`.
+
+### What this changes for the kit
+
+The Tailscale route is still the better default where it is available -
+it needs no extra process and no extra port, and the tailnet hostname
+survives the hop natively. But it requires the target's Tailscale to be
+authenticated into the tailnet, which on an ephemeral Instabox sandbox
+means a login key and a `tailscale up` step.
+
+The Host-forcing proxy removes that dependency, at the cost of:
+
+- one extra published port and one extra process on the target;
+- the proxy knowing the public hostname (it is derived from the machine
+  id, so the kit can compute it);
+- the proxy being a stratum-owned component, not a t3code feature.
+
+The honest framing: this is **stratum supplying the transport** that
+the client axis assumes exists. The t3 client plugin should not know
+whether the base URL arrives over a tailnet, a published port, or a
+private link - it should just be handed a reachable origin and a pairing
+code.
+
+### The credential caveat, restated with evidence
+
+The SSH certificate really is short-lived. During this session an SSH
+connection to the sandbox died mid-run with:
+
+```
+Connection closed by 32.186.94.41 port 2222
+```
+
+and the certificate on disk had:
+
+```
+expiresAt = 2026-12-03T22:34:36Z
+```
+
+`instabox ssh-config <name> --json` re-mints it (and returns
+`certificateExpiresAt`), so refresh is a re-run, but any long-running
+stratum operation must re-mint on demand rather than cache a
+connection. The durable alternative is `instabox ssh-token`, which
+returns a keyless `ssh -p 2222 <token>@host` command with its own
+`expiresAt` and a `hostKeyFingerprint`, TTL 7 days by default.
 
 ## Instabox credentials: the key question, answered
 
@@ -585,20 +741,28 @@ The existing two-sided split is already the right shape:
 consumes it. What needs changing:
 
 - **Drop the hard Tailscale requirement** from `remote-link.sh`, or make it
-  a config option. It is stratum's constraint, not t3code's.
+  a config option. It is stratum's constraint, not t3code's. The base
+  URL is whatever transport the origin resolved - a tailnet URL, or a
+  published-port URL behind the Host-forcing proxy.
 - **Switch the remote half to `t3 auth pairing create --json`.** The
   existing script parses Token / Pairing URL / Expires out of the
   human-rendered `t3 pair --tailscale` output. A JSON form exists and is
   what t3code's own SSH tunnel uses, so parse that instead of scraping
-  text. The pairing code is the `credential` field.
+  text. The pairing code is the `credential` field, and with
+  `--base-url` the JSON also carries `pairUrl`.
 - **Fix the liveness check.** `t3 serve status` exits 78 on a healthy
   running server, so the current `SERVE_STATE: INACTIVE` path fires on a
   working host. Use `t3 service status` (rc 0) instead.
+- **Turn on linked environments.** Write
+  `{"linkedEnvironmentsEnabled": true}` into
+  `<T3 home>/userdata/settings.json` on the target. Without it the peer
+  refuses the link outright. This is a file write on the target, so it
+  belongs in the t3code component, not in the client plugin.
 - **Add `--from` batch support** for fleet-scale linking: one
   `t3 environment link --from -` call with `<url> <code>` lines.
 - **Unlink**: `t3 environment unlink <environment-id>`, id from
-  `t3 environment list --json`. The current `unlink.sh` should be checked
-  against that exact verb.
+  `t3 environment list --json`. Verified working: it forgets the link
+  and ends the session there.
 - **Record the linked environment id** after a successful link, so
   `stratum delete --host` can unlink without re-deriving it.
 
@@ -652,14 +816,20 @@ place. That was the original constraint, and the evidence clears it.
 
 ## Open questions
 
-- **The peer's advertised origin.** `--base-url` solves the mint side, but
-  the peer still advertises `https://127.0.0.1:3773` in its OAuth
-  metadata, and the control plane follows that to its own loopback.
-  `t3 serve --tailscale-serve` is the supported fix; it needs the
-  target's Tailscale logged into the tailnet (it is `NeedsLogin` today).
-  Whether a proxy-published URL can be made the advertised origin
-  without Tailscale is still open - `state.devUrl` is the only origin
-  input the code honours, and it is a dev-server concept.
+- **The peer's advertised origin: SOLVED.** The issuer is the request's
+  Host header, and a small Host-forcing reverse proxy on the target
+  makes the published URL advertise itself. Verified end to end
+  (mint -> link -> reachable -> unlink). The remaining work is to make
+  that proxy a stratum component rather than a probe script. Open
+  sub-question: the proxy currently needs the public hostname passed in;
+  the kit can derive it from the machine id, but that derivation should
+  live in the Instabox origin plugin, not in the client.
+- **Tailscale vs published port as the default transport.** Both work
+  now. Tailscale needs the target authenticated into the tailnet (a
+  login key + `tailscale up`); the published port needs no tailnet at
+  all but costs an extra port, an extra process, and a public URL. The
+  user's stated preference is Tailscale-primary with a fallback; this
+  research makes the fallback real rather than theoretical.
 - **Herdr is out of scope.** `herdr` (the CLI/runtime) and `herdr-app`
   (the desktop app, whose command is `hc`) are different products with
   different commands, from the same developer. The `hc` CLI does have
@@ -677,4 +847,12 @@ place. That was the original constraint, and the evidence clears it.
   with no key file, `expiresAt`, and a `hostKeyFingerprint`, and its TTL
   is 7 days by default (30 days max, or `never`). The short-lived thing
   is the *certificate* (`POST /v1/machines/{id}/connections`, ~1 hour);
-  the SSH *token* is the durable one.
+  the SSH *token* is the durable one. Re-minting the certificate is
+  `instabox ssh-config <name> --json`, which returns
+  `certificateExpiresAt`; the connection dying mid-run with
+  `Connection closed by <ip> port 2222` is the symptom of not doing so.
+- **Where the "linked environments" flag belongs.** It is a file write
+  to `<T3 home>/userdata/settings.json`, so it is a component step on
+  the target (next to installing t3code), not a client step. It also
+  overwrites the file rather than merging into it, so the kit should
+  read-modify-write it rather than replace it.
