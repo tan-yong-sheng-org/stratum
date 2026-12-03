@@ -187,6 +187,9 @@ type Component struct {
 	Uninstall      string `toml:"uninstall"`
 	InstallVersion string `toml:"install_version"`
 
+	// update
+	Update string `toml:"update"`
+
 	// sync
 	Source      string `toml:"source"`
 	Destination string `toml:"destination"`

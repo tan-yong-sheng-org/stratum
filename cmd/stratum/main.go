@@ -35,6 +35,8 @@ func run(args []string) error {
 		return runPlan(args[1:])
 	case "apply":
 		return runApply(args[1:])
+	case "update":
+		return runUpdate(args[1:])
 	case "delete":
 		return runDelete(args[1:])
 	case "graph":
@@ -58,6 +60,10 @@ Usage:
   stratum plan [dir] [--host NAME]   print the ordered deploy steps
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run]
                                  execute the deploy steps
+  stratum update [dir] [--host NAME] [--component NAME] [--dry-run]
+                                 upgrade components that declare update.sh;
+                                 skips configure/sync (re-run install.sh IS
+                                 their update) and components without update
   stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge]
                                  delete a remote machine
                                  --purge: the uninstalls also remove the state they
@@ -250,6 +256,43 @@ func runApply(args []string) error {
 		return err
 	}
 	return apply.Run(doc, opts)
+}
+
+func runUpdate(args []string) error {
+	dirArg, rest := splitDir(args)
+	opts := apply.UpdateOptions{}
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == "--host" && i+1 < len(rest):
+			opts.Host = rest[i+1]
+			i++
+		case strings.HasPrefix(rest[i], "--host="):
+			opts.Host = strings.TrimPrefix(rest[i], "--host=")
+		case rest[i] == "--component" && i+1 < len(rest):
+			opts.Component = rest[i+1]
+			i++
+		case strings.HasPrefix(rest[i], "--component="):
+			opts.Component = strings.TrimPrefix(rest[i], "--component=")
+		case rest[i] == "--dry-run":
+			opts.DryRun = true
+		default:
+			return fmt.Errorf("unexpected argument %q", rest[i])
+		}
+	}
+
+	dir := config.Dir(dirArg)
+	problems := config.Validate(dir)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Println(p.String())
+		}
+		return fmt.Errorf("%d problem(s) in %s; fix them before updating", len(problems), dir)
+	}
+	doc, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	return apply.RunUpdate(doc, opts)
 }
 
 func runDelete(args []string) error {

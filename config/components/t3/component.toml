@@ -27,6 +27,7 @@ probe = "t3 --version"
 
 install = "install.sh"
 uninstall = "uninstall.sh"
+update = "update.sh"
 install_version = "latest"
 
 [config]

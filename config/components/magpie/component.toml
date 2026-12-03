@@ -38,6 +38,7 @@ probe = "magpie --version"
 # ignored for container runtimes (pull/run/rm is the runtime's job).
 install = "install.sh"
 uninstall = "uninstall.sh"
+update = "update.sh"
 
 # Version of the UPSTREAM artifact to install, passed to install.sh as $1.
 # "latest" is allowed but not reproducible - pin when you care.

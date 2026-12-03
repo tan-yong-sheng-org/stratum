@@ -1,0 +1,218 @@
+// Update: move already-installed components to a newer upstream version.
+//
+// Update is a different intent from apply: apply makes the host match the
+// config, update makes it newer than it is. It shares ordering, preflight,
+// origin handling and secret staging with apply, but filters to components
+// that declare an `update` script and runs that instead of install.sh.
+//
+// A component is updated only when its probe passes first (it is present and
+// healthy). install.sh stays the "not there yet" path; update.sh assumes the
+// component exists. After update.sh runs, the probe runs again - a probe
+// failure after a successful script is the real failure signal.
+
+package apply
+
+import (
+	"fmt"
+	"strings"
+
+	"stratum/internal/config"
+	"stratum/internal/plan"
+)
+
+// UpdateOptions narrows an update run.
+type UpdateOptions struct {
+	Host      string // only this machine
+	Component string // only this component on each selected machine
+	DryRun    bool   // print what would update, change nothing
+}
+
+// RunUpdate updates the selected machines.
+func RunUpdate(d *config.Doc, opts UpdateOptions) error {
+	steps, err := plan.Build(d, plan.Options{Host: opts.Host})
+	if err != nil {
+		return err
+	}
+
+	var machines []string
+	byMachine := map[string][]plan.Step{}
+	for _, s := range steps {
+		if s.Kind != plan.KindComponent {
+			continue
+		}
+		if _, ok := byMachine[s.Machine]; !ok {
+			machines = append(machines, s.Machine)
+		}
+		byMachine[s.Machine] = append(byMachine[s.Machine], s)
+	}
+
+	for _, name := range machines {
+		m := d.Config.Machines[name]
+		if err := updateMachine(d, name, m, byMachine[name], opts); err != nil {
+			return fmt.Errorf("machine %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// updateCandidates resolves the ordered components that declare an update
+// script, applying the --component filter. Components without `update` are
+// skipped silently: they have no upgrade path, which is not an error.
+func updateCandidates(d *config.Doc, steps []plan.Step, only string) ([]*config.Component, error) {
+	var comps []*config.Component
+	for _, s := range steps {
+		if s.Kind != plan.KindComponent {
+			continue
+		}
+		if only != "" && s.Target != only {
+			continue
+		}
+		c := d.Components[s.Target]
+		if c == nil {
+			return nil, fmt.Errorf("component %q is not loaded", s.Target)
+		}
+		if c.Update == "" {
+			continue
+		}
+		comps = append(comps, c)
+	}
+	return comps, nil
+}
+
+func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.Step, opts UpdateOptions) error {
+	comps, err := updateCandidates(d, steps, opts.Component)
+	if err != nil {
+		return err
+	}
+	if len(comps) == 0 {
+		return nil
+	}
+
+	if opts.DryRun {
+		for _, c := range comps {
+			fmt.Printf("%-12s would update %s\n", name, c.Name)
+		}
+		return nil
+	}
+
+	// Preflight: prove every credential this machine needs resolves BEFORE
+	// the origin creates anything, same as apply.
+	if err := preflight(d, name, m, comps); err != nil {
+		return err
+	}
+	if err := ensureOrigin(d, name, m); err != nil {
+		return err
+	}
+
+	mc, err := newCtx(d, name, m)
+	if err != nil {
+		return err
+	}
+
+	runID, err := randomID()
+	if err != nil {
+		return err
+	}
+	runDir := "/tmp/stratum-" + runID
+	secretsDir := runDir + "/secrets"
+	defer func() {
+		if err := mc.scratchCleanup(runDir); err != nil {
+			fmt.Printf("[warn] could not remove scratch %s: %v\n", runDir, err)
+		}
+	}()
+
+	if err := stageSecrets(mc, comps, secretsDir, runDir); err != nil {
+		return err
+	}
+	if err := applySecretEnv(mc, secretsDir); err != nil {
+		return err
+	}
+
+	for _, c := range comps {
+		if err := updateComponent(mc, c, runDir, secretsDir); err != nil {
+			return fmt.Errorf("component %s: %w", c.Name, err)
+		}
+	}
+	return nil
+}
+
+// updateComponent runs one component's update.sh, gated on its probe.
+func updateComponent(mc *ctx, c *config.Component, runDir, secretsDir string) error {
+	if c.Kind == config.KindSync || c.Kind == config.KindConfigure {
+		// Validation forbids update on these kinds; this is a defensive guard.
+		return fmt.Errorf("kind %q cannot be updated", c.Kind)
+	}
+	runtime := c.Runtime
+	if runtime == "" {
+		runtime = mc.m.Runtime
+	}
+	if runtime == "" {
+		runtime = mc.d.Config.Kit.DefaultRuntime
+	}
+	if runtime != "bare" {
+		return fmt.Errorf("runtime %q is not supported by update", runtime)
+	}
+
+	// Gate on the probe: update only an installed, healthy component.
+	ok, out, err := mc.probe(c)
+	if err != nil {
+		return fmt.Errorf("probe: %w", err)
+	}
+	if !ok {
+		fmt.Printf("[skip] %s: probe failed, not installed or unhealthy; run apply first\n", c.Name)
+		if out != "" {
+			fmt.Printf("       probe: %s\n", strings.TrimSpace(out))
+		}
+		return nil
+	}
+
+	merged, err := componentConfig(mc.d, mc.m, c)
+	if err != nil {
+		return err
+	}
+
+	compDir := runDir + "/components/" + c.Name
+	if err := pushComponent(mc, c, compDir); err != nil {
+		return err
+	}
+
+	env := map[string]string{"STRATUM_SECRETS_DIR": secretsDir}
+	for k, v := range merged {
+		env["STRATUM_COMPONENT_"+envKey(k)] = envValue(v)
+	}
+	if c.Kind == config.KindPackage && c.Source != "" {
+		env["STRATUM_COMPONENT_SOURCE"] = c.Source
+	}
+
+	script := buildUpdateScript(compDir, c, secretsDir)
+	if err := mc.exec(script, env); err != nil {
+		return fmt.Errorf("update.sh: %w", err)
+	}
+
+	// Re-probe: a probe failure after a successful update is the real signal.
+	ok, out, err = mc.probe(c)
+	if err != nil {
+		return fmt.Errorf("post-update probe: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("post-update probe failed: %s", strings.TrimSpace(out))
+	}
+	fmt.Printf("[ok] %s updated\n", c.Name)
+	return nil
+}
+
+// buildUpdateScript mirrors buildRemoteScript but runs update.sh instead of
+// install.sh, with the same install_version argument.
+func buildUpdateScript(compDir string, c *config.Component, secretsDir string) string {
+	var sb strings.Builder
+	sb.WriteString("set -e\n")
+	sb.WriteString("export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n")
+	sb.WriteString("cd '" + compDir + "'\n")
+	sb.WriteString("if [ -f '" + secretsDir + "/exec.env' ]; then . '" + secretsDir + "/exec.env'; fi\n")
+	sb.WriteString("bash '" + c.Update + "'")
+	if c.InstallVersion != "" {
+		sb.WriteString(" '" + c.InstallVersion + "'")
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}

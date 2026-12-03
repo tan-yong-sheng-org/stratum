@@ -324,3 +324,31 @@ them. The agent contract keeps `dotfiles_dir` for the same reason - it is one
 field among several that sync components resolve through `{target.*}`.
 
 dev-box drops from 11 plan steps to 10.
+
+## Component update path (2026-07)
+
+`stratum update` upgrades already-installed components in place. A component
+opts in with an optional `update = "update.sh"` manifest field, a sibling of
+`install` / `uninstall`. The kit runs it only when the component's probe
+passes (it is present and healthy), then re-runs the probe after - a probe
+failure after a successful script is the real failure signal.
+
+`configure` and `sync` cannot declare `update`: their "update" is re-running
+`install.sh`, which `apply` already does. `stratum update` skips components
+without `update` silently and components whose probe fails (not installed or
+unhealthy - run `apply` first).
+
+Four components ship `update.sh` in v1: magpie (`magpie update`), t3
+(`t3 update`), pi (`pi update --self`), and pi-packages
+(`pi update --extension "$STRATUM_COMPONENT_SOURCE"`). Each is a thin
+wrapper around the vendor's own updater; the kit does not reimplement
+upgrade logic. tailscale and agent-browser are deferred.
+
+Version tracking is deferred: `update --dry-run` says "would update", not
+"0.1.5538 -> latest". Two candidate designs (a `version_probe` field vs an
+on-host state file) are documented in `docs/design/component-update.md` and
+settle after "would update" proves annoying in practice.
+
+`stratum update [dir] [--host NAME] [--component NAME] [--dry-run]` shares
+ordering, preflight, origin handling and secret staging with `apply`, but
+filters to components that declare `update`. 80 tests pass (5 new).

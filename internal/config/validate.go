@@ -378,6 +378,10 @@ func (d *Doc) crossRefs() []Problem {
 				problems = append(problems, Problem{at, `runtime = "bare" needs an install script`})
 			}
 		case KindSync:
+			if c.Update != "" {
+				problems = append(problems, Problem{at,
+					`kind = "sync" cannot declare update; re-running install.sh IS the update`})
+			}
 			if c.Targets != "" {
 				t, ok := d.Components[c.Targets]
 				switch {
@@ -390,6 +394,10 @@ func (d *Doc) crossRefs() []Problem {
 				}
 			}
 		case KindConfigure:
+			if c.Update != "" {
+				problems = append(problems, Problem{at,
+					`kind = "configure" cannot declare update; re-running install.sh IS the update`})
+			}
 			// A configure component learns agent names from its [config].agents
 			// list. Every entry must be an agent component, otherwise a typo
 			// silently routes nothing.

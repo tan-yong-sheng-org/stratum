@@ -109,6 +109,21 @@ func (c *ctx) capture(cmd string) (string, error) {
 	return out, nil
 }
 
+// probe runs a component's probe command on the machine and reports whether
+// it passed, with its output. It uses a login shell so the PATH the install
+// scripts export is in effect, matching how the probe is meant to be read.
+func (c *ctx) probe(comp *config.Component) (bool, string, error) {
+	if comp.Probe == "" {
+		return false, "", fmt.Errorf("component %s has no probe", comp.Name)
+	}
+	cmd := "export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"; " + comp.Probe
+	out, code, err := runCapture(c.script, []string{"exec", c.name, "--", "bash", "-lc", cmd}, c.env)
+	if err != nil {
+		return false, "", err
+	}
+	return code == 0, out, nil
+}
+
 // scratchCleanup removes a scratch directory apply created on the machine.
 // It is best effort: callers decide whether failure matters.
 func (c *ctx) scratchCleanup(dir string) error {

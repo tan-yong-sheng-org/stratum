@@ -26,6 +26,7 @@ probe = "pi --version"
 
 install = "install.sh"
 uninstall = "uninstall.sh"
+update = "update.sh"
 
 # The npm package the agent ships as.
 install_version = "@earendil-works/pi-coding-agent"

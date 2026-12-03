@@ -57,6 +57,10 @@
 
     "install": { "type": "string", "description": "Script relative to the component directory. Required for runtime=bare." },
     "uninstall": { "type": "string" },
+    "update": {
+      "type": "string",
+      "description": "Script relative to the component directory that upgrades an already-installed component. Optional; absent means `stratum update` skips this component. Allowed for install/agent/package; forbidden for configure/sync (re-running install.sh IS the update). The script receives the same inputs as install.sh: $1 = install_version, STRATUM_COMPONENT_* env, STRATUM_COMPONENT_SOURCE (package), STRATUM_SECRETS_DIR. The kit runs it only when the component's probe passes, and re-runs the probe after."
+    },
     "install_version": {
       "type": "string",
       "minLength": 1,
@@ -170,7 +174,7 @@
         "properties": {
           "install_version": false, "daemon": false, "container": false,
           "runtime": false, "program": false, "agent": false,
-          "secret_bindings": false
+          "secret_bindings": false, "update": false
         }
       }
     },
@@ -182,7 +186,7 @@
           "install_version": false, "daemon": false, "container": false,
           "runtime": false, "source": false, "destination": false,
           "mode": false, "receipt": false, "backup": false,
-          "targets": false, "agent": false
+          "targets": false, "agent": false, "update": false
         }
       }
     },

@@ -317,6 +317,37 @@ install_version = "latest"
 			wantSub: "install_version",
 		},
 		{
+			name: "configure may not declare update",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "routing", "component.toml"), `
+name = "routing"
+version = "1.0.0"
+min_kit_version = 1
+kind = "configure"
+program = "magpie"
+update = "update.sh"
+`)
+			},
+			wantSub: `kind = "configure" cannot declare update`,
+		},
+		{
+			name: "sync may not declare update",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "dotfiles", "component.toml"), `
+name = "dotfiles"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:dotfiles"
+targets = "pi"
+destination = "{target.dotfiles_dir}"
+mode = "mirror"
+update = "update.sh"
+`)
+			},
+			wantSub: `kind = "sync" cannot declare update`,
+		},
+		{
 			name: "sync copy needs a receipt",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "dotfiles", "component.toml"), `

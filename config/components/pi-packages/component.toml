@@ -34,3 +34,4 @@ source = "git:https://github.com/tan-yong-sheng/pi-extensions"
 
 install = "install.sh"
 uninstall = "uninstall.sh"
+update = "update.sh"

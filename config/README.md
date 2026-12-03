@@ -172,6 +172,20 @@ Components shipped in this drop:
 - Runs on the target machine as the deploy user; must be idempotent;
   never puts a secret in argv or logs.
 
+## update.sh contract (components)
+
+`update.sh` is optional. When present, `stratum update` upgrades an
+already-installed component in place. It receives the same inputs as
+`install.sh` ($1, STRATUM_COMPONENT_*, STRATUM_COMPONENT_SOURCE for
+packages, STRATUM_SECRETS_DIR). The kit runs it ONLY when the
+component's probe passes, and re-runs the probe after - a probe
+failure after a successful script is the real failure signal.
+
+`configure` and `sync` cannot declare `update`: their "update" is
+re-running `install.sh`, which `apply` already does. `stratum update`
+skips components without `update` silently and components whose probe
+fails (not installed or unhealthy - run `apply` first).
+
 ## origin.sh contract (origins)
 
 - `$1` = verb, remaining args verb-specific
@@ -273,7 +287,7 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 | `cli` / `verbs` / `capabilities` | origin.toml | What the adapter can do |
 | `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings |
 | `runtime` / `per_machine` | component.toml | Runtime default, overridable keys |
-| `install` / `uninstall` / `install_version` | component.toml | Bare-runtime scripts + upstream version |
+| `install` / `uninstall` / `install_version` / `update` | component.toml | Bare-runtime scripts + upstream version + optional upgrade path |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |
 | `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, receipt+backup |
 | `targets` / `source` | component.toml | Package components: the agent that installs it, and the spec it installs |
@@ -299,6 +313,10 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 
 ## Still to come (not in this drop)
 
+- Version reporting for `stratum update`: v1 ships update.sh with no
+  version tracking - `update --dry-run` says "would update", not
+  "0.1.5538 -> latest". Two candidate designs (version_probe field vs
+  on-host state file) are deferred until "would update" proves annoying.
 - `*_sources` git fetching has no lockfile/update verb yet; path and git
   sources load manifests and register plugins as `source/name`, but there
   is no `stratum sources update`.
