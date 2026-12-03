@@ -127,9 +127,17 @@ one-time client pairing tokens.
 ### What it actually is
 
 herdr is a terminal workspace manager for AI coding agents - a
-mouse-first, agent-aware multiplexer. The GitHub repo
-`herdrdev/herdr-app` is a Figma design file, not source. The product is the
-`herdr` CLI (0.9.5 installed) plus `herdr-core`.
+mouse-first, agent-aware multiplexer. There are two distinct repos, and
+they are not interchangeable:
+
+- `herdrdev/herdr` (formerly `ogulcancelik/herdr`, which redirects) is the
+  runtime / CLI source - "the runtime your coding agents live on".
+- `herdrdev/herdr-app` is a separate repo, "herdr desktop app".
+
+The product surface a kit would drive is the `herdr` CLI (0.9.5
+installed) plus `herdr-core`. An earlier draft of this doc called
+`herdr-app` "a Figma design file, not source"; that was wrong - it is a
+real repository for the desktop app.
 
 ### herdr DOES have a remote-machine concept
 

@@ -37,11 +37,18 @@ fi
 #
 # The state is reported BEFORE the failure reason, so the caller can tell a
 # dead server from a dead endpoint.
-SERVE_OUT="$(t3 serve status 2>&1)"
+#
+# Use `t3 service status`, NOT `t3 serve status`. The latter exits 78 on a
+# HEALTHY running server: it tries to take the server-ownership lock and
+# fails with ServerAlreadyRunningError. Verified on t3code 0.1.13:
+#   t3 serve status   -> rc 78 (ServerAlreadyRunningError) on a healthy host
+#   t3 status         -> rc 0
+#   t3 service status -> rc 0
+SERVE_OUT="$(t3 service status 2>&1)"
 SERVE_RC=$?
 if [ "$SERVE_RC" -ne 0 ]; then
   echo "SERVE_STATE: INACTIVE"
-  echo "PAIR_FAIL: 't3 serve' is not running on this host" >&2
+  echo "PAIR_FAIL: 't3 service' is not running on this host" >&2
   exit 3
 fi
 echo "SERVE_STATE: ACTIVE"
