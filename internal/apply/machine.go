@@ -12,6 +12,30 @@ import (
 )
 
 func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Step, opts Options) error {
+	// Resolve components in plan order. This is pure config work, so it can
+	// happen before the origin is touched.
+	var comps []*config.Component
+	for _, s := range steps {
+		if s.Kind != plan.KindComponent {
+			continue
+		}
+		if opts.Component != "" && s.Target != opts.Component {
+			continue
+		}
+		c := d.Components[s.Target]
+		if c == nil {
+			return fmt.Errorf("component %q is not loaded", s.Target)
+		}
+		comps = append(comps, c)
+	}
+
+	// Preflight: prove every credential this machine needs resolves BEFORE
+	// the origin creates anything. A dead key must fail here, not after a
+	// machine exists and half the components have run.
+	if err := preflight(d, name, m, comps); err != nil {
+		return err
+	}
+
 	// Origin first.
 	if err := ensureOrigin(d, name, m); err != nil {
 		return err
@@ -35,22 +59,6 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 			fmt.Printf("[warn] could not remove scratch %s: %v\n", runDir, err)
 		}
 	}()
-
-	// Resolve components in plan order.
-	var comps []*config.Component
-	for _, s := range steps {
-		if s.Kind != plan.KindComponent {
-			continue
-		}
-		if opts.Component != "" && s.Target != opts.Component {
-			continue
-		}
-		c := d.Components[s.Target]
-		if c == nil {
-			return fmt.Errorf("component %q is not loaded", s.Target)
-		}
-		comps = append(comps, c)
-	}
 
 	if err := stageSecrets(mc, comps, secretsDir, runDir); err != nil {
 		return err

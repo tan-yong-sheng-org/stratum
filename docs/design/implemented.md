@@ -219,3 +219,36 @@ Validation rejects a package with no `source`, with no `targets`, or whose
 
 Live-tested: `pi install --no-approve git:https://github.com/tan-yong-sheng/pi-extensions`
 installs the package and its postinstall dependencies; `pi remove` drops it.
+
+## Preflight gate (2026-07)
+
+`apply` now proves every credential a machine needs resolves BEFORE the
+origin creates anything. Without it, a missing secret was discovered
+mid-flight: the origin created the machine, some components installed, and
+only then did a secret lookup fail - leaving a half-configured machine the
+operator had to delete by hand.
+
+`internal/apply/preflight.go` checks two things, for one machine, before
+`ensureOrigin`:
+
+1. **Secrets.** The union of component `secret_bindings`, `machines.<m>.secrets`
+   and `machines.<m>.secret_env` values, each resolved through the same
+   `resolveSecret` apply uses. Values are never printed - only the error.
+2. **Origin credentials.** The origin plugin's `[auth].keys` must be present
+   and non-empty in `auth.json origins.<instance>`. A machine with no origin
+   (ssh/address) is skipped: it is reached with the operator's own ssh setup,
+   which preflight cannot verify without connecting, and connecting is what
+   preflight exists to avoid doing early.
+
+It collects every problem rather than stopping at the first, so one run names
+them all. Component resolution moved ahead of `ensureOrigin` too, since it is
+pure config work.
+
+Live-tested with a stub origin: a missing `secret_env` secret and a missing
+origin key each fail with `machine box preflight failed:` and NO origin call;
+with both present, apply proceeds to `machine box applied`. 65 tests pass
+(5 new preflight cases).
+
+Note: preflight checks PRESENCE, not validity. A well-formed but revoked key
+still passes preflight and fails at the origin's `exists` verb - which also
+runs before `create`, so no machine is made either way.
