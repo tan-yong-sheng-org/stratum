@@ -244,10 +244,21 @@ It collects every problem rather than stopping at the first, so one run names
 them all. Component resolution moved ahead of `ensureOrigin` too, since it is
 pure config work.
 
+**Placeholder detection (2026-07).** A third check rejects template values.
+The committed `config/auth.json` ships `REPLACE_ME` for every credential, so
+pointing `apply` at the repository config fails preflight - correctly. But the
+error used to read like a dead key, and the provider's own 401 (`malformed
+API key: expected ibk_...`) gave no hint that the config was a template. Now
+`isPlaceholder` matches whole values case-insensitively (`replace_me`, `todo`,
+`fixme`, `changeme`, `your-token`, `your-api-key`) and the message names the
+config dir, so a template is unmistakable from a revoked key. Substrings do
+not match: a real key containing one of these words is unaffected. The value
+is never printed.
+
 Live-tested with a stub origin: a missing `secret_env` secret and a missing
 origin key each fail with `machine box preflight failed:` and NO origin call;
-with both present, apply proceeds to `machine box applied`. 65 tests pass
-(5 new preflight cases).
+with both present, apply proceeds to `machine box applied`. 75 tests pass
+(8 preflight/placeholder cases).
 
 Note: preflight checks PRESENCE, not validity. A well-formed but revoked key
 still passes preflight and fails at the origin's `exists` verb - which also

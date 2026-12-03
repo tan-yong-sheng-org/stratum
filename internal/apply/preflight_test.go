@@ -99,3 +99,43 @@ func TestPreflightReportsEveryProblem(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestPreflightRejectsPlaceholderSecret(t *testing.T) {
+	d := preflightDoc(t, `{"secrets":{"gh":"REPLACE_ME"},"origins":{"work":{"api_key":"k"}}}`)
+	m := config.Machine{Origin: strPtr("work"), SecretEnv: map[string]string{"GH_TOKEN": "gh"}}
+	err := preflight(d, "box", m, nil)
+	if err == nil {
+		t.Fatal("preflight = nil, want an error for the placeholder secret")
+	}
+	if !strings.Contains(err.Error(), "placeholder") {
+		t.Errorf("error does not mention the placeholder: %v", err)
+	}
+	// The message must name the config dir, so the operator can tell a
+	// committed template from a deployed config.
+	if !strings.Contains(err.Error(), d.Dir) {
+		t.Errorf("error does not name the config dir: %v", err)
+	}
+}
+
+func TestPreflightRejectsPlaceholderOriginCredential(t *testing.T) {
+	d := preflightDoc(t, `{"secrets":{"gh":"x"},"origins":{"work":{"api_key":"REPLACE_ME"}}}`)
+	m := config.Machine{Origin: strPtr("work"), SecretEnv: map[string]string{"GH_TOKEN": "gh"}}
+	err := preflight(d, "box", m, nil)
+	if err == nil {
+		t.Fatal("preflight = nil, want an error for the placeholder origin credential")
+	}
+	if !strings.Contains(err.Error(), "placeholder") {
+		t.Errorf("error does not mention the placeholder: %v", err)
+	}
+	if !strings.Contains(err.Error(), "api_key") {
+		t.Errorf("error does not name the credential key: %v", err)
+	}
+}
+
+func TestPreflightAcceptsRealOriginCredential(t *testing.T) {
+	d := preflightDoc(t, `{"secrets":{"gh":"x"},"origins":{"work":{"api_key":"ibk_abc123"}}}`)
+	m := config.Machine{Origin: strPtr("work"), SecretEnv: map[string]string{"GH_TOKEN": "gh"}}
+	if err := preflight(d, "box", m, nil); err != nil {
+		t.Fatalf("preflight = %v, want nil for a real credential", err)
+	}
+}

@@ -32,7 +32,7 @@ func preflight(d *config.Doc, name string, m config.Machine, comps []*config.Com
 		for secret := range c.SecretBindings {
 			if !seen[secret] {
 				seen[secret] = true
-				if _, err := resolveSecret(d, secret); err != nil {
+				if err := preflightSecret(d, secret); err != nil {
 					problems = append(problems, fmt.Sprintf("component secret %s: %v", secret, err))
 				}
 			}
@@ -41,7 +41,7 @@ func preflight(d *config.Doc, name string, m config.Machine, comps []*config.Com
 	for _, secret := range m.Secrets {
 		if !seen[secret] {
 			seen[secret] = true
-			if _, err := resolveSecret(d, secret); err != nil {
+			if err := preflightSecret(d, secret); err != nil {
 				problems = append(problems, fmt.Sprintf("machine secret %s: %v", secret, err))
 			}
 		}
@@ -49,7 +49,7 @@ func preflight(d *config.Doc, name string, m config.Machine, comps []*config.Com
 	for envName, secret := range m.SecretEnv {
 		if !seen[secret] {
 			seen[secret] = true
-			if _, err := resolveSecret(d, secret); err != nil {
+			if err := preflightSecret(d, secret); err != nil {
 				problems = append(problems, fmt.Sprintf("secret_env %s -> %s: %v", envName, secret, err))
 			}
 		}
@@ -61,6 +61,19 @@ func preflight(d *config.Doc, name string, m config.Machine, comps []*config.Com
 
 	if len(problems) > 0 {
 		return fmt.Errorf("machine %s preflight failed:\n  %s", name, strings.Join(problems, "\n  "))
+	}
+	return nil
+}
+
+// preflightSecret resolves one secret and rejects a template placeholder.
+// The value is used only for the placeholder check and is never printed.
+func preflightSecret(d *config.Doc, name string) error {
+	v, err := resolveSecret(d, name)
+	if err != nil {
+		return err
+	}
+	if isPlaceholder(v) {
+		return fmt.Errorf("secret %q is still the template placeholder, not a real credential (config dir: %s)", name, d.Dir)
 	}
 	return nil
 }
@@ -95,16 +108,24 @@ func preflightOrigin(d *config.Doc, name string, m config.Machine) error {
 	}
 
 	var missing []string
+	var placeholders []string
 	for _, key := range plugin.Auth.Keys {
 		v, present := creds[key]
 		s, isString := v.(string)
-		if !present || !isString || strings.TrimSpace(s) == "" {
+		switch {
+		case !present || !isString || strings.TrimSpace(s) == "":
 			missing = append(missing, key)
+		case isPlaceholder(s):
+			placeholders = append(placeholders, key)
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("origin %s (%s) is missing credential(s) %s in auth.json origins.%s",
 			*m.Origin, inst.Type, strings.Join(missing, ", "), *m.Origin)
+	}
+	if len(placeholders) > 0 {
+		return fmt.Errorf("origin %s (%s) credential(s) %s in auth.json origins.%s are still the template placeholder, not real credentials (config dir: %s)",
+			*m.Origin, inst.Type, strings.Join(placeholders, ", "), *m.Origin, d.Dir)
 	}
 	return nil
 }
