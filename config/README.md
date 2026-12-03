@@ -37,8 +37,7 @@ Components shipped in this drop:
 | `magpie-hub-provider` | configure | Registers the hub gateway as a provider inside magpie |
 | `magpie-agent-routing` | configure | Points the coding agents at the hub's routing group |
 | `pi` | agent | Installs the pi coding agent CLI |
-| `pi-extensions` | sync | Mirrors the extension tree into the agent's extensions dir |
-| `pi-ext-deps` | install | External binaries the Pi extensions need, via their own installer |
+| `pi-packages` | package | Pi packages Pi installs itself (git sources, own postinstall) |
 | `dotfiles` | sync | Copies dotfiles in, with a receipt and a backup |
 | `t3` | install | Installs T3 Code, runs `t3 serve` as a systemd user service |
 | `agent-browser` | install | Headless Chromium + browser MCP (container recipe) |
@@ -278,6 +277,7 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 | `install` / `uninstall` / `install_version` | component.toml | Bare-runtime scripts + upstream version |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |
 | `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, receipt+backup |
+| `targets` / `source` | component.toml | Package components: the agent that installs it, and the spec it installs |
 | `program` / `agent` | component.toml | Configure program and agent contract |
 | `config` | component.toml | Setting defaults |
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
@@ -312,10 +312,10 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 
 ## Known gaps in this drop
 
-- `pi-ext-deps` leaves its binaries in place (removing dcg would fail
-  the destructive-command guard OPEN), and `dotfiles`/`pi-extensions`
-  are `kind = "sync"` whose uninstall is not wired yet.
-  `delete --uninstall-first` skips them silently.
+- `dotfiles` is `kind = "sync"` whose uninstall is not wired yet, and its
+  `source = "archive:dotfiles"` has no archive shipped yet, so `apply`
+  fails on it until the dotfiles question is settled.
+  `delete --uninstall-first` skips sync components silently.
 - `magpie-agent-routing`'s uninstall does not unroute: magpie's verb for
   removing a routing group is not known, so it reports that the
   routing is left in place rather than guessing.

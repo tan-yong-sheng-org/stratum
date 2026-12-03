@@ -373,7 +373,7 @@ func (d *Doc) crossRefs() []Problem {
 		}
 
 		switch c.Kind {
-		case KindInstall, KindAgent:
+		case KindInstall, KindAgent, KindPackage:
 			if c.Runtime == "bare" && c.Install == "" {
 				problems = append(problems, Problem{at, `runtime = "bare" needs an install script`})
 			}
@@ -403,6 +403,25 @@ func (d *Doc) crossRefs() []Problem {
 					problems = append(problems, Problem{at,
 						fmt.Sprintf("config.agents names %q, which is a %q component, not an agent", ref, agent.Kind)})
 				}
+			}
+		}
+		if c.Kind == KindPackage {
+			// A package component is installed BY an agent, so it must name
+			// that agent and the source the agent installs. Without both, the
+			// kit cannot say what to install or who installs it.
+			if c.Targets == "" {
+				problems = append(problems, Problem{at,
+					"kind = \"package\" needs targets = <agent component>"})
+			} else if t, ok := d.Components[c.Targets]; !ok {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("targets = %q, which is not a component", c.Targets)})
+			} else if t.Kind != KindAgent {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("targets = %q is a %q component, not an agent", c.Targets, t.Kind)})
+			}
+			if c.Source == "" {
+				problems = append(problems, Problem{at,
+					"kind = \"package\" needs a source = <package spec the agent installs>"})
 			}
 		}
 	}

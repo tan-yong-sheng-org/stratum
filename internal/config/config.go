@@ -31,6 +31,12 @@ const (
 	KindAgent     = "agent"
 	KindSync      = "sync"
 	KindConfigure = "configure"
+	// KindPackage declares an artifact an AGENT installs into itself, with
+	// the agent owning the clone, the dependency install and the settings
+	// record. The kit does not ship the tree and does not reimplement that
+	// lifecycle; it asks the agent to install a source and, on teardown,
+	// to remove it.
+	KindPackage = "package"
 )
 
 // Config is the parsed fleet configuration (config.toml).

@@ -111,6 +111,8 @@ func actionFor(kind string) string {
 		return "sync"
 	case config.KindConfigure:
 		return "converge"
+	case config.KindPackage:
+		return "package"
 	default:
 		return "install"
 	}
@@ -195,6 +197,14 @@ func componentDetail(c *config.Component, m config.Machine, fleetDefault string)
 		detail := "program " + c.Program
 		if c.InstallVersion != "" {
 			detail += ", version " + c.InstallVersion
+		}
+		return detail
+	case config.KindPackage:
+		// A package names its source and the agent that installs it, which is
+		// the whole story: the agent owns the clone and the settings record.
+		detail := c.Source
+		if c.Targets != "" {
+			detail += ", via " + c.Targets
 		}
 		return detail
 	default:

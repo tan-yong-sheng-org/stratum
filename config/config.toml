@@ -20,11 +20,12 @@
 #   components/<name>/   = what is configured on the host (while it exists)
 #   clients/<name>/      = what runs on YOUR laptop and points at a host
 #
-# FOUR COMPONENT KINDS, discriminated by `kind` in component.toml:
-#   install     put a program on the host        magpie, t3, pi-ext-deps
+# FIVE COMPONENT KINDS, discriminated by `kind` in component.toml:
+#   install     put a program on the host        magpie, t3
 #   agent       an install with an agent contract pi
-#   sync        make a tree on the host match a source  pi-extensions, dotfiles
+#   sync        make a tree on the host match a source  dotfiles
 #   configure   mutate another program's settings    magpie-agent-routing, magpie-hub-provider
+#   package     an artifact the agent installs itself pi-packages
 #
 # "provider" is not used for origins on purpose: in the LLM tooling world
 # that word already means a vendor or subscription. Use "origin".
@@ -88,8 +89,7 @@ components = [
   "magpie-hub-provider",
   "magpie-agent-routing",
   "pi",
-  "pi-extensions",
-  "pi-ext-deps",
+  "pi-packages",
   "dotfiles",
   "t3",
   "agent-browser",

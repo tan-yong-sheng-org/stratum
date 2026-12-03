@@ -192,3 +192,30 @@ Live-tested on build-runner: reset bridge to `agents=[]` (pi's
 `[OK] MCP bridge 'remote-magpie' -> pi` + sync → bridge back to
 `agents=['pi']`, pi's `mcp.json` fully restored. Re-run confirmed
 idempotent. 57 tests still green.
+
+## kind = "package" (2026-07)
+
+The fifth component kind. A package declares an artifact an AGENT installs
+into itself: the kit names the agent (`targets`) and the spec (`source`),
+runs the agent's own installer, and asks the agent to remove it on teardown.
+The agent keeps the clone, runs the repo's postinstall, and records the
+package in its own settings, so `pi update` / `pi remove` keep working
+without the kit.
+
+Why it exists: the old `pi-extensions` was `kind = "sync"`, copying a tree
+into the extensions directory. That bypassed Pi's package mechanism — no
+settings entry, no update path — and needed a second component
+(`pi-ext-deps`) to install the binaries the extensions expected. Pi's
+postinstall now owns those binaries, so both components are gone.
+
+Schema: `runtime`, `targets` (an agent component) and `source` are required;
+`install_version`, `daemon`, `container`, `program`, `agent`, the sync fields
+and `secret_bindings` are rejected. `source` reaches the scripts as
+`STRATUM_COMPONENT_SOURCE` in both `install.sh` and `uninstall.sh`, because
+it is a manifest field, not a `[config]` key.
+
+Validation rejects a package with no `source`, with no `targets`, or whose
+`targets` is not an agent. Plan renders it as `package  <source>, via <agent>`.
+
+Live-tested: `pi install --no-approve git:https://github.com/tan-yong-sheng/pi-extensions`
+installs the package and its postinstall dependencies; `pi remove` drops it.

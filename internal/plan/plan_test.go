@@ -9,16 +9,15 @@ import (
 
 func TestOrderComponentsHonorsAfter(t *testing.T) {
 	d := &config.Doc{Components: map[string]*config.Component{
-		"pi-ext-deps":          {Name: "pi-ext-deps", After: []string{"pi-extensions"}},
-		"pi-extensions":        {Name: "pi-extensions", After: []string{"pi"}},
+		"pi-packages":          {Name: "pi-packages", After: []string{"pi"}},
 		"pi":                   {Name: "pi"},
 		"magpie-agent-routing": {Name: "magpie-agent-routing"},
 	}}
-	got, err := OrderComponents(d, []string{"pi-ext-deps", "magpie-agent-routing", "pi-extensions", "pi"})
+	got, err := OrderComponents(d, []string{"pi-packages", "magpie-agent-routing", "pi"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"magpie-agent-routing", "pi", "pi-extensions", "pi-ext-deps"}
+	want := []string{"magpie-agent-routing", "pi", "pi-packages"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

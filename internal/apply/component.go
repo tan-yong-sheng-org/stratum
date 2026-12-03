@@ -50,11 +50,21 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 	for k, v := range merged {
 		env["STRATUM_COMPONENT_"+envKey(k)] = envValue(v)
 	}
+	// A package's source is not a [config] key, so it would not reach the
+	// script through the merge above. Pass it explicitly: the script installs
+	// exactly this spec and nothing else.
+	if c.Kind == config.KindPackage && c.Source != "" {
+		env["STRATUM_COMPONENT_SOURCE"] = c.Source
+	}
 	script := buildRemoteScript(compDir, c, secretsDir)
 	if err := mc.exec(script, env); err != nil {
 		return fmt.Errorf("install.sh: %w", err)
 	}
-	fmt.Printf("[ok] component %s installed\n", c.Name)
+	if c.Kind == config.KindPackage {
+		fmt.Printf("[ok] package %s installed via %s\n", c.Name, c.Targets)
+	} else {
+		fmt.Printf("[ok] component %s installed\n", c.Name)
+	}
 	return nil
 }
 

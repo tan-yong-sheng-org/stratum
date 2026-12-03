@@ -1,0 +1,36 @@
+# component.toml - manifest for the Pi packages the agent installs itself.
+#
+# kind = "package". The kit does NOT ship these files and does NOT own their
+# lifecycle. It declares a source, asks the agent to install it, and asks the
+# agent to remove it on teardown. The agent keeps the clone, runs the
+# dependency install (the repo's postinstall), and records the package in its
+# own settings - so `pi update` and `pi remove` keep working without the kit.
+#
+# This replaces the old kind = "sync" pi-extensions component, which copied a
+# tree into the extensions directory. That copy bypassed Pi's package
+# mechanism entirely: no settings entry, no update path, and it needed a
+# second component (pi-ext-deps) to install the binaries the extensions
+# expected. Pi's postinstall now owns those binaries.
+#
+# `targets` names the agent component whose contract says where it keeps its
+# settings. `source` is passed to the agent verbatim as
+# STRATUM_COMPONENT_SOURCE.
+
+name = "pi-packages"
+description = "Pi packages installed by Pi itself (git sources with their own postinstall)."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "package"
+
+runtime = "bare"
+
+# The agent must be installed first: `pi install` does not exist without it.
+after = ["pi"]
+
+# Which agent installs these packages, and what it installs.
+targets = "pi"
+source = "git:https://github.com/tan-yong-sheng/pi-extensions"
+
+install = "install.sh"
+uninstall = "uninstall.sh"

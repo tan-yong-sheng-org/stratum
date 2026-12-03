@@ -332,6 +332,64 @@ mode = "copy"
 			},
 			wantSub: "receipt",
 		},
+		{
+			name: "package needs a source",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "pkg", "component.toml"), `
+name = "pkg"
+version = "1.0.0"
+min_kit_version = 1
+kind = "package"
+runtime = "bare"
+targets = "pi"
+install = "install.sh"
+`)
+			},
+			wantSub: `needs a source`,
+		},
+		{
+			name: "package needs an agent target",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "magpie", "component.toml"), `
+name = "magpie"
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+runtime = "bare"
+per_machine = []
+install_version = "latest"
+install = "install.sh"
+`)
+				writeFile(t, filepath.Join(dir, "components", "pkg", "component.toml"), `
+name = "pkg"
+version = "1.0.0"
+min_kit_version = 1
+kind = "package"
+runtime = "bare"
+targets = "magpie"
+source = "git:https://example.com/repo"
+install = "install.sh"
+`)
+			},
+			wantSub: `is a "install" component, not an agent`,
+		},
+		{
+			name: "package may not carry an install version",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "pkg", "component.toml"), `
+name = "pkg"
+version = "1.0.0"
+min_kit_version = 1
+kind = "package"
+runtime = "bare"
+targets = "pi"
+source = "git:https://example.com/repo"
+install_version = "1.0.0"
+install = "install.sh"
+`)
+			},
+			wantSub: "install_version",
+		},
 	}
 
 	for _, tc := range tests {
