@@ -1,0 +1,145 @@
+package apply
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"stratum/internal/config"
+)
+
+// applyClient links one machine into a local app: it runs the client's
+// remote_link script on the target through the origin, then pipes the
+// pairing line into the local link.sh on the control plane.
+func applyClient(mc *ctx, name string, runDir string) error {
+	c := mc.d.Clients[name]
+	if c == nil {
+		return fmt.Errorf("client %q is not loaded", name)
+	}
+	merged, err := clientConfig(mc.d, mc.m, c)
+	if err != nil {
+		return err
+	}
+
+	localDir := mc.d.PluginDir("clients", name)
+	remoteDir := runDir + "/clients/" + name
+	if err := pushClient(mc, localDir, remoteDir); err != nil {
+		return err
+	}
+
+	remoteScript := c.Scripts.RemoteLink
+	if remoteScript == "" {
+		remoteScript = "remote-link.sh"
+	}
+	localScript := c.Scripts.Link
+	if localScript == "" {
+		localScript = "link.sh"
+	}
+
+	ttl := configString(merged, "ttl", "15m")
+	label := configString(merged, "label", name)
+	access := configString(merged, "access", "full-access")
+
+	remoteOut, code, err := mc.captureOutput(fmt.Sprintf("bash %s %s %s",
+		shellQuote(remoteDir+"/"+remoteScript), shellQuote(ttl), shellQuote(label)))
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("remote link exited %d: %s", code, strings.TrimSpace(remoteOut))
+	}
+
+	linkPath := filepath.Join(localDir, localScript)
+	cmd := exec.Command("bash", linkPath, access, label)
+	cmd.Stdin = strings.NewReader(remoteOut)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("local link %s: %v: %s", name, err, strings.TrimSpace(string(out)))
+	}
+	fmt.Print(string(out))
+	if !strings.HasSuffix(string(out), "\n") {
+		fmt.Println()
+	}
+	fmt.Printf("[ok] client %s linked\n", name)
+	return nil
+}
+
+// captureOutput runs a remote command and returns stdout/stderr combined,
+// the exit code, and any transport error.
+func (c *ctx) captureOutput(cmd string) (string, int, error) {
+	out, code, err := runCapture(c.script, []string{"exec", c.name, "--", "bash", "-c", cmd}, c.env)
+	return out, code, err
+}
+
+func pushClient(mc *ctx, localDir, remoteDir string) error {
+	entries, err := os.ReadDir(localDir)
+	if err != nil {
+		return err
+	}
+	if err := mc.mkdir([]string{remoteDir}); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if err := mc.push(filepath.Join(localDir, e.Name()), remoteDir+"/"+e.Name()); err != nil {
+			return fmt.Errorf("push client %s: %w", e.Name(), err)
+		}
+	}
+	return nil
+}
+
+// clientConfig merges the manifest [config], clients/<name>/config.toml
+// [config], and the machine's overrides for this client.
+func clientConfig(d *config.Doc, m config.Machine, c *config.ClientPlugin) (map[string]any, error) {
+	merged := map[string]any{}
+	for k, v := range c.Config {
+		merged[k] = v
+	}
+
+	path := filepath.Join(d.PluginDir("clients", c.Name), "config.toml")
+	if _, err := os.Stat(path); err == nil {
+		var overlay struct {
+			Config map[string]any `toml:"config"`
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if err := toml.Unmarshal(data, &overlay); err != nil {
+			return nil, fmt.Errorf("clients/%s/config.toml: %w", c.Name, err)
+		}
+		for k, v := range overlay.Config {
+			merged[k] = v
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	allowed := map[string]bool{}
+	for _, k := range c.PerMachine {
+		allowed[k] = true
+	}
+	for k, v := range m.Overrides[c.Name] {
+		if !allowed[k] {
+			return nil, fmt.Errorf("client %s override %q is not in per_machine", c.Name, k)
+		}
+		merged[k] = v
+	}
+	return merged, nil
+}
+
+func configString(m map[string]any, key, fallback string) string {
+	if v, ok := m[key]; ok {
+		if s, ok := v.(string); ok && s != "" {
+			return s
+		}
+		return fmt.Sprint(v)
+	}
+	return fallback
+}

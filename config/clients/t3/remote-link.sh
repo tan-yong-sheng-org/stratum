@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# remote-link.sh - mint a T3 pairing token on THIS host.
+#
+# Run on the TARGET by the kit, through the transport. This is the target
+# half of linking; the control half (consuming the token with
+# `t3 environment link`) lives in link.sh and runs on the operator's machine.
+#
+# What it does here:
+#   1. checks `t3 serve` is running
+#   2. checks Tailscale is up and its control connection is healthy - a node
+#      whose control connection is wedged can hold a stale Serve mapping that
+#      no longer resolves, so the token it mints would point nowhere
+#   3. runs `t3 pair --tailscale` and parses Token / Pairing URL / Expires
+#
+# Output, for the caller to parse:
+#   SERVE_STATE: ACTIVE | INACTIVE | NO_T3 | NO_TAILSCALE | LOGGED_OUT | DEGRADED
+#   URL<TAB>TOKEN<TAB>EXPIRES
+#
+# Exit 0 when a token was minted; non-zero when it was not, with the reason
+# on stderr as PAIR_FAIL: <reason>.
+#
+# Usage: remote-link.sh [ttl] [label]
+set -uo pipefail
+
+TTL="${1:-15m}"
+LABEL="${2:-stratum}"
+
+export PATH="$HOME/.local/bin:$PATH"
+
+if ! command -v t3 >/dev/null 2>&1; then
+  echo "SERVE_STATE: NO_T3"
+  echo "PAIR_FAIL: t3 is not installed on this host" >&2
+  exit 3
+fi
+
+# --- 1. is the server up? ----------------------------------------------------
+#
+# The state is reported BEFORE the failure reason, so the caller can tell a
+# dead server from a dead endpoint.
+SERVE_OUT="$(t3 serve status 2>&1)"
+SERVE_RC=$?
+if [ "$SERVE_RC" -ne 0 ]; then
+  echo "SERVE_STATE: INACTIVE"
+  echo "PAIR_FAIL: 't3 serve' is not running on this host" >&2
+  exit 3
+fi
+echo "SERVE_STATE: ACTIVE"
+
+# --- 2. is tailscale healthy? ------------------------------------------------
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo "SERVE_STATE: NO_TAILSCALE"
+  echo "PAIR_FAIL: tailscale is not installed on this host" >&2
+  exit 3
+fi
+
+TS_OUT="$(tailscale status --json 2>&1)"
+TS_HEALTH="$(printf '%s\n' "$TS_OUT" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("DEGRADED: tailscale status --json did not return valid JSON")
+    sys.exit(0)
+if d.get("BackendState") != "Running":
+    print("LOGGED_OUT: tailscale is not logged in")
+elif d.get("Health") != "healthy":
+    print("DEGRADED: tailscale control connection is unhealthy")
+else:
+    print("HEALTHY")
+')"
+
+case "$TS_HEALTH" in
+  HEALTHY)
+    ;;
+  LOGGED_OUT*)
+    echo "SERVE_STATE: LOGGED_OUT"
+    echo "PAIR_FAIL: $TS_HEALTH" >&2
+    exit 4
+    ;;
+  *)
+    echo "SERVE_STATE: DEGRADED"
+    echo "PAIR_FAIL: $TS_HEALTH" >&2
+    echo "           Restart tailscaled on this host (sudo systemctl restart tailscaled) and link again." >&2
+    exit 4
+    ;;
+esac
+
+# --- 3. mint the token -------------------------------------------------------
+#
+# --tailscale is not optional: it is what makes the endpoint reachable from
+# the operator's machine and what puts a Tailscale HTTPS URL in the output.
+# It creates the Serve mapping itself, so there is no need to check for one.
+PAIR_OUT="$(timeout 90 t3 pair --tailscale --ttl "$TTL" --label "$LABEL" 2>&1 || true)"
+
+TOKEN="$(printf '%s\n' "$PAIR_OUT" | awk -F': ' '/^[[:space:]]*Token:/ {print $2}' | tail -1 | tr -d '[:space:]')"
+PAIR_URL="$(printf '%s\n' "$PAIR_OUT" | awk -F': ' '/^[[:space:]]*Pairing URL:/ {print $2}' | tail -1 | tr -d '[:space:]')"
+EXPIRES="$(printf '%s\n' "$PAIR_OUT" | awk -F': ' '/^[[:space:]]*Expires:/ {print $2}' | tail -1 | tr -d '[:space:]')"
+
+if [ -z "$TOKEN" ]; then
+  echo "PAIR_FAIL: no token in t3 pair output" >&2
+  # The pairing output can carry the one-time credential URL; redact the
+  # fragment before it lands in a deploy log.
+  printf '%s\n' "$PAIR_OUT" \
+    | sed -E 's|(pair#)[^[:space:]]+|\1<redacted>|g; s|([Tt]oken:?[[:space:]]+)[^[:space:]]+|\1<redacted>|g' \
+    | sed 's/^/  /' >&2
+  exit 5
+fi
+
+printf '%s\t%s\t%s\n' "$PAIR_URL" "$TOKEN" "$EXPIRES"

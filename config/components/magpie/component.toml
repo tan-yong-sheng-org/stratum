@@ -1,0 +1,70 @@
+# component.toml - manifest for the magpie component.
+#
+# kind = "install". This file is the component's contract, shipped with
+# the kit (or written by whoever authored it). It declares WHAT the
+# component is, HOW it installs, and which settings exist. Your values
+# for [config] live in components/magpie/config.toml - a file the kit
+# reads but never writes, so it survives kit and component updates.
+
+name = "magpie"
+description = "Magpie AI gateway: one endpoint for every provider, with keys, routing and quota."
+
+# version = this manifest's own version (the plugin, not the upstream).
+# min_kit_version = the oldest kit that can run it. The kit refuses a
+# plugin whose min_kit_version is newer than the kit itself.
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+# A machine joins the tailnet before anything that expects to be reachable
+# on it.
+after = ["tailscale"]
+
+# bare     -> install.sh runs on the host
+# podman / docker -> the [container] recipe below is used instead
+runtime = "bare"
+
+# [config] keys a machine may override via
+# [machines.<name>.overrides.magpie]. Everything else is fleet-wide.
+per_machine = ["daemon", "daemon_flags"]
+
+# Run as a background service after install (magpie daemon install).
+daemon = true
+
+# Alive check, run on the machine by the kit.
+probe = "magpie --version"
+
+# Install scripts, relative to this directory. Required for runtime="bare";
+# ignored for container runtimes (pull/run/rm is the runtime's job).
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+# Version of the UPSTREAM artifact to install, passed to install.sh as $1.
+# "latest" is allowed but not reproducible - pin when you care.
+install_version = "latest"
+
+# --- settings -------------------------------------------------------------
+# Defaults. Merge order: these defaults <- this file's [config] <-
+# [machines.<name>.overrides.magpie] (per_machine keys only).
+
+[config]
+gateway_url = "http://127.0.0.1:3425"
+daemon_flags = "--web --lan"
+
+# --- secret bindings ------------------------------------------------------
+# WHERE this service needs a secret, not where its value comes from.
+#
+# The binding names a logical secret that must exist in the fleet's
+# [secrets.<name>] registry (config.toml). The registry says where the
+# value comes from; this says where it lands on the machine.
+#
+#   env  = environment variable name to set
+#   file = path to write, mode 0600, relative to $STRATUM_SECRETS_DIR
+#
+# At least one of env/file is required per binding. The kit stages
+# $STRATUM_SECRETS_DIR/<file> for install.sh, mode 0600. Secrets never
+# appear in argv or logs.
+
+[secret_bindings.gateway-key]
+env = "MAGPIE_GATEWAY_KEY"
+file = "magpie/gateway_key"

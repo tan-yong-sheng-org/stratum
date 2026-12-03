@@ -1,0 +1,37 @@
+# component.toml - manifest for the T3 Code component.
+#
+# Installs T3 Code on the target and runs `t3 serve` as a systemd user
+# service. The operator-side half is clients/t3, which links a machine
+# into the local T3 Code app.
+#
+# kind = "install".
+
+name = "t3"
+description = "T3 Code server, running as a systemd user service."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "bare"
+
+# t3 enables a provider in its settings when that agent's CLI exists.
+# A machine without pi is fine, so this is optional, not `after`.
+after_optional = ["pi"]
+
+per_machine = []
+
+daemon = true
+
+probe = "t3 --version"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+install_version = "latest"
+
+[config]
+# Extra `t3 serve` flags.
+serve_flags = []
+# Which providers to enable in ~/.t3/userdata/settings.json when their
+# CLI is present on the machine.
+enable_providers = ["pi"]

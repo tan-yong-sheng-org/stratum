@@ -1,0 +1,273 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://stratum.local/schema/config.schema.json",
+ "title": "stratum fleet config",
+ "description": "Schema for ~/.config/stratum/config.toml",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "kit",
+  "origins",
+  "machines",
+  "secrets"
+ ],
+ "properties": {
+  "kit": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "version"
+   ],
+   "properties": {
+    "version": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "Config format version. The kit refuses a config newer than it understands."
+    },
+    "default_runtime": {
+     "type": "string",
+     "enum": [
+      "bare",
+      "podman",
+      "docker"
+     ],
+     "default": "bare",
+     "description": "Floor for runtime selection. A component's runtime wins, then the machine's."
+    },
+    "coding_agent": {
+     "type": "string",
+     "description": "Default coding agent. Must name a component whose kind is \"agent\"."
+    },
+    "origin_sources": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "default": [],
+     "description": "Named sources that origins/<name> can resolve from, as source/name."
+    },
+    "component_sources": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "default": [],
+     "description": "Named sources that components/<name> can resolve from, as source/name."
+    },
+    "client_sources": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "default": [],
+     "description": "Named sources that clients/<name> can resolve from, as source/name."
+    },
+    "redact_env": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/env_pattern"
+     },
+     "default": [],
+     "description": "Env var name patterns whose values are replaced with [REDACTED] in kit output. Output hygiene, not enforcement."
+    }
+   }
+  },
+  "origins": {
+   "type": "object",
+   "description": "Origin INSTANCES: where machines come from. Each selects a plugin via type and holds that plugin's settings.",
+   "additionalProperties": {
+    "$ref": "#/$defs/origin_instance"
+   }
+  },
+  "machines": {
+   "type": "object",
+   "description": "Machines, keyed by name.",
+   "additionalProperties": {
+    "$ref": "#/$defs/machine"
+   }
+  },
+  "secrets": {
+   "type": "object",
+   "description": "The ONE secret registry: name -> where the value comes from.",
+   "additionalProperties": {
+    "$ref": "#/$defs/secret"
+   }
+  }
+ },
+ "$defs": {
+  "env_pattern": {
+   "type": "string",
+   "minLength": 1,
+   "pattern": "^[^\\x00]*[^\\x00\\s][^\\x00]*$",
+   "description": "Env var name or glob. * may appear anywhere. A bare * matches everything."
+  },
+  "plugin_ref": {
+   "type": "string",
+   "minLength": 1,
+   "description": "Bare plugin name (built-in) or source/name from [kit].*_sources."
+  },
+  "origin_instance": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type"
+   ],
+   "properties": {
+    "type": {
+     "$ref": "#/$defs/plugin_ref"
+    },
+    "region": {
+     "type": "string"
+    },
+    "template": {
+     "type": "string"
+    },
+    "team": {
+     "type": "string"
+    },
+    "location": {
+     "type": "string"
+    },
+    "settings": {
+     "type": "object",
+     "description": "Extra origin settings, passed as STRATUM_ORIGIN_<KEY>."
+    }
+   }
+  },
+  "machine": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "origin": {
+     "type": "string",
+     "description": "Origin INSTANCE name from [origins]. Absent means the machine already exists and is reached by address."
+    },
+    "origin_settings": {
+     "type": "object",
+     "description": "Per-machine origin settings, passed to the origin adapter as STRATUM_ORIGIN_<KEY>. Merge order: [origins.<instance>] settings <- these (machine wins). Only meaningful when origin is set. The adapter decides what each key means (e.g. template, region).",
+     "additionalProperties": {
+      "type": [
+       "string",
+       "number",
+       "boolean"
+      ]
+     }
+    },
+    "address": {
+     "type": "string",
+     "description": "user@host[:port]. Required when origin is absent."
+    },
+    "runtime": {
+     "type": "string",
+     "enum": [
+      "bare",
+      "podman",
+      "docker"
+     ],
+     "description": "Used when a component does not declare its own runtime; [kit].default_runtime is the floor."
+    },
+    "components": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/plugin_ref"
+     },
+     "default": [],
+     "description": "What is configured on this machine."
+    },
+    "clients": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/plugin_ref"
+     },
+     "default": [],
+     "description": "Client links to create for this machine, e.g. [\"t3\"]. A client runs on the control plane and links the host into a local app."
+    },
+    "secrets": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "default": [],
+     "description": "Extra machine-wide secrets beyond those the components already consume."
+    },
+    "secret_env": {
+     "type": "object",
+     "description": "Machine-wide secrets exported as environment variables on the VM. Key = env var name on the VM; value = a [secrets] registry name. apply writes them to ~/.config/stratum/machine.env (mode 0600) and sources it from shell startup. Never put values here - only registry names.",
+     "additionalProperties": {
+      "type": "string"
+     }
+    },
+    "env": {
+     "type": "object",
+     "description": "Plain environment for the machine. Never secret values.",
+     "additionalProperties": {
+      "type": "string"
+     }
+    },
+    "env_policy": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "Env filtering. Deny wins over allow.",
+     "properties": {
+      "allow": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/env_pattern"
+       },
+       "description": "When non-empty, ONLY matching vars pass through."
+      },
+      "deny": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/env_pattern"
+       },
+       "description": "Always stripped, even if also matched by allow."
+      }
+     }
+    },
+    "overrides": {
+     "type": "object",
+     "description": "Per-machine component setting overrides. Only keys in the component's per_machine list are allowed.",
+     "additionalProperties": {
+      "type": "object",
+      "additionalProperties": {
+       "type": [
+        "string",
+        "integer",
+        "boolean",
+        "array",
+        "object"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "secret": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "source": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Where the value comes from: auth.json://path, env://VAR, file:///abs/path, op://vault/item/field, bw://item-id[/field], apple-password://server/account, keychain://account. Default: auth.json://secrets.<name>."
+    },
+    "when": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "description": "Platform predicate: linux, macos:>=15, linux:fedora-like:>=43, or !linux:nixos. A secret that does not match is not delivered."
+    },
+    "required": {
+     "type": "boolean",
+     "default": true,
+     "description": "False makes a missing value a warning instead of an error."
+    }
+   }
+  }
+ }
+}

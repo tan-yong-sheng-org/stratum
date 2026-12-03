@@ -1,0 +1,45 @@
+# component.toml - manifest for the pi coding agent.
+#
+# kind = "agent": an install that also declares the agent contract, so
+# per-agent knowledge (where it keeps state, how it is pointed at a
+# gateway) lives here instead of in shell case statements.
+#
+# [kit].coding_agent picks the default agent for machines that do not
+# name one.
+
+name = "pi"
+description = "The pi coding agent CLI."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+
+runtime = "bare"
+
+# Which package manager to install with. "auto" picks the first of
+# bun, pnpm, npm that exists.
+per_machine = ["package_manager", "package"]
+
+daemon = false
+
+probe = "pi --version"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+# The npm package the agent ships as.
+install_version = "@earendil-works/pi-coding-agent"
+
+# --- agent contract -------------------------------------------------------
+# Read by sync components (extensions, dotfiles) through `targets = "pi"`
+# and by configure components (agent-routing) through their agent list.
+
+[agent]
+config_dir = "~/.pi/agent"
+extensions_dir = "~/.pi/agent/extensions"
+dotfiles_dir = "~/.pi/agent/dotfiles"
+route = "magpie pi {group}"
+
+[config]
+package_manager = "auto"
+package = "@earendil-works/pi-coding-agent"

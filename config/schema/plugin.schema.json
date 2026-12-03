@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://stratum.local/schema/plugin.schema.json",
+  "title": "stratum plugin manifest",
+  "description": "Envelope shared by every stratum plugin manifest: origins/<name>/origin.toml, components/<name>/component.toml and clients/<name>/client.toml. Each axis adds its own body.",
+  "type": "object",
+  "required": ["name", "version", "min_kit_version"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Plugin name. Must match the directory name."
+    },
+    "description": { "type": "string" },
+    "homepage": { "type": "string" },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "This manifest's own version."
+    },
+    "min_kit_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Oldest kit that can run this plugin. The kit refuses a plugin newer than itself."
+    }
+  }
+}

@@ -1,0 +1,46 @@
+# origin.toml - manifest for a machine origin plugin.
+#
+# An origin plugin knows how a machine comes to exist, and how to reach
+# it: create, start, stop, delete. It is the terraform half of the kit;
+# components/ is the ansible half.
+#
+# "origin" and not "provider" on purpose: in the LLM tooling world
+# "provider" already means a vendor or subscription.
+#
+# The kit NEVER talks to a vendor's API or CLI directly. It calls
+#   origins/<plugin>/origin.sh <verb> [args...]
+# and the adapter translates canonical verbs into whatever the vendor
+# ships. That keeps one code path in the kit and lets each plugin
+# normalize its vendor's quirks.
+
+name = "altare"
+description = "Altare servers and sandboxes."
+homepage = "https://altare.gg"
+
+# The kit refuses a plugin whose min_kit_version is newer than the kit.
+version = "1.0.0"
+min_kit_version = 1
+
+# The vendor CLI this adapter wraps.
+cli = "altr"
+
+verbs = [
+  "exists", "list", "create", "start", "stop", "delete", "info",
+  "exec", "ssh-config",
+  "snapshot",
+]
+# NOTE: no push/pull - altr's `files` is per-file, not recursive, and
+# `go cp` only covers Go machines. The kit falls back to exec+tar until
+# a recursive copy exists. No `secrets` - Altare has no provider-side
+# secret delivery, so auth.json staging is the only path.
+
+capabilities = ["snapshots", "locations", "templates", "teams"]
+
+[auth]
+env = ["ALTARE_TOKEN"]
+login = "altr login"
+keys = ["token", "team"]
+
+[settings]
+template = ""
+location = "us-iad"

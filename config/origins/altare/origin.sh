@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# origins/altare/origin.sh - adapter from the kit's canonical
+# provider verbs to the official `altr` CLI (Altare).
+#
+# Contract: identical to origins/instabox/origin.sh - see that file.
+#
+# Verified against altr 0.8.1 (`altr --help`, `altr server --help`,
+# `altr go --help`). Altare has TWO machine kinds:
+#   server - persistent, team resources, what this adapter manages
+#   go     - ephemeral, 12h max, warm pool; NOT managed here
+# If you need ephemeral boxes, that is a separate plugin (altare-go).
+
+set -euo pipefail
+
+cli="${STRATUM_ORIGIN_CLI:-altr}"
+fail() { echo "    [FAIL] $*" >&2; exit 1; }
+need() { command -v "$cli" >/dev/null 2>&1 || fail "$cli is not on PATH (see origin.toml)"; }
+
+verb="${1:-}"; shift || true
+need
+
+# Altare scopes everything to a team; the kit passes it through.
+team_arg=()
+[ -n "${STRATUM_ORIGIN_TEAM:-}" ] && team_arg=(--team "$STRATUM_ORIGIN_TEAM")
+
+case "$verb" in
+
+  exists)
+    name="${1:?usage: exists <name>}"
+    if out="$("$cli" server info "$name" --json "${team_arg[@]}" 2>/dev/null)"; then
+      printf '%s\n' "$out"; exit 0
+    fi
+    case "$out" in *"not found"*|*"Not Found"*|*"404"*|*"no such"*) exit 1 ;; esac
+    exit 2
+    ;;
+
+  list)
+    "$cli" servers --json "${team_arg[@]}"
+    ;;
+
+  create)
+    name="${1:?usage: create <name> [opts]}"; shift
+    template="${STRATUM_ORIGIN_TEMPLATE:?set template in [origins.<name>] or pass --template}"
+    args=(server create "$name" --template "$template" --json "${team_arg[@]}")
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --template) template="$2"; args=(server create "$name" --template "$template" --json "${team_arg[@]}"); shift 2 ;;
+        --location) args+=(--location "$2"); shift 2 ;;
+        --cpu)      args+=(--cpu "$2"); shift 2 ;;
+        --memory)   args+=(--memory "$2"); shift 2 ;;
+        --disk)     args+=(--disk "$2"); shift 2 ;;
+        *)          fail "unknown create opt '$1'" ;;
+      esac
+    done
+    "$cli" "${args[@]}"
+    ;;
+
+  start|stop)
+    name="${1:?usage: $verb <name>}"
+    "$cli" server "$verb" "$name" --json "${team_arg[@]}"
+    ;;
+
+  delete)
+    name="${1:?usage: delete <name>}"
+    "$cli" server delete "$name" --yes --json "${team_arg[@]}"
+    ;;
+
+  info)
+    name="${1:?usage: info <name>}"
+    "$cli" server info "$name" --json "${team_arg[@]}"
+    ;;
+
+  exec)
+    name="${1:?usage: exec <name> -- <cmd...>}"; shift
+    [ "${1:-}" = "--" ] && shift
+    [ $# -gt 0 ] || fail "exec needs a command"
+    # altr has no server-side exec; `ssh` runs a command and returns its
+    # status. This needs an SSH key registered with the team (altr keys).
+    "$cli" ssh "$name" "$@" "${team_arg[@]}"
+    ;;
+
+  ssh-config)
+    # altr has no ssh-config verb. Emit a block that uses `altr ssh` as
+    # the ProxyCommand, which is the supported path.
+    name="${1:?usage: ssh-config <name>}"
+    cat <<EOF
+Host altare-$name
+  ProxyCommand $cli ssh $name --stdio ${STRATUM_ORIGIN_TEAM:+--team $STRATUM_ORIGIN_TEAM}
+  User root
+  StrictHostKeyChecking accept-new
+EOF
+    ;;
+
+  snapshot)
+    sub="${1:?usage: snapshot take|ls|restore}"
+    case "$sub" in
+      take)     name="${2:?usage: snapshot take <name> [snap-name]}"; shift 2
+                "$cli" snapshots take "$name" "$@" --json "${team_arg[@]}" ;;
+      restore)  name="${2:?usage: snapshot restore <name> <snap>}"; snap="${3:?}"
+                "$cli" snapshots restore "$name" "$snap" --json "${team_arg[@]}" ;;
+      ls)       "$cli" snapshots ls --json "${team_arg[@]}" ;;
+      *) fail "unknown snapshot verb '$sub'" ;;
+    esac
+    ;;
+
+  *)
+    fail "unknown verb '$verb' (see origins/altare/origin.toml)"
+    ;;
+esac

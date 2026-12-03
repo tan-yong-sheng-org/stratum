@@ -1,0 +1,72 @@
+# origin.toml - manifest for a machine origin plugin.
+#
+# An origin plugin knows how a machine comes to exist, and how to reach
+# it: create, start, stop, delete. It is the terraform half of the kit;
+# components/ is the ansible half.
+#
+# "origin" and not "provider" on purpose: in the LLM tooling world
+# "provider" already means a vendor or subscription.
+#
+# The kit NEVER talks to a vendor's API or CLI directly. It calls
+#   origins/<plugin>/origin.sh <verb> [args...]
+# and the adapter translates canonical verbs into whatever the vendor
+# ships. That keeps one code path in the kit and lets each plugin
+# normalize its vendor's quirks.
+
+name = "instabox"
+description = "InstaBox cloud sandboxes for agents."
+homepage = "https://instabox.sh"
+
+# The kit refuses a plugin whose min_kit_version is newer than the kit.
+version = "1.0.0"
+min_kit_version = 1
+
+# Transport: lifecycle verbs (exists/list/create/start/stop/delete/info/
+# exec/push/pull) talk to the documented REST API
+# (https://api.instabox.sh/v1) directly - no vendor CLI, no version-
+# fragile output parsing. ssh-config, snapshot and secrets still wrap
+# the CLI below. The kit does not install it; the plugin's install notes
+# say how. "none" means origin.sh is self-contained.
+cli = "instabox"
+
+# Canonical verbs this plugin implements. The kit refuses a verb that is
+# absent here rather than calling a script that will fail.
+#
+#   exists <name>              exit 0 yes / 1 no / 2 unknown
+#   list [--json]              machines this account can see
+#   create <name> [opts]       create; prints the machine id
+#   start <name> / stop <name> / delete <name>
+#   info <name>                state, address, resources (--json)
+#   exec <name> -- <cmd...>    run a command on the machine
+#   push <name> <local> <remote> / pull <name> <remote> <local>
+#   ssh-config <name>          print a ~/.ssh/config Host block
+#   snapshot save|restore|list
+#   secrets select <name> ...  provider-side secret delivery
+verbs = [
+  "exists", "list", "create", "start", "stop", "delete", "info",
+  "exec", "push", "pull", "ssh-config",
+  "snapshot", "secrets",
+]
+
+# Capabilities beyond the core lifecycle. Informational: status.sh shows
+# them, and the kit warns when a machine config asks for one that is absent.
+capabilities = ["snapshots", "secrets", "gpu", "metrics", "logs", "fork"]
+
+# How the kit authenticates this provider. Values come from auth.json
+# (origins.<instance>.<key>) or the environment, never from argv.
+[auth]
+# Environment variables the vendor CLI accepts, in priority order.
+env = ["INSTABOX_API_KEY", "IB_API_KEY"]
+# The command a human runs once to sign in interactively.
+login = "instabox login"
+# auth.json keys this plugin reads.
+keys = ["api_key"]
+
+# Instance settings the kit passes through as STRATUM_ORIGIN_<KEY>.
+# These are NOT secrets - credentials live in auth.json.
+[settings]
+region = "auto"
+# Empty = the vendor default (instabox: agent-browser). Set per machine
+# under [machines.<name>.origin_settings] - a template is a property of
+# the machine, not of the account.
+template = ""

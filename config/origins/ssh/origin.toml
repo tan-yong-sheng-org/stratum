@@ -1,0 +1,46 @@
+# origin.toml - manifest for a machine origin plugin.
+#
+# An origin plugin knows how a machine comes to exist, and how to reach
+# it: create, start, stop, delete. It is the terraform half of the kit;
+# components/ is the ansible half.
+#
+# "origin" and not "provider" on purpose: in the LLM tooling world
+# "provider" already means a vendor or subscription.
+#
+# The kit NEVER talks to a vendor's API or CLI directly. It calls
+#   origins/<plugin>/origin.sh <verb> [args...]
+# and the adapter translates canonical verbs into whatever the vendor
+# ships. That keeps one code path in the kit and lets each plugin
+# normalize its vendor's quirks.
+
+name = "ssh"
+description = "A machine you already own, reached over SSH. No lifecycle."
+homepage = ""
+
+# The kit refuses a plugin whose min_kit_version is newer than the kit.
+version = "1.0.0"
+min_kit_version = 1
+
+# No vendor CLI: provider.sh is self-contained. This is what makes a
+# plain SSH host a first-class provider instead of a special case in
+# the kit's transport layer.
+cli = "none"
+
+# Only the verbs that make sense without a control plane. create/start/
+# stop/delete/list/info are absent on purpose: the kit must not pretend
+# it can manage a lifecycle it does not own.
+verbs = ["exists", "exec", "push", "pull", "ssh-config"]
+
+capabilities = []
+
+[auth]
+# Credentials are the user's own SSH agent/keys. Nothing to store.
+env = ["SSH_AUTH_SOCK"]
+login = "ssh-add"
+keys = []
+
+[settings]
+# The host comes from the machine entry itself, not from instance
+# settings: [machines.<name>] address = "user@host".
+port = "22"
+identity_file = ""

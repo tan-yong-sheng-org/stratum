@@ -1,0 +1,10 @@
+# Your values for the magpie service.
+#
+# The kit merges, in order:
+#   service.toml [config] defaults  <-  this file  <-  per-machine overrides
+# Only list keys you actually change. This file is yours: the kit reads
+# it, it never writes it, so it survives updates.
+
+[config]
+gateway_url = "http://100.94.91.88:3425"
+daemon_flags = "--web --lan"

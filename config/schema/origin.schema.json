@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://stratum.local/schema/origin.schema.json",
+  "title": "stratum origin plugin manifest",
+  "description": "Schema for origins/<name>/origin.toml. An origin says how a machine comes to exist and how to reach it.",
+  "allOf": [
+    { "$ref": "plugin.schema.json" }
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "version", "min_kit_version", "cli", "verbs"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "homepage": { "type": "string" },
+    "version": { "type": "string", "minLength": 1 },
+    "min_kit_version": { "type": "integer", "minimum": 1 },
+    "cli": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The vendor CLI this adapter wraps, or \"none\" when provider.sh is self-contained."
+    },
+    "verbs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "exists", "list", "create", "start", "stop", "delete", "info",
+          "exec", "push", "pull", "ssh-config", "snapshot", "secrets"
+        ]
+      },
+      "description": "Canonical verbs this plugin implements. The kit refuses a verb that is absent here."
+    },
+    "capabilities": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Informational extras: snapshots, secrets, gpu, metrics, logs, fork, locations, templates, teams."
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Vendor CLI env vars that carry credentials (INSTABOX_API_KEY, ALTARE_TOKEN)."
+        },
+        "login": {
+          "type": "string",
+          "description": "Command that authenticates interactively."
+        },
+        "keys": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Credential key names expected in auth.json under origins.<instance>.<key>."
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "Instance settings this plugin understands, with defaults. Passed as STRATUM_ORIGIN_<KEY>."
+    }
+  }
+}

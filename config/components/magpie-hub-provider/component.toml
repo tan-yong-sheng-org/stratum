@@ -1,0 +1,42 @@
+# component.toml - manifest for the hub gateway provider registration.
+#
+# kind = "configure": it installs nothing. It registers the hub gateway as
+# a provider inside magpie's own configuration, so every agent on the
+# machine can reach the hub without knowing its URL or key.
+#
+# Distinct from "the hub" being reachable: that is the tailnet plus the
+# magpie component. This is the one setting in magpie's config that points
+# it at the hub.
+#
+# install.sh is a port of references/scripts/provider.sh. It updates the
+# registration in place rather than removing and re-adding it, because a
+# failed add would leave the machine with no working provider, and a remove
+# would also wipe operator customisations that `set` preserves.
+
+name = "magpie-hub-provider"
+description = "Registers the hub gateway as a provider inside magpie."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "configure"
+
+program = "magpie"
+
+# Registers by calling the magpie CLI.
+after = ["magpie"]
+
+per_machine = ["gateway_url", "provider_id"]
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+# The hub's key. Several accounts means several providers, so the fleet
+# lists them here rather than hardcoding one.
+[secret_bindings.hub-key]
+file = "hub-provider/gateway-key"
+
+[config]
+# Where the hub gateway listens. Overridable per machine.
+gateway_url = "http://127.0.0.1:3425"
+# Provider id the hub is registered under inside magpie.
+provider_id = "hub"

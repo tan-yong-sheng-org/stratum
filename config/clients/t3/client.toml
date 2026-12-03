@@ -1,0 +1,47 @@
+# client.toml - manifest for the t3 client.
+#
+# A client links a deployed host into an app on the OPERATOR's machine.
+# It is the third plugin axis:
+#
+#   origins/<name>/  how to get a machine      (control plane -> cloud API)
+#   services/<name>/   what to put on it         (runs on the target)
+#   clients/<name>/    how to link it to a local app  (control plane -> local app)
+#
+# Pairing is two-sided, so the scripts split:
+#
+#   remote-link.sh    runs on the TARGET. Mints a pairing token and prints
+#                     URL<TAB>TOKEN<TAB>EXPIRES on stdout.
+#   link.sh           runs on the CONTROL PLANE. Reads that line from stdin
+#                     and links the environment into the local app.
+#
+# The kit owns the transport between the two. A client plugin never speaks
+# SSH itself, and never sees the transport.
+
+name = "t3"
+description = "Links a deployed host into the T3 Code app on the operator's machine."
+
+version = "1.0.0"
+min_kit_version = 1
+
+# The operator-side CLI this plugin drives.
+local_bin = "t3"
+
+verbs = ["link", "unlink", "status"]
+
+# [config] keys a machine may override via
+# [machines.<name>.overrides.t3]. Anything else is a config error.
+per_machine = ["access", "ttl", "label"]
+
+[scripts]
+link = "link.sh"
+unlink = "unlink.sh"
+remote_link = "remote-link.sh"
+remote_unlink = "remote-unlink.sh"
+
+[config]
+# The access level the peer link is created with.
+access = "full-access"
+# How long the minted pairing token is valid.
+ttl = "15m"
+# Label shown for the linked environment.
+label = "stratum"

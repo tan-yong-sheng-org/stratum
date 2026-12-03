@@ -1,0 +1,6 @@
+# Your values for the agent-browser service.
+# Created on demand - only when you actually override a [config] key.
+# The kit reads this file, it never writes it.
+
+# [config]
+# example_key = "value"

@@ -1,0 +1,37 @@
+# component.toml - manifest for the tailscale component.
+#
+# kind = "install". Installs Tailscale on the target and puts the node
+# on the tailnet.
+#
+# The auth key is read from a staged file, never from a command line,
+# so it never shows up in `ps` output on the target.
+
+name = "tailscale"
+description = "Tailscale mesh VPN: puts the machine on the tailnet."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "bare"
+
+# Nothing fleet-specific here today.
+per_machine = []
+
+daemon = true
+
+probe = "tailscale version"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+install_version = "latest"
+
+[config]
+# Extra `tailscale up` flags, e.g. --accept-dns=false.
+up_flags = []
+# Extra `tailscale serve` targets. Empty = no serve configuration.
+serve = []
+
+[secret_bindings.tailscale-auth-key]
+env = "TAILSCALE_AUTH_KEY"
+file = "tailscale/auth_key"

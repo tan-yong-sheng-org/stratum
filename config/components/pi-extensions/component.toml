@@ -1,0 +1,32 @@
+# component.toml - manifest for the tracked Pi extensions.
+#
+# kind = "sync". The kit does the work natively: it ships a tree and makes
+# the destination on the machine match it. There is no install.sh, because
+# "install" is the wrong verb for copying files and there is no upstream
+# artifact to fetch.
+#
+# Where the tree lands is NOT written here. It comes from the agent
+# component named in `targets`, so the pi path lives in exactly one place
+# (components/pi/component.toml [agent].extensions_dir).
+
+name = "pi-extensions"
+description = "Tracked Pi extensions, synced into the agent's extensions directory."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+
+# archive:<name> resolves to a tree shipped with the kit.
+source = "archive:pi-extensions"
+
+# Read extensions_dir from the pi agent contract instead of hardcoding it.
+targets = "pi"
+destination = "{target.extensions_dir}"
+
+# mirror: the destination should match the source exactly, so an extension
+# removed from the source is removed from the machine too.
+mode = "mirror"
+
+# The agent must exist first, otherwise there is no directory contract to
+# read and nothing to load the extensions.
+after = ["pi"]

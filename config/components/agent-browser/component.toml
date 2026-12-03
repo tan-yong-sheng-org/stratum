@@ -1,0 +1,58 @@
+# component.toml - manifest for the agent-browser component.
+#
+# kind = "install". A containerized component: the runtime
+# (podman/docker) owns the lifecycle - pull, run, stop, remove - from the
+# [container] recipe. install.sh/uninstall.sh exist only as the
+# bare-runtime fallback if a machine overrides runtime = "bare".
+
+name = "agent-browser"
+description = "Headless Chromium over CDP for agents, plus the browser MCP server."
+
+# version = this manifest's own version (the plugin, not the upstream).
+# min_kit_version = the oldest kit that can run it. The kit refuses a
+# plugin whose min_kit_version is newer than the kit itself.
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "podman"
+
+# Nothing here is per-machine today; the list stays so the escape hatch
+# exists without a manifest change later.
+per_machine = []
+
+daemon = false
+
+# For container runtimes the kit translates this into an exec probe.
+probe = "agent-browser --version"
+
+# Ordering hint: install after the coding agent it serves.
+after = ["pi"]
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+# Version of the UPSTREAM artifact to install, passed to install.sh as $1.
+install_version = "0.36.0"
+
+# No tunables yet - add keys under [config] as the service grows, then
+# override them here or per machine under [machines.<name>.overrides.agent-browser].
+[config]
+
+# --- secret bindings ------------------------------------------------------
+# This service needs no secrets today. The shape is here so a later
+# secret is an addition, not a manifest format change:
+#
+#   [secret_bindings.some-name]
+#   env  = "SOME_ENV_VAR"
+#   file = "agent-browser/some_file"
+
+# --- container recipe ------------------------------------------------------
+# Read by podman/docker runtimes. A bare runtime ignores this table.
+
+[container]
+image = "docker.io/library/chrome-headless"
+command = ["agent-browser", "mcp"]
+volumes = [".config/agent-browser:/home/agent/.config/agent-browser"]
+ports = []
+environment = { HEADLESS = "true" }

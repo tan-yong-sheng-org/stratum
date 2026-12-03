@@ -1,0 +1,199 @@
+package apply
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strings"
+
+	"stratum/internal/config"
+	"stratum/internal/plan"
+)
+
+// DeleteOptions narrows a delete run.
+type DeleteOptions struct {
+	Host           string // required: the machine to delete
+	Yes            bool   // skip the confirmation prompt
+	UninstallFirst bool   // run component uninstall scripts before deleting
+	UninstallOnly  bool   // run component uninstall scripts and keep the machine
+	Purge          bool   // uninstall scripts also remove the state they created
+}
+
+// Delete removes a machine.
+//
+// The user chose direct remote deletion over a mandatory uninstall-first
+// flow: deleting the VM is the authoritative act, and local/remote cleanup
+// is best effort. `--uninstall-first` remains available for machines where
+// a graceful teardown matters.
+func Delete(d *config.Doc, opts DeleteOptions) error {
+	if opts.Host == "" {
+		return fmt.Errorf("delete needs --host NAME")
+	}
+	if opts.UninstallFirst && opts.UninstallOnly {
+		return fmt.Errorf("--uninstall-first and --uninstall-only are mutually exclusive")
+	}
+	// --purge changes what the uninstalls do, so it needs an uninstall to
+	// act on. A delete that removes the machine anyway destroys the
+	// state with it, and asking for a purge there is a no-op at best.
+	if opts.Purge && !opts.UninstallFirst && !opts.UninstallOnly {
+		return fmt.Errorf("--purge needs --uninstall-first or --uninstall-only")
+	}
+	m, ok := d.Config.Machines[opts.Host]
+	if !ok {
+		return fmt.Errorf("no machine named %q", opts.Host)
+	}
+	if m.Origin == nil {
+		return fmt.Errorf("machine %q has no origin; stratum cannot delete it", opts.Host)
+	}
+
+	// Confirmation. A destructive remote delete is never implicit.
+	// --uninstall-only mutates the machine but does not delete it, so it
+	// does not ask.
+	if !opts.Yes && !opts.UninstallOnly {
+		fmt.Printf("This deletes the remote machine %q on origin %q. Continue? [y/N] ", opts.Host, *m.Origin)
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && strings.TrimSpace(line) == "" {
+			return fmt.Errorf("delete cancelled")
+		}
+		answer := strings.ToLower(strings.TrimSpace(line))
+		if answer != "y" && answer != "yes" {
+			return fmt.Errorf("delete cancelled")
+		}
+	}
+
+	mc, err := newCtx(d, opts.Host, m)
+	if err != nil {
+		return err
+	}
+
+	if opts.UninstallFirst || opts.UninstallOnly {
+		if err := uninstallComponents(mc, d, m, opts.Purge); err != nil {
+			return err
+		}
+		// Kit landings (machine.env, receipt) outlive component teardown so
+		// uninstall scripts can still use them; remove them last.
+		if err := teardownKitLandings(mc); err != nil {
+			return err
+		}
+	}
+	if opts.UninstallOnly {
+		fmt.Printf("[ok] components uninstalled on %s; machine kept\n", opts.Host)
+		return nil
+	}
+
+	// Delete on the origin. The adapter treats an absent machine as success.
+	out, code, err := runCapture(mc.script, []string{"delete", opts.Host}, mc.env)
+	if out != "" {
+		fmt.Print(out)
+		if !strings.HasSuffix(out, "\n") {
+			fmt.Println()
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("origin delete: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("origin delete exited %d", code)
+	}
+	fmt.Printf("[ok] machine %s deleted on origin %s\n", opts.Host, *m.Origin)
+
+	// Client unlink is best effort: the remote machine is already gone, so a
+	// local link failure must not turn a completed delete into an error.
+	for _, clientName := range m.Clients {
+		if err := unlinkClient(d, clientName, opts.Host); err != nil {
+			fmt.Printf("[warn] client %s unlink failed: %v\n", clientName, err)
+		}
+	}
+	return nil
+}
+
+// uninstallComponents runs each component's uninstall.sh on the machine, in
+// reverse dependency order: what was installed last is removed first.
+//
+// purge asks each script to also remove the state it created (the config
+// directories, the provider registrations, the borrowed library), not only
+// the program. It is a separate step from the uninstall itself: without
+// it the machine keeps the settings the kit wrote, and a reinstall finds
+// them already there.
+func uninstallComponents(mc *ctx, d *config.Doc, m config.Machine, purge bool) error {
+	ordered, err := plan.OrderComponents(d, m.Components)
+	if err != nil {
+		return fmt.Errorf("order components for uninstall: %w", err)
+	}
+	for i := len(ordered) - 1; i >= 0; i-- {
+		name := ordered[i]
+		c := d.Components[name]
+		if c == nil {
+			continue
+		}
+		runtime := c.Runtime
+		if runtime == "" {
+			runtime = m.Runtime
+		}
+		if runtime == "" {
+			runtime = d.Config.Kit.DefaultRuntime
+		}
+		if runtime == "podman" || runtime == "docker" {
+			containerName := "stratum-" + c.Name
+			script := "set -e\n" +
+				"rt=" + shellQuote(runtime) + "\n" +
+				"if command -v \"$rt\" >/dev/null 2>&1; then \"$rt\" rm -f " + shellQuote(containerName) + " >/dev/null 2>&1 || true; fi\n" +
+				"echo \"[ok] container " + containerName + " removed\"\n"
+			if err := mc.exec(script, nil); err != nil {
+				return fmt.Errorf("uninstall container %s: %w", c.Name, err)
+			}
+			fmt.Printf("[ok] component %s container removed\n", c.Name)
+			continue
+		}
+		if c.Uninstall == "" {
+			continue
+		}
+		compDir := "/tmp/stratum-uninstall-" + c.Name
+		if err := pushComponent(mc, c, compDir); err != nil {
+			return fmt.Errorf("push %s: %w", c.Name, err)
+		}
+		script := "set -e\n" +
+			"export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n" +
+			"cd '" + compDir + "'\n" +
+			"bash '" + c.Uninstall + "'\n"
+		// STRATUM_PURGE tells the script to remove the state it created,
+		// not only the program. It is passed the same way as any other
+		// kit variable: in the environment, never in argv.
+		var env map[string]string
+		if purge {
+			env = map[string]string{"STRATUM_PURGE": "true"}
+		}
+		if err := mc.exec(script, env); err != nil {
+			return fmt.Errorf("uninstall %s: %w", c.Name, err)
+		}
+		if err := mc.scratchCleanup(compDir); err != nil {
+			fmt.Printf("[warn] could not remove %s: %v\n", compDir, err)
+		}
+		fmt.Printf("[ok] component %s uninstalled\n", c.Name)
+	}
+	return nil
+}
+
+// unlinkClient runs the control-plane unlink script for a client.
+func unlinkClient(d *config.Doc, clientName, host string) error {
+	c := d.Clients[clientName]
+	if c == nil || c.Scripts.Unlink == "" {
+		return nil
+	}
+	path := c.Scripts.Unlink
+	if !strings.HasPrefix(path, "/") {
+		path = d.PluginDir("clients", clientName) + "/" + path
+	}
+	out, code, err := runCapture(path, []string{host}, nil)
+	if out != "" {
+		fmt.Print(out)
+	}
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("unlink exited %d", code)
+	}
+	fmt.Printf("[ok] client %s unlinked\n", clientName)
+	return nil
+}

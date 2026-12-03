@@ -1,0 +1,175 @@
+# stratum - fleet config
+#
+# This file is deliberately thin. It says:
+#   - which origin PLUGINS exist        origins/<name>/origin.toml
+#   - which origin INSTANCES you have  [origins.<name>]  (type selects the plugin)
+#   - which machines exist             [machines.<name>]
+#   - what is ON each machine          machines.<name>.components
+#   - which local apps link to a host  machines.<name>.clients
+#   - where secret VALUES come from    [secrets.<name>]
+#
+# It does NOT hold:
+#   - origin credentials -> auth.json (origins.<instance>.*)
+#   - component settings -> components/<name>/component.toml + config.toml
+#   - secret VALUES       -> auth.json (secrets.<name>.*)
+#   - where a secret LANDS -> components/<name>/component.toml ([secret_bindings])
+#
+# THREE PLUGIN AXES, one pattern each. The axis is named for WHERE the
+# code runs, not what it is:
+#   origins/<plugin>/   = how a machine comes to exist   (before it exists)
+#   components/<name>/   = what is configured on the host (while it exists)
+#   clients/<name>/      = what runs on YOUR laptop and points at a host
+#
+# FOUR COMPONENT KINDS, discriminated by `kind` in component.toml:
+#   install     put a program on the host        magpie, t3, pi-ext-deps
+#   agent       an install with an agent contract pi
+#   sync        make a tree on the host match a source  pi-extensions, dotfiles
+#   configure   mutate another program's settings    magpie-agent-routing, magpie-hub-provider
+#
+# "provider" is not used for origins on purpose: in the LLM tooling world
+# that word already means a vendor or subscription. Use "origin".
+
+[kit]
+version = 1
+default_runtime = "bare"        # bare | podman | docker
+coding_agent = "pi"             # must name a component with kind = "agent"
+
+# Extra sources for plugins, referenced as "source/name".
+# Bare names always resolve to plugins shipped with the kit.
+# Leave empty until you actually install from an external source.
+origin_sources = []
+component_sources = []
+client_sources = []
+
+# Environment variable names whose VALUES are replaced with [REDACTED]
+# in kit output (status, logs, diagnostics). Glob patterns, matched
+# case-insensitively against the whole name: "GH_TOKEN", "*_TOKEN",
+# "*_SECRET", "AWS_*".
+#
+# This is output hygiene, not enforcement: it changes what the kit
+# prints, never what the sandboxed process can read.
+redact_env = ["*_TOKEN", "*_KEY", "*_SECRET", "*_PASSWORD", "GH_TOKEN"]
+
+# --- origin instances -----------------------------------------------------
+# An instance is ONE account/org on ONE origin plugin. `type` selects the
+# plugin from origins/<type>/. You need an instance when you have more than
+# one account, or when the plugin needs instance settings (region, team,
+# template).
+#
+# Credentials live in auth.json under origins.<instance>.<key>.
+
+[origins.work]
+type = "instabox"
+region = "auto"
+
+[origins.personal]
+type = "altare"
+team = "personal"
+location = "us-iad"
+
+# --- machines -------------------------------------------------------------
+# origin   = "<instance>"  -> a managed machine the kit can create/delete
+# (absent)                -> the machine already exists: it is yours,
+#                            reached over SSH, no lifecycle
+# components = [...]      -> what is on this machine. Bare name = built-in.
+#                            "source/name" = from a *_sources entry.
+# clients   = [...]       -> local apps to link this host into.
+# secrets   = [...]       -> EXTRA machine-wide secrets, beyond the ones
+#                            the components on this machine already consume.
+#                            You rarely need this.
+# address  = "user@host"  -> required when origin is absent
+
+[machines.dev-box]
+origin = "work"
+runtime = "podman"
+components = [
+  "tailscale",
+  "magpie",
+  "magpie-hub-provider",
+  "magpie-agent-routing",
+  "pi",
+  "pi-extensions",
+  "pi-ext-deps",
+  "dotfiles",
+  "t3",
+  "agent-browser",
+]
+clients = ["t3"]
+secrets = []
+
+# Machine-wide secrets exported as env vars on the VM. Key = env var name on
+# the VM, value = [secrets] registry name. apply writes them to
+# ~/.config/stratum/machine.env (mode 0600) and sources it from shell startup.
+[machines.dev-box.secret_env]
+GH_TOKEN = "github-token"
+
+[machines.dev-box.env]        # plain environment only - never secrets
+MAGPIE_LOG_LEVEL = "debug"
+
+# Environment filtering for this machine. Deny wins over allow.
+#   allow = [...]  when non-empty, ONLY matching vars are passed through
+#   deny  = [...]  always stripped
+# Glob patterns, same syntax as [kit].redact_env.
+# The kit always strips reserved names regardless of these lists.
+[machines.dev-box.env_policy]
+allow = []
+deny = ["*_TOKEN", "*_SECRET", "AWS_*"]
+
+# Origin settings for THIS machine; they override the instance defaults
+# and reach the adapter as STRATUM_ORIGIN_<KEY>. instabox: template is
+# the sandbox image (agent-browser = universal + desktop; minimal =
+# Debian + git/curl/wget/toolchain).
+[machines.dev-box.origin_settings]
+# agent-browser = universal + desktop (Chromium, VNC, Xfce). universal or
+# t3 need a paid plan.
+template = "agent-browser"
+
+# Per-machine exceptions. Only keys the component lists in `per_machine`
+# may appear here; anything else is a config error.
+[machines.build-runner]
+origin = "work"
+components = ["tailscale", "magpie", "magpie-agent-routing", "pi", "t3"]
+secrets = []
+
+[machines.build-runner.secret_env]
+GH_TOKEN = "github-token"
+
+[machines.build-runner.origin_settings]
+# The free plan only allows templates agent-browser / android / omarchy /
+# ci (paid plans add minimal, universal, t3, ...). agent-browser is the
+# smallest of the allowed set.
+template = "agent-browser"
+
+[machines.build-runner.overrides.magpie]
+daemon = true                 # run `magpie serve` as a user service (gateway + web)
+
+# --- secrets --------------------------------------------------------------
+# A secret declares WHERE its value comes from. Which service puts it
+# WHERE on a machine is decided by that component's [secret_bindings] -
+# a service knows how to consume it, and the fleet never duplicates the
+# name in two places.
+#
+# source = the value's origin. Omit it and the default applies:
+#
+#   auth.json://secrets.<name>   the kit's own store (default)
+#   env://VAR                    an environment variable on the KIT host
+#   file:///abs/path             a file on the kit host
+#   op://vault/item/field        1Password
+#   bw://item-id[/field]         Bitwarden
+#   apple-password://server/acct macOS Keychain
+#   keychain://account           system keystore
+#
+# A secret listed in [secret_bindings] but missing here is a config error.
+
+[secrets.github-token]
+source = "auth.json://secrets.github-token"
+
+[secrets.gateway-key]
+source = "auth.json://secrets.gateway-key"
+
+# The hub gateway's own key, as registered inside magpie.
+[secrets.hub-key]
+source = "auth.json://secrets.hub-key"
+
+[secrets.tailscale-auth-key]
+source = "auth.json://secrets.tailscale-auth-key"

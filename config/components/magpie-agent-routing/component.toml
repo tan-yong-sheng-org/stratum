@@ -1,0 +1,43 @@
+# component.toml - manifest for magpie-agent-routing.
+#
+# kind = "configure": it installs nothing. It mutates each coding agent's
+# own configuration so the agent talks to one gateway routing group
+# instead of a vendor endpoint directly.
+#
+# The per-agent detail - which agents exist, how each one is pointed at a
+# group - lives in each agent component's [agent] contract (see
+# components/pi/component.toml). This file only says WHAT to point them
+# at, so adding an agent does not require editing this component.
+
+name = "magpie-agent-routing"
+description = "Points the coding agents at the gateway's routing group."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "configure"
+
+# The program being configured: every agent is pointed at a group
+# through the magpie CLI.
+program = "magpie"
+
+# The routing script calls the magpie CLI, so magpie must be installed.
+after = ["magpie"]
+
+# Only the agents that are actually installed get routed. A machine with
+# just pi and no codex is a normal machine, not a failure.
+after_optional = ["pi"]
+
+per_machine = ["agents", "group"]
+
+# The check is that the routing took effect, so the probe asks magpie.
+probe = "magpie provider hub"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+[config]
+# Which agent components to route. Each name must be a component whose
+# kind is "agent"; the kit refuses a name that is not.
+agents = ["pi"]
+# The magpie group every agent is pointed at.
+group = "hub/group/router-coding"

@@ -1,0 +1,316 @@
+// Command stratum manages a fleet of agent hosts from one configuration.
+package main
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"stratum/internal/apply"
+	"stratum/internal/config"
+	"stratum/internal/plan"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "stratum: "+err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		usage(os.Stdout)
+		return nil
+	}
+
+	switch args[0] {
+	case "version":
+		fmt.Printf("stratum (config format %d)\n", config.KitVersion)
+		return nil
+	case "config":
+		return runConfig(args[1:])
+	case "plan":
+		return runPlan(args[1:])
+	case "apply":
+		return runApply(args[1:])
+	case "delete":
+		return runDelete(args[1:])
+	case "graph":
+		return runGraph(args[1:])
+	case "status":
+		return runStatus(args[1:])
+	case "doctor":
+		return runDoctor(args[1:])
+	default:
+		usage(os.Stderr)
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
+
+func usage(w *os.File) {
+	fmt.Fprint(w, `stratum - manage agent hosts from one configuration
+
+Usage:
+  stratum config validate [dir]      check the config directory
+  stratum config show [dir]          print the resolved fleet
+  stratum plan [dir] [--host NAME]   print the ordered deploy steps
+  stratum apply [dir] [--host NAME] [--component NAME] [--dry-run]
+                                 execute the deploy steps
+  stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge]
+                                 delete a remote machine
+                                 --purge: the uninstalls also remove the state they
+                                 created (config, providers, borrowed library)
+  stratum graph [dir] [--host NAME]   print the ordered component graph
+  stratum status [dir] [--host NAME]  config-level fleet status
+  stratum doctor [dir] [--host NAME]  validate config, plugins and secrets
+  stratum version
+
+The config directory is --config, then $STRATUM_CONFIG_DIR, then
+$XDG_CONFIG_HOME/stratum, then ~/.config/stratum.
+`)
+}
+
+func runConfig(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("config needs validate or show")
+	}
+	dirArg, rest := splitDir(args[1:])
+	dir := config.Dir(dirArg)
+
+	switch args[0] {
+	case "validate":
+		if len(rest) > 0 {
+			return fmt.Errorf("unexpected argument %q", rest[0])
+		}
+		return validate(dir)
+	case "show":
+		if len(rest) > 0 {
+			return fmt.Errorf("unexpected argument %q", rest[0])
+		}
+		return show(dir)
+	default:
+		return fmt.Errorf("unknown config command %q", args[0])
+	}
+}
+
+func validate(dir string) error {
+	problems := config.Validate(dir)
+	if len(problems) == 0 {
+		fmt.Printf("ok: %s\n", dir)
+		return nil
+	}
+	for _, p := range problems {
+		fmt.Println(p.String())
+	}
+	return fmt.Errorf("%d problem(s) in %s", len(problems), dir)
+}
+
+func show(dir string) error {
+	doc, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	cfg := doc.Config
+
+	fmt.Printf("config    %s\n", dir)
+	fmt.Printf("kit       format %d, runtime %s", cfg.Kit.Version, orDash(cfg.Kit.DefaultRuntime))
+	if cfg.Kit.CodingAgent != "" {
+		fmt.Printf(", coding agent %s", cfg.Kit.CodingAgent)
+	}
+	fmt.Println()
+
+	fmt.Println("\norigins")
+	for _, name := range sortedKeys(cfg.Origins) {
+		fmt.Printf("  %-14s %s\n", name, cfg.Origins[name].Type)
+	}
+
+	fmt.Println("\nmachines")
+	for _, name := range sortedKeys(cfg.Machines) {
+		m := cfg.Machines[name]
+		where := "ssh " + m.Address
+		if m.Origin != nil {
+			inst := cfg.Origins[*m.Origin]
+			where = fmt.Sprintf("origin %s (%s)", *m.Origin, inst.Type)
+		}
+		runtime := m.Runtime
+		if runtime == "" {
+			runtime = cfg.Kit.DefaultRuntime
+		}
+		fmt.Printf("  %-14s %-28s runtime %-7s components %s",
+			name, where, orDash(runtime), strings.Join(m.Components, ","))
+		if len(m.Clients) > 0 {
+			fmt.Printf(" clients %s", strings.Join(m.Clients, ","))
+		}
+		fmt.Println()
+	}
+
+	fmt.Println("\nsecrets")
+	for _, name := range sortedKeys(cfg.Secrets) {
+		s := cfg.Secrets[name]
+		source := s.Source
+		if source == "" {
+			source = "auth.json://secrets." + name
+		}
+		required := "required"
+		if !s.IsRequired() {
+			required = "optional"
+		}
+		fmt.Printf("  %-20s %-45s %s\n", name, source, required)
+	}
+	return nil
+}
+
+func runPlan(args []string) error {
+	dirArg, rest := splitDir(args)
+	opts := plan.Options{}
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == "--host" && i+1 < len(rest):
+			opts.Host = rest[i+1]
+			i++
+		case strings.HasPrefix(rest[i], "--host="):
+			opts.Host = strings.TrimPrefix(rest[i], "--host=")
+		default:
+			return fmt.Errorf("unexpected argument %q", rest[i])
+		}
+	}
+
+	dir := config.Dir(dirArg)
+	problems := config.Validate(dir)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Println(p.String())
+		}
+		return fmt.Errorf("%d problem(s) in %s; fix them before planning", len(problems), dir)
+	}
+
+	doc, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	steps, err := plan.Build(doc, opts)
+	if err != nil {
+		return err
+	}
+
+	last := ""
+	n := 0
+	for _, s := range steps {
+		if s.Machine != last {
+			if last != "" {
+				fmt.Println()
+			}
+			last = s.Machine
+			n = 0
+			fmt.Printf("%s\n", s.Machine)
+		}
+		n++
+		fmt.Printf("  %d. %-8s %-14s %-12s %s\n", n, s.Kind, s.Target, s.Action, s.Detail)
+	}
+	fmt.Printf("\n%d step(s)\n", len(steps))
+	return nil
+}
+
+func runApply(args []string) error {
+	dirArg, rest := splitDir(args)
+	opts := apply.Options{}
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == "--host" && i+1 < len(rest):
+			opts.Host = rest[i+1]
+			i++
+		case strings.HasPrefix(rest[i], "--host="):
+			opts.Host = strings.TrimPrefix(rest[i], "--host=")
+		case rest[i] == "--component" && i+1 < len(rest):
+			opts.Component = rest[i+1]
+			i++
+		case strings.HasPrefix(rest[i], "--component="):
+			opts.Component = strings.TrimPrefix(rest[i], "--component=")
+		case rest[i] == "--dry-run":
+			opts.DryRun = true
+		default:
+			return fmt.Errorf("unexpected argument %q", rest[i])
+		}
+	}
+
+	dir := config.Dir(dirArg)
+	problems := config.Validate(dir)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Println(p.String())
+		}
+		return fmt.Errorf("%d problem(s) in %s; fix them before applying", len(problems), dir)
+	}
+	doc, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	return apply.Run(doc, opts)
+}
+
+func runDelete(args []string) error {
+	dirArg, rest := splitDir(args)
+	opts := apply.DeleteOptions{}
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == "--host" && i+1 < len(rest):
+			opts.Host = rest[i+1]
+			i++
+		case strings.HasPrefix(rest[i], "--host="):
+			opts.Host = strings.TrimPrefix(rest[i], "--host=")
+		case rest[i] == "--yes" || rest[i] == "-y":
+			opts.Yes = true
+		case rest[i] == "--uninstall-first":
+			opts.UninstallFirst = true
+		case rest[i] == "--uninstall-only":
+			opts.UninstallOnly = true
+		case rest[i] == "--purge":
+			opts.Purge = true
+		default:
+			return fmt.Errorf("unexpected argument %q", rest[i])
+		}
+	}
+	if opts.Host == "" {
+		return fmt.Errorf("delete needs --host NAME")
+	}
+
+	dir := config.Dir(dirArg)
+	problems := config.Validate(dir)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Println(p.String())
+		}
+		return fmt.Errorf("%d problem(s) in %s; fix them before deleting", len(problems), dir)
+	}
+	doc, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	return apply.Delete(doc, opts)
+}
+
+// splitDir pulls one optional leading non-flag argument out of args.
+func splitDir(args []string) (string, []string) {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[0], args[1:]
+	}
+	return "", args
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

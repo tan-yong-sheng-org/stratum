@@ -1,0 +1,194 @@
+# What is implemented
+
+The record of what landed, and why it was built that way.
+
+## 2. Ported baseline components are untested
+
+`references/` (the bash baseline) had 3 scripts that were not components
+in early v1. All three are now ported, so v1 ships 11 components:
+
+| Baseline script | Lines | Now | Tested? |
+|---|---|---|---|
+| `provider.sh` | 86 | `components/magpie-hub-provider/` | live on build-runner |
+| `magpie-sync.sh` | 207 | dropped (see below) | n/a |
+| `ext-deps.sh` | 154 | `components/pi-ext-deps/` | never run against a target |
+
+The domain rules in each are preserved (the `s3 off` before `s3 on`
+ordering, the section allowlist, the fail-closed dcg install). What
+changed is only the argument plumbing: positional args became
+`STRATUM_COMPONENT_<KEY>` env vars and `$STRATUM_SECRETS_DIR/<file>`
+staged secrets, matching the other components.
+
+`magpie-sync` was dropped: a Remote magpie provider whose key may use
+all of the hub already carries the hub's library (skills, prompts, MCP
+servers) across, so an S3 transport duplicates a path magpie already
+has. The three S3 secrets left the fleet registry with it.
+
+---
+---
+
+## 9. `secret_env` and `stratum apply` - implemented, live-tested on build-runner
+
+Implemented after the user approved the two approved designs.
+
+### What landed
+
+- `[machines.<name>.secret_env]` (config.toml schema + `Machine.SecretEnv`)
+  maps an environment variable name on the VM to a `[secrets]` registry
+  name. Validation rejects unknown registry names and non-POSIX env names.
+  `stratum apply` writes the resolved values to
+  `~/.config/stratum/machine.env` (mode 0600) on the VM and appends an
+  idempotent source line to `~/.profile`. Values never appear in argv or
+  plan output.
+- `stratum apply [--host] [--component] [--dry-run]` is the missing mutating
+  executor. Per machine it: ensures the origin exists (REST for Instabox),
+  stages every component `secret_bindings` file to
+  `/tmp/stratum-<id>/secrets` (mode 0600) and env bindings to `exec.env`,
+  writes `machine.env`, then runs each bare `install/agent/configure`
+  component's `install.sh` with `STRATUM_COMPONENT_*` +
+  `STRATUM_SECRETS_DIR` env. Component config merges manifest `[config]`
+  <- `components/<name>/config.toml` `[config]` <- machine `overrides`
+  (per_machine keys only). Clients, `sync` components, and container
+  runtimes are explicitly out of scope for now.
+- Unit tests: 33 passing (`internal/apply` covers env formatting, config
+  merge order, remote script, secret resolution).
+
+### Live result on build-runner (VERIFIED on host via Herdr)
+
+Command: `/tmp/stratum apply --host build-runner` against
+`~/.config/stratum`.
+
+- origin ensure: `origin has machine build-runner`.
+- `machine.env`: `-rw------- 1 user user 112 ... /data/home/.config/stratum/machine.env`, `GH_TOKEN_LINES=1`.
+- pi: `[OK] pi already installed: 1.7.0`.
+- tailscale: `[OK] tailscale already installed: 1.104.7`, `[OK] tailscale up succeeded`.
+- magpie: provider configured (`added Remote magpie (hub)`, `9 models from 100.94.91.88:3425`) but `magpie provider test hub` failed (`chat no answer in 28s`, `responses/anthropic no answer`) -> apply exited 1. This is a gateway health problem, not an apply defect.
+- agent-routing was not reached (apply stops at first component failure).
+
+### Bug found by the live test
+
+TOML `up_flags = []` decoded to `[]any{}` and was serialized as the string
+`"[]"`, which `tailscale up` rejected (`too many non-flag arguments: ["[]" ...]`).
+Fixed with `envValue`: slices join with commas, empty slice -> empty string.
+
+### Open items
+
+- magpie provider test failure on build-runner (gateway at 100.94.91.88:3425
+  serves models but does not answer chat). Decide whether to keep or remove
+  the provider that apply just added.
+- agent-routing and `sync` components, container runtimes, and client links
+  are not executed by apply yet.
+- dev-box cannot be live-tested: the free plan allows one sandbox per org.
+- Origin deletion semantics: decided - direct remote deletion is the
+  authoritative act; uninstall-first is opt-in via `--uninstall-first`.
+  `stratum delete --host NAME [--yes]` confirms, deletes on the origin
+  (absent machine = success), then unlinks clients as best effort.
+  Implementation: `internal/apply/delete.go`.
+---
+
+## 10. Kit landings: receipt, teardown, scratch cleanup (implemented 2026-12-02)
+
+### Problem
+
+`machine.env` and its `.profile` source line had no owner, so `delete`
+could not remove them. Worse, two leaks were found on the live VM:
+`/tmp/stratum-<id>/secrets/` survived every apply (raw secret values until
+reboot), and the staged `machine.env` copy was mode 644 because only
+component `secret_bindings` pushes were chmodded.
+
+### What landed
+
+- `applySecretEnv` writes `~/.config/stratum/machine.env` (0600), appends
+  one canonical `$HOME`-based `.profile` line (idempotent), and writes the
+  kit receipt `~/.config/stratum/stratum.json` (0600) in the SAME remote
+  script - the receipt travels as `STRATUM_KIT_RECEIPT` (the origin
+  forwards `STRATUM_*` vars), so landing and record cannot diverge.
+- Receipt contents: version, `machine_env` {path, mode, sha256, profile,
+  profile_line}, written_at. No secret values.
+- `applyMachine` defers scratch cleanup: `rm -rf /tmp/stratum-<id>` on
+  success AND failure. `stageSecrets` chmods the secrets dir 700; the
+  staged `machine.env` is chmodded 600 before install.
+- `delete --uninstall-first|--uninstall-only` runs `teardownKitLandings`
+  AFTER component uninstalls (they may still need the env) and BEFORE VM
+  deletion: removes receipt-listed files, removes the `.profile` line only
+  on a byte-exact match (operator edits win), removes the receipt, rmdirs
+  the landing dir if empty. Unsafe receipt paths are rejected.
+- `apply` on a machine whose config dropped `secret_env` removes the stale
+  landing (teardown on apply).
+- `uninstallComponents` cleans `/tmp/stratum-uninstall-<name>` after each
+  uninstall.
+- Tests: `internal/apply/kit_test.go` (safeRelPath, install script,
+  teardown script, receipt round-trip). Full suite green.
+
+### Known edge
+
+Machines applied BEFORE this change have no receipt: their
+`machine.env`/`.profile` line are not removed by teardown (same as
+before). Their `.profile` line is the old absolute-path form, which the
+idempotency grep still matches, so re-apply does not duplicate it; the
+`-f` guard makes the stale line harmless once the file is gone.
+---
+
+## 12. Overnight port: read-only verbs, sync, clients, containers, sources (implemented 2026-12-03)
+
+Continued the references/ -> Go port with config changes parked. Landed:
+
+- `stratum graph|status|doctor [dir] [--host]` (`internal/status`,
+  `cmd/stratum/report.go`). Read-only: ordered component graph with
+  edges, config-level status (origin/runtime/components/secret_env and
+  secret names only), doctor (config validation + origin CLI + runtime +
+  client binary + secret resolvability). 49 -> 57 tests green.
+- `kind = "sync"` apply (`internal/apply/sync.go`): resolves
+  `{target.<field>}` from the agent contract, sources `archive:<name>`
+  (`archives/<name>` or `components/<name>/archive`), `git:<url>[@ref]`,
+  `s3://`; ships a tar through the origin; remote script does `mirror`
+  (replace dest) or `copy` (receipt + first-original backup, never
+  deletes). Sync uninstall is still not wired.
+- Client link execution (`internal/apply/client.go`): pushes client
+  scripts to the target, runs `remote_link` through the origin, pipes the
+  pairing line into local `link.sh` with merged `[config]` +
+  `machines.<m>.overrides.<client>` (per_machine keys only).
+- Container runtimes (`internal/apply/container.go`): `runtime =
+  "podman"|"docker"` pulls `[container].image` and recreates
+  `stratum-<component>` detached (`--restart unless-stopped`), with
+  env/volumes/ports/command from the manifest; delete removes the
+  container instead of running the bare uninstall.sh.
+- Origin capability dispatch: apply refuses an origin plugin missing
+  `exists`/`exec`/`push` (and `create` when the machine is absent) before
+  calling the adapter.
+- Plugin sources (`config.Load`): `[kit].{origin,component,client}_sources`
+  entries `name=path:/dir` or `name=git:<url>[@ref]` (bare path also
+  works; git clones into the user cache, no auto-update). Plugins register
+  as `source/name`; manifests keep the short name (`pluginNameOK`).
+  `Doc.PluginDirs` tracks where each plugin's files live so apply,
+  delete, validate and sync resolve sourced files outside `config/`.
+
+Parked pending human approval (config changes): build-runner magpie
+daemon, optional t3 on build-runner, remote-magpie provider key scope.
+
+---
+---
+
+## 13. Auto-tick MCP bridge agents on fresh install (implemented 2026-12-03)
+
+Gap: after a fresh `stratum apply`, magpie adopts the hub's MCP servers
+as a library "bridge" server (`remote-magpie`, `bridge=hub`) but with
+`agents=[]` — `library.hubAgents()` is empty on a fresh install because
+no other server has agents yet and `MCPHub` is off. Every fresh apply
+needed a manual `magpie library mcp agents remote-magpie pi` +
+`magpie library sync` before pi got `~/.pi/agent/mcp.json`.
+
+Fix: `magpie-agent-routing/install.sh` now has a bridge-tick step after
+model routing. It reads `~/.config/magpie/library.json`, finds every
+server with a `bridge` field, computes the union of the server's current
+agents and the installed agents from `[config].agents`, and runs
+`magpie library mcp agents <name> <union>` only when the set changes,
+then `magpie library sync`. Idempotent: a second run reports "MCP bridge
+already has the installed agents" and does nothing. Never removes an
+agent ticked by hand (union, not replace).
+
+Live-tested on build-runner: reset bridge to `agents=[]` (pi's
+`mcp.json` became `{"mcpServers": {}}`), ran the new install.sh →
+`[OK] MCP bridge 'remote-magpie' -> pi` + sync → bridge back to
+`agents=['pi']`, pi's `mcp.json` fully restored. Re-run confirmed
+idempotent. 57 tests still green.

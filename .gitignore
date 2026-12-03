@@ -1,0 +1,13 @@
+.pi/
+node_modules/
+dist/
+*.test
+*.out
+.DS_Store
+__pycache__/
+
+# The bash kit this repo replaces. It is kept on disk as the source the
+# port was read from, but it is not part of the Go project: nothing in
+# cmd/ or internal/ reads it, and the ADRs that still govern the Go
+# implementation are carried in docs/adr/.
+references/

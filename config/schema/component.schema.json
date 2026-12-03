@@ -1,0 +1,194 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://stratum.local/schema/component.schema.json",
+  "title": "stratum component plugin manifest",
+  "description": "Schema for components/<name>/component.toml. One axis, four kinds, discriminated by `kind`. The kind selects which algorithm the kit uses to reach the desired state: install a program, install an agent, sync a tree, or mutate another program's settings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "kind", "version", "min_kit_version"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "description": "Component name. Must match the directory name." },
+    "description": { "type": "string" },
+    "homepage": { "type": "string" },
+    "kind": {
+      "type": "string",
+      "enum": ["install", "agent", "sync", "configure"],
+      "description": "install: put a program on the host. agent: an install that also declares an agent contract. sync: make a tree on the host match a source. configure: mutate another program's settings."
+    },
+    "version": { "type": "string", "minLength": 1, "description": "This manifest's own version." },
+    "min_kit_version": { "type": "integer", "minimum": 1 },
+
+    "runtime": {
+      "type": "string",
+      "enum": ["bare", "podman", "docker"],
+      "description": "install/agent only. A component's own runtime wins, then the machine's, then [kit].default_runtime."
+    },
+    "per_machine": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "[config] keys a machine may override. Anything else in overrides is a config error."
+    },
+    "daemon": { "type": "boolean", "default": false },
+    "probe": { "type": "string", "description": "Alive check run on the machine by the kit." },
+
+    "after": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Components that must reach their state first, on the same machine. A missing or broken dependency fails this component."
+    },
+    "after_optional": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Components that must go first when present, but whose absence is not an error. Use for software that operates on whatever happens to be installed."
+    },
+    "requires": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Components that must be present for this one to do anything useful. Not ordered; a hard contract."
+    },
+    "targets": {
+      "type": "string",
+      "description": "sync only. Name of an agent component whose directories this sync writes into, so paths are read from that agent's contract instead of hardcoded here."
+    },
+
+    "install": { "type": "string", "description": "Script relative to the component directory. Required for runtime=bare." },
+    "uninstall": { "type": "string" },
+    "install_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Upstream artifact version passed to install.sh as $1. \"latest\" is allowed but not reproducible."
+    },
+
+    "source": {
+      "type": "string",
+      "description": "sync only. Where the desired tree comes from: archive:<name> (shipped with the kit), git:<url>[@ref], s3://bucket/prefix."
+    },
+    "destination": {
+      "type": "string",
+      "description": "sync only. Absolute or ~ path on the machine. May reference {target.<field>} from the agent named in `targets`."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["mirror", "copy"],
+      "description": "sync only. mirror: remove destination entries the source does not have. copy: only add and update, never delete."
+    },
+    "receipt": {
+      "type": "string",
+      "description": "sync only. File listing what this component wrote, so uninstall removes only its own files. Required for mode=copy into a shared directory such as ~/.config."
+    },
+    "backup": {
+      "type": "string",
+      "description": "sync only. Where a pre-existing file displaced by this component is kept, so uninstall can restore it. Required for mode=copy."
+    },
+
+    "program": {
+      "type": "string",
+      "description": "configure only. The program whose settings this component changes."
+    },
+
+    "agent": {
+      "type": "object",
+      "description": "agent only. Per-agent contract, so agent knowledge lives in a manifest instead of shell case statements.",
+      "additionalProperties": false,
+      "required": ["config_dir", "route"],
+      "properties": {
+        "config_dir": { "type": "string", "description": "Where this agent keeps its state, e.g. ~/.pi/agent." },
+        "extensions_dir": { "type": "string", "description": "Where this agent loads extensions from." },
+        "dotfiles_dir": { "type": "string", "description": "Where this agent's tracked dotfiles tree lives." },
+        "route": {
+          "type": "string",
+          "description": "Command template that points this agent at a gateway group. {group} is substituted."
+        },
+        "route_probe": { "type": "string", "description": "Command that prints this agent's current route, used to converge instead of re-running." }
+      }
+    },
+
+    "config": {
+      "type": "object",
+      "description": "Setting defaults. Merged: these <- components/<name>/config.toml <- per-machine overrides.",
+      "additionalProperties": true
+    },
+    "secret_bindings": {
+      "type": "object",
+      "description": "WHERE this component needs a secret. The fleet's [secrets.<name>] registry says where the value comes from. Several bindings may name different secrets of the same kind, which is how one machine holds several accounts.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "env": { "type": "string", "minLength": 1, "description": "Environment variable name to set on the machine." },
+          "file": { "type": "string", "minLength": 1, "description": "Path to write mode 0600, relative to the kit's secrets dir." }
+        }
+      }
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Container recipe. Read by podman/docker runtimes; a bare runtime ignores it.",
+      "properties": {
+        "image": { "type": "string" },
+        "command": { "type": "array", "items": { "type": "string" } },
+        "volumes": { "type": "array", "items": { "type": "string" } },
+        "ports": { "type": "array", "items": { "type": ["string", "integer"] } },
+        "environment": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    }
+  },
+  "allOf": [
+    { "$ref": "plugin.schema.json" },
+
+    {
+      "if": { "properties": { "kind": { "const": "install" } }, "required": ["kind"] },
+      "then": {
+        "required": ["runtime"],
+        "properties": {
+          "source": false, "destination": false, "mode": false,
+          "receipt": false, "backup": false, "targets": false,
+          "program": false, "agent": false
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "agent" } }, "required": ["kind"] },
+      "then": {
+        "required": ["install_version", "runtime", "agent"],
+        "properties": {
+          "source": false, "destination": false, "mode": false,
+          "receipt": false, "backup": false, "targets": false,
+          "program": false
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "sync" } }, "required": ["kind"] },
+      "then": {
+        "required": ["source", "destination", "mode"],
+        "properties": {
+          "install_version": false, "daemon": false, "container": false,
+          "runtime": false, "program": false, "agent": false,
+          "secret_bindings": false
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "configure" } }, "required": ["kind"] },
+      "then": {
+        "required": ["program"],
+        "properties": {
+          "install_version": false, "daemon": false, "container": false,
+          "runtime": false, "source": false, "destination": false,
+          "mode": false, "receipt": false, "backup": false,
+          "targets": false, "agent": false
+        }
+      }
+    },
+    {
+      "if": { "properties": { "mode": { "const": "copy" } }, "required": ["mode"] },
+      "then": { "required": ["receipt", "backup"] }
+    }
+  ]
+}
