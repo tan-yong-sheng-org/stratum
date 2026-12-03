@@ -118,3 +118,55 @@ if command -v tailscale >/dev/null 2>&1; then
     echo "    [WARN] could not set tailscale operator; 't3 pair --tailscale' will fail" >&2
   fi
 fi
+
+# Enable the Labs "Linked environments" gate in the target's settings.
+# Without this, the peer refuses to register a client with "Linked
+# environments is off on that machine" - a settings-file flag, not a human
+# approval. See docs/design/headless-pairing.md section "Two things block
+# the link". Write-then-rename so a crash mid-dump cannot leave a
+# truncated settings.json behind.
+SETTINGS_DIR="$HOME/.t3/userdata"
+SETTINGS="$SETTINGS_DIR/settings.json"
+if [ -d "$SETTINGS_DIR" ] || mkdir -p "$SETTINGS_DIR" 2>/dev/null; then
+  python3 - "$SETTINGS" <<'PY'
+import json, os, sys, tempfile
+
+path = sys.argv[1]
+try:
+    with open(path) as fh:
+        settings = json.load(fh)
+    if not isinstance(settings, dict):
+        settings = {}
+except (OSError, ValueError):
+    settings = {}
+
+was_off = not settings.get("linkedEnvironmentsEnabled")
+settings["linkedEnvironmentsEnabled"] = True
+
+try:
+    mode = os.stat(path).st_mode & 0o777
+except OSError:
+    mode = 0o600
+
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-", suffix=".tmp")
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(settings, fh, indent=2)
+        fh.write("\n")
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    if was_off:
+        print('    [OK] enabled Labs "Linked environments" in settings.json')
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+else
+  echo "    [WARN] could not create $SETTINGS_DIR; skipping the Labs gate" >&2
+fi

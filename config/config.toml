@@ -127,7 +127,7 @@ template = "agent-browser"
 # may appear here; anything else is a config error.
 [machines.build-runner]
 origin = "work"
-components = ["tailscale", "magpie", "magpie-agent-routing", "pi", "t3"]
+components = ["tailscale", "magpie", "magpie-agent-routing", "pi", "t3", "t3-transport"]
 secrets = []
 
 [machines.build-runner.secret_env]

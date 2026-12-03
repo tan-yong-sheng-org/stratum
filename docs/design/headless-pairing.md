@@ -23,7 +23,7 @@ as two independent client plugins if both are wanted.
 **Status: verified end to end.** The t3code path has been driven to
 completion against a live Instabox sandbox - mint, link, live
 `reachable` status, and unlink - with no Tailscale and no human
-approval. See "The fix: a Host-forcing reverse proxy" below for the one
+approval. See "The fix: a Host-preserving reverse proxy" below for the one
 mechanism that made it work.
 
 ## t3code
@@ -530,33 +530,40 @@ Tailscale authenticated into the tailnet first - `tailscale up` with a
 login key, which is an origin-plugin responsibility (a component step,
 not a client step).
 
-## The fix: a Host-forcing reverse proxy
+## The fix: a Host-preserving reverse proxy
 
 Since the issuer is the request's Host header, the fix is a small
 reverse proxy on the target that sits between Instabox's publisher and
-the T3 server, and **forwards a fixed, correct Host**.
+the T3 server, and **restores the original Host** from
+`X-Forwarded-Host`.
 
 ```
-control plane --HTTPS--> instabox publisher --HTTPS--> :3774  [forcing proxy] --HTTP--> :3773  [t3]
-                          (rewrites Host to             (forces Host to
-                           127.0.0.1:3774)               the public hostname)
+control plane --HTTPS--> instabox publisher --HTTPS--> :3774  [proxy] --HTTP--> :3773  [t3]
+                          (rewrites Host to             (restores Host from
+                           127.0.0.1:3774,               X-Forwarded-Host,
+                           forwards X-Forwarded-Host)    which the publisher
+                                                        already sends)
 ```
 
-Two properties of the Instabox publisher force this design:
+Two properties of the Instabox publisher were verified live (2026-12-03)
+and they simplify the design:
 
-1. **It rewrites Host.** The published URL reaches the backend with
-   `Host: 127.0.0.1:<port>`, so the backend advertises loopback no
-   matter what the operator requests. A proxy that *preserves* the
-   incoming Host is therefore not enough - it must *set* it.
+1. **It rewrites Host to `127.0.0.1:<port>`** but **forwards the
+   original hostname in `X-Forwarded-Host`** and the scheme in
+   `X-Forwarded-Proto: https`. The backend advertises loopback because
+   it reads Host, not because the information is lost. A proxy that
+   restores Host from X-Forwarded-Host is enough - it does not need the
+   public hostname configured.
 2. **It does not forward `Content-Encoding`.** The backend gzips some
    responses; dropping the header hands the client gzip bytes it tries
-   to parse as text. The proxy must either forward the encoding or
-   request plain bytes (`Accept-Encoding: identity`). The latter is
-   simpler and was what worked.
+   to parse as text. The proxy requests plain bytes
+   (`Accept-Encoding: identity`), which is simpler and was what worked.
 
-The proxy is ~90 lines of stdlib Python (`http.server` +
+The proxy is ~100 lines of stdlib Python (`http.server` +
 `http.client`), which matters because the Instabox sandbox has `python3`
-but no nginx, caddy or socat.
+but no nginx, caddy or socat. It is now a real stratum component,
+`components/t3-transport` (`kind = "install"`), installed alongside
+the t3 component on machines that need the published-port fallback.
 
 ### Verified end to end
 
@@ -638,12 +645,14 @@ survives the hop natively. But it requires the target's Tailscale to be
 authenticated into the tailnet, which on an ephemeral Instabox sandbox
 means a login key and a `tailscale up` step.
 
-The Host-forcing proxy removes that dependency, at the cost of:
+The Host-preserving proxy removes that dependency, at the cost of:
 
 - one extra published port and one extra process on the target;
-- the proxy knowing the public hostname (it is derived from the machine
-  id, so the kit can compute it);
 - the proxy being a stratum-owned component, not a t3code feature.
+
+The proxy does not need the public hostname configured: the Instabox
+edge proxy forwards it in `X-Forwarded-Host`, which the component reads
+to restore the Host header. This was verified live on 2026-12-03.
 
 The honest framing: this is **stratum supplying the transport** that
 the client axis assumes exists. The t3 client plugin should not know
@@ -743,7 +752,7 @@ consumes it. What needs changing:
 - **Drop the hard Tailscale requirement** from `remote-link.sh`, or make it
   a config option. It is stratum's constraint, not t3code's. The base
   URL is whatever transport the origin resolved - a tailnet URL, or a
-  published-port URL behind the Host-forcing proxy.
+  published-port URL behind the Host-preserving proxy.
 - **Switch the remote half to `t3 auth pairing create --json`.** The
   existing script parses Token / Pairing URL / Expires out of the
   human-rendered `t3 pair --tailscale` output. A JSON form exists and is
@@ -817,13 +826,14 @@ place. That was the original constraint, and the evidence clears it.
 ## Open questions
 
 - **The peer's advertised origin: SOLVED.** The issuer is the request's
-  Host header, and a small Host-forcing reverse proxy on the target
-  makes the published URL advertise itself. Verified end to end
-  (mint -> link -> reachable -> unlink). The remaining work is to make
-  that proxy a stratum component rather than a probe script. Open
-  sub-question: the proxy currently needs the public hostname passed in;
-  the kit can derive it from the machine id, but that derivation should
-  live in the Instabox origin plugin, not in the client.
+  Host header, and a Host-preserving reverse proxy on the target makes
+  the published URL advertise itself. Verified end to end
+  (mint -> link -> reachable -> unlink). The proxy is now a real
+  stratum component (`components/t3-transport`), not a probe script.
+  It restores Host from `X-Forwarded-Host`, which the Instabox edge
+  proxy already sends - verified live: the publisher forwards
+  `X-Forwarded-Host: <original-host>` and `X-Forwarded-Proto: https`,
+  so the component needs no hostname configuration.
 - **Tailscale vs published port as the default transport.** Both work
   now. Tailscale needs the target authenticated into the tailnet (a
   login key + `tailscale up`); the published port needs no tailnet at

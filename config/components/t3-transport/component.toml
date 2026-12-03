@@ -1,0 +1,55 @@
+# component.toml - manifest for the t3-transport component.
+#
+# Installs the Host-preserving reverse proxy that makes a loopback-bound
+# `t3 serve` reachable through an Instabox-style published port.
+#
+# WHY THIS EXISTS
+#
+# T3 Code derives its OAuth issuer from the request's Host header (verified
+# against the shipped binary at internal/effect/http/HttpEffect.ts, function
+# requestUrls$1). A sandbox that publishes a port by forwarding to loopback
+# rewrites Host to 127.0.0.1:<port>, so the issuer becomes
+# https://127.0.0.1:<port> and the client's callback URL never matches.
+#
+# Tailscale Serve avoids this because it forwards to a hostname. It needs
+# the target to be authenticated to Tailscale, which a fresh sandbox is
+# not. This proxy is the fallback transport for that case.
+#
+# WHAT IT DOES
+#
+# Listens on listen_port, forwards to backend, restores Host from
+# X-Forwarded-Host (which the edge proxy already provides), and requests
+# identity encoding because the publisher does not forward Content-Encoding.
+#
+# kind = "install".
+
+name = "t3-transport"
+description = "Host-preserving reverse proxy that makes a loopback-bound t3 serve reachable through a sandbox's published port."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "bare"
+
+# Runs after t3 so the backend it proxies to exists.
+after = ["t3"]
+
+per_machine = ["listen_port", "backend_port"]
+
+daemon = true
+
+probe = "ss -ltn 2>/dev/null | grep -q ':3774 '"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+update = "update.sh"
+install_version = "latest"
+
+[config]
+# Port the proxy listens on. The sandbox's published port forwards here.
+listen_port = 3774
+# The loopback port the backend binds. t3 serve binds 3773 by default.
+backend_port = 3773
+# Written to the proxy's log so a failed link is diagnosable.
+log_file = "/tmp/t3-transport.log"
