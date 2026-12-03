@@ -252,3 +252,27 @@ with both present, apply proceeds to `machine box applied`. 65 tests pass
 Note: preflight checks PRESENCE, not validity. A well-formed but revoked key
 still passes preflight and fails at the origin's `exists` verb - which also
 runs before `create`, so no machine is made either way.
+
+## Live status probes (2026-07)
+
+`stratum status` stays config-only by default; `stratum status --live` adds
+probes run ON each machine. The component `probe` field existed in the schema
+and in five manifests but was never executed - this wires it up.
+
+`internal/status/live.go` reuses Status's report, then for each origin-backed
+machine: checks reachability with one `origin exec ... true`, then runs each
+component's `probe` through the origin's exec verb and reports pass/fail. A
+machine that cannot be reached is a Problem, not a fatal error, so one dead
+host does not hide the others. ssh/address machines are skipped explicitly,
+because live status cannot verify the operator's own ssh setup without
+connecting.
+
+The probe runs under a 30s timeout so a wedged machine cannot hang the verb.
+Output is not interpreted - only the exit code. Secret values are never
+printed; the origin env is built from auth.json exactly as apply builds it.
+
+Live-tested against a stub origin: a passing probe reports `probe pi: ok`, a
+failing one reports `box/magpie: probe failed (magpie --version) exit 1`, and
+a dead origin reports `unreachable: origin exec exited 2`. Against the real
+build-runner the dead Instabox key correctly surfaces as unreachable.
+68 tests pass (3 new).

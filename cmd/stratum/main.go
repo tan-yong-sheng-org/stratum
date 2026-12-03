@@ -63,7 +63,9 @@ Usage:
                                  --purge: the uninstalls also remove the state they
                                  created (config, providers, borrowed library)
   stratum graph [dir] [--host NAME]   print the ordered component graph
-  stratum status [dir] [--host NAME]  config-level fleet status
+  stratum status [dir] [--host NAME] [--live]
+                                 config-level fleet status; --live also probes
+                                 each machine's components over its origin
   stratum doctor [dir] [--host NAME]  validate config, plugins and secrets
   stratum version
 

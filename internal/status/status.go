@@ -340,7 +340,8 @@ func secretStates(d *config.Doc, names []string) map[string]string {
 }
 
 type authFile struct {
-	Secrets map[string]string `json:"secrets"`
+	Secrets map[string]string         `json:"secrets"`
+	Origins map[string]map[string]any `json:"origins"`
 }
 
 func loadAuth(dir string) (*authFile, error) {
