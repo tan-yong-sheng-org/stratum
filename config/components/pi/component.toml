@@ -31,8 +31,8 @@ uninstall = "uninstall.sh"
 install_version = "@earendil-works/pi-coding-agent"
 
 # --- agent contract -------------------------------------------------------
-# Read by sync components (extensions, dotfiles) through `targets = "pi"`
-# and by configure components (agent-routing) through their agent list.
+# Read by sync components through `targets = "pi"` and by configure
+# components (agent-routing) through their agent list.
 
 [agent]
 config_dir = "~/.pi/agent"

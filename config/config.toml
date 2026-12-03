@@ -23,7 +23,7 @@
 # FIVE COMPONENT KINDS, discriminated by `kind` in component.toml:
 #   install     put a program on the host        magpie, t3
 #   agent       an install with an agent contract pi
-#   sync        make a tree on the host match a source  dotfiles
+#   sync        make a tree on the host match a source  (no component uses this yet)
 #   configure   mutate another program's settings    magpie-agent-routing, magpie-hub-provider
 #   package     an artifact the agent installs itself pi-packages
 #
@@ -90,7 +90,6 @@ components = [
   "magpie-agent-routing",
   "pi",
   "pi-packages",
-  "dotfiles",
   "t3",
   "agent-browser",
 ]

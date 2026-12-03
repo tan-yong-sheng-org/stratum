@@ -38,7 +38,6 @@ Components shipped in this drop:
 | `magpie-agent-routing` | configure | Points the coding agents at the hub's routing group |
 | `pi` | agent | Installs the pi coding agent CLI |
 | `pi-packages` | package | Pi packages Pi installs itself (git sources, own postinstall) |
-| `dotfiles` | sync | Copies dotfiles in, with a receipt and a backup |
 | `t3` | install | Installs T3 Code, runs `t3 serve` as a systemd user service |
 | `agent-browser` | install | Headless Chromium + browser MCP (container recipe) |
 
@@ -308,12 +307,12 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 - Sync uninstall covers `mode = "copy"` only: it restores the receipt's
   backups and removes the files the kit created. `mode = "mirror"` has no
   receipt, so there is nothing safe to remove by name and it is a no-op.
+- No component currently uses `kind = "sync"`: the only one (`dotfiles`)
+  was dropped when the dcg merge-guard workflow it supported was retired.
+  The kind, schema, and uninstall path remain for a future sync component.
 
 ## Known gaps in this drop
 
-- `dotfiles` has no archive shipped yet (`source = "archive:dotfiles"`
-  resolves nowhere), so `apply` fails on it until the dotfiles question is
-  settled. Its uninstall IS wired (copy mode, receipt+backup).
 - `magpie-agent-routing`'s uninstall does not unroute: magpie's verb for
   removing a routing group is not known, so it reports that the
   routing is left in place rather than guessing.

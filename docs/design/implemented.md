@@ -143,7 +143,8 @@ Continued the references/ -> Go port with config changes parked. Landed:
   (`archives/<name>` or `components/<name>/archive`), `git:<url>[@ref]`,
   `s3://`; ships a tar through the origin; remote script does `mirror`
   (replace dest) or `copy` (receipt + first-original backup, never
-  deletes). Sync uninstall is still not wired.
+  deletes). Sync uninstall was wired later (copy mode only - see
+  "Sync uninstall" below).
 - Client link execution (`internal/apply/client.go`): pushes client
   scripts to the target, runs `remote_link` through the origin, pipes the
   pairing line into local `link.sh` with merged `[config]` +
@@ -287,3 +288,39 @@ failing one reports `box/magpie: probe failed (magpie --version) exit 1`, and
 a dead origin reports `unreachable: origin exec exited 2`. Against the real
 build-runner the dead Instabox key correctly surfaces as unreachable.
 68 tests pass (3 new).
+
+## Sync uninstall (2026-07)
+
+`delete --uninstall-first` now handles `kind = "sync"`. Only `mode = "copy"`
+is reversible: copy never deletes, so its receipt names exactly the files it
+wrote and its backup holds the operator's originals. `uninstallSync` restores
+each backed-up original first, then removes the kit-created files that have
+no backup, drops empty directories, and removes the receipt. It is idempotent
+(a missing receipt is a no-op) and never touches a file the receipt does not
+name.
+
+`mode = "mirror"` is a no-op by design: mirror makes the destination match the
+source and deletes everything else, so there is no receipt and nothing safe to
+remove by name. Guessing would delete the operator's files.
+
+Live-tested against a temp tree: a backed-up file came back as its original, a
+kit-created file was deleted, the receipt was removed, backups were preserved,
+and a second run reported "no receipt ... nothing to remove". 71 tests pass
+(3 new).
+
+## Dotfiles dropped (2026-07)
+
+The `dotfiles` sync component is removed. It existed to ship a tracked
+dotfiles tree with a dcg merge-guard policy; that workflow was retired (dcg
+is now a warn guard, not a merge guard), so the component no longer earns its
+place. Its `source = "archive:dotfiles"` never resolved to a real archive, so
+`apply` on dev-box would have failed at that step - removing it also removes
+the last broken step in the plan.
+
+Nothing else was removed. `kind = "sync"`, its schema fields, the
+receipt/backup contract, and the copy-mode uninstall path all stay: they are
+general capability, not dotfiles-specific, and a future sync component can use
+them. The agent contract keeps `dotfiles_dir` for the same reason - it is one
+field among several that sync components resolve through `{target.*}`.
+
+dev-box drops from 11 plan steps to 10.
