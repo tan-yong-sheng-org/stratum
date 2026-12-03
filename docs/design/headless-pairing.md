@@ -322,6 +322,201 @@ So the linked-environment record carries `environmentId`, `label`, `urls`,
 `status` is what makes `status --live` meaningful for t3 links (a link
 that exists but is unreachable is a different problem from no link).
 
+## The URL problem, solved by `--base-url`
+
+The open question at the end of this doc has been answered. `t3 auth
+pairing create` takes a `--base-url` flag, and when it is given, the JSON
+carries a ready link:
+
+```
+$ t3 auth pairing create --json --base-url "https://3773-....instabox.tech" --ttl 10m --label stratum
+{
+  "id": "094f2eb5-ce78-46de-a3f5-cd9a2a593463",
+  "credential": "S3V4RULCG98K",
+  "label": "stratum",
+  "scopes": [ ... 16 scopes ... ],
+  "expiresAt": "2026-12-03T21:49:38.599Z",
+  "pairUrl": "https://3773-....instabox.tech/pair#token=S3V4RULCG98K"
+}
+```
+
+`pairUrl` is the field to read. The pairing code the control plane needs
+is `credential`. So the mint is fully machine-readable once the kit knows
+the peer's reachable base URL.
+
+The remaining question was always: **where does that base URL come from?**
+For an Instabox host it comes from publishing the port:
+
+```
+$ instabox port publish build-runner 3773 --json
+{
+  "id": "pv-rpv3rfjmlzcinzjq7wj2ziql2u",
+  "machineId": "m_agrdpsbmdeu372podam3m6naty",
+  "port": 3773,
+  "protocol": "http",
+  "url": "https://3773-agrdpsbmdeu372podam3m6naty.instabox.tech",
+  "access": "public",
+  "expiresAt": null
+}
+```
+
+The URL is stable ("publishing it again keeps its URL") and public by
+default, or private with `--private` for a token-gated link. The
+Instabox proxy reaches a server bound to loopback - verified: publishing
+port 3773 returned `HTTP=200` and the app's HTML, while the neighbouring
+port 3774 (nothing listening) returned `HTTP=502`. So T3's loopback bind
+is not a problem when the proxy is in front of it.
+
+**This is Instabox's own documented T3 flow.** From the Instabox docs
+(use-cases/ade/t3-code):
+
+```bash
+code=$(instabox exec t3-dev -- sh -c 't3 pair --base-dir ... --label "Instabox client"' | sed -n 's/^Token: //p')
+url=$(instabox port publish t3-dev 3774 --json | jq -r .url)
+open "t3code://pair?$(jq -rn --arg u "$url/pair#token=$code" '"pairingUrl=" + ($u|@uri)')"
+```
+
+Stratum's version differs in one way: it uses `t3 auth pairing create
+--json` instead of scraping `Token:` out of the human output, and it links
+through the CLI (`t3 environment link`) instead of opening a desktop deep
+link.
+
+## Two things block the link, and both are fixable in the kit
+
+The link was attempted end to end against the live sandbox and failed twice
+for reasons that were neither network nor credentials. Both are now
+identified.
+
+### 1. "Linked environments" is off by default (a settings flag)
+
+The first failure was explicit:
+
+```
+ERROR
+  The peer refused to register this environment: Linked environments is off on
+  that machine. Turn it on in its Settings -> Labs, or without a desktop, set
+  "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home
+  (~/.t3 by default).
+```
+
+So this is a **settings-file flag, not a human approval** - the same
+conclusion the earlier research reached, now confirmed against the running
+binary. The kit writes the flag:
+
+```sh
+printf '%s' '{"linkedEnvironmentsEnabled": true}' > "$HOME/.t3/userdata/settings.json"
+```
+
+After that, the error changed - which is how the second blocker was found.
+
+### 2. The server advertises its own loopback URL in OAuth metadata
+
+The second failure was:
+
+```
+ERROR
+  This server only issues tokens for https://127.0.0.1:3773/mcp.
+```
+
+The peer is reached over the published URL, but it advertises a different
+one. The OAuth metadata it serves is the giveaway:
+
+```
+$ curl https://3773-....instabox.tech/.well-known/oauth-protected-resource/mcp
+{"resource":"https://127.0.0.1:3773/mcp",
+ "authorization_servers":["https://127.0.0.1:3773"],
+ "scopes_supported":["orchestration:read","orchestration:operate"],
+ "bearer_methods_supported":["header"],
+ "resource_name":"T3 Code"}
+```
+
+The control plane follows `resource` / `authorization_servers` to
+`https://127.0.0.1:3773`, which on the *operator's* machine is the
+operator's own loopback - nothing is listening there. Hence "answered in a
+shape this version does not understand".
+
+This is not a proxy artefact: the same loopback metadata is served
+directly from the target (`http://127.0.0.1:3773/...`). The server
+computes its advertised origin from how it was started, not from the
+request that reached it. From the upstream source:
+
+```js
+resolveDirectPairingBaseUrl = (state, platform) =>
+  state.devUrl ?? resolveHeadlessConnectionString(state.host, state.port, {
+    privateNetworkOnly: state.privateNetworkOnly, platform
+  });
+```
+
+and `resolveHeadlessConnectionString` returns
+`` `http://${formatHostForUrl(connectionHost)}:${port}` `` - it derives
+the host from the bind address.
+
+What was tried and did **not** change the advertised origin:
+
+| Attempt | Result |
+|---|---|
+| `settings.json` `"baseUrl"` | ignored |
+| `settings.json` `"serverUrl"` / `"publicUrl"` / `"origin"` | ignored |
+| `t3 serve --mode web` | ignored |
+| `T3CODE_MODE=web` + `T3CODE_HOST=<url>` in the unit | ignored |
+| `t3 up --lan --yes` | server binds `0.0.0.0` but still advertises `http://127.0.0.1:3773` |
+
+The one thing that *is* supported is `t3 serve --tailscale-serve`, which
+configures Tailscale Serve and makes the tailnet URL the advertised
+origin. That is the path Tailscale-only pairing should use.
+
+### 3. Tailscale on the sandbox is not logged in
+
+```
+$ tailscale status --json | jq .BackendState
+"NeedsLogin"
+```
+
+The operator's tailnet is fine (`BackendState= Running`, and the peer list
+includes other machines). The Instabox sandbox's Tailscale has a node key
+but has never authenticated against the tailnet, so `t3 pair --tailscale`
+fails at the Serve step:
+
+```
+ERROR (#2): TailscaleServeFailedError: tailscale serve failed for HTTPS port 443.
+```
+
+and the target's tailnet IP is unreachable from the operator
+(`100.76.183.79:3773` -> timeout).
+
+So Tailscale-only pairing works in principle but needs the target's
+Tailscale authenticated into the tailnet first - `tailscale up` with a
+login key, which is an origin-plugin responsibility (a component step,
+not a client step).
+
+## What the end-to-end attempt proved
+
+Everything except the final hop is now verified working:
+
+- `instabox port publish` gives a stable public URL that reaches a
+  loopback-bound T3 server (`HTTP=200`, real app HTML).
+- `t3 auth pairing create --json --base-url <url>` mints a token and
+  returns `credential` **and** `pairUrl`.
+- The Labs flag is a writable settings file, not an approval.
+- The peer is reachable, speaks MCP, and serves OAuth metadata.
+- `t3 environment list --json` returns `environmentId`, which is what
+  `t3 environment unlink` takes.
+
+The remaining work is to make the peer advertise the URL the control plane
+actually reaches. Two candidate mechanisms, both legitimate:
+
+1. **Tailscale Serve** (`t3 serve --tailscale-serve`): the tailnet URL
+   becomes the advertised origin, and the operator reaches it on the same
+   tailnet. Requires the target's Tailscale to be logged in.
+2. **A proxy-aware origin**: run the server so its advertised origin
+   matches the published URL. Upstream's `state.devUrl` path is the
+   supported way to do this - `devUrl` is the one origin input the code
+   honours - but it is a dev-server concept and needs verification.
+
+The Tailscale route is the one to build first: it is a supported flag, it
+is the option the user chose, and it makes the advertised URL and the
+reachable URL the same thing by construction.
+
 ## Instabox credentials: the key question, answered
 
 The open question was whether Instabox needs a separate key-download step
@@ -457,17 +652,29 @@ place. That was the original constraint, and the evidence clears it.
 
 ## Open questions
 
-- The pairing URL is not in the mint's JSON. `t3 auth pairing create --json`
-  returns `id`, `credential`, `scopes`, `expiresAt` - no URL. The URL has
-  to come from the peer's reachable address, or from `--base-url`. On the
-  sandbox the URL was loopback (`http://127.0.0.1:3773`), which the
-  operator's machine cannot reach, so stratum must supply a reachable
-  base URL - tailnet via `--tailscale`, or T3 Connect.
-- The herdr remote install path is not documented in the CLI help; it is
-  offered by `machine add` itself. Whether it is reliable enough to script
-  is untested.
+- **The peer's advertised origin.** `--base-url` solves the mint side, but
+  the peer still advertises `https://127.0.0.1:3773` in its OAuth
+  metadata, and the control plane follows that to its own loopback.
+  `t3 serve --tailscale-serve` is the supported fix; it needs the
+  target's Tailscale logged into the tailnet (it is `NeedsLogin` today).
+  Whether a proxy-published URL can be made the advertised origin
+  without Tailscale is still open - `state.devUrl` is the only origin
+  input the code honours, and it is a dev-server concept.
+- **Herdr is out of scope.** `herdr` (the CLI/runtime) and `herdr-app`
+  (the desktop app, whose command is `hc`) are different products with
+  different commands, from the same developer. The `hc` CLI does have
+  `hc machine add --install`, which is explicitly "for scripts, without
+  asking" - but its pairing model is herdr's own and is not the T3
+  environment-linking model stratum's client axis is built around. It
+  stays out of scope until the t3 path works.
 - Instabox's `ssh-tokens` API is not mapped in the origin adapter yet
   (`config/origins/instabox/origin.sh` wraps the vendor CLI for
   `ssh-config`, `snapshot` and `secrets` because "the API equivalents
   (ssh-tokens, snapshots, secrets) are not yet mapped"). Cert refresh
-  likely wants that API rather than re-running the CLI.
+  likely wants that API rather than re-running the CLI. Note that
+  `instabox ssh-token <name> --json` is a *different* credential with a
+  much longer life: it returns a plain `ssh -p 2222 <token>@host` command
+  with no key file, `expiresAt`, and a `hostKeyFingerprint`, and its TTL
+  is 7 days by default (30 days max, or `never`). The short-lived thing
+  is the *certificate* (`POST /v1/machines/{id}/connections`, ~1 hour);
+  the SSH *token* is the durable one.
