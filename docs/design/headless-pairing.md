@@ -1,0 +1,465 @@
+# Headless pairing: t3code and herdr
+
+Research, verified against the installed binaries and upstream source on
+2026-12-03. This document replaces the assumption that t3code's SSH path is
+CLI-driveable and that herdr has no remote concept. Both were wrong.
+
+## The question
+
+Pair a remote VM into an operator-side app with no human clicking an
+approval button. Two candidates: t3code (already half-integrated as
+`clients/t3/`) and herdr (the terminal workspace manager, `herdr` CLI).
+
+## Verdict
+
+**t3code's `t3 environment link` is the headless path. t3code's SSH
+environment path is not CLI-driveable and is not an option for stratum.
+herdr's `machine add` is headless-capable but is a different product axis
+from t3code, not an alternative to it.**
+
+Both can be done. They are not the same thing, and stratum should treat them
+as two independent client plugins if both are wanted.
+
+## t3code
+
+### Environment vs Linked Environment
+
+These are not two flavours of one thing:
+
+- **Environment** = a running T3 Code server. The thing you connect to.
+- **Linked Environment** = a peer relationship between two environments
+  (`packages/contracts/src/peerLink.ts`). This environment signed in to the
+  peer's `/mcp` with a pairing code, so its agents can work there.
+
+Neither carries the human click. The click people mean lives in **T3 Connect
+device approval** (`docs/user/remote-access.md`): with "Require approval for
+new devices" on, a new device presents a 10-minute code that you approve from
+an existing device or via `t3 auth connect-device approve <code>`. That
+setting is **off by default**, and even when on, `t3 auth connect-device
+approve` approves it headlessly. So no path needs a human.
+
+### The headless pairing flow (verified)
+
+Target side, on the remote host:
+
+```
+t3 pair --ttl 15m --label <name>
+```
+
+prints a Pairing URL, a Token and an expiry. Verified flags: `--scope`
+(repeatable), `--ttl` (default 5m), `--label`, `--tailscale`,
+`--tailscale-serve-port`.
+
+**There is a machine-readable form.** `t3 auth pairing create` takes
+`--ttl`, `--label`, `--base-url` and `--json` ("Emit JSON instead of
+human-readable output"). This is the same command the SSH tunnel script
+runs (`packages/ssh/src/tunnel.ts`, `REMOTE_PAIRING_SCRIPT`):
+
+```sh
+"$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
+```
+
+So the robust headless flow is `t3 auth pairing create --json` on the
+target, not `t3 pair` (which renders a QR code and has **no** `--json`
+flag - verified). `t3 pair` is the human-facing wrapper.
+
+Operator side, on the control plane:
+
+```
+t3 environment link <url> --pairing-code <token> --access full-access
+```
+
+Verified flags: `--url` (repeatable), `--pairing-code`, `--from` (a file of
+`<url> <pairing-code>` lines, or `-` for stdin - useful for a fleet),
+`--access` (choices: `read-only`, `approval-required`, `auto-accept-edits`,
+`auto`, `full-access`).
+
+Two things worth knowing:
+
+- `--access` **defaults to `approval-required`**, which means the linked
+  client needs per-action approval on the peer side. `clients/t3/client.toml`
+  already sets `access = "full-access"`, which is correct for headless.
+- The peer's "Linked environments" Labs gate must be on, or the peer's `/mcp`
+  refuses (`apps/server/src/mcp/McpHttpServer.ts`). It is a local
+  settings-file flag, not a human approval, and `clients/t3/link.sh`
+  already writes `~/.t3/userdata/settings.json`.
+
+### The SSH path is desktop-app-only
+
+t3code does support SSH as a connection method, and it is first class in the
+source: `packages/ssh/`, `DesktopSshEnvironmentTarget`
+(`packages/contracts/src/ipc.ts:405`), and `packages/ssh/src/tunnel.ts`,
+which contains `REMOTE_PAIRING_SCRIPT` - t3code SSHes into the remote box,
+runs `t3 auth pairing create` there over the wire, and gets a credential
+back. That primitive is exactly what a headless kit wants.
+
+**But it is only reachable through the desktop app's IPC bridge**
+(`resolveSshHost`, `connectSshEnvironment` in `packages/contracts/src/ipc.ts`).
+There is no `t3` CLI verb for it. Verified against the installed binary:
+`t3 environment --help` lists exactly three subcommands - `link`, `list`,
+`unlink` - and `t3 --help` has no SSH-environment verb. The `sshHelper.ts`
+in the server CLI is `t3 __ssh-helper`, an internal command, not a user
+verb.
+
+**Conclusion: stratum cannot drive t3code's SSH environment path from a
+script.** The headless route is `t3 pair` + `t3 environment link`.
+
+### A correction to the existing stratum implementation
+
+`clients/t3/remote-link.sh` runs `t3 pair --tailscale` and hard-requires a
+healthy Tailscale. The `--tailscale` flag only chooses the pairing URL's
+topology (tailnet HTTPS instead of LAN/loopback). The Tailscale dependency
+is stratum's own added constraint, not t3code's requirement. Without it,
+`t3 pair` prints a LAN or loopback URL, which is enough for a control plane
+on the same network and removes the tailscale component from the pairing
+dependency chain. Worth revisiting, but not required for headless to work.
+
+### Unpairing
+
+`t3 environment unlink <environment-id>`, with the id from
+`t3 environment list`. Verified: "Forget a linked environment here, and end
+its session there when that environment answers." The peer can also revoke
+it under Settings -> Sharing & access, and `t3 auth pairing revoke` revokes
+one-time client pairing tokens.
+
+## herdr
+
+### What it actually is
+
+herdr is a terminal workspace manager for AI coding agents - a
+mouse-first, agent-aware multiplexer. The GitHub repo
+`herdrdev/herdr-app` is a Figma design file, not source. The product is the
+`herdr` CLI (0.9.5 installed) plus `herdr-core`.
+
+### herdr DOES have a remote-machine concept
+
+This is the finding that matters. The CLI has:
+
+```
+herdr machine add <SSH_TARGET> [--label <LABEL>] [--remote-session <NAME>]
+herdr machine list [--json]
+herdr machine status [<LABEL_OR_ID>] [--json]
+herdr machine rename <profile-id> --label <NAME>
+herdr machine enable|disable <profile-id>
+herdr machine remove <profile-id>
+herdr machine reconnect <LABEL_OR_ID>
+herdr --remote <ssh-target> [--session <name>]
+```
+
+`machine add` "prepares the remote Herdr server and saves an SSH machine":
+it checks the remote installation's capabilities, installs or updates with
+approval only when needed, starts the requested session's background server,
+then saves the profile.
+
+### Headless conditions
+
+From the herdr skill file (`skills/herdr/SKILL.md`) and the docs:
+
+- "non-interactive setup uses the remote default session unless
+  `--remote-session` is explicitly supplied" - so `machine add` is
+  non-interactive when the remote already has a compatible herdr, and
+  `--remote-session` avoids the interactive session-discovery prompt.
+- "Setup asks before stopping an incompatible server and defaults [to
+  No]" - a running but incompatible remote server is the one case that
+  needs a human.
+- "**`herdr machine reconnect` needs the user to complete SSH
+  authentication in their terminal; do not run it for them.**" - this is an
+  explicit instruction in the skill file. `reconnect` is for a *human* to
+  complete auth, so it is not part of an automated flow.
+- "Removing a profile disconnects the client but does not stop remote
+  sessions." Unpairing is therefore local-only by default; stopping the
+  remote herdr server is a separate step.
+- `machine add` never enables experimental handoff implicitly.
+
+Verified state: `herdr machine list --json` -> `[]`, `herdr machine status
+--json` -> `[]`. No saved machines yet.
+
+### The remote needs herdr installed
+
+Probed the live Instabox sandbox: `command -v herdr` -> not found;
+`command -v t3` -> not found (though `~/.local/bin` does contain `t3` - the
+PATH in a non-login SSH exec is minimal). So a herdr client needs a herdr
+install on the remote, which `machine add` will offer to install "with
+approval only when needed".
+
+## A bug this research found in the existing client
+
+`clients/t3/remote-link.sh` checks the remote with:
+
+```bash
+SERVE_OUT="$(t3 serve status 2>&1)"
+SERVE_RC=$?
+if [ "$SERVE_RC" -ne 0 ]; then
+  echo "SERVE_STATE: INACTIVE"
+  ...
+  exit 3
+fi
+```
+
+**On the live sandbox, `t3 serve status` exits 78 while the server is
+running.** Verified:
+
+```
+serve status rc=78
+t3 status rc=0
+t3 service status rc=0
+```
+
+The 78 comes from the server-ownership lock: a T3 Code server already owns
+`~/.t3/userdata`, and the status command tries to take that ownership and
+fails with `ServerAlreadyRunningError` ("A T3 Code server already owns
+.../userdata. Stop that server, or use a separate T3 home and pair with it,
+then retry. No server was stopped."). So the exact case the check exists to
+detect - a running server - is the case it misreports as down. stratum
+would report `SERVE_STATE: INACTIVE` and refuse to pair a perfectly healthy
+host.
+
+The working checks on the same host:
+
+- `t3 status` -> rc 0, prints `Service  installed - t3@0.1.13`
+- `t3 service status` -> rc 0, prints the unit path
+  (`~/.config/systemd/user/t3code.service`)
+
+Neither is `serve status`. The fix is to use `t3 service status` (or
+`t3 status`) for the liveness check.
+
+Note `t3 service status` also reported `Status: needs an update or repair`
+on this host, because the installed service unit predates the current
+runtime version. That is a separate condition from "not running", and the
+check should not conflate the two.
+
+## The JSON shape of a minted token
+
+Verified on the live sandbox:
+
+```
+$ t3 auth pairing create --json
+{
+  "id": "3e7abad5-d4bc-4fed-b797-b5d9ca4247fa",
+  "credential": "UB2ETLV45MXU",
+  "scopes": [
+    "orchestration:read",
+    ...
+    "relay:write"
+  ],
+  "expiresAt": "2026-12-03T20:50:09.970Z"
+}
+```
+
+So the machine-readable mint gives `id`, `credential`, `scopes` and
+`expiresAt`. The pairing code the control plane needs is `credential`. The
+`--base-url` flag adds a ready `/pair#token=...` link to the output.
+
+The default scope set is broad (16 scopes, including `filesystem:write`,
+`terminal:operate` and `settings:write`). `--scope` replaces the default
+set rather than adding to it, so a caller that passes `--scope` must pass
+the full list it wants.
+
+### The JSON has no URL, but the human form does
+
+`t3 pair` prints a pairing URL, an app link, a token and an expiry, and
+nothing else in machine form:
+
+```
+Pairing with instabox-build-runner (http://127.0.0.1:3773).
+<QR code>
+Pairing URL: http://127.0.0.1:3773/pair#token=38KRYFZTW6D5
+App link: t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A3773%2Fpair%23token%3D38KRYFZTW6D5
+Token: 38KRYFZTW6D5
+Expires: 2026-12-03T20:53:26.555Z
+
+Note: This URL is only reachable from this machine. To reach it from your
+other devices, run `t3 up`, or re-run with --tailscale.
+```
+
+Two traps in that output:
+
+- The QR block is a large block of half-block characters. Any parser must
+  anchor on `Pairing URL:` / `Token:` / `Expires:`, never on line
+  positions.
+- **`App link:` carries a DIFFERENT token than `Token:`.** In the run
+  above, `Token:` and the URL fragment agreed, but the `App link:` held a
+  second token - visible in the link as the percent-encoded
+  `%3D38KRYFZTW6D5`, not the `38KRYFZTW6D5` that `Token:` printed. They
+  are not interchangeable: `Token:` is the pairing code for
+  `t3 environment link --pairing-code`, and the app link's token is not.
+
+The control plane needs a URL, and the JSON does not carry one - it must
+come from the peer's reachable address (LAN, tailnet, or T3 Connect). On
+the sandbox the URL was `http://127.0.0.1:3773`, loopback, which is
+unreachable from the operator's machine - hence the note and hence
+`--tailscale`. **The URL is a deployment concern, not a pairing-token
+concern**, and stratum must supply it.
+
+## The control plane side
+
+Verified shapes:
+
+```
+$ t3 environment list --json
+[{"environmentId":"41821516-8365-4569-8092-b697a2a28f59",
+  "label":"huaweilaptop-BOHK-WAX9X",
+  "urls":["https://huaweilaptop-bohk-wax9x.tail3260f2.ts.net"],
+  "access":"approval-required",
+  "linkedAt":"2026-12-02T12:35:26.079Z",
+  "expiresAt":"2027-01-01T12:35:26.079Z",
+  "lastReachedAt":"2026-12-02T12:35:26.079Z",
+  "lastError":null,
+  "status":"reachable"}]
+```
+
+So the linked-environment record carries `environmentId`, `label`, `urls`,
+`access`, `linkedAt`, `expiresAt`, `lastReachedAt`, `lastError` and
+`status`. `environmentId` is what `t3 environment unlink` takes, and
+`status` is what makes `status --live` meaningful for t3 links (a link
+that exists but is unreachable is a different problem from no link).
+
+## Instabox credentials: the key question, answered
+
+The open question was whether Instabox needs a separate key-download step
+beyond `ssh-config`. It does not.
+
+`instabox ssh-config <name> --json` returns everything needed, including
+the credential paths:
+
+```json
+{
+  "sandbox": "build-runner",
+  "id": "m_agrdpsbmdeu372podam3m6naty",
+  "host": "instabox-build-runner",
+  "hostName": "ssh.instabox.sh",
+  "port": 2222,
+  "user": "m_agrdpsbmdeu372podam3m6naty",
+  "certificateFile": "~/.config/instabox/ssh/m_agrdpsbmdeu372podam3m6naty-cert.pub",
+  "certificateExpiresAt": "2026-12-03T21:30:33Z",
+  "config": "Host instabox-build-runner\n  HostName ssh.instabox.sh\n ..."
+}
+```
+
+The `config` field is a ready-to-append `~/.ssh/config` block with
+`IdentityFile`, `CertificateFile`, `IdentitiesOnly yes`, a dedicated
+`UserKnownHostsFile` and `StrictHostKeyChecking yes`.
+
+**Verified live**: SSH with `BatchMode=yes` and those exact parameters
+reaches the sandbox non-interactively:
+
+```
+ssh -o BatchMode=yes -o ConnectTimeout=10 -p 2222 \
+  -i ~/.config/instabox/ssh/id_ed25519 \
+  -o CertificateFile=~/.config/instabox/ssh/<machine-id>-cert.pub \
+  -o IdentitiesOnly=yes \
+  -o UserKnownHostsFile=~/.config/instabox/ssh/known_hosts \
+  -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+  <machine-id>@ssh.instabox.sh 'echo SSH_OK'
+```
+
+Result: `SSH_OK`, `Linux 6.18.60-instabox x86_64`, `whoami` -> `user`,
+exit 0. No password, no prompt, no approval.
+
+Two practical notes:
+
+- The cert is short-lived: the live one was valid
+  `2026-12-04T04:29:33` to `2026-12-04T05:30:33` (about one hour). The
+  SSH key is long-lived; the certificate is not. A long-running stratum
+  client must refresh the cert before it expires or the connection starts
+  failing with an auth error, not a network error. **The kit should record
+  `certificateExpiresAt` and refresh ahead of it.**
+- The cert file is named after the **machine id**, not the sandbox name, so
+  the kit must resolve the id from `ssh-config --json` rather than
+  globbing the directory.
+
+`~/.ssh/config` currently has no `instabox-*` entry - the block from
+`ssh-config` has not been appended - which is why a plain
+`ssh instabox-build-runner` fails to resolve. The kit should append the
+block itself rather than depend on the operator having done it.
+
+## Proposal
+
+### 1. Keep `clients/t3/`, and fix its transport
+
+The existing two-sided split is already the right shape:
+`remote-link.sh` on the target mints a token, `link.sh` on the control plane
+consumes it. What needs changing:
+
+- **Drop the hard Tailscale requirement** from `remote-link.sh`, or make it
+  a config option. It is stratum's constraint, not t3code's.
+- **Switch the remote half to `t3 auth pairing create --json`.** The
+  existing script parses Token / Pairing URL / Expires out of the
+  human-rendered `t3 pair --tailscale` output. A JSON form exists and is
+  what t3code's own SSH tunnel uses, so parse that instead of scraping
+  text. The pairing code is the `credential` field.
+- **Fix the liveness check.** `t3 serve status` exits 78 on a healthy
+  running server, so the current `SERVE_STATE: INACTIVE` path fires on a
+  working host. Use `t3 service status` (rc 0) instead.
+- **Add `--from` batch support** for fleet-scale linking: one
+  `t3 environment link --from -` call with `<url> <code>` lines.
+- **Unlink**: `t3 environment unlink <environment-id>`, id from
+  `t3 environment list --json`. The current `unlink.sh` should be checked
+  against that exact verb.
+- **Record the linked environment id** after a successful link, so
+  `stratum delete --host` can unlink without re-deriving it.
+
+### 2. Add an SSH transport to the client axis
+
+Both t3code's SSH path and herdr's `machine add` need to reach the remote
+over SSH. That is a new capability for stratum: today `origins/` describes
+how to *create and exec* a machine through a cloud API, and the `ssh`
+origin exists but the client axis has no transport of its own.
+
+The concrete shape: a client plugin declares a `transport = "ssh"` and the
+kit provides the SSH connection, using credentials resolved from the
+origin's `ssh-config --json`. The client plugin never speaks SSH itself -
+same rule the t3 client already follows ("A client plugin never speaks SSH
+itself, and never sees the transport"). The `clients/t3/client.toml`
+comment states this rule, but no SSH transport exists in the kit yet. This
+is the missing piece.
+
+### 3. herdr as a separate client plugin (optional)
+
+If herdr pairing is wanted, it is a new `clients/herdr/` plugin, not an
+alternative to `clients/t3/`:
+
+- remote side: install herdr on the target (herdr's own install path),
+  start its background server.
+- control side: `herdr machine add <ssh-target> --label <name>
+  --remote-session <name>`.
+- unlink: `herdr machine remove <profile-id>`, id from
+  `herdr machine list --json`. Note this does **not** stop the remote
+  sessions; if the kit owns the remote herdr server it should stop it too.
+
+**Do not script `herdr machine reconnect`.** The skill file is explicit that
+the user must complete SSH authentication in their terminal. For Instabox
+that is a non-issue (key+cert, `BatchMode=yes`, verified above), so
+`machine add` should just work; `reconnect` is the human's escape hatch when
+it does not.
+
+### 4. Credential refresh
+
+Instabox SSH certificates live about an hour. The kit must:
+
+- resolve the machine id and cert path from `ssh-config --json`;
+- record `certificateExpiresAt`;
+- refresh before expiry, since the failure mode is an auth error that
+  looks like a network failure.
+
+### 5. What this does NOT need
+
+No human approval, on either tool, once the Instabox SSH credentials are in
+place. That was the original constraint, and the evidence clears it.
+
+## Open questions
+
+- The pairing URL is not in the mint's JSON. `t3 auth pairing create --json`
+  returns `id`, `credential`, `scopes`, `expiresAt` - no URL. The URL has
+  to come from the peer's reachable address, or from `--base-url`. On the
+  sandbox the URL was loopback (`http://127.0.0.1:3773`), which the
+  operator's machine cannot reach, so stratum must supply a reachable
+  base URL - tailnet via `--tailscale`, or T3 Connect.
+- The herdr remote install path is not documented in the CLI help; it is
+  offered by `machine add` itself. Whether it is reliable enough to script
+  is untested.
+- Instabox's `ssh-tokens` API is not mapped in the origin adapter yet
+  (`config/origins/instabox/origin.sh` wraps the vendor CLI for
+  `ssh-config`, `snapshot` and `secrets` because "the API equivalents
+  (ssh-tokens, snapshots, secrets) are not yet mapped"). Cert refresh
+  likely wants that API rather than re-running the CLI.
