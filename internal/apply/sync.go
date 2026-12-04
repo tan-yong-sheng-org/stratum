@@ -15,6 +15,10 @@ import (
 // applySync converges one kind=sync component: it resolves the source tree
 // locally, ships it to the machine as a tar, and runs a remote script that
 // mirrors or copies it into the destination.
+//
+// A component whose `targets` is the wildcard runs once per agent installed
+// on the machine, because each agent has its own directories. A component
+// with one named target runs once, as before.
 func applySync(mc *ctx, c *config.Component, runDir string) error {
 	if c.Source == "" || c.Destination == "" || c.Mode == "" {
 		return fmt.Errorf("sync component needs source, destination and mode")
@@ -23,7 +27,33 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 		return fmt.Errorf("sync mode %q is not supported (mirror|copy)", c.Mode)
 	}
 
-	dest, err := syncDestination(mc.d, c)
+	targets, err := mc.d.ResolveTargets(c, mc.m)
+	if err != nil {
+		return err
+	}
+	if c.Targets == config.TargetAllAgents && len(targets) == 0 {
+		// Nothing to sync into: no agent is installed on this machine.
+		fmt.Printf("[ok] component %s skipped: no agent installed\n", c.Name)
+		return nil
+	}
+	if len(targets) == 0 {
+		targets = []string{""}
+	}
+
+	for _, target := range targets {
+		if err := applySyncTo(mc, c, runDir, target); err != nil {
+			if target == "" {
+				return err
+			}
+			return fmt.Errorf("target %s: %w", target, err)
+		}
+	}
+	return nil
+}
+
+// applySyncTo ships the source tree to one target agent.
+func applySyncTo(mc *ctx, c *config.Component, runDir, target string) error {
+	dest, err := syncDestination(mc.d, c, target)
 	if err != nil {
 		return err
 	}
@@ -59,20 +89,25 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 	if err := mc.exec(syncRemoteScript, env); err != nil {
 		return fmt.Errorf("sync script: %w", err)
 	}
-	fmt.Printf("[ok] component %s synced\n", c.Name)
+	if target == "" {
+		fmt.Printf("[ok] component %s synced\n", c.Name)
+	} else {
+		fmt.Printf("[ok] component %s synced into %s\n", c.Name, target)
+	}
 	return nil
 }
 
 // syncDestination resolves {target.<field>} placeholders against the agent
-// component named in `targets`.
-func syncDestination(d *config.Doc, c *config.Component) (string, error) {
+// component named in target. An empty target means the component has no
+// target agent, and the destination is used as written.
+func syncDestination(d *config.Doc, c *config.Component, targetName string) (string, error) {
 	dest := c.Destination
-	if c.Targets == "" {
+	if targetName == "" {
 		return dest, nil
 	}
-	target := d.Components[c.Targets]
+	target := d.Components[targetName]
 	if target == nil || target.Agent == nil {
-		return "", fmt.Errorf("sync target %q is not an agent component", c.Targets)
+		return "", fmt.Errorf("sync target %q is not an agent component", targetName)
 	}
 	fields := map[string]string{}
 	if target.Agent.ConfigDir != "" {

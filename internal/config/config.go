@@ -51,7 +51,6 @@ type Config struct {
 type Kit struct {
 	Version          int      `toml:"version"`
 	DefaultRuntime   string   `toml:"default_runtime"`
-	CodingAgent      string   `toml:"coding_agent"`
 	OriginSources    []string `toml:"origin_sources"`
 	ComponentSources []string `toml:"component_sources"`
 	ClientSources    []string `toml:"client_sources"`
@@ -109,6 +108,7 @@ type Machine struct {
 	Runtime        string                    `toml:"runtime"`
 	Components     []string                  `toml:"components"`
 	Clients        []string                  `toml:"clients"`
+	DefaultAgent   string                    `toml:"default_agent"`
 	Secrets        []string                  `toml:"secrets"`
 	SecretEnv      map[string]string         `toml:"secret_env"`
 	Env            map[string]string         `toml:"env"`
@@ -210,12 +210,31 @@ type Component struct {
 
 // AgentContract is the per-agent knowledge an agent component declares, so it
 // lives in a manifest instead of a shell case statement.
+//
+// A machine may install several agents, so every field here is per-agent and
+// none of them imply exclusivity.
 type AgentContract struct {
+	// CLI is the agent's executable name, used when a component has to act
+	// on the agent itself (route it, install its packages). It defaults to
+	// the component name when empty, which is the common case.
+	CLI          string `toml:"cli"`
 	ConfigDir     string `toml:"config_dir"`
 	ExtensionsDir string `toml:"extensions_dir"`
 	DotfilesDir   string `toml:"dotfiles_dir"`
 	Route         string `toml:"route"`
 	RouteProbe    string `toml:"route_probe"`
+}
+
+// CLIName returns the agent's executable name, falling back to the component
+// name when the contract does not declare one.
+func (a *AgentContract) CLIName(component string) string {
+	if a == nil {
+		return component
+	}
+	if a.CLI != "" {
+		return a.CLI
+	}
+	return component
 }
 
 // Binding says where a component needs a secret: an env var or a file.

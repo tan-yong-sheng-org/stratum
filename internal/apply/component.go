@@ -70,6 +70,12 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 
 // componentConfig merges manifest [config], components/<name>/config.toml
 // [config], and machine overrides (per_machine keys only).
+//
+// The `agents` key is expanded against the agent-kind components installed on
+// this machine when it contains the wildcard "*". That is what lets one
+// configure component serve a fleet whose machines carry different agent
+// sets: the component names the wildcard once, and the kit resolves it per
+// machine. Every other key is passed through untouched.
 func componentConfig(d *config.Doc, m config.Machine, c *config.Component) (map[string]any, error) {
 	merged := map[string]any{}
 	for k, v := range c.Config {
@@ -101,7 +107,22 @@ func componentConfig(d *config.Doc, m config.Machine, c *config.Component) (map[
 		}
 		merged[k] = v
 	}
+
+	if list, ok := merged["agents"].([]any); ok {
+		merged["agents"] = d.ExpandAgentList(stringList(list), m)
+	}
 	return merged, nil
+}
+
+// stringList converts a TOML array value to []string, dropping non-strings.
+func stringList(items []any) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func buildRemoteScript(compDir string, c *config.Component, secretsDir string) string {

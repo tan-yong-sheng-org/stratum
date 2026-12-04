@@ -16,7 +16,7 @@ func TestSyncDestinationResolvesTargetFields(t *testing.T) {
 		"pi": {Name: "pi", Agent: &config.AgentContract{ExtensionsDir: "~/.pi/agent/extensions", DotfilesDir: "~/.pi/agent/dotfiles"}},
 	}}
 	c := &config.Component{Name: "pi-extensions", Targets: "pi", Destination: "{target.extensions_dir}"}
-	got, err := syncDestination(d, c)
+	got, err := syncDestination(d, c, "pi")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,8 +24,19 @@ func TestSyncDestinationResolvesTargetFields(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 
+	// A component with no target leaves the destination as written.
+	c.Targets = ""
+	c.Destination = "/var/lib/static"
+	got, err = syncDestination(d, c, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/var/lib/static" {
+		t.Fatalf("got %q", got)
+	}
+
 	c.Destination = "{target.missing}"
-	if _, err := syncDestination(d, c); err == nil || !strings.Contains(err.Error(), "unknown target field") {
+	if _, err := syncDestination(d, c, "pi"); err == nil || !strings.Contains(err.Error(), "unknown target field") {
 		t.Fatalf("expected unknown field error, got %v", err)
 	}
 }

@@ -19,6 +19,8 @@ import (
 //
 // It is a no-op for a component that declares no receipt: without one the kit
 // cannot name what it wrote, and guessing would delete the operator's files.
+// A component whose `targets` is the wildcard runs once per installed agent,
+// because each agent has its own directories and its own receipt.
 func uninstallSync(mc *ctx, c *config.Component) error {
 	if c.Mode != "copy" {
 		fmt.Printf("[ok] component %s: mode %q has no receipt; nothing to remove\n", c.Name, c.Mode)
@@ -29,7 +31,31 @@ func uninstallSync(mc *ctx, c *config.Component) error {
 		return nil
 	}
 
-	dest, err := syncDestination(mc.d, c)
+	targets, err := mc.d.ResolveTargets(c, mc.m)
+	if err != nil {
+		return err
+	}
+	if c.Targets == config.TargetAllAgents && len(targets) == 0 {
+		return nil
+	}
+	if len(targets) == 0 {
+		targets = []string{""}
+	}
+
+	for _, target := range targets {
+		if err := uninstallSyncTo(mc, c, target); err != nil {
+			if target == "" {
+				return err
+			}
+			return fmt.Errorf("target %s: %w", target, err)
+		}
+	}
+	return nil
+}
+
+// uninstallSyncTo removes one target's files for a copy-mode sync component.
+func uninstallSyncTo(mc *ctx, c *config.Component, target string) error {
+	dest, err := syncDestination(mc.d, c, target)
 	if err != nil {
 		return err
 	}
@@ -40,7 +66,11 @@ func uninstallSync(mc *ctx, c *config.Component) error {
 	if err := mc.exec(script, nil); err != nil {
 		return fmt.Errorf("uninstall sync %s: %w", c.Name, err)
 	}
-	fmt.Printf("[ok] component %s synced files removed\n", c.Name)
+	if target == "" {
+		fmt.Printf("[ok] component %s synced files removed\n", c.Name)
+	} else {
+		fmt.Printf("[ok] component %s synced files removed for %s\n", c.Name, target)
+	}
 	return nil
 }
 

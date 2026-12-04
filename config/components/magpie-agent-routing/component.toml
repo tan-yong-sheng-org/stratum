@@ -24,7 +24,9 @@ program = "magpie"
 after = ["magpie"]
 
 # Only the agents that are actually installed get routed. A machine with
-# just pi and no codex is a normal machine, not a failure.
+# just pi and no codex is a normal machine, not a failure. The `agents`
+# list below carries the wildcard, so adding an agent does not require
+# editing this component.
 after_optional = ["pi"]
 
 per_machine = ["agents", "group"]
@@ -36,8 +38,8 @@ install = "install.sh"
 uninstall = "uninstall.sh"
 
 [config]
-# Which agent components to route. Each name must be a component whose
-# kind is "agent"; the kit refuses a name that is not.
-agents = ["pi"]
+# Which agent components to route. "*" expands to every agent installed on
+# the machine; name agents explicitly to route only some of them.
+agents = ["*"]
 # The magpie group every agent is pointed at.
 group = "hub/group/router-coding"

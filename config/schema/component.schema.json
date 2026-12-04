@@ -52,7 +52,7 @@
     },
     "targets": {
       "type": "string",
-      "description": "sync only. Name of an agent component whose directories this sync writes into, so paths are read from that agent's contract instead of hardcoded here."
+      "description": "sync only. Name of an agent component whose directories this sync writes into, so paths are read from that agent's contract instead of hardcoded here. Use \"*\" for every agent-kind component installed on the machine."
     },
 
     "install": { "type": "string", "description": "Script relative to the component directory. Required for runtime=bare." },
@@ -100,6 +100,7 @@
       "additionalProperties": false,
       "required": ["config_dir", "route"],
       "properties": {
+        "cli": { "type": "string", "description": "The agent's executable name, used when a component must act on the agent itself. Defaults to the component name." },
         "config_dir": { "type": "string", "description": "Where this agent keeps its state, e.g. ~/.pi/agent." },
         "extensions_dir": { "type": "string", "description": "Where this agent loads extensions from." },
         "dotfiles_dir": { "type": "string", "description": "Where this agent's tracked dotfiles tree lives." },

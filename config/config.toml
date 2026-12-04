@@ -33,7 +33,9 @@
 [kit]
 version = 1
 default_runtime = "bare"        # bare | podman | docker
-coding_agent = "pi"             # must name a component with kind = "agent"
+# No global coding agent. Each machine may install several agent-kind
+# components (pi, codex, ...), and a machine may name one of them as its
+# default with `default_agent`. See [machines.<name>].default_agent.
 
 # Extra sources for plugins, referenced as "source/name".
 # Bare names always resolve to plugins shipped with the kit.
@@ -74,6 +76,15 @@ location = "us-iad"
 #                            reached over SSH, no lifecycle
 # components = [...]      -> what is on this machine. Bare name = built-in.
 #                            "source/name" = from a *_sources entry.
+#                            Several components may have kind = "agent"; a
+#                            machine can carry more than one coding agent.
+# default_agent = "pi"    -> optional. Which agent is the default for this
+#                            machine: the one an agent-aware component acts
+#                            on when nothing more specific is asked for.
+#                            Must name a component in `components` with
+#                            kind = "agent". Omit it when the machine has
+#                            exactly one agent, or when nothing needs a
+#                            default.
 # clients   = [...]       -> local apps to link this host into.
 # secrets   = [...]       -> EXTRA machine-wide secrets, beyond the ones
 #                            the components on this machine already consume.

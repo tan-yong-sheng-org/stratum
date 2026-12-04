@@ -23,7 +23,6 @@ install_version = "latest"
 	writeFile(t, filepath.Join(dir, "config.toml"), `
 [kit]
 version = 1
-coding_agent = "pi"
 component_sources = ["fleet=path:`+src+`"]
 
 [origins.work]

@@ -26,7 +26,6 @@ func fixture(t *testing.T) string {
 	writeFile(t, filepath.Join(dir, "config.toml"), `
 [kit]
 version = 1
-coding_agent = "pi"
 
 [origins.work]
 type = "instabox"
@@ -222,7 +221,7 @@ func TestValidateCatches(t *testing.T) {
 			wantSub: "value must be one of",
 		},
 		{
-			name: "coding_agent names a non-agent component",
+			name: "default_agent names a non-agent component",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "magpie", "component.toml"), `
 name = "magpie"
@@ -236,18 +235,44 @@ install = "install.sh"
 `)
 				path := filepath.Join(dir, "config.toml")
 				data, _ := os.ReadFile(path)
-				writeFile(t, path, strings.Replace(string(data), `coding_agent = "pi"`, `coding_agent = "magpie"`, 1))
+				writeFile(t, path, strings.Replace(string(data),
+					`components = ["pi"]`, `components = ["pi", "magpie"]
+default_agent = "magpie"`, 1))
 			},
 			wantSub: `is a "install" component, not an agent`,
 		},
 		{
-			name: "coding_agent names nothing at all",
+			name: "default_agent names nothing at all",
 			mutate: func(t *testing.T, dir string) {
 				path := filepath.Join(dir, "config.toml")
 				data, _ := os.ReadFile(path)
-				writeFile(t, path, strings.Replace(string(data), `coding_agent = "pi"`, `coding_agent = "ghost"`, 1))
+				writeFile(t, path, strings.Replace(string(data),
+					`components = ["pi"]`, `components = ["pi"]
+default_agent = "ghost"`, 1))
 			},
 			wantSub: `does not name a component`,
+		},
+		{
+			name: "default_agent names a component the machine does not install",
+			mutate: func(t *testing.T, dir string) {
+				// magpie exists but is not on this machine's list.
+				writeFile(t, filepath.Join(dir, "components", "magpie", "component.toml"), `
+name = "magpie"
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+runtime = "bare"
+per_machine = []
+install_version = "latest"
+install = "install.sh"
+`)
+				path := filepath.Join(dir, "config.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, strings.Replace(string(data),
+					`components = ["pi"]`, `components = ["pi"]
+default_agent = "magpie"`, 1))
+			},
+			wantSub: `but that agent is not in machines.box.components`,
 		},
 		{
 			name: "after names an unknown component",

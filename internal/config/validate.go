@@ -237,18 +237,6 @@ func (d *Doc) crossRefs() []Problem {
 		}
 	}
 
-	if agent := cfg.Kit.CodingAgent; agent != "" && !strings.Contains(agent, "/") {
-		c, ok := d.Components[agent]
-		switch {
-		case !ok:
-			problems = append(problems, Problem{"config.toml",
-				fmt.Sprintf("kit.coding_agent = %q does not name a component", agent)})
-		case c.Kind != KindAgent:
-			problems = append(problems, Problem{"config.toml",
-				fmt.Sprintf("kit.coding_agent = %q is a %q component, not an agent", agent, c.Kind)})
-		}
-	}
-
 	for _, name := range sortedKeys(cfg.Machines) {
 		m := cfg.Machines[name]
 		at := "machines." + name
@@ -284,6 +272,24 @@ func (d *Doc) crossRefs() []Problem {
 			if !registered[secret] {
 				problems = append(problems, Problem{"config.toml",
 					fmt.Sprintf("%s.secrets lists %q which is not in [secrets]", at, secret)})
+			}
+		}
+
+		// A machine's default_agent must name an agent component that this
+		// machine actually installs. Otherwise the preference silently
+		// points at nothing.
+		if m.DefaultAgent != "" && !strings.Contains(m.DefaultAgent, "/") {
+			c, ok := d.Components[m.DefaultAgent]
+			switch {
+			case !ok:
+				problems = append(problems, Problem{"config.toml",
+					fmt.Sprintf("%s.default_agent = %q does not name a component", at, m.DefaultAgent)})
+			case c.Kind != KindAgent:
+				problems = append(problems, Problem{"config.toml",
+					fmt.Sprintf("%s.default_agent = %q is a %q component, not an agent", at, m.DefaultAgent, c.Kind)})
+			case !contains(m.Components, m.DefaultAgent):
+				problems = append(problems, Problem{"config.toml",
+					fmt.Sprintf("%s.default_agent = %q but that agent is not in %s.components", at, m.DefaultAgent, at)})
 			}
 		}
 
@@ -390,7 +396,7 @@ func (d *Doc) crossRefs() []Problem {
 				problems = append(problems, Problem{at,
 					`kind = "sync" cannot declare update; re-running install.sh IS the update`})
 			}
-			if c.Targets != "" {
+			if c.Targets != "" && c.Targets != TargetAllAgents {
 				t, ok := d.Components[c.Targets]
 				switch {
 				case !ok:
@@ -408,8 +414,12 @@ func (d *Doc) crossRefs() []Problem {
 			}
 			// A configure component learns agent names from its [config].agents
 			// list. Every entry must be an agent component, otherwise a typo
-			// silently routes nothing.
+			// silently routes nothing. The wildcard "*" is allowed: it expands
+			// to the agents installed on each machine at apply time.
 			for _, ref := range stringList(c.Config["agents"]) {
+				if ref == TargetAllAgents {
+					continue
+				}
 				agent, ok := d.Components[ref]
 				switch {
 				case !ok:
@@ -425,15 +435,19 @@ func (d *Doc) crossRefs() []Problem {
 			// A package component is installed BY an agent, so it must name
 			// that agent and the source the agent installs. Without both, the
 			// kit cannot say what to install or who installs it.
+			// targets may be the wildcard: the package is installed once per
+			// agent on the machine.
 			if c.Targets == "" {
 				problems = append(problems, Problem{at,
 					"kind = \"package\" needs targets = <agent component>"})
-			} else if t, ok := d.Components[c.Targets]; !ok {
-				problems = append(problems, Problem{at,
-					fmt.Sprintf("targets = %q, which is not a component", c.Targets)})
-			} else if t.Kind != KindAgent {
-				problems = append(problems, Problem{at,
-					fmt.Sprintf("targets = %q is a %q component, not an agent", c.Targets, t.Kind)})
+			} else if c.Targets != TargetAllAgents {
+				if t, ok := d.Components[c.Targets]; !ok {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("targets = %q, which is not a component", c.Targets)})
+				} else if t.Kind != KindAgent {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("targets = %q is a %q component, not an agent", c.Targets, t.Kind)})
+				}
 			}
 			if c.Source == "" {
 				problems = append(problems, Problem{at,

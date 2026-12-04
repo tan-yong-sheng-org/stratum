@@ -123,11 +123,7 @@ func show(dir string) error {
 	cfg := doc.Config
 
 	fmt.Printf("config    %s\n", dir)
-	fmt.Printf("kit       format %d, runtime %s", cfg.Kit.Version, orDash(cfg.Kit.DefaultRuntime))
-	if cfg.Kit.CodingAgent != "" {
-		fmt.Printf(", coding agent %s", cfg.Kit.CodingAgent)
-	}
-	fmt.Println()
+	fmt.Printf("kit       format %d, runtime %s\n", cfg.Kit.Version, orDash(cfg.Kit.DefaultRuntime))
 
 	fmt.Println("\norigins")
 	for _, name := range sortedKeys(cfg.Origins) {
@@ -150,6 +146,12 @@ func show(dir string) error {
 			name, where, orDash(runtime), strings.Join(m.Components, ","))
 		if len(m.Clients) > 0 {
 			fmt.Printf(" clients %s", strings.Join(m.Clients, ","))
+		}
+		if agents := doc.SortedAgents(m); len(agents) > 0 {
+			fmt.Printf(" agents %s", strings.Join(agents, ","))
+			if m.DefaultAgent != "" {
+				fmt.Printf(" (default %s)", m.DefaultAgent)
+			}
 		}
 		fmt.Println()
 	}

@@ -26,7 +26,6 @@ func fixture(t *testing.T) string {
 [kit]
 version = 1
 default_runtime = "bare"
-coding_agent = "pi"
 
 [origins.work]
 type = "instabox"

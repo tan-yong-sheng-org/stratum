@@ -34,10 +34,6 @@
      "default": "bare",
      "description": "Floor for runtime selection. A component's runtime wins, then the machine's."
     },
-    "coding_agent": {
-     "type": "string",
-     "description": "Default coding agent. Must name a component whose kind is \"agent\"."
-    },
     "origin_sources": {
      "type": "array",
      "items": {
@@ -181,6 +177,10 @@
      },
      "default": [],
      "description": "Client links to create for this machine, e.g. [\"t3\"]. A client runs on the control plane and links the host into a local app."
+    },
+    "default_agent": {
+     "type": "string",
+     "description": "Which coding agent to use on this machine when the operator does not name one. Optional. Must name a component whose kind is \"agent\" AND that is in this machine's components. A machine may install several agents; this is only a preference."
     },
     "secrets": {
      "type": "array",
