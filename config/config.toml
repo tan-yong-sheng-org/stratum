@@ -127,6 +127,10 @@ template = "agent-browser"
 # may appear here; anything else is a config error.
 [machines.build-runner]
 origin = "work"
+# tailscale restored 2026-12-04: the magpie hub provider on this box is
+# reached over the tailnet (100.94.91.88:3425), so pi/default needs it.
+# The fresh auth key lives in auth.json secrets.tailscale-auth-key and
+# ephemeral nodes are disabled tailnet-side, so the node survives reboot.
 components = ["tailscale", "magpie", "magpie-agent-routing", "pi", "t3", "t3-transport"]
 clients = ["t3"]
 secrets = []
