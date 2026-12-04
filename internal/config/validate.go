@@ -313,11 +313,19 @@ func (d *Doc) crossRefs() []Problem {
 			keys := m.Overrides[compName]
 			// A name is either a component or a client; both allow overrides.
 			if comp, ok := d.Components[compName]; ok {
+				// A name can be both a component and a client (t3 is);
+				// the override table feeds both, so a key is valid when
+				// either side declares it in per_machine.
+				client, hasClient := d.Clients[compName]
 				for _, key := range sortedKeys(keys) {
-					if !contains(comp.PerMachine, key) {
-						problems = append(problems, Problem{"config.toml",
-							fmt.Sprintf("%s.overrides.%s.%s is not in that component's per_machine list", at, compName, key)})
+					if contains(comp.PerMachine, key) {
+						continue
 					}
+					if hasClient && contains(client.PerMachine, key) {
+						continue
+					}
+					problems = append(problems, Problem{"config.toml",
+						fmt.Sprintf("%s.overrides.%s.%s is not in that component's per_machine list", at, compName, key)})
 				}
 				continue
 			}

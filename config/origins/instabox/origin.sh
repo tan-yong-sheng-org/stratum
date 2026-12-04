@@ -314,6 +314,47 @@ PY
     rm -f "$API_BODY_FILE"
     ;;
 
+  url)
+    # Print the public URL of one published port, publishing it first when
+    # the sandbox does not carry it yet. Publishing is idempotent
+    # server-side (re-publishing keeps the URL), so a client plugin can
+    # call this on every link. Access stays `public`: the service behind
+    # the port (t3 serve) enforces its own auth.
+    need_py
+    name="${1:?usage: url <name> <port>}"; port="${2:?usage: url <name> <port>}"
+    case "$port" in ''|*[!0-9]*) fail "port must be numeric" ;; esac
+    mid="$(machine_id "$name")"
+    port_url() { # $1 = API_BODY_FILE, $2 = port -> url on stdout
+      python3 - "$1" "$2" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f: d = json.load(f)
+want = int(sys.argv[2])
+ports = d.get("ports") if isinstance(d, dict) else d
+if ports is None and isinstance(d, dict): ports = [d]
+for p in ports or []:
+    if isinstance(p, dict) and p.get("port") == want and p.get("url"):
+        print(p["url"]); break
+PY
+    }
+    api GET "/machines/$mid/ports"
+    [ "$API_CODE" = "200" ] || api_fail "list ports on $name"
+    found="$(port_url "$API_BODY_FILE" "$port")"
+    rm -f "$API_BODY_FILE"
+    if [ -z "$found" ]; then
+      api POST "/machines/$mid/ports" -H 'Content-Type: application/json' \
+        --data "$(python3 -c 'import json,sys; print(json.dumps({"port": int(sys.argv[1]), "name": "stratum"}))' "$port")"
+      case "$API_CODE" in
+        200|201)
+          found="$(port_url "$API_BODY_FILE" "$port")"
+          rm -f "$API_BODY_FILE"
+          ;;
+        *) api_fail "publish port $port on $name" ;;
+      esac
+    fi
+    [ -n "$found" ] || fail "port $port on $name has no public URL (public ports disabled?)"
+    printf '%s\n' "$found"
+    ;;
+
   ssh-config|snapshot|secrets)
     need_cli
     # These verbs still wrap the vendor CLI; the API equivalents

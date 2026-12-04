@@ -128,6 +128,7 @@ template = "agent-browser"
 [machines.build-runner]
 origin = "work"
 components = ["tailscale", "magpie", "magpie-agent-routing", "pi", "t3", "t3-transport"]
+clients = ["t3"]
 secrets = []
 
 [machines.build-runner.secret_env]
@@ -141,6 +142,12 @@ template = "agent-browser"
 
 [machines.build-runner.overrides.magpie]
 daemon = true                 # run `magpie serve` as a user service (gateway + web)
+
+[machines.build-runner.overrides.t3]
+# Link through the instabox published port (t3-transport listens on
+# 3774) instead of the tailscale flow: the origin's `url` verb publishes
+# the port and returns its public URL.
+port = "3774"
 
 # --- secrets --------------------------------------------------------------
 # A secret declares WHERE its value comes from. Which service puts it

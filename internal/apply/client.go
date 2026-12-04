@@ -43,9 +43,13 @@ func applyClient(mc *ctx, name string, runDir string) error {
 	ttl := configString(merged, "ttl", "15m")
 	label := configString(merged, "label", name)
 	access := configString(merged, "access", "full-access")
+	publicURL := configString(merged, "public_url", "")
+	if publicURL == "" {
+		publicURL = clientPortURL(mc, configString(merged, "port", ""))
+	}
 
-	remoteOut, code, err := mc.captureOutput(fmt.Sprintf("bash %s %s %s",
-		shellQuote(remoteDir+"/"+remoteScript), shellQuote(ttl), shellQuote(label)))
+	remoteOut, code, err := mc.captureOutput(fmt.Sprintf("bash %s %s %s %s",
+		shellQuote(remoteDir+"/"+remoteScript), shellQuote(ttl), shellQuote(label), shellQuote(publicURL)))
 	if err != nil {
 		return err
 	}
@@ -66,6 +70,21 @@ func applyClient(mc *ctx, name string, runDir string) error {
 	}
 	fmt.Printf("[ok] client %s linked\n", name)
 	return nil
+}
+
+// clientPortURL asks the origin for the public URL of one published port
+// (origins that implement the `url` verb, e.g. instabox). It returns ""
+// when no port is configured or the origin cannot answer, leaving the
+// remote script to fall back to its own discovery (tailscale).
+func clientPortURL(mc *ctx, port string) string {
+	if port == "" {
+		return ""
+	}
+	out, code, err := runCapture(mc.script, []string{"url", mc.name, port}, mc.env)
+	if err != nil || code != 0 {
+		return ""
+	}
+	return strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
 }
 
 // captureOutput runs a remote command and returns stdout/stderr combined,

@@ -30,7 +30,7 @@ verbs = ["link", "unlink", "status"]
 
 # [config] keys a machine may override via
 # [machines.<name>.overrides.t3]. Anything else is a config error.
-per_machine = ["access", "ttl", "label"]
+per_machine = ["access", "ttl", "label", "port", "public_url"]
 
 [scripts]
 link = "link.sh"
@@ -45,3 +45,8 @@ access = "full-access"
 ttl = "15m"
 # Label shown for the linked environment.
 label = "stratum"
+# Port published through the origin (instabox `url` verb) whose public URL
+# the pairing links to. Empty = discover on the target (tailscale flow).
+port = ""
+# Explicit public URL override; wins over `port` when both are set.
+public_url = ""

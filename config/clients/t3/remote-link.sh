@@ -19,11 +19,17 @@
 # Exit 0 when a token was minted; non-zero when it was not, with the reason
 # on stderr as PAIR_FAIL: <reason>.
 #
-# Usage: remote-link.sh [ttl] [label]
+# Usage: remote-link.sh [ttl] [label] [public_url]
 set -uo pipefail
 
 TTL="${1:-15m}"
 LABEL="${2:-stratum}"
+# public_url (optional) is the machine's public endpoint, resolved by the
+# kit on the control plane (a client `public_url` override, or the origin's
+# `url` verb for a published port). When set, the tailscale flow is skipped
+# and the token is minted headless - for hosts reached through a sandbox
+# published port instead of a tailnet.
+PUBLIC_URL="${3:-}"
 
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -52,6 +58,40 @@ if [ "$SERVE_RC" -ne 0 ]; then
   exit 3
 fi
 echo "SERVE_STATE: ACTIVE"
+
+# --- 2a. headless mode: a public URL was supplied -----------------------------
+#
+# The kit resolved the endpoint on the control plane (published port or an
+# explicit override), so tailscale is irrelevant here. Mint the pairing
+# credential directly - no QR code, no Serve mapping - and hand the URL back
+# on the contract line for link.sh.
+if [ -n "$PUBLIC_URL" ]; then
+  PAIR_JSON="$(timeout 90 t3 auth pairing create --json --ttl "$TTL" --label "$LABEL" 2>&1)"
+  PAIR_RC=$?
+  TOKEN="$(printf '%s\n' "$PAIR_JSON" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+print(d.get("credential", ""))
+' 2>/dev/null || true)"
+  EXPIRES="$(printf '%s\n' "$PAIR_JSON" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+print(d.get("expiresAt", ""))
+' 2>/dev/null || true)"
+  if [ "$PAIR_RC" -ne 0 ] || [ -z "$TOKEN" ]; then
+    echo "PAIR_FAIL: t3 auth pairing create failed (rc=$PAIR_RC)" >&2
+    printf '%s\n' "$PAIR_JSON" | sed -E 's|(pair#)[^[:space:]]+|\1<redacted>|g; s|([Tt]oken:?[[:space:]]+)[^[:space:]]+|\1<redacted>|g' | sed 's/^/  /' >&2
+    exit 5
+  fi
+  printf '%s\t%s\t%s\n' "$PUBLIC_URL" "$TOKEN" "$EXPIRES"
+  exit 0
+fi
 
 # --- 2. is tailscale healthy? ------------------------------------------------
 if ! command -v tailscale >/dev/null 2>&1; then
