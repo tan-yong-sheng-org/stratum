@@ -195,6 +195,24 @@ fails (not installed or unhealthy - run `apply` first).
 - stdout = result, stderr = diagnostics, exit 0 = ok
 - `exists` returns **2** when the API failed, distinct from 1 (absent) -
   the kit must never create a duplicate because a network blinked.
+- `url <name> <port>` (origins that publish ports, e.g. instabox) prints
+  the public URL of one published port, publishing it first when missing.
+  It is idempotent, so a client plugin can call it on every link.
+
+## client link contract (clients)
+
+- The kit runs `remote_link` on the target through the origin and pipes
+  its stdout into `link` on the control plane.
+- The remote half prints one tab-separated line:
+  `URL<TAB>TOKEN<TAB>EXPIRES` (earlier `SERVE_STATE:` diagnostics lines
+  are allowed; `link.sh` picks the line that contains a tab).
+- The kit resolves the URL before calling the remote half, control-plane
+  side: a client `public_url` override wins, else a `port` override asks
+  the origin's `url` verb for the published-port URL, else the remote
+  half discovers it itself (t3's tailscale flow).
+- The kit passes `ttl label public_url` as argv to `remote_link` and
+  `access label` to `link`; the merged `[config]` plus per-machine
+  overrides feed both.
 
 ## Validation
 

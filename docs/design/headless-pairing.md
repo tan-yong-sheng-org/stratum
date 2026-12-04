@@ -745,6 +745,17 @@ block itself rather than depend on the operator having done it.
 
 ### 1. Keep `clients/t3/`, and fix its transport
 
+> **Status (2026-12-04, commit 3dc8afd): partially implemented.** The
+> heads-up: `remote-link.sh` takes an optional `public_url` argv; when the
+> kit supplies one (client `public_url` override, or the instabox origin's
+> new `url <name> <port>` verb which ensures the port is published and
+> prints its URL), the tailscale flow is skipped and the token is minted
+> headless via `t3 auth pairing create --json`. `build-runner` links t3
+> through published port 3774 this way; `dev-box` keeps the tailscale
+> flow. Still open from the list below: `--from` batch linking, recording
+> the linked environment id for unlink, and the liveness-check note (the
+> script already uses `t3 service status`).
+
 The existing two-sided split is already the right shape:
 `remote-link.sh` on the target mints a token, `link.sh` on the control plane
 consumes it. What needs changing:
