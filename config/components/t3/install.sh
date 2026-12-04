@@ -170,3 +170,95 @@ PY
 else
   echo "    [WARN] could not create $SETTINGS_DIR; skipping the Labs gate" >&2
 fi
+
+# Enable provider instances listed in enable_providers when their CLI is
+# present. T3 Code disables several providers by default (pi, opencode,
+# antigravity, cursor, fx, kiro, muse); without an explicit enabled flag
+# the orchestrator refuses to launch them. See
+# DEFAULT_DISABLED_PROVIDER_DRIVERS in the T3 Code server source.
+#
+# STRATUM_COMPONENT_ENABLE_PROVIDERS is a comma-separated list of driver
+# names (e.g. "pi" or "pi,claudeAgent"). The default instance id is the
+# driver name itself. Merge into existing providerInstances without
+# touching other providers' settings.
+enable_providers="${STRATUM_COMPONENT_ENABLE_PROVIDERS:-}"
+if [ -n "$enable_providers" ] && [ -d "$SETTINGS_DIR" ]; then
+  python3 - "$SETTINGS" "$enable_providers" <<'PY'
+import json, os, sys, tempfile
+
+path = sys.argv[1]
+providers_raw = sys.argv[2]
+# Map driver names to the CLI command used for the presence check.
+# Most drivers share the name; claudeAgent's CLI is `claude`.
+cli_for = {
+    "claudeAgent": "claude",
+}
+
+try:
+    with open(path) as fh:
+        settings = json.load(fh)
+    if not isinstance(settings, dict):
+        settings = {}
+except (OSError, ValueError):
+    settings = {}
+
+instances = settings.setdefault("providerInstances", {})
+if not isinstance(instances, dict):
+    instances = {}
+    settings["providerInstances"] = instances
+
+import shutil
+changed = []
+for prov in providers_raw.split(","):
+    prov = prov.strip()
+    if not prov:
+        continue
+    cli = cli_for.get(prov, prov)
+    if shutil.which(cli) is None:
+        print(f'    [SKIP] {prov}: CLI "{cli}" not on PATH', file=sys.stderr)
+        continue
+    existing = instances.get(prov)
+    if not isinstance(existing, dict):
+        existing = {"driver": prov}
+        instances[prov] = existing
+    # Respect an explicit enabled=false set by the user; only flip when
+    # absent or already true. The default for disabled drivers is false,
+    # so absence means disabled.
+    if existing.get("enabled") is False:
+        print(f'    [SKIP] {prov}: enabled=false already set', file=sys.stderr)
+        continue
+    if existing.get("enabled") is True:
+        continue
+    existing["enabled"] = True
+    # Ensure driver field is present and correct.
+    existing["driver"] = prov
+    changed.append(prov)
+
+if changed:
+    mode = 0o600
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(settings, fh, indent=2)
+            fh.write("\n")
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+        for prov in changed:
+            print(f'    [OK] enabled provider instance "{prov}" in settings.json')
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+PY
+elif [ -n "$enable_providers" ]; then
+  echo "    [WARN] $SETTINGS_DIR does not exist; skipping enable_providers" >&2
+fi
