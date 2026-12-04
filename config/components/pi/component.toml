@@ -16,10 +16,6 @@ kind = "agent"
 
 runtime = "bare"
 
-# Which package manager to install with. "auto" picks the first of
-# bun, pnpm, npm that exists.
-per_machine = ["package_manager", "package"]
-
 daemon = false
 
 probe = "pi --version"
@@ -27,9 +23,8 @@ probe = "pi --version"
 install = "install.sh"
 uninstall = "uninstall.sh"
 update = "update.sh"
-
-# The npm package the agent ships as.
-install_version = "@earendil-works/pi-coding-agent"
+# The managed installer always takes latest; $1 is unused by install.sh.
+install_version = "latest"
 
 # --- agent contract -------------------------------------------------------
 # Read by sync components through `targets = "pi"` and by configure
@@ -42,5 +37,6 @@ dotfiles_dir = "~/.pi/agent/dotfiles"
 route = "magpie pi {group}"
 
 [config]
-package_manager = "auto"
-package = "@earendil-works/pi-coding-agent"
+# No knobs: the installer is https://pi.dev/install.sh (managed install,
+# always latest). package_manager/package existed for the old npm/bun
+# path and are gone.

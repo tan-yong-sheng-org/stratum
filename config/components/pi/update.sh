@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# services/pi/update.sh - upgrade the pi CLI itself (the binary, not its
+# components/pi/update.sh - upgrade the pi CLI itself (the binary, not its
 # packages). Package upgrades are pi-packages' job, not this component's.
 #
 # Contract: $1 = version from service.toml ("latest" ok); STRATUM_COMPONENT_*
