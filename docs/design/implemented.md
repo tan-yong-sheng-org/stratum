@@ -356,3 +356,60 @@ settle after "would update" proves annoying in practice.
 `stratum update [dir] [--host NAME] [--component NAME] [--dry-run]` shares
 ordering, preflight, origin handling and secret staging with `apply`, but
 filters to components that declare `update`. 80 tests pass (5 new).
+
+## kit status / kit sync, plugin eject/diff/reset, capabilities in status (2026-12-05)
+
+Three additions landed in one session, all verified live:
+
+- **`stratum kit status` / `stratum kit sync`** (`internal/kit`). The kit
+  (built-in plugins + schemas) can drift from its source when a config dir
+  is edited in place. `status` compares the installed kit against its
+  source by SHA-256 content hash per plugin and reports same/added/changed/
+  removed; `sync` mirrors the source into the kit home (removing plugins
+  absent from the source). `schema/` travels with the kit but is not a
+  plugin axis. `[kit].kit_source` in config.toml names the source; the
+  resolver order is config -> `$STRATUM_KIT_SOURCE` -> a self-contained
+  config dir -> `~/.stratum/kit`. Self-sync is refused. Live config sets
+  `kit_source` to the repo `config/`; 17 plugins synced, drift none.
+
+- **`stratum plugin list|eject|diff|reset`** (`internal/plugin`, ADR-004
+  Accepted for these verbs). `eject <axis>/<name>` copies a built-in
+  plugin's whole bundle into the user plugin home as `user/<key>` so the
+  operator can edit it; `diff` compares an installed plugin against its
+  built-in source file by file (empty for a non-ejected plugin, not an
+  error); `reset` restores the built-in and removes the ejected copy,
+  pruning the axis dir when it empties. `list` shows built-in and ejected
+  plugins. Verified live with a marker-script proof: an ejected
+  `components/pi/install.sh` ran on `apply`, and `reset` restored the
+  built-in. `plugin new`/`validate`/`source` stay deferred (ADR-004).
+
+- **`stratum status` shows agent capabilities** (`cap:route,packages,mcp`
+  per machine, from `config.Doc.AgentCapabilities`). Resolves ADR-009's two
+  open questions: the status surface is yes, capability parameters are no.
+
+- **`default_agent` accepts an agent CLI name** (not only a component
+  key). An agent's identity is its executable name
+  (`AgentContract.EffectiveCLI`), so a namespaced `user/pi` plugin keeps
+  `default_agent = "pi"` valid. The CLI-name check runs first; the
+  component-key check is the fallback. Bug found by the eject work: a
+  machine installing `user/pi` failed validation on `default_agent = "pi"`.
+
+- **auth.json placeholder root cause**: the committed template was named
+  `config/auth.json` with `REPLACE_ME` placeholders, and a whole-directory
+  copy of `config/` into `~/.config/stratum/` (the documented path, and
+  what `/tmp/deploy-stratum-config.sh` did) overwrote live secrets. The Go
+  binary never writes auth.json. Fix: `git mv config/auth.json
+  config/auth.example.json`; the repo template is now an example, and
+  live `auth.json` lives only at `~/.config/stratum/auth.json` (mode 600).
+
+- **t3 client records the linked environment id**: the kit passes the
+  machine name as a 4th arg to client `link.sh`; t3's `link.sh` records
+  the environment id from `t3 environment list --json` in
+  `<state>/client-links/t3/<machine>.json`, and `unlink.sh` prefers that
+  id, falling back to matching the machine name. A stale record is dropped
+  after a successful unlink; a record for a still-linked id survives.
+  Closes the "record linked environment id for delete unlink" item from
+  headless-pairing.md. `--from` batch linking stays deferred (it does not
+  fit the per-machine pairing-token flow).
+
+202 tests pass in 8 packages; gofmt and go vet clean.
