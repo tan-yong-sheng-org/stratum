@@ -78,7 +78,13 @@ exists to remove.
 
 ## Open questions
 
-- Should `stratum status` show the capability report per machine? The data
-  is there (`AgentCapabilities`), but no surface shows it yet.
-- Should a capability be able to carry parameters (e.g. `mcp:config.toml`)?
-  Not needed yet; the contract's path fields cover the current cases.
+- ~~Should `stratum status` show the capability report per machine?~~
+  Resolved: yes. `stratum status` prints a `capabilities` line per machine
+  from `AgentCapabilities` - each capability with the agents that provide
+  it, sorted by name. A machine with no agent declares nothing and gets no
+  line.
+- ~~Should a capability be able to carry parameters (e.g.
+  `mcp:config.toml`)?~~ Resolved: no. The contract's path fields cover the
+  current cases, and no component needs a parameterised capability. If one
+  appears, the manifest can grow a parameters field then; adding it now
+  would be scaffolding for a case that does not exist.

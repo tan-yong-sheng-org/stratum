@@ -114,6 +114,16 @@ func Status(d *config.Doc, host string) (*Report, error) {
 		if len(m.Clients) > 0 {
 			r.Lines = append(r.Lines, "  clients  "+strings.Join(m.Clients, ", "))
 		}
+		// Capabilities: what the machine's agents can be asked to do, and
+		// which agent provides each. ADR-009 keeps the set open, so this
+		// reports whatever the manifests declare.
+		if caps := d.AgentCapabilities(m); len(caps) > 0 {
+			parts := make([]string, 0, len(caps))
+			for _, c := range caps {
+				parts = append(parts, c.Capability+":"+strings.Join(c.Providers, ","))
+			}
+			r.Lines = append(r.Lines, "  capabilities "+strings.Join(parts, " "))
+		}
 		if len(m.Env) > 0 {
 			keys := sortedKeysAny(m.Env)
 			r.Lines = append(r.Lines, "  env      "+strings.Join(keys, ", "))

@@ -57,6 +57,10 @@ kind = "agent"
 runtime = "bare"
 install_version = "latest"
 install = "install.sh"
+
+[agent]
+cli = "pi"
+capabilities = ["route", "packages", "mcp"]
 `)
 	write(t, filepath.Join(dir, "components", "magpie", "component.toml"), `
 name = "magpie"
@@ -146,6 +150,65 @@ func TestStatusReportsSecretsWithoutValues(t *testing.T) {
 	}
 	if len(r.Problems) == 0 || !strings.Contains(r.Problems[0], "missing required secret") {
 		t.Fatalf("expected missing secret problem, got %v", r.Problems)
+	}
+}
+
+// TestStatusShowsAgentCapabilities covers the ADR-009 surface: status
+// reports which capabilities the machine's agents declare and which agent
+// provides each.
+func TestStatusShowsAgentCapabilities(t *testing.T) {
+	d := load(t, fixture(t))
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(r.Lines, "\n")
+	for _, want := range []string{
+		"capabilities mcp:pi packages:pi route:pi",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("status missing %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestStatusOmitsCapabilitiesWithoutAgents covers the negative: a machine
+// whose components include no agent gets no capabilities line.
+func TestStatusOmitsCapabilitiesWithoutAgents(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+default_runtime = "bare"
+
+[machines.plain]
+origin = "local"
+components = ["magpie"]
+`)
+	write(t, filepath.Join(dir, "origins", "local", "origin.toml"), `
+name = "local"
+version = "1.0.0"
+min_kit_version = 1
+verbs = ["exists"]
+`)
+	write(t, filepath.Join(dir, "components", "magpie", "component.toml"), `
+name = "magpie"
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+runtime = "bare"
+install_version = "latest"
+install = "install.sh"
+`)
+	d := load(t, dir)
+	r, err := Status(d, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range r.Lines {
+		if strings.Contains(line, "capabilities") {
+			t.Errorf("a machine with no agents must not report capabilities: %q", line)
+		}
 	}
 }
 
