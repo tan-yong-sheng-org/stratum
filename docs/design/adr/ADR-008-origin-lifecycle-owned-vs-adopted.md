@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — evidence assembled and advisor-reviewed; the choice between the two values is still the user's to make; approval and implementation pending.
+Accepted — 2026-12-06. Option A (`lifecycle = "owned" | "adopted"` on the origin instance). Implementation: the field, its validation and the delete gating land with this decision; the `local` origin (ADR-007) builds on it.
 
 ## Context
 
@@ -16,32 +16,32 @@ Today the kit has no way to express this. `stratum delete --purge` behaves the s
 
 ## Decision
 
-Pending. Two options are on the table.
+**Option A.** Each origin instance declares whether Stratum owns the machine's lifecycle.
 
-### Option A: `lifecycle = "owned" | "adopted"` on the origin
+```toml
+[origins.work]
+type = "instabox"
+lifecycle = "owned"   # default when omitted
 
-Each origin instance declares whether Stratum owns the machine's lifecycle.
+[origins.personal]
+type = "altare"
+lifecycle = "adopted"
+```
 
-- `owned` (instabox, ssh to a fresh box): Stratum may create, configure, update and delete. Today's semantics are unchanged.
-- `adopted` (local, ssh to a host already in use): Stratum adopts what it finds. Installs must not clobber existing configuration. `delete` is refused unless the operator passes an explicit override. The lockfile records observation (what was found) rather than intent (what Stratum meant to do).
+- `owned` (the default): Stratum may create, configure, update and delete. Today's semantics are unchanged, so an existing config keeps working without edits.
+- `adopted`: Stratum adopts what it finds. Installs must not clobber existing configuration. `delete` is refused unless the operator passes an explicit override. The lockfile (ADR-003) records observation (what was found) rather than intent (what Stratum meant to do).
 
-Cost: one new field, plus gating in `delete` and install paths. The `local` origin cannot be implemented until this is settled, because it determines what `delete --purge` may do to a laptop.
-
-### Option B: no lifecycle attribute; gate destructive verbs on the origin type
-
-`local` is simply never destructible, and `delete` against it is always refused. `ssh` stays cattle because the operator is expected to point it only at disposable boxes.
-
-Cost: smaller change, but it bakes the assumption into the origin type rather than the machine. An operator who later wants to manage a long-lived ssh host has no way to say so, and the laptop rule is a special case rather than a principle.
+Option B (no field; gate destructive verbs on the origin type) was rejected. It leaves the pet case unexpressed for `ssh` origins, and makes `local` a special case in the delete path rather than a consequence of a stated principle.
 
 ## Consequences
 
-- Option A is more general and matches the advisor's framing; it costs one field and a handful of conditionals.
-- Option B is smaller but leaves the pet case unexpressed for ssh, and makes `local` a special case in the delete path.
-- Either way, the `local` origin (ADR-007) must not ship before this is decided.
-- The lockfile (ADR-003) behaves differently under the two options: under A, an adopted machine's lockfile records observed state; under B the distinction is implicit in the origin type.
+- The `local` origin (ADR-007) is `adopted` by construction: a laptop is never owned by Stratum.
+- `adopted` changes what `delete` may do, and therefore what `--purge` means there. `delete` against an adopted origin is refused by default and requires an explicit override.
+- Under the lockfile (ADR-003), an adopted machine's lockfile records observed state, so `status` can tell "the operator changed this" from "Stratum never applied this".
+- The default is `owned`, so no existing config changes behaviour on upgrade.
 
 ## Open questions
 
-- Does `adopted` also relax the preflight gates, or only destructive verbs?
-- Should `adopted` change how `update` behaves (never touch a file the operator may have edited by hand)?
-- Is there a third state, such as `managed` (Stratum owns it but the operator also uses it), or are two enough?
+- Does `adopted` also relax the preflight gates, or only destructive verbs? For now it gates destructive verbs only; the preflight gates are unchanged.
+- Should `adopted` change how `update` behaves (never touch a file the operator may have edited by hand)? Not yet decided.
+- Is there a third state, such as `managed` (Stratum owns it but the operator also uses it)? Two states are enough for now; a third is a follow-up if a real case appears.
