@@ -1,21 +1,23 @@
 // Package config loads the stratum fleet configuration directory.
 //
-// A config directory holds:
+// The fleet config directory holds state only:
 //
-//	config.toml                       fleet config (machines, origins, secrets)
-//	auth.json                         secret values (never committed)
-//	origins/<name>/origin.toml        origin plugin manifests
-//	components/<name>/component.toml  component plugin manifests
-//	clients/<name>/client.toml        client plugin manifests
-//	schema/*.json                     JSON Schemas the manifests must satisfy
+//	config.toml        fleet config (machines, origins, secret sources)
+//	auth.json          secret values (never committed)
+//	locks/<host>.toml  what was applied to each machine (ADR-003)
+//	client-ssh/        ssh config files for client links
+//
+// Plugin code lives elsewhere (ADR-002): built-ins in the kit directory that
+// KitDir resolves, user plugins in the user home that UserPluginHome
+// resolves. A config directory that still carries origins/, components/ or
+// clients/ is treated as its own kit directory, so a self-contained checkout
+// keeps working. Schema validation reads the kit directory's schema/.
 package config
 
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -175,125 +177,12 @@ func (s Secret) IsRequired() bool {
 	return *s.Required
 }
 
-// OriginPlugin is origins/<name>/origin.toml.
-type OriginPlugin struct {
-	Name          string   `toml:"name"`
-	Description   string   `toml:"description"`
-	Homepage      string   `toml:"homepage"`
-	Version       string   `toml:"version"`
-	MinKitVersion int      `toml:"min_kit_version"`
-	CLI           string   `toml:"cli"`
-	Verbs         []string `toml:"verbs"`
-	Capabilities  []string `toml:"capabilities"`
-	Auth          *Auth    `toml:"auth"`
-
-	// key is the map key this plugin was registered under (e.g. "instabox"
-	// or "user/local"). It may differ from Name when the plugin is namespaced.
-	key string
-}
-
-// Key returns the registration key for this plugin. It falls back to
-// Name when the plugin was constructed by hand (tests) rather than
-// loaded from a config directory.
-func (p *OriginPlugin) Key() string {
-	if p.key != "" {
-		return p.key
-	}
-	return p.Name
-}
-
-// Auth describes how an origin plugin authenticates.
 type Auth struct {
 	Env   []string `toml:"env"`
 	Login string   `toml:"login"`
 	Keys  []string `toml:"keys"`
 }
 
-// Component is components/<name>/component.toml.
-//
-// One manifest shape covers all four kinds. The kind decides which fields are
-// meaningful; the schema and the validator reject the rest, so a configure
-// component can never silently carry an install version.
-type Component struct {
-	Name          string   `toml:"name"`
-	Description   string   `toml:"description"`
-	Homepage      string   `toml:"homepage"`
-	Kind          string   `toml:"kind"`
-	Version       string   `toml:"version"`
-	MinKitVersion int      `toml:"min_kit_version"`
-	Runtime       string   `toml:"runtime"`
-	PerMachine    []string `toml:"per_machine"`
-	Daemon        bool     `toml:"daemon"`
-	Probe         string   `toml:"probe"`
-
-	// key is the map key this component was registered under (e.g. "pi" or
-	// "user/myagent"). It may differ from Name when the component is
-	// namespaced under the user plugin home.
-	key string
-
-	// Ordering and presence edges between components on one machine.
-	After         []string `toml:"after"`
-	AfterOptional []string `toml:"after_optional"`
-	Requires      []string `toml:"requires"`
-	Targets       string   `toml:"targets"`
-
-	// install
-	Install        string `toml:"install"`
-	Uninstall      string `toml:"uninstall"`
-	InstallVersion string `toml:"install_version"`
-
-	// update
-	Update string `toml:"update"`
-
-	// sync
-	Source      string `toml:"source"`
-	Destination string `toml:"destination"`
-	Mode        string `toml:"mode"`
-	Receipt     string `toml:"receipt"`
-	Backup      string `toml:"backup"`
-
-	// configure
-	Program string `toml:"program"`
-
-	// agent
-	Agent *AgentContract `toml:"agent"`
-
-	Config         map[string]any     `toml:"config"`
-	SecretBindings map[string]Binding `toml:"secret_bindings"`
-	Container      *Container         `toml:"container"`
-}
-
-// Key returns the registration key for this component. It falls back to
-// Name when the component was constructed by hand (tests) rather than
-// loaded from a config directory.
-func (c *Component) Key() string {
-	if c.key != "" {
-		return c.key
-	}
-	return c.Name
-}
-
-// AgentContract is the per-agent knowledge an agent component declares, so it
-// lives in a manifest instead of a shell case statement.
-//
-// A machine may install several agents, so every field here is per-agent and
-// none of them imply exclusivity.
-// AgentContract is what a component knows about an agent it may act on.
-// It is declared in agentcontract.go, next to the capability rules.
-
-// CLIName returns the agent's executable name, falling back to the component
-// name when the contract does not declare one.
-func (a *AgentContract) CLIName(component string) string {
-	if a == nil {
-		return component
-	}
-	if a.CLI != "" {
-		return a.CLI
-	}
-	return component
-}
-
-// Binding says where a component needs a secret: an env var or a file.
 type Binding struct {
 	Env  string `toml:"env"`
 	File string `toml:"file"`
@@ -308,46 +197,6 @@ type Container struct {
 	Environment map[string]string `toml:"environment"`
 }
 
-// ClientPlugin is clients/<name>/client.toml.
-type ClientPlugin struct {
-	Name          string         `toml:"name"`
-	Description   string         `toml:"description"`
-	Homepage      string         `toml:"homepage"`
-	Version       string         `toml:"version"`
-	MinKitVersion int            `toml:"min_kit_version"`
-	LocalBin      string         `toml:"local_bin"`
-	Verbs         []string       `toml:"verbs"`
-	Requires      []string       `toml:"requires"`
-	Scripts       ClientScripts  `toml:"scripts"`
-	PerMachine    []string       `toml:"per_machine"`
-	Config        map[string]any `toml:"config"`
-
-	// key is the map key this client was registered under (e.g. "t3" or
-	// "user/t3"). It may differ from Name when the client is namespaced
-	// under the user plugin home.
-	key string
-}
-
-// Key returns the registration key for this client plugin. It falls back
-// to Name when the client was constructed by hand (tests) rather than
-// loaded from a config directory.
-func (p *ClientPlugin) Key() string {
-	if p.key != "" {
-		return p.key
-	}
-	return p.Name
-}
-
-// ClientScripts names the four scripts a client may have. The remote_* pair
-// runs on the target; the other pair runs on the control plane.
-type ClientScripts struct {
-	Link         string `toml:"link"`
-	Unlink       string `toml:"unlink"`
-	RemoteLink   string `toml:"remote_link"`
-	RemoteUnlink string `toml:"remote_unlink"`
-}
-
-// Doc is a fully loaded configuration directory.
 type Doc struct {
 	Dir        string
 	Config     *Config
@@ -457,226 +306,6 @@ func Load(dir string) (*Doc, error) {
 // registers them under "user/<key>" on each axis. A user plugin is a
 // whole-bundle copy of a built-in (or a new plugin) under
 // ~/.stratum/<axis>/<key>/ with the same manifest file.
-func (d *Doc) loadUserPlugins() error {
-	type axisDef struct {
-		kind     string
-		manifest string
-	}
-	for _, axis := range []axisDef{
-		{"origins", "origin.toml"},
-		{"components", "component.toml"},
-		{"clients", "client.toml"},
-	} {
-		root := filepath.Join(d.UserHome, axis.kind)
-		names, err := pluginDirsWithManifest(root, axis.manifest)
-		if err != nil {
-			return fmt.Errorf("user plugins %s: %w", axis.kind, err)
-		}
-		for _, name := range names {
-			key := "user/" + name
-			manifestPath := filepath.Join(root, name, axis.manifest)
-			switch axis.kind {
-			case "origins":
-				o, err := decodeFile[OriginPlugin](manifestPath)
-				if err != nil {
-					return fmt.Errorf("user plugin origins/%s: %w", name, err)
-				}
-				o.key = key
-				d.Origins[key] = o
-			case "components":
-				c, err := decodeFile[Component](manifestPath)
-				if err != nil {
-					return fmt.Errorf("user plugin components/%s: %w", name, err)
-				}
-				c.key = key
-				d.Components[key] = c
-			case "clients":
-				c, err := decodeFile[ClientPlugin](manifestPath)
-				if err != nil {
-					return fmt.Errorf("user plugin clients/%s: %w", name, err)
-				}
-				c.key = key
-				d.Clients[key] = c
-			}
-			d.PluginDirs[axis.kind+"/"+key] = filepath.Join(root, name)
-		}
-	}
-	return nil
-}
-
-// loadSources resolves [kit].*_sources entries and registers the plugins
-// they carry under "<source>/<plugin>". A source spec is either
-// "name=path:/dir", "name=git:<url>[@ref]", or a bare path/git URL (the
-// source name is then the directory or repository base name).
-func (d *Doc) loadSources() error {
-	if d.Config == nil {
-		return nil
-	}
-	axes := []struct {
-		kind  string
-		specs []string
-		put   func(string, any)
-	}{
-		{"origins", d.Config.Kit.OriginSources, func(key string, v any) {
-			if p, ok := v.(*OriginPlugin); ok {
-				if _, exists := d.Origins[key]; exists {
-					return
-				}
-				p.key = key
-				d.Origins[key] = p
-			}
-		}},
-		{"components", d.Config.Kit.ComponentSources, func(key string, v any) {
-			if p, ok := v.(*Component); ok {
-				if _, exists := d.Components[key]; exists {
-					return
-				}
-				p.key = key
-				d.Components[key] = p
-			}
-		}},
-		{"clients", d.Config.Kit.ClientSources, func(key string, v any) {
-			if p, ok := v.(*ClientPlugin); ok {
-				if _, exists := d.Clients[key]; exists {
-					return
-				}
-				p.key = key
-				d.Clients[key] = p
-			}
-		}},
-	}
-	for _, axis := range axes {
-		for _, spec := range axis.specs {
-			if err := d.loadSource(axis.kind, spec, axis.put); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-type sourceSpec struct {
-	name string
-	kind string // path | git
-	loc  string
-}
-
-func parseSourceSpec(spec string) (sourceSpec, error) {
-	name := ""
-	rest := spec
-	if i := strings.Index(spec, "="); i > 0 && !strings.Contains(spec[:i], "/") {
-		name = spec[:i]
-		rest = spec[i+1:]
-	}
-	switch {
-	case strings.HasPrefix(rest, "path:"):
-		if name == "" {
-			name = filepath.Base(strings.TrimPrefix(rest, "path:"))
-		}
-		return sourceSpec{name: name, kind: "path", loc: strings.TrimPrefix(rest, "path:")}, nil
-	case strings.HasPrefix(rest, "git:"):
-		if name == "" {
-			name = filepath.Base(strings.TrimSuffix(strings.TrimPrefix(rest, "git:"), ".git"))
-		}
-		return sourceSpec{name: name, kind: "git", loc: strings.TrimPrefix(rest, "git:")}, nil
-	default:
-		// A bare path is the common case; anything else is an error.
-		if st, err := os.Stat(rest); err == nil && st.IsDir() {
-			if name == "" {
-				name = filepath.Base(rest)
-			}
-			return sourceSpec{name: name, kind: "path", loc: rest}, nil
-		}
-		return sourceSpec{}, fmt.Errorf("cannot parse source %q (want name=path:/dir or name=git:url)", spec)
-	}
-}
-
-func (d *Doc) loadSource(axis, spec string, put func(string, any)) error {
-	s, err := parseSourceSpec(spec)
-	if err != nil {
-		return fmt.Errorf("%s source: %w", axis, err)
-	}
-	root, err := s.resolve(axis)
-	if err != nil {
-		return fmt.Errorf("%s source %q: %w", axis, spec, err)
-	}
-	manifest := manifestName(axis)
-	names, err := pluginDirsWithManifest(root, manifest)
-	if err != nil {
-		return err
-	}
-	for _, pluginName := range names {
-		key := s.name + "/" + pluginName
-		switch axis {
-		case "origins":
-			p, err := decodeFile[OriginPlugin](filepath.Join(root, pluginName, manifest))
-			if err != nil {
-				return fmt.Errorf("%s: %w", key, err)
-			}
-			put(key, p)
-			d.PluginDirs[axis+"/"+key] = filepath.Join(root, pluginName)
-		case "components":
-			p, err := decodeFile[Component](filepath.Join(root, pluginName, manifest))
-			if err != nil {
-				return fmt.Errorf("%s: %w", key, err)
-			}
-			put(key, p)
-			d.PluginDirs[axis+"/"+key] = filepath.Join(root, pluginName)
-		case "clients":
-			p, err := decodeFile[ClientPlugin](filepath.Join(root, pluginName, manifest))
-			if err != nil {
-				return fmt.Errorf("%s: %w", key, err)
-			}
-			put(key, p)
-			d.PluginDirs[axis+"/"+key] = filepath.Join(root, pluginName)
-		}
-	}
-	return nil
-}
-
-func (s sourceSpec) resolve(axis string) (string, error) {
-	if s.kind == "path" {
-		if st, err := os.Stat(s.loc); err != nil || !st.IsDir() {
-			return "", fmt.Errorf("path source %q is not a directory", s.loc)
-		}
-		return s.loc, nil
-	}
-	// git source: cache under the user cache dir. A missing cache clones;
-	// an existing cache is reused as-is (no auto-update in v1).
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		cache = os.TempDir()
-	}
-	dir := filepath.Join(cache, "stratum", "sources", axis, s.name)
-	if st, err := os.Stat(dir); err == nil && st.IsDir() {
-		return dir, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return "", err
-	}
-	url, ref := splitGitRef(s.loc)
-	args := []string{"clone", "--depth", "1"}
-	if ref != "" {
-		args = append(args, "--branch", ref)
-	}
-	args = append(args, url, dir)
-	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git clone %s: %v: %s", s.loc, err, strings.TrimSpace(string(out)))
-	}
-	return dir, nil
-}
-
-func splitGitRef(s string) (url, ref string) {
-	i := strings.LastIndex(s, "@")
-	if i > 0 {
-		candidate := s[i+1:]
-		if candidate != "" && !strings.ContainsAny(candidate, "/:") {
-			return s[:i], candidate
-		}
-	}
-	return s, ""
-}
-
 func decodeFile[T any](path string) (*T, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -690,38 +319,3 @@ func decodeFile[T any](path string) (*T, error) {
 }
 
 // pluginDirs lists the subdirectories of dir/kind that contain a manifest.
-func pluginDirs(dir, kind string) ([]string, error) {
-	return pluginDirsWithManifest(filepath.Join(dir, kind), manifestName(kind))
-}
-
-func pluginDirsWithManifest(root, manifest string) ([]string, error) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(root, e.Name(), manifest)); err == nil {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-	return names, nil
-}
-
-func manifestName(axis string) string {
-	switch axis {
-	case "origins":
-		return "origin.toml"
-	case "clients":
-		return "client.toml"
-	default:
-		return "component.toml"
-	}
-}
