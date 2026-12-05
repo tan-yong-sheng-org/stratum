@@ -1,0 +1,32 @@
+# origin.toml - manifest for the local origin plugin.
+#
+# The operator's own machine, managed like any other machine. The kit
+# calls the same verbs it calls for a remote origin; the difference is
+# entirely inside origin.sh, so components never branch on target type.
+#
+# There is nothing to install and no vendor to talk to, so cli = "none"
+# means origin.sh is self-contained.
+
+name = "local"
+description = "The operator's own machine (the laptop)."
+homepage = ""
+
+version = "1.0.0"
+min_kit_version = 1
+
+cli = "none"
+
+# Verbs this plugin implements.
+#
+#   exists <name>          always true - the operator's machine is there
+#   list                   the one machine
+#   exec <name> -- <cmd>   run a command on this machine
+#   push <name> <l> <r>    copy a file into place here
+#   pull <name> <r> <l>    copy a file out
+#   info <name>            hostname, user, home
+#   delete <name>          refused: stratum does not destroy its own host
+#
+# There is no `create`: the machine already exists. There is no
+# `ssh-config`: it is reached without ssh. There is no `url`: there is no
+# published port.
+verbs = ["exists", "list", "exec", "push", "pull", "info"]

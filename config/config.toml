@@ -79,6 +79,17 @@ type = "altare"
 team = "personal"
 location = "us-iad"
 
+# The operator's own machine. There is no vendor account behind it and no
+# credentials: the plugin runs commands here.
+#
+# It is adopted by construction. The laptop is not a disposable sandbox -
+# it is hand-modified and must never be destroyed by a deploy tool, so
+# `stratum delete` refuses it even with --force, and the origin itself
+# refuses the delete verb.
+[origins.here]
+type = "local"
+lifecycle = "adopted"
+
 # --- machines -------------------------------------------------------------
 # origin   = "<instance>"  -> a managed machine the kit can create/delete
 # (absent)                -> the machine already exists: it is yours,
@@ -176,6 +187,23 @@ daemon = true                 # run `magpie serve` as a user service (gateway + 
 # 3774) instead of the tailscale flow: the origin's `url` verb publishes
 # the port and returns its public URL.
 port = "3774"
+
+# The operator's own machine, managed like any other.
+#
+# The laptop is not just the control plane: it is also an environment
+# that can carry coding agents, so it gets the same treatment as a
+# sandbox. The local origin runs the commands here; nothing about the
+# components changes.
+#
+# It is an adopted machine (see [origins.here]): stratum did not create
+# it and does not destroy it. `stratum delete --host laptop` refuses.
+#
+# No clients: a client links a HOST into a control-plane app, and the
+# laptop is the control plane. Its agents are components, not clients.
+[machines.laptop]
+origin = "here"
+components = ["pi", "codex"]
+default_agent = "pi"
 
 # --- secrets --------------------------------------------------------------
 # A secret declares WHERE its value comes from. Which service puts it
