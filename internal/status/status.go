@@ -142,6 +142,28 @@ func Status(d *config.Doc, host string) (*Report, error) {
 			r.Problems = append(r.Problems, name+": missing required secret(s): "+strings.Join(missing, ", "))
 		}
 	}
+
+	// Drift: what the config says against what the lockfile says was
+	// applied. This is a config-side comparison only - it does not touch
+	// the machine, so it is safe in a plain `status`.
+	drift, err := CheckDrift(d, host)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range machines {
+		var mine []string
+		for _, f := range drift.Findings {
+			if f.Machine == name {
+				mine = append(mine, fmt.Sprintf("  %-22s %-10s %s", f.Component, f.Kind, f.Detail))
+			}
+		}
+		if len(mine) == 0 {
+			r.Lines = append(r.Lines, "machine "+name+"  drift: none")
+			continue
+		}
+		r.Lines = append(r.Lines, "machine "+name+"  drift:")
+		r.Lines = append(r.Lines, mine...)
+	}
 	return r, nil
 }
 

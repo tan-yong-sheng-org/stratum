@@ -11,3 +11,8 @@ __pycache__/
 # cmd/ or internal/ reads it, and the ADRs that still govern the Go
 # implementation are carried in docs/adr/.
 references/
+
+# Lockfiles record what was applied to each host. They are state about a
+# fleet, not source: they name machines and hosts, and they change on every
+# apply. The fleet's own copy lives in the config directory.
+locks/

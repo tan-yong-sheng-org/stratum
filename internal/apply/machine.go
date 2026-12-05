@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"stratum/internal/config"
+	"stratum/internal/lockfile"
 	"stratum/internal/plan"
 )
 
@@ -66,10 +67,36 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if err := applySecretEnv(mc, secretsDir); err != nil {
 		return err
 	}
+	// The lockfile is the record of what was actually applied. It is loaded
+	// before the run so a failed apply leaves the previous record intact,
+	// and updated only after the run succeeds.
+	lock, err := lockfile.Load(mc.d.Dir, name)
+	if err != nil {
+		return err
+	}
+	if lock == nil {
+		lock = &lockfile.Lock{Machine: name}
+	}
+	lock.Machine = name
+	if mc.m.Origin != nil {
+		lock.Origin = *mc.m.Origin
+	}
+	lock.KitVersion = mc.d.Config.Kit.Version
+
 	for _, c := range comps {
 		if err := applyComponent(mc, c, runDir, secretsDir); err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
+		recordApplied(mc, lock, c)
+	}
+	// The lockfile is written as soon as the components are done, before
+	// the clients run. A client link is a separate concern from what is on
+	// the host: if the link fails, the components ARE installed, and a
+	// lockfile that denied that would be wrong. A component failure above
+	// returns before this point, so the lockfile never claims a component
+	// that did not install.
+	if err := lock.Save(mc.d.Dir); err != nil {
+		return fmt.Errorf("write lockfile: %w", err)
 	}
 	for _, s := range steps {
 		if s.Kind == plan.KindClient {
@@ -80,6 +107,40 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 	fmt.Printf("[ok] machine %s applied\n", name)
 	return nil
+}
+
+// recordApplied writes one component's applied state into the lockfile.
+//
+// The config hash covers the component's MERGED configuration - the
+// per-machine settings merged with the component's own - because that is
+// what the install script actually saw. A secret value is not part of it:
+// a rotated secret must not look like config drift, and a secret must
+// never reach a file.
+func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
+	merged, err := componentConfig(mc.d, mc.m, c)
+	if err != nil {
+		// The merged config could not be built, so there is no hash to
+		// record. The component still applied; record what is known.
+		lock.Set(lockfile.Record{
+			Component:  c.Name,
+			Kind:       c.Kind,
+			Axis:       "components",
+			Version:    c.InstallVersion,
+			ConfigHash: "",
+		})
+		return
+	}
+	version := c.InstallVersion
+	if version == "" {
+		version = c.Version
+	}
+	lock.Set(lockfile.Record{
+		Component:  c.Name,
+		Kind:       c.Kind,
+		Axis:       "components",
+		Version:    version,
+		ConfigHash: lockfile.ConfigHash(merged),
+	})
 }
 
 // ensureOrigin makes sure the machine exists on its origin.

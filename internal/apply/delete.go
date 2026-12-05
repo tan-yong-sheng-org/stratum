@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"stratum/internal/config"
+	"stratum/internal/lockfile"
 	"stratum/internal/plan"
 )
 
@@ -90,6 +91,12 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 		if err := teardownKitLandings(mc); err != nil {
 			return err
 		}
+		// The components are gone, so the lockfile must not keep claiming
+		// they are applied. An uninstall-only run empties the lockfile but
+		// keeps the file, because the machine still exists.
+		if err := clearLockfile(d.Dir, opts.Host, m); err != nil {
+			return err
+		}
 	}
 	if opts.UninstallOnly {
 		fmt.Printf("[ok] components uninstalled on %s; machine kept\n", opts.Host)
@@ -118,6 +125,37 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 		if err := unlinkClient(d, clientName, opts.Host); err != nil {
 			fmt.Printf("[warn] client %s unlink failed: %v\n", clientName, err)
 		}
+	}
+	// The machine is gone, so its lockfile goes with it. The record of a
+	// machine that no longer exists would only mislead.
+	if err := removeLockfile(d.Dir, opts.Host); err != nil {
+		return err
+	}
+	return nil
+}
+
+// clearLockfile empties a machine's lockfile after its components were
+// uninstalled. The file stays: the machine still exists, and an empty
+// lockfile says "nothing is applied" honestly, which is different from
+// "no record".
+func clearLockfile(configDir, machine string, m config.Machine) error {
+	lock, err := lockfile.Load(configDir, machine)
+	if err != nil {
+		return err
+	}
+	if lock == nil {
+		return nil
+	}
+	lock.Components = map[string]lockfile.Record{}
+	return lock.Save(configDir)
+}
+
+// removeLockfile deletes a machine's lockfile. A missing lockfile is not an
+// error: there is nothing to remove.
+func removeLockfile(configDir, machine string) error {
+	err := os.Remove(lockfile.Path(configDir, machine))
+	if err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	return nil
 }
@@ -213,7 +251,9 @@ func unlinkClient(d *config.Doc, clientName, host string) error {
 	if !strings.HasPrefix(path, "/") {
 		path = d.PluginDir("clients", clientName) + "/" + path
 	}
-	out, code, err := runCapture(path, []string{host}, nil)
+	out, code, err := runCapture(path, []string{host}, map[string]string{
+		"STRATUM_STATE_DIR": d.Dir,
+	})
 	if out != "" {
 		fmt.Print(out)
 	}
