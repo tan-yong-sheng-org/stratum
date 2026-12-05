@@ -1,0 +1,46 @@
+# client.toml - manifest for the herdr-app client.
+#
+# A client links a deployed host into an app on the OPERATOR's machine.
+# It is the third plugin axis:
+#
+#   origins/<name>/  how to get a machine      (control plane -> cloud API)
+#   services/<name>/   what to put on it         (runs on the target)
+#   clients/<name>/    how to link it to a local app  (control plane -> local app)
+#
+# Herdr's model is SSH-based, not token-based: `hc machine add` connects
+# to a remote hc server over SSH (or --via for a custom transport). The
+# kit passes the origin's ssh-config block to link.sh as $3, and link.sh
+# writes it to a temp file for `ssh -F`.
+#
+# The remote half (remote-link.sh) runs on the TARGET and ensures hc is
+# installed and its server is running. It prints nothing the control half
+# needs - the SSH config is the pairing.
+
+name = "herdr-app"
+description = "Links a deployed host into the Herdr desktop app on the operator's machine."
+
+version = "1.0.0"
+min_kit_version = 1
+
+# The operator-side CLI this plugin drives.
+local_bin = "hc"
+
+verbs = ["link", "unlink", "status"]
+
+# [config] keys a machine may override via
+# [machines.<name>.overrides.herdr-app]. Anything else is a config error.
+per_machine = ["label", "session", "temp"]
+
+[scripts]
+link = "link.sh"
+unlink = "unlink.sh"
+remote_link = "remote-link.sh"
+remote_unlink = "remote-unlink.sh"
+
+[config]
+# Label shown for the linked machine in Herdr.
+label = "stratum"
+# The hc session on the target (default: its default session).
+session = ""
+# Mark the machine short-lived (a sandbox for a task).
+temp = false

@@ -1,0 +1,29 @@
+# component.toml - manifest for herdr-core (hc).
+#
+# kind = "install": the herdr-core CLI and server. The herdr-app client
+# plugin links machines into the Herdr desktop app over SSH using hc.
+#
+# This is the target-side half: hc must be installed and its server running
+# before `hc machine add` can reach it from the operator's machine.
+
+name = "herdr-core"
+description = "The herdr-core CLI (hc) and headless server."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "bare"
+
+daemon = true
+
+probe = "hc --version"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+update = "update.sh"
+install_version = "latest"
+
+[config]
+# The release channel the installer tracks.
+channel = "latest"

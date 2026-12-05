@@ -31,9 +31,9 @@ echo "    [..] codex ${version}"
 curl -fsSL "$url" -o "$tmp/codex.tar.gz"
 tar -xzf "$tmp/codex.tar.gz" -C "$tmp"
 
-# The archive holds the binary at its root on recent releases and under
-# bin/ on older ones; accept either.
-bin="$tmp/codex"
+# The archive holds one file named for the target triple at its root.
+bin="$tmp/codex-x86_64-unknown-linux-musl"
+[ -x "$bin" ] || bin="$tmp/codex"
 [ -x "$bin" ] || bin="$tmp/bin/codex"
 [ -x "$bin" ] || { echo "    [FAIL] no codex binary in ${asset}" >&2; exit 1; }
 

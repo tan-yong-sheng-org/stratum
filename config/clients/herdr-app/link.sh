@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# link.sh - link a deployed host into the Herdr app on THIS machine.
+#
+# Run on the CONTROL PLANE by the kit. This is the control half of linking;
+# the target half (ensuring hc is running) lives in remote-link.sh.
+#
+# The kit runs remote-link.sh on the target and pipes its output here:
+#
+#   remote-link.sh | link.sh [access] [label] [ssh_config]
+#
+# $3 is the origin's ssh-config Host block (empty when the origin has no
+# ssh-config verb). When present, this script writes it to a temp file and
+# points `ssh -F` at it, so the key material never touches ~/.ssh/config.
+#
+# Herdr's `hc machine add` connects over SSH. The --via option accepts a
+# command that receives a shell line as its last argument, which is how
+# stratum's transport could substitute for ssh - but the ssh-config block
+# is the simpler path when the origin provides one.
+#
+# Exit 0 when the machine is linked.
+set -uo pipefail
+
+ACCESS="${1:-full-access}"
+LABEL="${2:-stratum}"
+SSH_CONFIG="${3:-}"
+
+export PATH="$HOME/.local/bin:$PATH"
+
+if ! command -v hc >/dev/null 2>&1; then
+  echo "    [FAIL] hc is not installed on this machine" >&2
+  exit 1
+fi
+
+# --- 1. check the target is ready ---------------------------------------------
+READY=""
+while IFS= read -r l; do
+  case "$l" in
+    HC_READY:*) READY="${l#HC_READY: }" ;;
+    HC_FAIL:*)  echo "    [FAIL] target: ${l#HC_FAIL: }" >&2; exit 1 ;;
+  esac
+done
+
+if [ -z "$READY" ]; then
+  echo "    [FAIL] target did not report HC_READY" >&2
+  exit 1
+fi
+
+# --- 2. write the SSH config to a temp file -----------------------------------
+SSH_CONFIG_FILE=""
+if [ -n "$SSH_CONFIG" ]; then
+  SSH_CONFIG_FILE="$(mktemp /tmp/stratum-herdr-ssh.XXXXXX)"
+  printf '%s\n' "$SSH_CONFIG" > "$SSH_CONFIG_FILE"
+  chmod 600 "$SSH_CONFIG_FILE"
+  trap 'rm -f "$SSH_CONFIG_FILE"' EXIT
+fi
+
+# --- 3. add the machine --------------------------------------------------------
+# hc machine add takes an SSH target. With a config file, the Host name
+# from the block is the target; without one, we cannot link.
+if [ -z "$SSH_CONFIG_FILE" ]; then
+  echo "    [FAIL] no SSH config from origin; herdr-app needs an origin with ssh-config" >&2
+  exit 1
+fi
+
+# Extract the Host name from the config block.
+HOST_NAME="$(grep -m1 '^Host ' "$SSH_CONFIG_FILE" | awk '{print $2}')"
+if [ -z "$HOST_NAME" ]; then
+  echo "    [FAIL] ssh-config block has no Host entry" >&2
+  exit 1
+fi
+
+# hc machine add reads ~/.ssh/config by default. We need it to read our
+# temp file instead. hc does not expose a --config flag, so we use the
+# SSH_CONFIG_FILE environment variable that OpenSSH respects... but hc
+# may not pass it through. The reliable path is to append the block to
+# ~/.ssh/config temporarily, or use --via with an ssh -F wrapper.
+#
+# --via is the cleaner path: it accepts a command that receives a shell
+# line as its last argument. We wrap ssh -F <file> so hc's internal ssh
+# calls go through our config.
+VIA_CMD="ssh -F $SSH_CONFIG_FILE"
+
+if hc machine add --via "$VIA_CMD" --name "$LABEL" "$HOST_NAME" 2>&1; then
+  echo "    [OK] herdr machine linked: $LABEL ($HOST_NAME)"
+else
+  echo "    [FAIL] hc machine add failed" >&2
+  exit 1
+fi

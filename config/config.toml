@@ -151,8 +151,8 @@ origin = "work"
 # reached over the tailnet (100.94.91.88:3425), so pi/default needs it.
 # The fresh auth key lives in auth.json secrets.tailscale-auth-key and
 # ephemeral nodes are disabled tailnet-side, so the node survives reboot.
-components = ["tailscale", "magpie", "magpie-agent-routing", "pi", "codex", "t3", "t3-transport"]
-clients = ["t3"]
+components = ["tailscale", "magpie", "magpie-agent-routing", "pi", "codex", "t3", "t3-transport", "herdr-core"]
+clients = ["t3", "herdr-app"]
 secrets = []
 # pi stays the default: it is the agent the fleet's extensions, packages
 # and dotfiles are written for. codex is installed alongside it, and a

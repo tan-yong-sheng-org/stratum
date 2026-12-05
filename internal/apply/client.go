@@ -57,8 +57,15 @@ func applyClient(mc *ctx, name string, runDir string) error {
 		return fmt.Errorf("remote link exited %d: %s", code, strings.TrimSpace(remoteOut))
 	}
 
+	// Some clients link over SSH rather than a minted token (herdr's
+	// `hc machine add`). The origin's ssh-config verb prints a Host block;
+	// the client script parses the target and key material out of it. Empty
+	// when the origin has no ssh-config verb or it fails - the client then
+	// falls back to whatever its remote script printed.
+	sshConfig := clientSSHConfig(mc)
+
 	linkPath := filepath.Join(localDir, localScript)
-	cmd := exec.Command("bash", linkPath, access, label)
+	cmd := exec.Command("bash", linkPath, access, label, sshConfig)
 	cmd.Stdin = strings.NewReader(remoteOut)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -70,6 +77,25 @@ func applyClient(mc *ctx, name string, runDir string) error {
 	}
 	fmt.Printf("[ok] client %s linked\n", name)
 	return nil
+}
+
+// clientSSHConfig asks the origin for an SSH config Host block for this
+// machine. It returns the block text (HostName, User, Port, IdentityFile,
+// CertificateFile, ...) or "" when the origin cannot provide one.
+//
+// The client script writes the block to a temp file and points its CLI at
+// it with `ssh -F`, so the key material never touches the user's
+// ~/.ssh/config.
+func clientSSHConfig(mc *ctx) string {
+	out, code, err := runCapture(mc.script, []string{"ssh-config", mc.name}, mc.env)
+	if err != nil || code != 0 {
+		return ""
+	}
+	// The block must name a Host and a HostName to be usable.
+	if !strings.Contains(out, "HostName") {
+		return ""
+	}
+	return out
 }
 
 // clientPortURL asks the origin for the public URL of one published port
