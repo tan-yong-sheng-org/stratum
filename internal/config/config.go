@@ -47,6 +47,13 @@ type Config struct {
 	Origins  map[string]Origin  `toml:"origins"`
 	Machines map[string]Machine `toml:"machines"`
 	Secrets  map[string]Secret  `toml:"secrets"`
+	Stacks   StackConfig        `toml:"stacks"`
+}
+
+// StackConfig is the [stacks] table: which presets are switched on. Presence
+// of a stack in stacks/ installs nothing on its own.
+type StackConfig struct {
+	Enabled []string `toml:"enabled"`
 }
 
 // Kit holds fleet-wide settings.
@@ -207,6 +214,12 @@ type Doc struct {
 	Origins    map[string]*OriginPlugin
 	Components map[string]*Component
 	Clients    map[string]*ClientPlugin
+	// Stacks holds the enabled stack manifests, keyed by name. Empty when
+	// [stacks] enabled is empty.
+	Stacks map[string]*Stack
+	// Provenance records where each machine, component and client came from.
+	// Nil when no stack is enabled.
+	Provenance *Provenance
 	// PluginDirs maps "<axis>/<key>" to the directory a plugin's files live
 	// in. Built-ins resolve under Dir; sourced plugins may live elsewhere.
 	PluginDirs map[string]string
@@ -301,6 +314,12 @@ func Load(dir string) (*Doc, error) {
 	}
 
 	if err := doc.loadSources(); err != nil {
+		return nil, err
+	}
+	// Stacks expand last: they need the plugin maps so a stack can name any
+	// component or client the kit provides, and crossRefs (run by Validate)
+	// then sees the machines they created.
+	if err := doc.expandStacks(); err != nil {
 		return nil, err
 	}
 	return doc, nil

@@ -1,10 +1,16 @@
 # Stacks: presets as plugins
 
-Design advice, not built. A stack is a named set of components and
+Status: steps 1 and 2 of the suggested path are built. Provenance is
+`config.Provenance` (each plan step carries its `Owners`), and the stack
+axis expands `stacks/<name>/stack.toml` into machine declarations at load
+time. Step 3 (declarative install recipes) and `uninstall --stack` are not
+built.
+
+A stack is a named set of components and
 settings a machine can be given, so a new host is described by name
 rather than by a copied list.
 
-## 8. Stack axis (presets as plugins) - design advice, not built
+## 8. Stack axis (presets as plugins) - provenance and expansion built
 
 External review (peer session, 2026-12-02) of the preset idea: "2 instabox
 VMs with agent-browser" and "3 instabox VMs with magpie + t3 daemon" as
@@ -33,9 +39,8 @@ version = "1.0.0"
 min_kit_version = 1
 
 origin = "ib-hk"                    # an existing [origins.<name>]
-machines = ["browser-1", "browser-2"]   # explicit names, never a count
+members = ["browser-1", "browser-2"] # explicit names, never a count
 components = ["pi", "agent-browser"]
-after = []
 
 [machines.browser-1]                # per-member overrides, same merge rules
 ```
@@ -47,6 +52,11 @@ enabled = ["vm-fleet-browser"]      # the only switch; absent means off
 ```
 
 Four rules (all proven by the baseline's lib/packs.sh / ADR-018):
+
+0. The member list is `members`, not `machines`. TOML cannot give one key
+   both an array (`machines = [...]`) and a table (`[machines.<name>]`), so
+   the list and the per-member overrides had to split. `members` names the
+   machines; `machines` holds their overrides.
 
 1. Enabled is the only switch. Presence in a directory installs nothing.
 2. Explicit machine names, not a count (a count renumbers on delete and

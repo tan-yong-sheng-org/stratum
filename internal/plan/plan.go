@@ -26,6 +26,10 @@ type Step struct {
 	Target  string
 	Action  string
 	Detail  string
+	// Owners names where this step came from: config.toml for a hand-declared
+	// entry, plus any stacks that contribute it. Empty when no stack is
+	// enabled.
+	Owners []string
 }
 
 // Options narrows a plan.
@@ -60,6 +64,7 @@ func Build(d *config.Doc, opts Options) ([]Step, error) {
 				Target:  compName,
 				Action:  actionFor(c.Kind),
 				Detail:  componentDetail(d, c, m, d.Config.Kit.DefaultRuntime),
+				Owners:  owners(d, config.ProvComponent, name, compName),
 			})
 		}
 
@@ -74,16 +79,27 @@ func Build(d *config.Doc, opts Options) ([]Step, error) {
 				Target:  clientName,
 				Action:  "link",
 				Detail:  "via " + clientName + " on the control plane",
+				Owners:  owners(d, config.ProvClient, name, clientName),
 			})
 		}
 	}
 	return steps, nil
 }
 
+// owners reports who contributed a step: config.toml for a hand-declared
+// entry, plus any stacks that claim it.
+func owners(d *config.Doc, kind, machine, target string) []string {
+	if d.Provenance == nil {
+		return nil
+	}
+	return d.Provenance.Owners(config.Ref{Kind: kind, Machine: machine, Target: target})
+}
+
 // originStep describes how the machine comes to exist.
 func originStep(d *config.Doc, name string, m config.Machine) Step {
 	if m.Origin == nil {
-		return Step{Machine: name, Kind: KindOrigin, Target: "ssh", Action: "reach", Detail: m.Address}
+		return Step{Machine: name, Kind: KindOrigin, Target: "ssh", Action: "reach", Detail: m.Address,
+			Owners: owners(d, config.ProvMachine, name, "")}
 	}
 	inst := d.Config.Origins[*m.Origin]
 	detail := "origin " + inst.Type
@@ -101,7 +117,8 @@ func originStep(d *config.Doc, name string, m config.Machine) Step {
 		}
 		detail += " (" + strings.Join(parts, " ") + ")"
 	}
-	return Step{Machine: name, Kind: KindOrigin, Target: *m.Origin, Action: "ensure exists", Detail: detail}
+	return Step{Machine: name, Kind: KindOrigin, Target: *m.Origin, Action: "ensure exists", Detail: detail,
+		Owners: owners(d, config.ProvMachine, name, "")}
 }
 
 // actionFor maps a component kind to the verb the kit uses.

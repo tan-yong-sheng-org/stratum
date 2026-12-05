@@ -193,6 +193,20 @@ func show(dir string) error {
 	return nil
 }
 
+// ownerSuffix renders the provenance of a step for the plan listing. A
+// hand-declared step shows nothing; anything a stack touches shows every
+// owner, so a shared component reads "[config.toml, fleet]" rather than
+// looking stack-owned.
+func ownerSuffix(owners []string) string {
+	if len(owners) == 0 {
+		return ""
+	}
+	if len(owners) == 1 && owners[0] == "config.toml" {
+		return ""
+	}
+	return "  [" + strings.Join(owners, ", ") + "]"
+}
+
 func runPlan(args []string) error {
 	dirArg, rest := splitDir(args)
 	opts := plan.Options{}
@@ -238,7 +252,7 @@ func runPlan(args []string) error {
 			fmt.Printf("%s\n", s.Machine)
 		}
 		n++
-		fmt.Printf("  %d. %-8s %-14s %-12s %s\n", n, s.Kind, s.Target, s.Action, s.Detail)
+		fmt.Printf("  %d. %-8s %-14s %-12s %s%s\n", n, s.Kind, s.Target, s.Action, s.Detail, ownerSuffix(s.Owners))
 	}
 	fmt.Printf("\n%d step(s)\n", len(steps))
 	return nil

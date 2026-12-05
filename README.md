@@ -16,6 +16,13 @@ Three plugin axes, named for **where the code runs**:
 | Components | `config/components/` | What is on the target host? |
 | Clients | `config/clients/` | What on my laptop points at a host? |
 
+A fourth, data-only axis sits beside them: **stacks** (`config/stacks/`).
+A stack is a named preset that contributes machines, and the components,
+clients and settings they carry. It is switched on by `[stacks] enabled` in
+`config.toml` and expands into ordinary machine declarations at load time,
+so nothing downstream changes. See
+[docs/design/stacks.md](docs/design/stacks.md).
+
 Four component kinds, discriminated by `kind` in `component.toml`:
 
 | Kind | Meaning | Example |
@@ -54,7 +61,8 @@ The kit reads `~/.config/stratum/` by default, or the directory you pass.
   the way it does
 - [docs/design/accounts-and-origins.md](docs/design/accounts-and-origins.md) -
   how a machine resolves to its origin
-- [docs/design/stacks.md](docs/design/stacks.md) - stacks, proposed not built
+- [docs/design/stacks.md](docs/design/stacks.md) - stacks: provenance and
+  expansion built; declarative recipes and `uninstall --stack` not built
 - [docs/design/runtime-secrets.md](docs/design/runtime-secrets.md) - fetching
   secrets at run time, proposed not built
 - [docs/design/implemented.md](docs/design/implemented.md) - what landed, and why

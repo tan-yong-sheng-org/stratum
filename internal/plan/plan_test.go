@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -75,5 +77,88 @@ func TestComponentDetailResolvesWildcardTargets(t *testing.T) {
 	got = componentDetail(d, c, config.Machine{Components: []string{"pi"}}, "bare")
 	if !strings.Contains(got, "via pi") || strings.Contains(got, "no agent") {
 		t.Fatalf("named target mishandled: %q", got)
+	}
+}
+
+func TestBuildReportsStackOwners(t *testing.T) {
+	dir := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		full := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("config.toml", `
+[kit]
+version = 1
+
+[origins.work]
+type = "instabox"
+
+[machines.box]
+origin = "work"
+components = ["pi"]
+
+[stacks]
+enabled = ["fleet"]
+`)
+	write("origins/instabox/origin.toml", `
+name = "instabox"
+version = "1.0.0"
+min_kit_version = 1
+cli = "instabox"
+verbs = ["exists"]
+`)
+	write("components/pi/component.toml", `
+name = "pi"
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+install = "install.sh"
+`)
+	write("stacks/fleet/stack.toml", `
+name = "fleet"
+version = "1.0.0"
+min_kit_version = 1
+origin = "work"
+members = ["box", "fresh"]
+components = ["pi"]
+`)
+
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := Build(d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ownersOf := func(machine, kind, target string) []string {
+		for _, s := range steps {
+			if s.Machine == machine && string(s.Kind) == kind && s.Target == target {
+				return s.Owners
+			}
+		}
+		t.Fatalf("no step for %s %s %s", machine, kind, target)
+		return nil
+	}
+
+	// box's pi is hand-declared AND contributed by the stack.
+	if got := ownersOf("box", "component", "pi"); !reflect.DeepEqual(got, []string{"config.toml", "fleet"}) {
+		t.Fatalf("box pi owners = %v, want [config.toml fleet]", got)
+	}
+	// fresh's pi comes only from the stack.
+	if got := ownersOf("fresh", "component", "pi"); !reflect.DeepEqual(got, []string{"fleet"}) {
+		t.Fatalf("fresh pi owners = %v, want [fleet]", got)
+	}
+	// fresh itself is created by the stack.
+	if got := ownersOf("fresh", "origin", "work"); !reflect.DeepEqual(got, []string{"fleet"}) {
+		t.Fatalf("fresh origin owners = %v, want [fleet]", got)
 	}
 }

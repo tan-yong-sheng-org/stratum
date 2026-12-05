@@ -92,6 +92,22 @@
    "additionalProperties": {
     "$ref": "#/$defs/secret"
    }
+  },
+  "stacks": {
+   "type": "object",
+   "description": "Enabled stacks. Presence of a stack in stacks/ installs nothing on its own; only names listed here contribute machines and components.",
+   "additionalProperties": false,
+   "properties": {
+    "enabled": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "default": [],
+     "description": "Names of stacks under stacks/ to switch on."
+    }
+   }
   }
  },
  "$defs": {

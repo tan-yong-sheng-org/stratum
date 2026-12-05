@@ -1,0 +1,27 @@
+# Example stack: NOT enabled. Copy it, rename it, and list the new name in
+# [stacks] enabled in config.toml to switch it on.
+#
+# A stack contributes machines and the components, clients and settings they
+# carry. It expands into ordinary machine declarations at load time, so
+# plan/apply/status see the same fleet either way. See docs/design/stacks.md.
+
+name    = "example"
+version = "1.0.0"
+min_kit_version = 1
+
+# Every member inherits these. A member overrides any of them in
+# [machines.<name>] below.
+origin     = "work"          # an existing [origins.<name>] instance
+components = ["pi"]
+clients    = ["t3"]
+default_agent = "pi"
+
+# Machine names, explicitly. Never a count: a count renumbers when a machine
+# is deleted and silently creates a different fleet.
+members = ["example-box-1", "example-box-2"]
+
+# Per-member overrides. A field a member sets replaces the inherited value;
+# maps (env, secret_env, origin_settings) merge per key, member winning.
+#
+# [machines.example-box-1]
+# components = ["pi"]        # replaces the inherited list, it does not append

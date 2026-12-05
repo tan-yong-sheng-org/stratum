@@ -46,6 +46,9 @@ func Validate(dir string) []Problem {
 	problems = append(problems, schemas.validatePlugins(kitDir, "origins", "origin.toml", "origin.schema.json")...)
 	problems = append(problems, schemas.validatePlugins(kitDir, "components", "component.toml", "component.schema.json")...)
 	problems = append(problems, schemas.validatePlugins(kitDir, "clients", "client.toml", "client.schema.json")...)
+	// Stacks are fleet data, not kit plugins, so they live in the config
+	// directory rather than the kit directory (ADR-002).
+	problems = append(problems, schemas.validatePlugins(dir, "stacks", "stack.toml", "stack.schema.json")...)
 
 	doc, err := Load(dir)
 	if err != nil {
@@ -530,6 +533,98 @@ func (d *Doc) crossRefs() []Problem {
 		if !pluginNameOK(o.Name, originName) {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("name = %q does not match its directory %q", o.Name, originName)})
+		}
+	}
+
+	problems = append(problems, d.stackRefs()...)
+
+	return problems
+}
+
+// stackRefs checks the enabled stacks themselves. The machines a stack
+// creates are already checked by the machine loop above, because expansion
+// put them there; this checks what only the stack manifest can get wrong.
+func (d *Doc) stackRefs() []Problem {
+	var problems []Problem
+
+	for _, name := range d.Config.Stacks.Enabled {
+		at := "stacks." + name
+		if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+			problems = append(problems, Problem{"config.toml",
+				fmt.Sprintf("stacks.enabled lists %q, which is not a usable stack directory name", name)})
+			continue
+		}
+
+		st, ok := d.Stacks[name]
+		if !ok {
+			// Load already failed on a missing or unreadable stack, so this
+			// is only reachable if expansion never ran.
+			continue
+		}
+
+		manifest := "stacks/" + name + "/stack.toml"
+		if st.Name != "" && st.Name != name {
+			problems = append(problems, Problem{manifest,
+				fmt.Sprintf("name = %q does not match its directory %q", st.Name, name)})
+		}
+		if st.MinKitVersion > KitVersion {
+			problems = append(problems, Problem{manifest,
+				fmt.Sprintf("min_kit_version = %d is newer than this kit (%d)", st.MinKitVersion, KitVersion)})
+		}
+		if len(st.Members) == 0 {
+			problems = append(problems, Problem{manifest, "members is empty; a stack must name its machines"})
+		}
+
+		memberSet := map[string]bool{}
+		for _, member := range st.Members {
+			if member == "" {
+				problems = append(problems, Problem{manifest, "members lists an empty name"})
+				continue
+			}
+			if memberSet[member] {
+				problems = append(problems, Problem{manifest,
+					fmt.Sprintf("members lists %q twice", member)})
+			}
+			memberSet[member] = true
+		}
+
+		// A per-member override must name a member, or it silently applies
+		// to nothing.
+		for _, key := range sortedKeys(st.Machines) {
+			if !memberSet[key] {
+				problems = append(problems, Problem{manifest,
+					fmt.Sprintf("machines.%s is not in members", key)})
+			}
+		}
+
+		// Components and clients the stack names must exist. On a created
+		// machine the machine loop already reports these, but a stack that
+		// only contributes to config.toml machines can still name a bad one,
+		// and the stack is the better place to say so.
+		checkComponents := func(where string, list []string) {
+			for _, ref := range list {
+				if _, ok := d.Components[ref]; !ok {
+					problems = append(problems, Problem{manifest,
+						fmt.Sprintf("%s names %q, which is not a component", where, ref)})
+				}
+			}
+		}
+		checkClients := func(where string, list []string) {
+			for _, ref := range list {
+				if _, ok := d.Clients[ref]; !ok {
+					problems = append(problems, Problem{manifest,
+						fmt.Sprintf("%s names %q, which is not a client", where, ref)})
+				}
+			}
+		}
+
+		checkComponents(at, st.Components)
+		checkClients(at, st.Clients)
+		for _, member := range sortedKeys(st.Machines) {
+			over := st.Machines[member]
+			where := fmt.Sprintf("machines.%s", member)
+			checkComponents(where, over.Components)
+			checkClients(where, over.Clients)
 		}
 	}
 
