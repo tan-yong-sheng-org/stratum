@@ -69,18 +69,12 @@ if [ -z "$HOST_NAME" ]; then
   exit 1
 fi
 
-# hc machine add reads ~/.ssh/config by default. We need it to read our
-# temp file instead. hc does not expose a --config flag, so we use the
-# SSH_CONFIG_FILE environment variable that OpenSSH respects... but hc
-# may not pass it through. The reliable path is to append the block to
-# ~/.ssh/config temporarily, or use --via with an ssh -F wrapper.
-#
-# --via is the cleaner path: it accepts a command that receives a shell
-# line as its last argument. We wrap ssh -F <file> so hc's internal ssh
-# calls go through our config.
-VIA_CMD="ssh -F $SSH_CONFIG_FILE"
+# hc machine add --via takes a command prefix; it appends a shell line to
+# run on the remote as the last argument. The host goes inside the command
+# itself, not as a positional target (which --via rejects).
+VIA_CMD="ssh -F $SSH_CONFIG_FILE $HOST_NAME"
 
-if hc machine add --via "$VIA_CMD" --name "$LABEL" "$HOST_NAME" 2>&1; then
+if hc machine add --via "$VIA_CMD" --name "$LABEL" 2>&1; then
   echo "    [OK] herdr machine linked: $LABEL ($HOST_NAME)"
 else
   echo "    [FAIL] hc machine add failed" >&2
