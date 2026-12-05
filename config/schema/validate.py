@@ -26,7 +26,41 @@ except ImportError:  # pragma: no cover
     sys.exit("needs jsonschema: pip install jsonschema referencing")
 
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(__file__))
-SCHEMA_DIR = os.path.join(ROOT, "schema")
+
+
+def has_plugin_dirs(d):
+    """A config dir carrying plugin dirs is its own kit dir (matches KitDir in Go)."""
+    for axis in ("origins", "components", "clients"):
+        adir = os.path.join(d, axis)
+        if not os.path.isdir(adir):
+            continue
+        if any(os.path.isdir(os.path.join(adir, n)) for n in os.listdir(adir)):
+            return True
+    return False
+
+
+def kit_dir():
+    """Built-ins are program code and live outside the fleet config (ADR-002)."""
+    explicit = os.environ.get("STRATUM_KIT_DIR")
+    if explicit:
+        return os.path.abspath(explicit)
+    if has_plugin_dirs(ROOT):
+        return ROOT
+    cand = os.path.join(os.path.expanduser("~"), ".stratum", "kit")
+    return cand if os.path.isdir(cand) else ROOT
+
+
+KIT = kit_dir()
+SCHEMA_DIR = os.path.join(KIT, "schema")
+if not os.path.isdir(SCHEMA_DIR):
+    SCHEMA_DIR = os.path.join(ROOT, "schema")
+USER_HOME = os.environ.get("STRATUM_USER_HOME") or os.path.join(
+    os.path.expanduser("~"), ".stratum", "plugins"
+)
+# Roots whose manifests the kit loads: built-ins, then user plugins when present.
+PLUGIN_ROOTS = [KIT]
+if has_plugin_dirs(USER_HOME):
+    PLUGIN_ROOTS.append(USER_HOME)
 
 problems = []
 
@@ -45,7 +79,10 @@ def load_toml(path):
 
 
 def rel(path):
-    return os.path.relpath(path, ROOT)
+    for base in (ROOT, KIT, USER_HOME):
+        if path == base or path.startswith(base + os.sep):
+            return os.path.relpath(path, base)
+    return path
 
 
 def load_schemas():
@@ -104,33 +141,44 @@ def main():
     if cfg is not None:
         validate_against("config.schema.json", schemas, registry, cfg_path, cfg)
 
-    for path in sorted(glob.glob(os.path.join(ROOT, "origins", "*", "origin.toml"))):
+    # Validate every manifest the kit would load. Built-ins from the kit dir
+    # are named bare; user plugins are named user/<key> (ADR-002).
+    def scan(axis, manifest):
+        for root in PLUGIN_ROOTS:
+            for path in sorted(glob.glob(os.path.join(root, axis, "*", manifest))):
+                yield root, path
+
+    def plugin_key(root, path, data):
+        name = data.get("name") or os.path.basename(os.path.dirname(path))
+        return name if root == KIT else "user/" + name
+
+    for _, path in scan("origins", "origin.toml"):
         data = load_toml(path)
         if data is not None:
             validate_against("origin.schema.json", schemas, registry, path, data)
 
     components = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "components", "*", "component.toml"))):
+    for root, path in scan("components", "component.toml"):
         data = load_toml(path)
         if data is None:
             continue
         validate_against("component.schema.json", schemas, registry, path, data)
-        components[data.get("name", os.path.basename(os.path.dirname(path)))] = data
+        components[plugin_key(root, path, data)] = data
 
     clients = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "clients", "*", "client.toml"))):
+    for root, path in scan("clients", "client.toml"):
         data = load_toml(path)
         if data is None:
             continue
         validate_against("client.schema.json", schemas, registry, path, data)
-        clients[data.get("name", os.path.basename(os.path.dirname(path)))] = data
+        clients[plugin_key(root, path, data)] = data
 
     # --- cross references ---------------------------------------------------
     if cfg is not None:
         registered = set(cfg.get("secrets", {}))
         plugin_names = {
             os.path.basename(os.path.dirname(p))
-            for p in glob.glob(os.path.join(ROOT, "origins", "*", "origin.toml"))
+            for p in glob.glob(os.path.join(KIT, "origins", "*", "origin.toml"))
         }
         component_names = set(components)
         client_names = set(clients)
@@ -157,15 +205,17 @@ def main():
                 if sec not in registered:
                     fail(f"config.toml: machines.{mname}.secrets has '{sec}' but it is not in [secrets]")
             for cname, overrides in machine.get("overrides", {}).items():
-                if cname not in components:
-                    fail(f"config.toml: machines.{mname}.overrides.{cname}: no such component")
+                # A name is either a component or a client; both allow overrides.
+                if cname not in components and cname not in clients:
+                    fail(f"config.toml: machines.{mname}.overrides.{cname}: no such component or client")
                     continue
-                allowed = set(components[cname].get("per_machine", []))
+                allowed = set(components.get(cname, {}).get("per_machine", []))
+                allowed |= set(clients.get(cname, {}).get("per_machine", []))
                 for key in overrides:
                     if key not in allowed:
                         fail(
                             f"config.toml: machines.{mname}.overrides.{cname}.{key} "
-                            f"is not in the component's per_machine list {sorted(allowed)}"
+                            f"is not in that component's per_machine list {sorted(allowed)}"
                         )
 
         for cname, manifest in components.items():
@@ -182,6 +232,10 @@ def main():
                 elif components[target].get("kind") != "agent":
                     fail(f"components/{cname}: targets = '{target}' is a '{components[target].get('kind')}' component, not an agent")
             for ref in manifest.get("config", {}).get("agents", []):
+                if ref == "*":
+                    # The wildcard means every agent-kind component on the
+                    # machine (TargetAllAgents), so there is nothing to resolve.
+                    continue
                 if ref not in component_names:
                     fail(f"components/{cname}: config.agents names '{ref}', which is not a component")
                 elif components[ref].get("kind") != "agent":

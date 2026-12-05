@@ -1,6 +1,19 @@
-# stratum - user config directory
+# stratum - configuration and plugin layout
 
-Copy this directory to `~/.config/stratum/`.
+This directory is the kit source. It holds two different things, and an
+install splits them apart:
+
+```
+config/{origins,components,clients}/   built-in plugins  -> ~/.stratum/kit/
+config/schema/                         JSON Schemas      -> ~/.stratum/kit/
+config/config.toml                     fleet intent      -> ~/.config/stratum/
+config/auth.json                       secret values     -> ~/.config/stratum/
+```
+
+Copying this whole directory to `~/.config/stratum/` still works, because a
+config directory that carries plugin directories is treated as its own kit
+directory. It just keeps the fleet config mixed with plugin code, which is
+the layout ADR-002 splits apart.
 
 ## Layout
 
@@ -282,7 +295,7 @@ list; every secret binding is registered). It needs `jsonschema` and
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install jsonschema referencing
-.venv/bin/python schema/validate.py ~/.config/stratum
+.venv/bin/python config/schema/validate.py ~/.config/stratum   # from the repo root
 ```
 
 It prints `clean` and exits 0, or lists every problem and exits 1.
