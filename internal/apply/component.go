@@ -214,9 +214,30 @@ func componentConfig(d *config.Doc, m config.Machine, c *config.Component) (map[
 	}
 
 	if list, ok := merged["agents"].([]any); ok {
-		merged["agents"] = d.ExpandAgentList(stringList(list), m)
+		names := d.ExpandAgentList(stringList(list), m)
+		merged["agents"] = names
+		// The agent names are component names; a script that has to run the
+		// agent's own CLI needs the executable name, which the contract
+		// declares and which may differ from the component name.
+		merged["agent_clis"] = agentCLIs(d, names)
 	}
 	return merged, nil
+}
+
+// agentCLIs returns the executable name of each named agent, in order.
+// An agent with no contract falls back to its component name, which is the
+// common case.
+func agentCLIs(d *config.Doc, names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		c := d.Components[name]
+		if c == nil || c.Agent == nil {
+			out = append(out, name)
+			continue
+		}
+		out = append(out, c.Agent.EffectiveCLI(name))
+	}
+	return out
 }
 
 // stringList converts a TOML array value to []string, dropping non-strings.

@@ -1,0 +1,55 @@
+# component.toml - manifest for the codex coding agent.
+#
+# kind = "agent": an install that also declares the agent contract, so
+# per-agent knowledge (where it keeps state, how it is pointed at a
+# gateway) lives here instead of in shell case statements.
+#
+# This is the second agent in the fleet, and the proof that the contract
+# is agent-agnostic: nothing here names pi, and the components that act on
+# agents ask for a capability rather than a CLI.
+
+name = "codex"
+description = "The codex coding agent CLI."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+
+runtime = "bare"
+
+daemon = false
+
+probe = "codex --version"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+update = "update.sh"
+# The pinned release is substituted by the kit; install.sh fetches that
+# exact version rather than tracking latest.
+install_version = "latest"
+
+# --- agent contract -------------------------------------------------------
+#
+# `capabilities` says what this agent can be asked to do. A component that
+# wants to route agents asks for "route"; one that installs packages asks
+# for "packages". The kit resolves that to the agents on the machine that
+# declare it.
+#
+# codex keeps its state in ~/.codex and reads MCP servers from
+# config.toml, so it declares mcp but not extensions or dotfiles: it has no
+# directory it watches for those.
+
+[agent]
+cli = "codex"
+config_dir = "~/.codex"
+config_path = "~/.codex/config.toml"
+route = "magpie codex {group}"
+# codex installs plugins with `codex plugin`, which is its own installer.
+package = "codex plugin install {source}"
+package_remove = "codex plugin remove {source}"
+capabilities = ["route", "packages", "mcp"]
+
+[config]
+# The release channel the installer tracks. "latest" follows the newest
+# stable release; a pinned version installs exactly that.
+channel = "latest"
