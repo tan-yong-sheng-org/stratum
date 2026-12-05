@@ -7,13 +7,22 @@ install splits them apart:
 config/{origins,components,clients}/   built-in plugins  -> ~/.stratum/kit/
 config/schema/                         JSON Schemas      -> ~/.stratum/kit/
 config/config.toml                     fleet intent      -> ~/.config/stratum/
-config/auth.json                       secret values     -> ~/.config/stratum/
+config/auth.example.json               secret template   -> cp to auth.json, fill in
 ```
 
 Copying this whole directory to `~/.config/stratum/` still works, because a
 config directory that carries plugin directories is treated as its own kit
 directory. It just keeps the fleet config mixed with plugin code, which is
 the layout ADR-002 splits apart.
+
+The secret file is `auth.example.json`, NOT `auth.json`, on purpose. A
+whole-directory copy must never produce a file named `auth.json`: that file
+holds live secret values, and a template copy would overwrite them with
+`REPLACE_ME` placeholders. Deploy with `cp config/auth.example.json
+~/.config/stratum/auth.json` (mode 0600) and fill in real values. A copy
+that predates this rename and carried `config/auth.json` was the root cause
+of the placeholder-rewriting incident: the deploy script copied the template
+over the live secrets.
 
 ## Layout
 

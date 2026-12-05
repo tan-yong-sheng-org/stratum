@@ -246,8 +246,12 @@ them all. Component resolution moved ahead of `ensureOrigin` too, since it is
 pure config work.
 
 **Placeholder detection (2026-07).** A third check rejects template values.
-The committed `config/auth.json` ships `REPLACE_ME` for every credential, so
-pointing `apply` at the repository config fails preflight - correctly. But the
+The committed `config/auth.example.json` ships `REPLACE_ME` for every
+credential (renamed from `config/auth.json` after the placeholder-rewriting
+incident: a whole-directory copy of the config dir overwrote the live
+`auth.json` with the template, destroying real secrets - the file is now
+named so a copy can never produce `auth.json`). Pointing `apply` at the
+repository config fails preflight - correctly. But the
 error used to read like a dead key, and the provider's own 401 (`malformed
 API key: expected ibk_...`) gave no hint that the config was a template. Now
 `isPlaceholder` matches whole values case-insensitively (`replace_me`, `todo`,
