@@ -220,7 +220,45 @@ func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 			return fmt.Errorf("push %s: %w", e.Name(), err)
 		}
 	}
-	return nil
+	// Restore the executable bits the origin's file API dropped.
+	//
+	// An origin's files endpoint uploads content, not mode, so a pushed
+	// script lands non-executable. The kit always invokes the entry script
+	// through `bash`, so install and uninstall still work - but a script
+	// that calls a sibling directly (`exec "$(dirname "$0")/install.sh"`)
+	// fails with permission denied. Chmod the local script names back to
+	// executable on the target so a component's own internal calls behave
+	// the same on every origin.
+	return mc.chmodExecutables(remoteDir, entries)
+}
+
+// chmodExecutables marks the pushed shell scripts executable on the target.
+func (c *ctx) chmodExecutables(remoteDir string, entries []os.DirEntry) error {
+	cmd := chmodExecutablesCommand(remoteDir, entries)
+	if cmd == "" {
+		return nil
+	}
+	return c.exec(cmd, nil)
+}
+
+// chmodExecutablesCommand builds the chmod command for the shell scripts
+// among the pushed entries. It returns "" when there is nothing to chmod.
+func chmodExecutablesCommand(remoteDir string, entries []os.DirEntry) string {
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sh") {
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	args := make([]string, 0, len(names))
+	for _, n := range names {
+		args = append(args, "'"+remoteDir+"/"+n+"'")
+	}
+	return "chmod +x " + strings.Join(args, " ")
 }
 
 // resolveSecret resolves a [secrets] registry entry to its value.
