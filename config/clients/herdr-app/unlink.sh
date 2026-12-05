@@ -3,14 +3,40 @@
 #
 # Run on the CONTROL PLANE by the kit.
 #
-# Usage: unlink.sh [access] [label] [ssh_config]
+# Usage: unlink.sh <machine-name>
+#
+# The kit passes the machine name, the same argument t3's unlink.sh takes.
+# link.sh records the label it used in
+# <state>/client-links/herdr-app/<machine>.json; this script reads that
+# first. When the record is absent (a link made before recording existed,
+# or a hand-made link) it falls back to the configured default label.
+#
+# `hc machine rm` needs the exact machine name, and the name is derived
+# from config this script cannot recompute - hence the record.
+#
+# Exit 0 when the machine is gone, including when it was never linked.
 set -uo pipefail
 
-ACCESS="${1:-full-access}"
-LABEL="${2:-stratum}"
-SSH_CONFIG="${3:-}"
+MACHINE="${1:-}"
 
 export PATH="$HOME/.local/bin:$PATH"
+
+if [ -z "$MACHINE" ]; then
+  echo "UNLINK_FAIL: no machine name given" >&2
+  exit 6
+fi
+
+STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
+RECORDED="$STATE_DIR/client-links/herdr-app/$MACHINE.json"
+
+# Resolve the label: recorded value first, then the plugin default.
+LABEL=""
+if [ -f "$RECORDED" ]; then
+  LABEL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("label",""))' "$RECORDED" 2>/dev/null || true)"
+fi
+if [ -z "$LABEL" ]; then
+  LABEL="stratum"
+fi
 
 if ! command -v hc >/dev/null 2>&1; then
   echo "    [OK] hc is not installed; nothing to unlink"
@@ -22,8 +48,8 @@ fi
 if hc machine rm "$LABEL" 2>&1; then
   echo "    [OK] herdr machine unlinked: $LABEL"
 else
-  # It may already be gone, or the name may differ. Try listing to check.
-  if hc machine ls 2>&1 | grep -q "$LABEL"; then
+  # It may already be gone, or the name may differ. Check before failing.
+  if hc machine ls --json 2>/dev/null | grep -qF "\"name\":\"$LABEL\""; then
     echo "    [FAIL] hc machine rm $LABEL failed" >&2
     exit 1
   else
@@ -32,8 +58,14 @@ else
 fi
 
 # The SSH config this link wrote is now dead: nothing references it.
-SSH_CONFIG_FILE="${STRATUM_STATE_DIR:-$HOME/.config/stratum}/client-ssh/$LABEL.config"
+SSH_CONFIG_FILE="$STATE_DIR/client-ssh/$LABEL.config"
 if [ -f "$SSH_CONFIG_FILE" ]; then
   rm -f "$SSH_CONFIG_FILE"
   echo "    [OK] removed the ssh config for $LABEL"
+fi
+
+# Drop the record so a later unlink does not act on a stale label.
+if [ -f "$RECORDED" ]; then
+  rm -f "$RECORDED"
+  echo "    [note] removed the link record for $MACHINE"
 fi

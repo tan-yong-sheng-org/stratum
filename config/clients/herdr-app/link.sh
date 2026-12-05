@@ -95,3 +95,19 @@ else
   echo "    [FAIL] hc machine add failed" >&2
   exit 1
 fi
+
+# --- 4. record what we linked -------------------------------------------------
+# The kit passes the machine name as the fourth argument. Record the label
+# so unlink.sh can find this link later even when the label is not the
+# default - `hc machine rm` needs the exact name, and the name is derived
+# from config the unlink half cannot recompute.
+MACHINE="${4:-}"
+if [ -n "$MACHINE" ]; then
+  LINKS_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}/client-links/herdr-app"
+  mkdir -p "$LINKS_DIR"
+  RECORDED="$LINKS_DIR/$MACHINE.json"
+  printf '{"label": "%s", "host": "%s", "linked_at": "%s"}\n' \
+    "$LABEL" "$HOST_NAME" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RECORDED"
+  chmod 600 "$RECORDED"
+  echo "    [note] recorded herdr link for $MACHINE in $RECORDED"
+fi
