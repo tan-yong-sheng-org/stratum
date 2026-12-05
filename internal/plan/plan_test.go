@@ -2,6 +2,7 @@ package plan
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"stratum/internal/config"
@@ -46,5 +47,33 @@ func TestOrderComponentsDetectsCycle(t *testing.T) {
 	}}
 	if _, err := OrderComponents(d, []string{"a", "b"}); err == nil {
 		t.Fatal("expected cycle error")
+	}
+}
+
+func TestComponentDetailResolvesWildcardTargets(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi":    {Name: "pi", Kind: config.KindAgent},
+		"codex": {Name: "codex", Kind: config.KindAgent},
+	}}
+	m := config.Machine{Components: []string{"pi", "codex"}}
+
+	c := &config.Component{Name: "pkgs", Kind: config.KindPackage, Source: "git:x", Targets: "*"}
+	got := componentDetail(d, c, m, "bare")
+	if !strings.Contains(got, "via pi,codex") {
+		t.Fatalf("wildcard not resolved: %q", got)
+	}
+
+	// A machine with no agent says so, rather than printing a bare "*".
+	m.Components = []string{}
+	got = componentDetail(d, c, m, "bare")
+	if !strings.Contains(got, "via no agent on this machine") {
+		t.Fatalf("empty machine not reported: %q", got)
+	}
+
+	// A named target is shown as written.
+	c.Targets = "pi"
+	got = componentDetail(d, c, config.Machine{Components: []string{"pi"}}, "bare")
+	if !strings.Contains(got, "via pi") || strings.Contains(got, "no agent") {
+		t.Fatalf("named target mishandled: %q", got)
 	}
 }

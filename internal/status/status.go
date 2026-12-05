@@ -67,7 +67,15 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 				edges = append(edges, "requires="+dep)
 			}
 			if c.Targets != "" {
-				edges = append(edges, "targets="+c.Targets)
+				targets := c.Targets
+				if c.Targets == config.TargetAllAgents {
+					if agents := d.AgentsOnMachine(m); len(agents) > 0 {
+						targets = strings.Join(agents, ",")
+					} else {
+						targets = "no agents on this machine"
+					}
+				}
+				edges = append(edges, "targets="+targets)
 			}
 			detail := c.Kind
 			if c.Runtime != "" {

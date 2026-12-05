@@ -59,7 +59,7 @@ func Build(d *config.Doc, opts Options) ([]Step, error) {
 				Kind:    KindComponent,
 				Target:  compName,
 				Action:  actionFor(c.Kind),
-				Detail:  componentDetail(c, m, d.Config.Kit.DefaultRuntime),
+				Detail:  componentDetail(d, c, m, d.Config.Kit.DefaultRuntime),
 			})
 		}
 
@@ -185,12 +185,27 @@ func orderComponents(d *config.Doc, names []string) ([]string, error) {
 }
 
 // componentDetail describes one component step in the kind's own terms.
-func componentDetail(c *config.Component, m config.Machine, fleetDefault string) string {
+//
+// `targets` is shown resolved: the wildcard becomes the agent list of this
+// machine, so the plan says what will actually happen rather than echoing
+// the manifest.
+func componentDetail(d *config.Doc, c *config.Component, m config.Machine, fleetDefault string) string {
+	targets := ""
+	if c.Targets != "" {
+		targets = c.Targets
+		if c.Targets == config.TargetAllAgents {
+			if agents := d.AgentsOnMachine(m); len(agents) > 0 {
+				targets = strings.Join(agents, ",")
+			} else {
+				targets = "no agent on this machine"
+			}
+		}
+	}
 	switch c.Kind {
 	case config.KindSync:
 		detail := c.Source + " -> " + c.Destination + ", " + c.Mode
-		if c.Targets != "" {
-			detail += ", via " + c.Targets
+		if targets != "" {
+			detail += ", via " + targets
 		}
 		return detail
 	case config.KindConfigure:
@@ -203,8 +218,8 @@ func componentDetail(c *config.Component, m config.Machine, fleetDefault string)
 		// A package names its source and the agent that installs it, which is
 		// the whole story: the agent owns the clone and the settings record.
 		detail := c.Source
-		if c.Targets != "" {
-			detail += ", via " + c.Targets
+		if targets != "" {
+			detail += ", via " + targets
 		}
 		return detail
 	default:
