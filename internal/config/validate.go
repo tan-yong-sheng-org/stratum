@@ -284,15 +284,32 @@ func (d *Doc) crossRefs() []Problem {
 			}
 		}
 
-		// A machine's default_agent must name an agent component that this
-		// machine actually installs. Otherwise the preference silently
-		// points at nothing.
-		if m.DefaultAgent != "" && !strings.Contains(m.DefaultAgent, "/") {
+		// A machine's default_agent must name an agent the machine
+		// actually installs. Otherwise the preference silently points at
+		// nothing.
+		//
+		// The name may be the component's key ("pi", "user/pi") or the
+		// agent's CLI name ("pi"). A namespaced user plugin keeps the
+		// agent's identity - its CLI name - so default_agent = "pi" still
+		// names it.
+		if m.DefaultAgent != "" {
+			// The name may be the component's key ("pi", "user/pi") or the
+			// agent's CLI name ("pi"). A namespaced user plugin keeps the
+			// agent's identity - its CLI name - so default_agent = "pi"
+			// still names it.
+			//
+			// The CLI name is checked first: it is the agent's identity,
+			// and a component key that happens to collide with it (the
+			// built-in "pi" when the machine installs "user/pi") must not
+			// shadow the check.
+			if d.hasAgentByCLIName(m, m.DefaultAgent) {
+				continue
+			}
 			c, ok := d.Components[m.DefaultAgent]
 			switch {
 			case !ok:
 				problems = append(problems, Problem{"config.toml",
-					fmt.Sprintf("%s.default_agent = %q does not name a component", at, m.DefaultAgent)})
+					fmt.Sprintf("%s.default_agent = %q does not name an agent on this machine", at, m.DefaultAgent)})
 			case c.Kind != KindAgent:
 				problems = append(problems, Problem{"config.toml",
 					fmt.Sprintf("%s.default_agent = %q is a %q component, not an agent", at, m.DefaultAgent, c.Kind)})

@@ -54,6 +54,25 @@ func (d *Doc) SortedAgents(m Machine) []string {
 	return out
 }
 
+// hasAgentByCLIName reports whether the machine installs an agent whose
+// executable is called cli.
+//
+// An agent's identity is its executable name, not its component key. A
+// namespaced user plugin ("user/pi") still installs the "pi" executable, so
+// naming the agent by its CLI name keeps working when a plugin is ejected.
+func (d *Doc) hasAgentByCLIName(m Machine, cli string) bool {
+	for _, name := range d.AgentsOnMachine(m) {
+		c := d.Components[name]
+		if c == nil {
+			continue
+		}
+		if c.Agent.EffectiveCLI(c.Name) == cli {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveAgent picks the agent to use on a machine.
 //
 // Order, most specific first:

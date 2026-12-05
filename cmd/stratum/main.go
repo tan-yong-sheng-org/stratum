@@ -33,6 +33,8 @@ func run(args []string) error {
 		return runConfig(args[1:])
 	case "kit":
 		return runKit(args[1:])
+	case "plugin":
+		return runPlugin(args[1:])
 	case "plan":
 		return runPlan(args[1:])
 	case "apply":
@@ -61,6 +63,13 @@ Usage:
   stratum config show [dir]          print the resolved fleet
   stratum kit status [dir]           compare the installed kit with its source
   stratum kit sync [dir]             copy the kit source's plugins into the kit
+  stratum plugin list [dir]          list the ejected (user-owned) plugins
+  stratum plugin eject [dir] AXIS/NAME [KEY]
+                                 copy a built-in plugin into the user home
+  stratum plugin diff [dir] AXIS/NAME
+                                 compare an ejected plugin with the built-in
+  stratum plugin reset [dir] AXIS/NAME
+                                 delete an ejected plugin
   stratum plan [dir] [--host NAME]   print the ordered deploy steps
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run]
                                  execute the deploy steps

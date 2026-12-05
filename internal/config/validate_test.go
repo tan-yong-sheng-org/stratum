@@ -261,7 +261,7 @@ default_agent = "magpie"`, 1))
 					`components = ["pi"]`, `components = ["pi"]
 default_agent = "ghost"`, 1))
 			},
-			wantSub: `does not name a component`,
+			wantSub: `does not name an agent on this machine`,
 		},
 		{
 			name: "default_agent names a component the machine does not install",
@@ -620,5 +620,66 @@ func TestLoadReadsSecretEnv(t *testing.T) {
 	}
 	if got := doc.Config.Machines["box"].SecretEnv["GH_TOKEN"]; got != "github-token" {
 		t.Errorf("SecretEnv not loaded: got %q", got)
+	}
+}
+
+// TestDefaultAgentAcceptsNamespacedPlugin covers the case where a machine
+// installs an ejected user plugin: the agent is named by its component key
+// ("user/pi") but default_agent names the agent by its CLI name ("pi"),
+// because that is what the agent's identity is.
+func TestDefaultAgentAcceptsNamespacedPlugin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("STRATUM_USER_HOME", home)
+
+	// A user plugin that installs the same executable as the built-in.
+	writeFile(t, filepath.Join(home, "components", "mypi", "component.toml"), `
+name = "mypi"
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+runtime = "bare"
+install_version = "latest"
+install = "install.sh"
+
+[agent]
+cli = "pi"
+`)
+
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"), `
+[machines.pi-box]
+origin = "work"
+components = ["user/mypi"]
+default_agent = "pi"
+`)
+
+	problems := Validate(dir)
+	for _, p := range problems {
+		if strings.Contains(p.String(), "default_agent") {
+			t.Errorf("default_agent must accept the agent's CLI name: %s", p)
+		}
+	}
+}
+
+// TestDefaultAgentRejectsUnknownName covers the negative: a name that is
+// neither a component key nor an installed agent's CLI name is an error.
+func TestDefaultAgentRejectsUnknownName(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"), `
+[machines.pi-box]
+origin = "work"
+components = ["pi"]
+default_agent = "notanagent"
+`)
+
+	problems := Validate(dir)
+	var found bool
+	for _, p := range problems {
+		if strings.Contains(p.String(), "default_agent") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("an unknown default_agent must be a config error")
 	}
 }
