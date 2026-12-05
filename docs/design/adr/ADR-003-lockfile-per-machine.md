@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed — captured in the Stratum CLI/config artifact v4/v5; approval and implementation pending.
+Accepted - implemented in `8529e4b` (lockfile package, apply integration,
+drift reporting in `status`).
 
 ## Context
 
@@ -10,7 +11,7 @@ Proposed — captured in the Stratum CLI/config artifact v4/v5; approval and imp
 
 ## Decision
 
-Write a per-machine `stratum.lock.toml` on successful apply, recording at least:
+Write a per-machine lockfile on successful apply, recording at least:
 
 - machine name
 - plugin / component key
@@ -23,8 +24,69 @@ Write a per-machine `stratum.lock.toml` on successful apply, recording at least:
 
 `status` should distinguish config drift from reality drift.
 
+## Implementation
+
+The lockfile lives at `<config-dir>/locks/<machine>.toml`. It is state
+about the fleet, not plugin code, so it stays with the fleet config
+rather than in the plugin home (see ADR-002).
+
+```
+version = 1
+machine = "build-runner"
+origin = "work"
+kit_version = 1
+updated_at = "2026-12-05T12:36:27Z"
+
+[components.pi]
+component = "pi"
+kind = "agent"
+axis = "components"
+version = "latest"
+config_hash = "e3b0c442..."
+applied_at = "2026-12-05T12:34:23Z"
+```
+
+The config hash covers the component's MERGED configuration: the manifest's
+`[config]`, the component's own `config.toml` overlay and the machine's
+per-machine overrides, because that is what the install script actually
+saw. A secret value is deliberately NOT part of the hash. A rotated secret
+must not read as config drift, and a secret must never reach a file.
+
+`status` compares the lockfile against the current config and reports
+three kinds of drift:
+
+| Kind | Meaning |
+|---|---|
+| `config` | the config changed; a re-apply would change the host |
+| `unrecorded` | the config asks for something never applied |
+| `stale` | it was applied, but the config no longer asks for it |
+
+The comparison is config-side only and never touches the machine, so it
+is safe in a plain `status`. Reality drift still needs the live probe
+that `status --live` does. The two are deliberately separate: "you edited
+the config" and "something changed the host behind your back" are
+different problems with different fixes.
+
+The lockfile is written as soon as the components finish, BEFORE the
+clients link. A client link is a separate concern from what is on the
+host, so a failed link must not deny that the components installed. A
+component failure returns before that point, so the lockfile never claims
+a component that did not install.
+
+The write is atomic (temp file, then rename): a crashed apply cannot
+leave a half-written lockfile that reads as "something was applied".
+
+`delete --uninstall-only` empties the lockfile but keeps the file (the
+machine still exists). `delete` removes it (the machine does not).
+
+To keep one implementation of the merge, `componentConfig` moved to the
+config package as `Doc.ComponentConfig`. The installer, the plan and the
+drift check all need the same merged result, and only one implementation
+can stop them from disagreeing.
+
 ## Consequences
 
 - `plan` can get cheaper and more accurate.
 - `status` can tell "config changed" apart from "host drifted".
 - Updates and repairs have a concrete baseline.
+
