@@ -30,3 +30,10 @@ else
     echo "    [OK] herdr machine $LABEL is not linked"
   fi
 fi
+
+# The SSH config this link wrote is now dead: nothing references it.
+SSH_CONFIG_FILE="${STRATUM_STATE_DIR:-$HOME/.config/stratum}/client-ssh/$LABEL.config"
+if [ -f "$SSH_CONFIG_FILE" ]; then
+  rm -f "$SSH_CONFIG_FILE"
+  echo "    [OK] removed the ssh config for $LABEL"
+fi

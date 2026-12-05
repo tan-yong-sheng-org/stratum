@@ -66,6 +66,10 @@ func applyClient(mc *ctx, name string, runDir string) error {
 
 	linkPath := filepath.Join(localDir, localScript)
 	cmd := exec.Command("bash", linkPath, access, label, sshConfig)
+	// The script needs to know where the fleet's state lives, because it
+	// may write a file there that must outlive the script (hc runs the
+	// --via command later, not now).
+	cmd.Env = append(os.Environ(), "STRATUM_STATE_DIR="+mc.d.Dir)
 	cmd.Stdin = strings.NewReader(remoteOut)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -83,19 +87,89 @@ func applyClient(mc *ctx, name string, runDir string) error {
 // machine. It returns the block text (HostName, User, Port, IdentityFile,
 // CertificateFile, ...) or "" when the origin cannot provide one.
 //
-// The client script writes the block to a temp file and points its CLI at
-// it with `ssh -F`, so the key material never touches the user's
-// ~/.ssh/config.
+// The output is filtered to the SSH config itself. An origin wraps a
+// vendor CLI, and that CLI may print notices of its own - an upgrade
+// reminder, for example - on stdout. Those lines are not ssh_config
+// directives, and ssh refuses a file that contains them ("bad
+// configuration options"), so they are dropped here rather than at every
+// consumer.
+//
+// The client script writes the block to a file under the fleet's state
+// directory and points its CLI at it with `ssh -F`, so the key material
+// never touches the user's ~/.ssh/config.
 func clientSSHConfig(mc *ctx) string {
 	out, code, err := runCapture(mc.script, []string{"ssh-config", mc.name}, mc.env)
 	if err != nil || code != 0 {
 		return ""
 	}
+	block := sshConfigBlock(out)
 	// The block must name a Host and a HostName to be usable.
-	if !strings.Contains(out, "HostName") {
+	if !strings.Contains(block, "HostName") {
 		return ""
 	}
-	return out
+	return block
+}
+
+// sshConfigBlock extracts the ssh_config directives from a blob of output.
+//
+// An ssh_config file is a sequence of directives and comments. A line that
+// is neither a known directive nor a comment is not part of the config, so
+// it is dropped. The Host line starts the block; everything after it that
+// parses as a directive belongs to it.
+func sshConfigBlock(out string) string {
+	var kept []string
+	inHost := false
+	for _, line := range strings.Split(out, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			// A comment is legal in ssh_config; keep it only inside the
+			// block, so a banner from the CLI does not ride along.
+			if inHost {
+				kept = append(kept, trimmed)
+			}
+			continue
+		}
+		key, _, _ := strings.Cut(trimmed, " ")
+		if !sshConfigDirectives[strings.ToLower(key)] {
+			continue
+		}
+		if strings.EqualFold(key, "host") {
+			// A second Host starts a new block; the kit only needs the
+			// first one, so anything after it is dropped.
+			if inHost {
+				break
+			}
+			inHost = true
+		}
+		kept = append(kept, trimmed)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// sshConfigDirectives are the ssh_config keywords the kit understands.
+// A line whose first word is not one of these is not an ssh_config
+// directive, whatever else it may be.
+var sshConfigDirectives = map[string]bool{
+	"host": true, "hostname": true, "user": true, "port": true,
+	"identityfile": true, "certificatefile": true, "identitiesonly": true,
+	"userknownhostsfile": true, "globalknownhostsfile": true,
+	"stricthostkeychecking": true, "updatehostkeys": true,
+	"proxycommand": true, "proxyjump": true, "identityagent": true,
+	"forwardagent": true, "controlpath": true, "controlmaster": true,
+	"batchmode": true, "connecttimeout": true, "serveraliveinterval": true,
+	"compression": true, "cipher": true, "preferredauthentications": true,
+	"pubkeyauthentication": true, "passwordauthentication": true,
+	"kbdinteractiveauthentication": true, "hostkeyalgorithms": true,
+	"canonicalizehostname": true, "canonicaldomains": true,
+	"sendenv": true, "setenv": true, "localforward": true, "remoteforward": true,
+	"dynamicforward": true, "requesttty": true, "sessiontype": true,
+	"remotecommand": true, "loglevel": true, "logfacility": true,
+	"hostbasedauthentication": true, "gssapiauthentication": true,
+	"gssapikeyexchange": true, "gssapitrustdns": true, "gssapiclientidentity": true,
+	"addkeystoagent": true, "ignoreunknown": true,
 }
 
 // clientPortURL asks the origin for the public URL of one published port

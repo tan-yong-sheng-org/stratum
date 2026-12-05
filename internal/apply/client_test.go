@@ -3,6 +3,7 @@ package apply
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +64,68 @@ func TestClientPortURL(t *testing.T) {
 	script = fakeOrigin(t, "", 1)
 	if got := clientPortURL(mc(script), "3774"); got != "" {
 		t.Fatalf("failing verb: got %q", got)
+	}
+}
+
+func TestSSHConfigBlockDropsCLINoise(t *testing.T) {
+	// An origin wraps a vendor CLI, and that CLI prints its own notices
+	// on stdout. ssh refuses a config file containing them, so they must
+	// not reach the file.
+	out := `# instabox sandbox build-runner
+# Certificate expires 2026-12-05T21:16:47+08:00.
+Host instabox-build-runner
+  HostName ssh.instabox.sh
+  Port 2222
+  User m_example
+  IdentityFile /home/u/.config/instabox/ssh/id_ed25519
+  CertificateFile /home/u/.config/instabox/ssh/m_example-cert.pub
+  IdentitiesOnly yes
+  UserKnownHostsFile /home/u/.config/instabox/ssh/known_hosts
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+instabox 0.8.474+a532e673d is outdated (latest 0.8.532): run instabox update
+`
+	got := sshConfigBlock(out)
+	if strings.Contains(got, "is outdated") {
+		t.Fatalf("the CLI notice survived:\n%s", got)
+	}
+	for _, want := range []string{
+		"Host instabox-build-runner",
+		"HostName ssh.instabox.sh",
+		"Port 2222",
+		"User m_example",
+		"IdentityFile /home/u/.config/instabox/ssh/id_ed25519",
+		"StrictHostKeyChecking yes",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("block missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestSSHConfigBlockKeepsOnlyTheFirstHost(t *testing.T) {
+	out := `Host one
+  HostName one.example
+Host two
+  HostName two.example
+`
+	got := sshConfigBlock(out)
+	if strings.Contains(got, "two.example") {
+		t.Fatalf("a second Host block leaked in:\n%s", got)
+	}
+	if !strings.Contains(got, "one.example") {
+		t.Fatalf("the first Host block was dropped:\n%s", got)
+	}
+}
+
+func TestSSHConfigBlockDropsTextBeforeTheHost(t *testing.T) {
+	// A banner printed before the block is not part of the config.
+	out := `some CLI banner
+Host one
+  HostName one.example
+`
+	got := sshConfigBlock(out)
+	if strings.Contains(got, "banner") {
+		t.Fatalf("the banner survived:\n%s", got)
 	}
 }

@@ -45,13 +45,18 @@ if [ -z "$READY" ]; then
   exit 1
 fi
 
-# --- 2. write the SSH config to a temp file -----------------------------------
+# --- 2. write the SSH config to a stable file --------------------------------
+# hc stores the --via command and runs it LATER, when it connects to the
+# machine. A temp file deleted on exit would break that connection, so
+# the config lives at a stable path that outlives this script. The path
+# is per-label, so two linked hosts do not fight over one file.
 SSH_CONFIG_FILE=""
 if [ -n "$SSH_CONFIG" ]; then
-  SSH_CONFIG_FILE="$(mktemp /tmp/stratum-herdr-ssh.XXXXXX)"
+  SSH_CONFIG_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}/client-ssh"
+  mkdir -p "$SSH_CONFIG_DIR"
+  SSH_CONFIG_FILE="$SSH_CONFIG_DIR/$LABEL.config"
   printf '%s\n' "$SSH_CONFIG" > "$SSH_CONFIG_FILE"
   chmod 600 "$SSH_CONFIG_FILE"
-  trap 'rm -f "$SSH_CONFIG_FILE"' EXIT
 fi
 
 # --- 3. add the machine --------------------------------------------------------
@@ -73,6 +78,16 @@ fi
 # run on the remote as the last argument. The host goes inside the command
 # itself, not as a positional target (which --via rejects).
 VIA_CMD="ssh -F $SSH_CONFIG_FILE $HOST_NAME"
+
+# Linking must be idempotent: hc refuses a name it already knows
+# ("name_taken"), so a re-link of the same host would fail every time
+# after the first. Forget the old entry first, then add it back with the
+# current SSH config. A host that was linked under a different name is
+# left alone - only our own label is replaced.
+if hc machine ls --json 2>/dev/null | grep -qF "\"name\":\"$LABEL\""; then
+  echo "    replacing existing herdr machine $LABEL"
+  hc machine rm "$LABEL" >/dev/null 2>&1 || true
+fi
 
 if hc machine add --via "$VIA_CMD" --name "$LABEL" 2>&1; then
   echo "    [OK] herdr machine linked: $LABEL ($HOST_NAME)"
