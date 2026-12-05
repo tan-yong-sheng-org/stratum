@@ -235,6 +235,12 @@ func (d *Doc) crossRefs() []Problem {
 			problems = append(problems, Problem{"config.toml",
 				fmt.Sprintf("origins.%s.type = %q has no origins/%s/origin.toml", name, inst.Type, inst.Type)})
 		}
+		switch inst.MachineLifecycle() {
+		case LifecycleOwned, LifecycleAdopted:
+		default:
+			problems = append(problems, Problem{"config.toml",
+				fmt.Sprintf("origins.%s.lifecycle = %q must be %q or %q", name, inst.Lifecycle, LifecycleOwned, LifecycleAdopted)})
+		}
 	}
 
 	for _, name := range sortedKeys(cfg.Machines) {

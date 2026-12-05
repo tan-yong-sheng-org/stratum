@@ -64,10 +64,12 @@ Usage:
                                  upgrade components that declare update.sh;
                                  skips configure/sync (re-run install.sh IS
                                  their update) and components without update
-  stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge]
+  stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge] [--force]
                                  delete a remote machine
                                  --purge: the uninstalls also remove the state they
                                  created (config, providers, borrowed library)
+                                 --force: delete a machine on an adopted origin,
+                                 which is otherwise refused
   stratum graph [dir] [--host NAME]   print the ordered component graph
   stratum status [dir] [--host NAME] [--live]
                                  config-level fleet status; --live also probes
@@ -127,7 +129,11 @@ func show(dir string) error {
 
 	fmt.Println("\norigins")
 	for _, name := range sortedKeys(cfg.Origins) {
-		fmt.Printf("  %-14s %s\n", name, cfg.Origins[name].Type)
+		line := fmt.Sprintf("  %-14s %s", name, cfg.Origins[name].Type)
+		if cfg.Origins[name].IsAdopted() {
+			line += " (adopted)"
+		}
+		fmt.Println(line)
 	}
 
 	fmt.Println("\nmachines")
@@ -315,6 +321,8 @@ func runDelete(args []string) error {
 			opts.UninstallOnly = true
 		case rest[i] == "--purge":
 			opts.Purge = true
+		case rest[i] == "--force":
+			opts.Force = true
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}

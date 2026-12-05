@@ -281,16 +281,17 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 |---|---|---|
 | `kit.version` | config.toml | Config format version |
 | `kit.default_runtime` | config.toml | Runtime floor: bare/podman/docker |
-| `kit.coding_agent` | config.toml | Which agent the kit installs |
 | `kit.origin_sources` / `component_sources` / `client_sources` | config.toml | Named plugin sources (`source/name`) |
 | `kit.redact_env` | config.toml | Env patterns redacted in output |
 | `origins.<i>.type` | config.toml | Which plugin this instance uses |
+| `origins.<i>.lifecycle` | config.toml | `owned` (default) or `adopted`. Adopted machines are never deleted without `--force` |
 | `origins.<i>.<setting>` | config.toml | Instance settings -> `STRATUM_ORIGIN_<KEY>` |
 | `machines.<m>.origin_settings` | config.toml | Per-machine origin settings, override the instance ones |
 | `machines.<m>.origin` | config.toml | Origin instance, or absent for ssh |
 | `machines.<m>.address` | config.toml | `user@host[:port]` for ssh |
 | `machines.<m>.runtime` | config.toml | Runtime for this machine |
 | `machines.<m>.components` | config.toml | Which components run here |
+| `machines.<m>.default_agent` | config.toml | Which installed agent is this machine's default |
 | `machines.<m>.clients` | config.toml | Which local apps link this host |
 | `machines.<m>.secrets` | config.toml | Extra machine-wide secrets |
 | `machines.<m>.secret_env` | config.toml | Env var name -> `[secrets]` name, landed as `~/.config/stratum/machine.env` |

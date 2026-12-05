@@ -59,11 +59,20 @@ redact_env = ["*_TOKEN", "*_KEY", "*_SECRET", "*_PASSWORD", "GH_TOKEN"]
 # one account, or when the plugin needs instance settings (region, team,
 # template).
 #
+# `lifecycle` says whether Stratum owns the machines this origin makes:
+#
+#   owned    (default) Stratum creates, updates and may delete them.
+#            Disposable sandboxes.
+#   adopted  the machine already exists and may be in use. Stratum adopts
+#            what it finds instead of owning it, and `stratum delete`
+#            refuses it unless you pass --force. A laptop is adopted.
+#
 # Credentials live in auth.json under origins.<instance>.<key>.
 
 [origins.work]
 type = "instabox"
 region = "auto"
+lifecycle = "owned"
 
 [origins.personal]
 type = "altare"

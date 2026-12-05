@@ -66,6 +66,42 @@ type Origin struct {
 	Team     string         `toml:"team"`
 	Location string         `toml:"location"`
 	Settings map[string]any `toml:"settings"`
+
+	// Lifecycle says whether Stratum owns the machines this origin makes.
+	//
+	// "owned" (the default): Stratum creates, configures, updates and may
+	// delete them. Disposable sandboxes.
+	//
+	// "adopted": Stratum adopts a machine that already exists and may be
+	// in use. Installs must not clobber what it finds, and deleting the
+	// machine is refused unless the operator overrides it explicitly.
+	// A laptop is adopted by construction.
+	//
+	// See docs/design/adr/ADR-008-origin-lifecycle-owned-vs-adopted.md.
+	Lifecycle string `toml:"lifecycle"`
+}
+
+// LifecycleOwned means Stratum owns the machines this origin makes.
+const LifecycleOwned = "owned"
+
+// LifecycleAdopted means the machine already exists and may be in use;
+// Stratum adopts it rather than owning its lifecycle.
+const LifecycleAdopted = "adopted"
+
+// MachineLifecycle returns the origin's lifecycle, defaulting to "owned"
+// when it is not declared. An unset lifecycle must behave exactly as it
+// did before the field existed.
+func (o Origin) MachineLifecycle() string {
+	if o.Lifecycle == "" {
+		return LifecycleOwned
+	}
+	return o.Lifecycle
+}
+
+// IsAdopted reports whether the origin's machines are adopted rather than
+// owned.
+func (o Origin) IsAdopted() bool {
+	return o.MachineLifecycle() == LifecycleAdopted
 }
 
 // OriginSettings returns the instance's origin settings as a flat key/value

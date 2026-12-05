@@ -124,6 +124,14 @@
     "location": {
      "type": "string"
     },
+    "lifecycle": {
+     "type": "string",
+     "enum": [
+      "owned",
+      "adopted"
+     ],
+     "description": "Whether Stratum owns the lifecycle of the machines this origin makes. 'owned' (the default) allows create, update and delete. 'adopted' means the machine already exists and may be in use: installs must not clobber it, and deleting it is refused unless explicitly overridden."
+    },
     "settings": {
      "type": "object",
      "description": "Extra origin settings, passed as STRATUM_ORIGIN_<KEY>."

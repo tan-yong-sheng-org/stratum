@@ -266,7 +266,11 @@ func originSummary(d *config.Doc, m config.Machine) string {
 		return "address " + m.Address
 	}
 	inst := d.Config.Origins[*m.Origin]
-	return *m.Origin + " (" + inst.Type + ")"
+	summary := *m.Origin + " (" + inst.Type + ")"
+	if inst.IsAdopted() {
+		summary += ", adopted"
+	}
+	return summary
 }
 
 func runtimeOf(d *config.Doc, m config.Machine) string {

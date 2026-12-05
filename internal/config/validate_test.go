@@ -221,6 +221,17 @@ func TestValidateCatches(t *testing.T) {
 			wantSub: "value must be one of",
 		},
 		{
+			name: "origin lifecycle is not owned or adopted",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "config.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, strings.Replace(string(data),
+					"[origins.work]\ntype = \"instabox\"",
+					"[origins.work]\ntype = \"instabox\"\nlifecycle = \"borrowed\"", 1))
+			},
+			wantSub: `lifecycle = "borrowed" must be "owned" or "adopted"`,
+		},
+		{
 			name: "default_agent names a non-agent component",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "magpie", "component.toml"), `

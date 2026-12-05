@@ -17,6 +17,7 @@ type DeleteOptions struct {
 	UninstallFirst bool   // run component uninstall scripts before deleting
 	UninstallOnly  bool   // run component uninstall scripts and keep the machine
 	Purge          bool   // uninstall scripts also remove the state they created
+	Force          bool   // delete an adopted machine anyway
 }
 
 // Delete removes a machine.
@@ -44,6 +45,20 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	}
 	if m.Origin == nil {
 		return fmt.Errorf("machine %q has no origin; stratum cannot delete it", opts.Host)
+	}
+
+	// An adopted machine is one that already exists and may be in use -
+	// a laptop, a long-lived server. Stratum did not make it and does not
+	// get to destroy it by default, however the operator spelled the
+	// command. The override is explicit and separate from --yes, because
+	// --yes answers "did you mean to do this", not "is this machine yours
+	// to destroy".
+	if !opts.UninstallOnly {
+		if inst, ok := d.Config.Origins[*m.Origin]; ok && inst.IsAdopted() && !opts.Force {
+			return fmt.Errorf(
+				"machine %q is on origin %q, which is adopted: stratum did not create it and will not delete it without --force",
+				opts.Host, *m.Origin)
+		}
 	}
 
 	// Confirmation. A destructive remote delete is never implicit.
