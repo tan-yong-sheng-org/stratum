@@ -117,3 +117,49 @@ fi
 
 printf '%s\n' "$OUT"
 echo "LINKED: $LABEL -> $PAIR_URL"
+
+# --- 5. record the environment id --------------------------------------------
+#
+# `t3 environment unlink` takes an environment id, not a URL. The id is only
+# knowable after the link registers, so it is looked up here and written to
+# the fleet state dir, keyed by machine name (the kit passes it as $4).
+# unlink.sh reads this file first and only falls back to matching the URL
+# or label when it is absent.
+#
+# A lookup failure is not a link failure: the environment IS linked, and
+# unlink can still find it by URL. The note says so rather than failing.
+MACHINE="${4:-}"
+if [ -n "$MACHINE" ]; then
+  STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
+  LINKS_DIR="$STATE_DIR/client-links/t3"
+  LIST_JSON="$("$T3_BIN" environment list --json 2>/dev/null || true)"
+  RECORD="$(printf '%s' "$LIST_JSON" | PAIR_URL="$PAIR_URL" LABEL="$LABEL" MACHINE="$MACHINE" python3 -c '
+import json, os, sys
+try:
+    envs = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+url, label, machine = os.environ["PAIR_URL"], os.environ["LABEL"], os.environ["MACHINE"]
+for e in envs:
+    if not isinstance(e, dict):
+        continue
+    urls = e.get("urls") or []
+    name = e.get("label") or ""
+    if url in urls or name == label or (machine and machine in name):
+        print(json.dumps({
+            "environment_id": e.get("environmentId"),
+            "url": url,
+            "label": name,
+            "linked_at": e.get("linkedAt"),
+        }))
+        break
+' 2>/dev/null)"
+  if [ -n "$RECORD" ]; then
+    if mkdir -p "$LINKS_DIR" 2>/dev/null && printf '%s\n' "$RECORD" > "$LINKS_DIR/$MACHINE.json.tmp" 2>/dev/null; then
+      mv "$LINKS_DIR/$MACHINE.json.tmp" "$LINKS_DIR/$MACHINE.json" 2>/dev/null \
+        && echo "    [note] recorded environment id for $MACHINE in $LINKS_DIR/$MACHINE.json"
+    fi
+  else
+    echo "    [note] could not look up the environment id; unlink will match by URL"
+  fi
+fi

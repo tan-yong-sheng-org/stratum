@@ -65,7 +65,10 @@ func applyClient(mc *ctx, name string, runDir string) error {
 	sshConfig := clientSSHConfig(mc)
 
 	linkPath := filepath.Join(localDir, localScript)
-	cmd := exec.Command("bash", linkPath, access, label, sshConfig)
+	// The fourth argument is the machine name. Clients that record what they
+	// linked (t3's environment id, for example) key it by machine so the
+	// unlink half can find it later. Clients that do not use it ignore it.
+	cmd := exec.Command("bash", linkPath, access, label, sshConfig, mc.name)
 	// The script needs to know where the fleet's state lives, because it
 	// may write a file there that must outlive the script (hc runs the
 	// --via command later, not now).

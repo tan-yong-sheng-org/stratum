@@ -752,9 +752,13 @@ block itself rather than depend on the operator having done it.
 > prints its URL), the tailscale flow is skipped and the token is minted
 > headless via `t3 auth pairing create --json`. `build-runner` links t3
 > through published port 3774 this way; `dev-box` keeps the tailscale
-> flow. Still open from the list below: `--from` batch linking, recording
-> the linked environment id for unlink, and the liveness-check note (the
-> script already uses `t3 service status`).
+> flow. Status update (2026-12-05): `link.sh` now records the
+> linked environment id in `<state>/client-links/t3/<machine>.json` after a
+> successful link, and `unlink.sh` prefers that id, falling back to matching
+> the machine name against `t3 environment list --json`. `--from` batch
+> linking remains open (it would change the kit's one-machine-at-a-time
+> apply loop); the liveness-check note is moot because the script already
+> uses `t3 service status`.
 
 The existing two-sided split is already the right shape:
 `remote-link.sh` on the target mints a token, `link.sh` on the control plane
