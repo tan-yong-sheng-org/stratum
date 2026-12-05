@@ -71,7 +71,9 @@ Usage:
   stratum plugin reset [dir] AXIS/NAME
                                  delete an ejected plugin
   stratum plan [dir] [--host NAME]   print the ordered deploy steps
-  stratum apply [dir] [--host NAME] [--component NAME] [--dry-run]
+  stratum apply [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
+                                 execute the deploy steps; unchanged components
+                                 are skipped, --force re-runs them all
                                  execute the deploy steps
   stratum update [dir] [--host NAME] [--component NAME] [--dry-run]
                                  upgrade components that declare update.sh;
@@ -259,6 +261,8 @@ func runApply(args []string) error {
 			opts.Component = strings.TrimPrefix(rest[i], "--component=")
 		case rest[i] == "--dry-run":
 			opts.DryRun = true
+		case rest[i] == "--force":
+			opts.Force = true
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}

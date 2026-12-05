@@ -30,6 +30,7 @@ type Options struct {
 	Host      string // only this machine
 	Component string // only this component on each selected machine
 	DryRun    bool   // print the plan, change nothing
+	Force     bool   // re-run every component, even unchanged ones
 }
 
 // Run applies the selected machines.

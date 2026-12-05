@@ -84,6 +84,10 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	lock.KitVersion = mc.d.Config.Kit.Version
 
 	for _, c := range comps {
+		if skipped(mc, lock, c, opts) {
+			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
+			continue
+		}
 		if err := applyComponent(mc, c, runDir, secretsDir); err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
@@ -107,6 +111,29 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 	fmt.Printf("[ok] machine %s applied\n", name)
 	return nil
+}
+
+// skipped reports whether the component's install step can be skipped this
+// run, and is the one place the pure shouldSkip rule is applied to a live
+// run: the current merged config is hashed here, and the previous record is
+// read from the lockfile the run is building on.
+//
+// opts.Component is treated as explicit: naming a component asks for it to
+// run, so `apply --component pi` always installs pi even when the lockfile
+// says it is unchanged. That is the partial-operation semantic operators
+// expect from the flag.
+func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bool {
+	merged, err := componentConfig(mc.d, mc.m, c)
+	if err != nil {
+		// Without a merged config there is no hash, and "no hash" is
+		// not "unchanged".
+		return false
+	}
+	var prev *lockfile.Record
+	if rec, ok := lock.Components[c.Name]; ok {
+		prev = &rec
+	}
+	return shouldSkip(c, prev, lockfile.ConfigHash(merged), opts.Component != "", opts.Force)
 }
 
 // recordApplied writes one component's applied state into the lockfile.

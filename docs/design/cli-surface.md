@@ -53,7 +53,7 @@ time, each backed by the dry-run `plan` output:
 |---|---|---|
 | `config validate` / `show` | loader + validator | no |
 | `plan [--host]` | `internal/plan` | no |
-| `apply [--host] [--component]` | plan + origin/component executors | yes |
+| `apply [--host] [--component] [--force] [--dry-run]` | plan + origin/component executors; unchanged components are skipped (ADR-010) | yes |
 | `status [--host]` | origin `info`/`exec` probes | no |
 | `uninstall --host <m> [--component]` | component `uninstall.sh` | yes |
 | `doctor` | validate + origin `exists`/`reach` + CLI presence | no |
