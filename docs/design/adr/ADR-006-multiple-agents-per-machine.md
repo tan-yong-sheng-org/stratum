@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — captured in the Stratum CLI/config artifact v6; advisor-reviewed; approval and implementation pending.
+Accepted - implemented in `931778a` (agents are components with `kind = "agent"`; per-machine `default_agent`; resolution order in `internal/config/agents.go`).
 
 ## Context
 

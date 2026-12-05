@@ -4,29 +4,65 @@ Copy this directory to `~/.config/stratum/`.
 
 ## Layout
 
+`~/.config/stratum/` holds fleet config and state only. Plugin code lives
+in `~/.stratum/` (see below).
+
 ```
 config.toml              # fleet intent: origin instances, machines, secret sources
 auth.json                # secret values only, mode 0600, never commit
-schema/                  # JSON Schemas + validate.py
-origins/<plugin>/        # how a machine comes to exist (terraform half)
-  origin.toml              manifest: verbs, capabilities, auth, settings
-  origin.sh                adapter: canonical verbs -> vendor's CLI
-components/<name>/       # what is on a machine (ansible half)
-  component.toml           manifest: kind, how it installs, config schema
-  config.toml              YOUR values for [config] keys (kit reads, never writes)
-  install.sh               install / sync / configure script (contract below)
-  uninstall.sh             removal
-clients/<name>/          # what points at a machine from your laptop
-  client.toml              manifest: requires, link scripts
-  link.sh / unlink.sh      local side
-  remote-link.sh / remote-unlink.sh   target side
+locks/<machine>.toml     # what was actually applied, per machine (ADR-003)
+client-ssh/              # ssh config files for client links (runtime state)
+README.md                # this file
 ```
 
+The kit also writes these INTO each managed machine's `~/.config/stratum/`,
+never on the control plane:
+
+```
+machine.env              # machine-wide secret_env landing (mode 0600)
+stratum.json             # landing record: paths, mode, hash (never a secret)
+```
+
+Plugin code is NOT here. Built-in plugins ship with the kit under
+`~/.stratum/kit/`; user-authored plugins live under `~/.stratum/plugins/`
+and are referenced as `user/<key>` (ADR-002).
+
+```
+~/.stratum/
+  kit/
+    origins/<plugin>/    # built-in: how a machine comes to exist
+      origin.toml          manifest: verbs, capabilities, auth, settings
+      origin.sh            adapter: canonical verbs -> vendor's CLI
+    components/<name>/   # built-in: what is on a machine
+      component.toml       manifest: kind, how it installs, config schema
+      config.toml          YOUR values for [config] keys (kit reads, never writes)
+      install.sh           install / sync / configure script (contract below)
+      uninstall.sh         removal
+    clients/<name>/      # built-in: what points at a machine from your laptop
+      client.toml          manifest: requires, link scripts
+      link.sh / unlink.sh      local side
+      remote-link.sh / remote-unlink.sh   target side
+    schema/              # JSON Schemas (same as config/schema)
+  plugins/               # user-authored, namespaced user/<key>
+    origins/ components/ clients/
+```
+
+The three plugin axes keep their old meaning: `origins/<plugin>/` answers
+"how does a machine come to exist?", `components/<name>/` answers "what is
+on it?", `clients/<name>/` answers "what points at it from my laptop?".
+
+Resolution order for a plugin reference: a **self-contained config
+directory** (one that still carries `origins/`, `components/` or `clients/`)
+is used as its own kit home, so a repo checkout keeps working; otherwise
+`$STRATUM_KIT_DIR`, then `~/.stratum/kit/`. User plugins are always
+`user/<key>` under `~/.stratum/plugins/` (`$STRATUM_USER_HOME` overrides).
+
 Verbs: `stratum config` prints the fleet, `plan` the ordered steps,
-`apply` executes them, `delete` removes a machine, `graph` prints the
-component ordering without secrets, `status` reports config-level health,
-and `doctor` validates config, origin CLIs, runtimes, client binaries and
-secret availability. `status`/`doctor`/`graph` are read-only.
+`apply` executes them, `update` upgrades components that ship `update.sh`,
+`delete` removes a machine, `graph` prints the component ordering without
+secrets, `status` reports config-level and lockfile drift, and `doctor`
+validates config, origin CLIs, runtimes, client binaries and secret
+availability. `status`/`doctor`/`graph` are read-only.
 
 Components shipped in this drop:
 
@@ -36,10 +72,20 @@ Components shipped in this drop:
 | `magpie` | install | Installs the magpie CLI, runs the web daemon when enabled |
 | `magpie-hub-provider` | configure | Registers the hub gateway as a provider inside magpie |
 | `magpie-agent-routing` | configure | Points the coding agents at the hub's routing group |
-| `pi` | agent | Installs the pi coding agent CLI |
+| `pi` | agent | Installs the pi coding agent via its upstream installer |
+| `codex` | agent | Installs the OpenAI Codex CLI from its release asset |
 | `pi-packages` | package | Pi packages Pi installs itself (git sources, own postinstall) |
 | `t3` | install | Installs T3 Code, runs `t3 serve` as a systemd user service |
+| `t3-transport` | install | Host-preserving reverse proxy that publishes a loopback-bound `t3 serve` |
+| `herdr-core` | install | Installs the herdr-core CLI (`hc`) and its headless server |
 | `agent-browser` | install | Headless Chromium + browser MCP (container recipe) |
+
+Clients shipped in this drop (`clients/<name>/`):
+
+| Client | What it links |
+|---|---|
+| `t3` | T3 Code on the control plane to the host's `t3 serve` |
+| `herdr-app` | the herdr desktop app to the host's `hc` machine registry |
 
 ## The rules
 
@@ -236,7 +282,7 @@ list; every secret binding is registered). It needs `jsonschema` and
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install jsonschema referencing
-.venv/bin/python schema/validate.py ~/.config/remote-agent-bootstrap
+.venv/bin/python schema/validate.py ~/.config/stratum
 ```
 
 It prints `clean` and exits 0, or lists every problem and exits 1.
@@ -336,9 +382,10 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
   version tracking - `update --dry-run` says "would update", not
   "0.1.5538 -> latest". Two candidate designs (version_probe field vs
   on-host state file) are deferred until "would update" proves annoying.
-- `*_sources` git fetching has no lockfile/update verb yet; path and git
-  sources load manifests and register plugins as `source/name`, but there
-  is no `stratum sources update`.
+- `*_sources` git fetching has no update verb yet; path and git sources load
+  manifests and register plugins as `source/name`, but there is no
+  `stratum sources update`. Applied versions ARE recorded per machine in
+  `locks/<machine>.toml` (ADR-003).
 - Provider-side secret delivery (instabox `secrets select`) - the
   capability is declared; the kit-side wiring lands with the adapter.
 - Sync uninstall covers `mode = "copy"` only: it restores the receipt's

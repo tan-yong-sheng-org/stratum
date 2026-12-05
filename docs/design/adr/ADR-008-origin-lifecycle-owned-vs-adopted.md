@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-12-06. Option A (`lifecycle = "owned" | "adopted"` on the origin instance). Implementation: the field, its validation and the delete gating land with this decision; the `local` origin (ADR-007) builds on it.
+Accepted - 2026-12-06. Option A (`lifecycle = "owned" | "adopted"` on the origin instance). Implementation: the field, its validation and the delete gating land with this decision; the `local` origin (ADR-007) builds on it.
 
 ## Context
 

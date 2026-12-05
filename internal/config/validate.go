@@ -36,13 +36,16 @@ func (p Problem) String() string {
 func Validate(dir string) []Problem {
 	var problems []Problem
 
-	schemas, schemaProblems := loadSchemas(filepath.Join(dir, "schema"))
+	schemas, schemaProblems := loadSchemas(SchemaDir(dir))
 	problems = append(problems, schemaProblems...)
 
+	// Plugin manifests live in the kit directory, not the fleet config
+	// directory (ADR-002).
+	kitDir := KitDir(dir)
 	problems = append(problems, schemas.validateTOML(dir, "config.schema.json", "config.toml")...)
-	problems = append(problems, schemas.validatePlugins(dir, "origins", "origin.toml", "origin.schema.json")...)
-	problems = append(problems, schemas.validatePlugins(dir, "components", "component.toml", "component.schema.json")...)
-	problems = append(problems, schemas.validatePlugins(dir, "clients", "client.toml", "client.schema.json")...)
+	problems = append(problems, schemas.validatePlugins(kitDir, "origins", "origin.toml", "origin.schema.json")...)
+	problems = append(problems, schemas.validatePlugins(kitDir, "components", "component.toml", "component.schema.json")...)
+	problems = append(problems, schemas.validatePlugins(kitDir, "clients", "client.toml", "client.schema.json")...)
 
 	doc, err := Load(dir)
 	if err != nil {

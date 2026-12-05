@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — implemented in `config/` and `internal/config`.
+Accepted - implemented in `config/` and `internal/config`.
 
 ## Context
 
@@ -12,9 +12,9 @@ Stratum needs to describe both how machines come into existence and what runs on
 
 Keep three explicit axes:
 
-- `origins/` — how a machine comes to exist and how to reach it.
-- `components/` — what is on the target host, discriminated by `kind`.
-- `clients/` — control-plane plugins that link hosts into operator-side apps.
+- `origins/` - how a machine comes to exist and how to reach it.
+- `components/` - what is on the target host, discriminated by `kind`.
+- `clients/` - control-plane plugins that link hosts into operator-side apps.
 
 ## Consequences
 

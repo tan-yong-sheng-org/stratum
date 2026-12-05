@@ -100,7 +100,7 @@
   "plugin_ref": {
    "type": "string",
    "minLength": 1,
-   "description": "Bare plugin name (built-in), user/<name> for a user plugin from ~/.stratum, or source/name from [kit].*_sources."
+   "description": "Bare plugin name (built-in), user/<name> for a user plugin from ~/.stratum/plugins, or source/name from [kit].*_sources."
   },
   "origin_instance": {
    "type": "object",

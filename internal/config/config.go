@@ -357,9 +357,12 @@ type Doc struct {
 	// PluginDirs maps "<axis>/<key>" to the directory a plugin's files live
 	// in. Built-ins resolve under Dir; sourced plugins may live elsewhere.
 	PluginDirs map[string]string
-	// UserHome is the user plugin home (~/.stratum), scanned for namespaced
-	// user plugins. Empty disables the user layer.
+	// UserHome is the user plugin home (~/.stratum/plugins), scanned for
+	// namespaced user plugins. Empty disables the user layer.
 	UserHome string
+	// KitDir is the directory holding the built-in plugins and schemas. It
+	// defaults to KitDir(d.Dir); tests that construct Doc by hand may set it.
+	KitDir string
 }
 
 // Dir resolves the configuration directory: --config, then
@@ -381,30 +384,14 @@ func Dir(flag string) string {
 	return filepath.Join(home, ".config", "stratum")
 }
 
-// UserPluginHome resolves the user plugin home: $STRATUM_USER_HOME, then
-// ~/.stratum. This is where user-authored plugin bundles live, separate
-// from the fleet config in Dir. See ADR-002.
-func UserPluginHome() string {
-	if v := os.Getenv("STRATUM_USER_HOME"); v != "" {
-		return v
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".stratum")
-}
-
-// pluginDir returns the directory a plugin's files live in, falling back to
-// the built-in location under Dir for plugins loaded before PluginDirs
-// existed (tests that construct Doc by hand).
-//
-// A key may be namespaced as "user/<key>" to select a user plugin from the
-// user home (~/.stratum) instead of a built-in. This is the explicit
-// namespaced resolution ADR-002 requires: user plugins shadow built-ins
-// only when the config names them with the "user/" prefix.
+// pluginDir returns the directory a plugin's files live in. A key may be
+// namespaced as "user/<key>" to select a user plugin from the user home
+// instead of a built-in (ADR-002). Built-ins resolve through PluginDirs,
+// which is populated from the kit directory at Load time; the fallback is
+// the kit directory for plugins loaded before PluginDirs existed (tests
+// that construct Doc by hand).
 func (d *Doc) PluginDir(axis, key string) string {
-	if strings.HasPrefix(key, "user/") {
+	if IsUserKey(key) {
 		bare := strings.TrimPrefix(key, "user/")
 		if d.UserHome != "" {
 			return filepath.Join(d.UserHome, axis, bare)
@@ -415,13 +402,18 @@ func (d *Doc) PluginDir(axis, key string) string {
 			return p
 		}
 	}
-	return filepath.Join(d.Dir, axis, key)
+	kit := d.KitDir
+	if kit == "" {
+		kit = d.Dir
+	}
+	return filepath.Join(kit, axis, key)
 }
 
 // Load reads a configuration directory.
 func Load(dir string) (*Doc, error) {
 	doc := &Doc{
 		Dir:        dir,
+		KitDir:     KitDir(dir),
 		Origins:    map[string]*OriginPlugin{},
 		Components: map[string]*Component{},
 		Clients:    map[string]*ClientPlugin{},
@@ -438,51 +430,16 @@ func Load(dir string) (*Doc, error) {
 	}
 	doc.Config = cfg
 
-	originDirs, err := pluginDirs(dir, "origins")
-	if err != nil {
+	// Built-in plugins come from the kit directory, not the fleet config
+	// directory (ADR-002). The kit directory falls back to dir when no kit
+	// home is installed, so an unmigrated layout keeps working.
+	if err := doc.loadBuiltins(doc.KitDir); err != nil {
 		return nil, err
 	}
-	for _, name := range originDirs {
-		o, err := decodeFile[OriginPlugin](filepath.Join(dir, "origins", name, "origin.toml"))
-		if err != nil {
-			return nil, fmt.Errorf("origins/%s/origin.toml: %w", name, err)
-		}
-		o.key = name
-		doc.Origins[name] = o
-		doc.PluginDirs["origins/"+name] = filepath.Join(dir, "origins", name)
-	}
 
-	componentDirs, err := pluginDirs(dir, "components")
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range componentDirs {
-		c, err := decodeFile[Component](filepath.Join(dir, "components", name, "component.toml"))
-		if err != nil {
-			return nil, fmt.Errorf("components/%s/component.toml: %w", name, err)
-		}
-		c.key = name
-		doc.Components[name] = c
-		doc.PluginDirs["components/"+name] = filepath.Join(dir, "components", name)
-	}
-
-	clientDirs, err := pluginDirs(dir, "clients")
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range clientDirs {
-		c, err := decodeFile[ClientPlugin](filepath.Join(dir, "clients", name, "client.toml"))
-		if err != nil {
-			return nil, fmt.Errorf("clients/%s/client.toml: %w", name, err)
-		}
-		c.key = name
-		doc.Clients[name] = c
-		doc.PluginDirs["clients/"+name] = filepath.Join(dir, "clients", name)
-	}
-
-	// User plugin home (~/.stratum): namespaced user plugins. They are
-	// registered under "user/<key>" so they never collide with built-ins;
-	// the config opts in by referencing the namespaced key. See ADR-002.
+	// User plugin home (~/.stratum/plugins): namespaced user plugins. They
+	// are registered under "user/<key>" so they never collide with
+	// built-ins; the config opts in by referencing the namespaced key.
 	doc.UserHome = UserPluginHome()
 	if doc.UserHome != "" {
 		if err := doc.loadUserPlugins(); err != nil {

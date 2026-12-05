@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — captured in the Stratum CLI/config artifact v4/v5; approval and implementation pending.
+Proposed - captured in the Stratum CLI/config artifact v4/v5; approval and implementation pending.
 
 ## Context
 

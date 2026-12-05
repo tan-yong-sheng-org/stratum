@@ -2,7 +2,12 @@
 
 ## Status
 
-Proposed — captured in the Stratum CLI/config artifact v6; advisor-reviewed; the owned-vs-adopted lifecycle attribute is still an open scope decision; approval and implementation pending.
+Accepted - implemented in `87144ee`.
+
+- `config/origins/local/origin.sh` + `origin.toml`: the local origin plugin.
+- `config/config.toml`: `[origins.here]` with `lifecycle = "adopted"`, `[machines.laptop]` with `pi` + `codex`.
+- The lifecycle question is resolved by ADR-008: the laptop is `adopted`, so `stratum delete` refuses it and the origin's `delete` verb is a hard failure at the source.
+- Verified live: `stratum apply --host laptop` exits 0; `pi 1.8.0` and `codex-cli 0.174.0` present; lockfile written.
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — implemented in `internal/config/agentcontract.go` and
+Accepted - implemented in `internal/config/agentcontract.go` and
 `internal/apply/component.go`; verified by the codex component.
 
 ## Context
