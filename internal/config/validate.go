@@ -392,6 +392,11 @@ func (d *Doc) crossRefs() []Problem {
 			}
 		}
 
+		// An agent's contract must be internally consistent: a capability
+		// that needs a template has to have one, or the component that
+		// asks for it has nothing to run.
+		problems = append(problems, ValidateAgentContract(at, c)...)
+
 		switch c.Kind {
 		case KindInstall, KindAgent, KindPackage:
 			if c.Runtime == "bare" && c.Install == "" {

@@ -102,13 +102,28 @@
       "properties": {
         "cli": { "type": "string", "description": "The agent's executable name, used when a component must act on the agent itself. Defaults to the component name." },
         "config_dir": { "type": "string", "description": "Where this agent keeps its state, e.g. ~/.pi/agent." },
+        "config_path": { "type": "string", "description": "The agent's own configuration file, when it has one, e.g. ~/.codex/config.toml." },
         "extensions_dir": { "type": "string", "description": "Where this agent loads extensions from." },
         "dotfiles_dir": { "type": "string", "description": "Where this agent's tracked dotfiles tree lives." },
         "route": {
           "type": "string",
           "description": "Command template that points this agent at a gateway group. {group} is substituted."
         },
-        "route_probe": { "type": "string", "description": "Command that prints this agent's current route, used to converge instead of re-running." }
+        "route_probe": { "type": "string", "description": "Command that prints this agent's current route, used to converge instead of re-running." },
+        "package": {
+          "type": "string",
+          "description": "Command template that installs a package into this agent. {source} is substituted with the package spec. Required by the 'packages' capability."
+        },
+        "package_remove": {
+          "type": "string",
+          "description": "Command template that removes a package from this agent. {source} is substituted. When empty, the kit derives it from 'package' by replacing the install verb."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "What this agent can be asked to do, so a component can ask for a capability instead of naming agents. The kit defines no closed set; unknown names are carried through. The names this repo uses: route, packages, extensions, dotfiles, skills, mcp, hooks."
+        }
       }
     },
 

@@ -1,0 +1,126 @@
+package config
+
+import (
+	"testing"
+)
+
+// --- HasCapability ---------------------------------------------------------
+
+func TestAgentHasCapability(t *testing.T) {
+	a := &AgentContract{Capabilities: []string{"route", "Packages", "  hooks  "}}
+	for _, want := range []string{"route", "packages", "hooks", "ROUTE", "Packages"} {
+		if !a.HasCapability(want) {
+			t.Errorf("HasCapability(%q) = false, want true", want)
+		}
+	}
+	for _, want := range []string{"", "skills", "mcp"} {
+		if a.HasCapability(want) {
+			t.Errorf("HasCapability(%q) = true, want false", want)
+		}
+	}
+	var nilAgent *AgentContract
+	if nilAgent.HasCapability("route") {
+		t.Error("a nil contract must not claim a capability")
+	}
+}
+
+// --- EffectiveCLI ----------------------------------------------------------
+
+func TestAgentEffectiveCLI(t *testing.T) {
+	if got := (&AgentContract{CLI: "codex"}).EffectiveCLI("codex-cli"); got != "codex" {
+		t.Errorf("EffectiveCLI = %q, want %q", got, "codex")
+	}
+	if got := (&AgentContract{}).EffectiveCLI("codex-cli"); got != "codex-cli" {
+		t.Errorf("EffectiveCLI with no cli = %q, want the component name", got)
+	}
+	var nilAgent *AgentContract
+	if got := nilAgent.EffectiveCLI("codex-cli"); got != "codex-cli" {
+		t.Errorf("EffectiveCLI on nil = %q, want the component name", got)
+	}
+}
+
+// --- AgentCapableNames -----------------------------------------------------
+
+func TestAgentCapableNames(t *testing.T) {
+	d := Doc{Components: map[string]*Component{
+		"pi":    {Name: "pi", Kind: KindAgent, Agent: &AgentContract{Capabilities: []string{"route", "packages"}}},
+		"codex": {Name: "codex", Kind: KindAgent, Agent: &AgentContract{Capabilities: []string{"route"}}},
+		"t3":    {Name: "t3", Kind: KindInstall},
+	}}
+	m := Machine{Components: []string{"pi", "codex", "t3"}}
+
+	got := d.AgentCapableNames(m, "route")
+	if len(got) != 2 || got[0] != "pi" || got[1] != "codex" {
+		t.Errorf("route providers = %v, want [pi codex] in component order", got)
+	}
+	got = d.AgentCapableNames(m, "packages")
+	if len(got) != 1 || got[0] != "pi" {
+		t.Errorf("packages providers = %v, want [pi]", got)
+	}
+	if got := d.AgentCapableNames(m, "skills"); len(got) != 0 {
+		t.Errorf("skills providers = %v, want none", got)
+	}
+}
+
+func TestAgentCapabilitiesReport(t *testing.T) {
+	d := Doc{Components: map[string]*Component{
+		"pi":    {Name: "pi", Kind: KindAgent, Agent: &AgentContract{Capabilities: []string{"route", "packages"}}},
+		"codex": {Name: "codex", Kind: KindAgent, Agent: &AgentContract{Capabilities: []string{"route"}}},
+	}}
+	m := Machine{Components: []string{"pi", "codex"}}
+
+	report := d.AgentCapabilities(m)
+	// Sorted by capability name: packages, route.
+	if len(report) != 2 {
+		t.Fatalf("report has %d entries, want 2: %+v", len(report), report)
+	}
+	if report[0].Capability != "packages" || len(report[0].Providers) != 1 || report[0].Providers[0] != "pi" {
+		t.Errorf("first entry = %+v, want packages provided by pi", report[0])
+	}
+	if report[1].Capability != "route" || len(report[1].Providers) != 2 {
+		t.Errorf("second entry = %+v, want route provided by pi and codex", report[1])
+	}
+}
+
+// --- ValidateAgentContract -------------------------------------------------
+
+func TestValidateAgentContractRequiresTemplate(t *testing.T) {
+	at := "components/bad/component.toml"
+	c := &Component{
+		Name: "bad", Kind: KindAgent,
+		Agent: &AgentContract{Capabilities: []string{"route", "packages"}},
+	}
+	problems := ValidateAgentContract(at, c)
+	if len(problems) != 2 {
+		t.Fatalf("got %d problems, want 2: %+v", len(problems), problems)
+	}
+	for _, p := range problems {
+		if p.File != at {
+			t.Errorf("problem location = %q, want %q", p.File, at)
+		}
+	}
+}
+
+func TestValidateAgentContractPassesUnknownCapabilities(t *testing.T) {
+	c := &Component{
+		Name: "x", Kind: KindAgent,
+		Agent: &AgentContract{Capabilities: []string{"teleport", "route"}, Route: "x {group}"},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("unknown capability must not be checked, got %+v", problems)
+	}
+}
+
+func TestValidateAgentContractIgnoresNonAgents(t *testing.T) {
+	c := &Component{Name: "t3", Kind: KindInstall}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("a non-agent has no contract to check, got %+v", problems)
+	}
+}
+
+func TestValidateAgentContractIgnoresNilAgent(t *testing.T) {
+	c := &Component{Name: "x", Kind: KindAgent}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("an agent with no contract has nothing to check, got %+v", problems)
+	}
+}

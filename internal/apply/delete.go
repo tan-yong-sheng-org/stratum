@@ -190,7 +190,7 @@ func uninstallComponents(mc *ctx, d *config.Doc, m config.Machine, purge bool) e
 			if env == nil {
 				env = map[string]string{}
 			}
-			env["STRATUM_COMPONENT_SOURCE"] = c.Source
+			applyPackageEnv(env, mc.d, mc.m, c, "remove")
 		}
 		if err := mc.exec(script, env); err != nil {
 			return fmt.Errorf("uninstall %s: %w", c.Name, err)

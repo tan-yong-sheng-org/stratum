@@ -54,7 +54,7 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 	// script through the merge above. Pass it explicitly: the script installs
 	// exactly this spec and nothing else.
 	if c.Kind == config.KindPackage && c.Source != "" {
-		env["STRATUM_COMPONENT_SOURCE"] = c.Source
+		applyPackageEnv(env, mc.d, mc.m, c, "install")
 	}
 	script := buildRemoteScript(compDir, c, secretsDir)
 	if err := mc.exec(script, env); err != nil {
@@ -66,6 +66,111 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 		fmt.Printf("[ok] component %s installed\n", c.Name)
 	}
 	return nil
+}
+
+// packageCommand resolves the command that installs a package, from the
+// target agent's contract.
+//
+// The target may be the wildcard, in which case the machine's default agent
+// answers. With no default and several agents, the caller gets an error
+// rather than a guess: installing into the wrong agent is worse than not
+// installing.
+//
+// `verb` selects which template is used: "install" or "remove".
+func packageCommand(d *config.Doc, m config.Machine, c *config.Component, verb string) (string, error) {
+	agentName, err := packageTarget(d, m, c)
+	if err != nil {
+		return "", err
+	}
+	if agentName == "" {
+		return "", nil
+	}
+	target := d.Components[agentName]
+	if target == nil || target.Agent == nil {
+		return "", fmt.Errorf("package target %q is not an agent component", agentName)
+	}
+
+	template := target.Agent.Package
+	if verb == "remove" {
+		template = packageRemoveTemplate(target.Agent)
+	}
+	if template == "" {
+		return "", fmt.Errorf("agent %q has no %s template", agentName, verb)
+	}
+	return strings.ReplaceAll(template, "{source}", c.Source), nil
+}
+
+// packageRemoveTemplate picks the agent's removal template, deriving one
+// from the install template when the agent does not declare a separate one.
+//
+// The derivation covers the common shape `cli install [flags] {source}` ->
+// `cli remove [flags] {source}`. An agent whose verbs do not match must
+// declare `package_remove`.
+func packageRemoveTemplate(a *config.AgentContract) string {
+	if a.PackageRemove != "" {
+		return a.PackageRemove
+	}
+	if a.Package == "" {
+		return ""
+	}
+	fields := strings.Fields(a.Package)
+	if len(fields) < 2 {
+		return ""
+	}
+	// Replace the first occurrence of "install" with "remove". The verb is
+	// almost always the second word, right after the executable.
+	for i, f := range fields {
+		if f == "install" {
+			fields[i] = "remove"
+			return strings.Join(fields, " ")
+		}
+	}
+	return ""
+}
+
+// packageAgentCLI returns the executable name of the agent a package
+// targets, so a script can check that the agent is installed.
+func packageAgentCLI(d *config.Doc, m config.Machine, c *config.Component) string {
+	agentName, err := packageTarget(d, m, c)
+	if err != nil || agentName == "" {
+		return ""
+	}
+	target := d.Components[agentName]
+	if target == nil {
+		return ""
+	}
+	return target.Agent.EffectiveCLI(target.Name)
+}
+
+// applyPackageEnv fills the package environment for a component, for
+// install, update and delete alike. verb is "install" or "remove".
+func applyPackageEnv(env map[string]string, d *config.Doc, m config.Machine, c *config.Component, verb string) {
+	env["STRATUM_COMPONENT_SOURCE"] = c.Source
+	cmd, err := packageCommand(d, m, c, verb)
+	if err != nil {
+		// A package with no resolvable agent command cannot run; leaving the
+		// variable unset makes the script fail loudly rather than guessing.
+		return
+	}
+	if cmd != "" {
+		env["STRATUM_COMPONENT_AGENT_COMMAND"] = cmd
+		env["STRATUM_COMPONENT_AGENT_CLI"] = packageAgentCLI(d, m, c)
+	}
+}
+
+// packageTarget resolves which agent a package component installs into.
+func packageTarget(d *config.Doc, m config.Machine, c *config.Component) (string, error) {
+	if c.Targets == config.TargetAllAgents {
+		return d.ResolveAgent(m, "")
+	}
+	targets, err := d.ResolveTargets(c, m)
+	if err != nil {
+		return "", err
+	}
+	if len(targets) == 0 {
+		return "", fmt.Errorf("package component %q has no target agent", c.Name)
+	}
+	return targets[0], nil
 }
 
 // componentConfig merges manifest [config], components/<name>/config.toml

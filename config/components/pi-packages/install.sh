@@ -1,30 +1,38 @@
 #!/usr/bin/env bash
-# Install the Pi packages declared by this component.
+# Install the packages declared by this component.
 #
-# kind = "package": the kit ships no files here. It runs the agent's own
-# installer with the source the manifest declares, so Pi owns the clone, the
+# kind = "package": the kit ships no files here. It asks the agent to
+# install the source the manifest declares, so the agent owns the clone, the
 # dependency install (the repo's postinstall) and the settings record.
 #
-# Contract: STRATUM_COMPONENT_SOURCE = the package spec, passed verbatim to
-# `pi install`. Idempotent: Pi records the package in its settings, and
-# reinstalling a source it already has is a no-op.
+# Contract:
+#   STRATUM_COMPONENT_SOURCE        = the package spec
+#   STRATUM_COMPONENT_AGENT_COMMAND = the agent's own install command, with
+#                                     {source} already substituted
+#   STRATUM_COMPONENT_AGENT_CLI     = the agent's executable name
+#
+# The command comes from the target agent's contract, so this script does
+# not know which agent it is acting for. It is idempotent: an agent that
+# already has the source treats a reinstall as a no-op.
 set -euo pipefail
 
 source="${STRATUM_COMPONENT_SOURCE:?STRATUM_COMPONENT_SOURCE is not set}"
+command="${STRATUM_COMPONENT_AGENT_COMMAND:?STRATUM_COMPONENT_AGENT_COMMAND is not set}"
+agent_cli="${STRATUM_COMPONENT_AGENT_CLI:-}"
 
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 
-if ! command -v pi >/dev/null 2>&1; then
-  echo "    [FAIL] pi is not installed; the package component needs its agent first." >&2
+if [ -n "$agent_cli" ] && ! command -v "$agent_cli" >/dev/null 2>&1; then
+  echo "    [FAIL] $agent_cli is not installed; the package component needs its agent first." >&2
   exit 1
 fi
 
-# --no-approve: the package comes from the fleet config, which the operator
-# already approved by applying it. Project-local trust files must not be able
-# to widen what a fleet install runs.
-if pi install --no-approve "$source"; then
-  echo "    [OK] pi package installed: $source"
+# The command is assembled by the kit from the agent's own contract, not
+# from anything on this machine, so running it is as safe as the fleet
+# config the operator already approved by applying it.
+if eval "$command"; then
+  echo "    [OK] package installed: $source"
 else
-  echo "    [FAIL] pi install $source failed" >&2
+  echo "    [FAIL] install of $source failed" >&2
   exit 1
 fi

@@ -4,8 +4,8 @@
 # per-agent knowledge (where it keeps state, how it is pointed at a
 # gateway) lives here instead of in shell case statements.
 #
-# [kit].coding_agent picks the default agent for machines that do not
-# name one.
+# A machine may carry several agents. Which one is the default is the
+# machine's choice (`default_agent`), not the kit's.
 
 name = "pi"
 description = "The pi coding agent CLI."
@@ -29,12 +29,21 @@ install_version = "latest"
 # --- agent contract -------------------------------------------------------
 # Read by sync components through `targets = "pi"` and by configure
 # components (agent-routing) through their agent list.
+#
+# `capabilities` says what this agent can be asked to do, so a component
+# can ask for "the agents that support routing" instead of naming them.
+# A capability the kit has never heard of is carried through unchanged.
 
 [agent]
+cli = "pi"
 config_dir = "~/.pi/agent"
+config_path = "~/.pi/agent/config.json"
 extensions_dir = "~/.pi/agent/extensions"
 dotfiles_dir = "~/.pi/agent/dotfiles"
 route = "magpie pi {group}"
+package = "pi install --no-approve {source}"
+package_remove = "pi remove --no-approve {source}"
+capabilities = ["route", "packages", "extensions", "dotfiles", "skills", "mcp", "hooks"]
 
 [config]
 # No knobs: the installer is https://pi.dev/install.sh (managed install,

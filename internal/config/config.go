@@ -249,17 +249,8 @@ type Component struct {
 //
 // A machine may install several agents, so every field here is per-agent and
 // none of them imply exclusivity.
-type AgentContract struct {
-	// CLI is the agent's executable name, used when a component has to act
-	// on the agent itself (route it, install its packages). It defaults to
-	// the component name when empty, which is the common case.
-	CLI          string `toml:"cli"`
-	ConfigDir     string `toml:"config_dir"`
-	ExtensionsDir string `toml:"extensions_dir"`
-	DotfilesDir   string `toml:"dotfiles_dir"`
-	Route         string `toml:"route"`
-	RouteProbe    string `toml:"route_probe"`
-}
+// AgentContract is what a component knows about an agent it may act on.
+// It is declared in agentcontract.go, next to the capability rules.
 
 // CLIName returns the agent's executable name, falling back to the component
 // name when the contract does not declare one.

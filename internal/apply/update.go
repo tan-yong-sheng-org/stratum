@@ -181,7 +181,7 @@ func updateComponent(mc *ctx, c *config.Component, runDir, secretsDir string) er
 		env["STRATUM_COMPONENT_"+envKey(k)] = envValue(v)
 	}
 	if c.Kind == config.KindPackage && c.Source != "" {
-		env["STRATUM_COMPONENT_SOURCE"] = c.Source
+		applyPackageEnv(env, mc.d, mc.m, c, "install")
 	}
 
 	script := buildUpdateScript(compDir, c, secretsDir)
