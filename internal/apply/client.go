@@ -221,7 +221,7 @@ func clientConfig(d *config.Doc, m config.Machine, c *config.ClientPlugin) (map[
 		merged[k] = v
 	}
 
-	path := filepath.Join(d.PluginDir("clients", c.Name), "config.toml")
+	path := filepath.Join(d.PluginDir("clients", c.Key()), "config.toml")
 	if _, err := os.Stat(path); err == nil {
 		var overlay struct {
 			Config map[string]any `toml:"config"`

@@ -159,7 +159,7 @@ func syncSource(d *config.Doc, c *config.Component) (string, func(), error) {
 		}
 		for _, candidate := range []string{
 			filepath.Join(d.Dir, "archives", name),
-			filepath.Join(d.PluginDir("components", c.Name), "archive"),
+			filepath.Join(d.PluginDir("components", c.Key()), "archive"),
 		} {
 			if st, err := os.Stat(candidate); err == nil && st.IsDir() {
 				return candidate, noop, nil

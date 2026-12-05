@@ -38,7 +38,7 @@ func (d *Doc) ComponentConfig(m Machine, c *Component) (map[string]any, error) {
 		merged[k] = v
 	}
 
-	path := filepath.Join(d.PluginDir("components", c.Name), "config.toml")
+	path := filepath.Join(d.PluginDir("components", c.Key()), "config.toml")
 	if _, err := os.Stat(path); err == nil {
 		var overlay struct {
 			Config map[string]any `toml:"config"`

@@ -204,7 +204,7 @@ func buildRemoteScript(compDir string, c *config.Component, secretsDir string) s
 }
 
 func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
-	localDir := mc.d.PluginDir("components", c.Name)
+	localDir := mc.d.PluginDir("components", c.Key())
 	entries, err := os.ReadDir(localDir)
 	if err != nil {
 		return err

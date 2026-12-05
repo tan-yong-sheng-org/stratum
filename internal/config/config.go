@@ -186,6 +186,20 @@ type OriginPlugin struct {
 	Verbs         []string `toml:"verbs"`
 	Capabilities  []string `toml:"capabilities"`
 	Auth          *Auth    `toml:"auth"`
+
+	// key is the map key this plugin was registered under (e.g. "instabox"
+	// or "user/local"). It may differ from Name when the plugin is namespaced.
+	key string
+}
+
+// Key returns the registration key for this plugin. It falls back to
+// Name when the plugin was constructed by hand (tests) rather than
+// loaded from a config directory.
+func (p *OriginPlugin) Key() string {
+	if p.key != "" {
+		return p.key
+	}
+	return p.Name
 }
 
 // Auth describes how an origin plugin authenticates.
@@ -211,6 +225,11 @@ type Component struct {
 	PerMachine    []string `toml:"per_machine"`
 	Daemon        bool     `toml:"daemon"`
 	Probe         string   `toml:"probe"`
+
+	// key is the map key this component was registered under (e.g. "pi" or
+	// "user/myagent"). It may differ from Name when the component is
+	// namespaced under the user plugin home.
+	key string
 
 	// Ordering and presence edges between components on one machine.
 	After         []string `toml:"after"`
@@ -242,6 +261,16 @@ type Component struct {
 	Config         map[string]any     `toml:"config"`
 	SecretBindings map[string]Binding `toml:"secret_bindings"`
 	Container      *Container         `toml:"container"`
+}
+
+// Key returns the registration key for this component. It falls back to
+// Name when the component was constructed by hand (tests) rather than
+// loaded from a config directory.
+func (c *Component) Key() string {
+	if c.key != "" {
+		return c.key
+	}
+	return c.Name
 }
 
 // AgentContract is the per-agent knowledge an agent component declares, so it
@@ -292,6 +321,21 @@ type ClientPlugin struct {
 	Scripts       ClientScripts  `toml:"scripts"`
 	PerMachine    []string       `toml:"per_machine"`
 	Config        map[string]any `toml:"config"`
+
+	// key is the map key this client was registered under (e.g. "t3" or
+	// "user/t3"). It may differ from Name when the client is namespaced
+	// under the user plugin home.
+	key string
+}
+
+// Key returns the registration key for this client plugin. It falls back
+// to Name when the client was constructed by hand (tests) rather than
+// loaded from a config directory.
+func (p *ClientPlugin) Key() string {
+	if p.key != "" {
+		return p.key
+	}
+	return p.Name
 }
 
 // ClientScripts names the four scripts a client may have. The remote_* pair
@@ -313,6 +357,9 @@ type Doc struct {
 	// PluginDirs maps "<axis>/<key>" to the directory a plugin's files live
 	// in. Built-ins resolve under Dir; sourced plugins may live elsewhere.
 	PluginDirs map[string]string
+	// UserHome is the user plugin home (~/.stratum), scanned for namespaced
+	// user plugins. Empty disables the user layer.
+	UserHome string
 }
 
 // Dir resolves the configuration directory: --config, then
@@ -334,10 +381,35 @@ func Dir(flag string) string {
 	return filepath.Join(home, ".config", "stratum")
 }
 
+// UserPluginHome resolves the user plugin home: $STRATUM_USER_HOME, then
+// ~/.stratum. This is where user-authored plugin bundles live, separate
+// from the fleet config in Dir. See ADR-002.
+func UserPluginHome() string {
+	if v := os.Getenv("STRATUM_USER_HOME"); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".stratum")
+}
+
 // pluginDir returns the directory a plugin's files live in, falling back to
 // the built-in location under Dir for plugins loaded before PluginDirs
 // existed (tests that construct Doc by hand).
+//
+// A key may be namespaced as "user/<key>" to select a user plugin from the
+// user home (~/.stratum) instead of a built-in. This is the explicit
+// namespaced resolution ADR-002 requires: user plugins shadow built-ins
+// only when the config names them with the "user/" prefix.
 func (d *Doc) PluginDir(axis, key string) string {
+	if strings.HasPrefix(key, "user/") {
+		bare := strings.TrimPrefix(key, "user/")
+		if d.UserHome != "" {
+			return filepath.Join(d.UserHome, axis, bare)
+		}
+	}
 	if d.PluginDirs != nil {
 		if p, ok := d.PluginDirs[axis+"/"+key]; ok {
 			return p
@@ -375,6 +447,7 @@ func Load(dir string) (*Doc, error) {
 		if err != nil {
 			return nil, fmt.Errorf("origins/%s/origin.toml: %w", name, err)
 		}
+		o.key = name
 		doc.Origins[name] = o
 		doc.PluginDirs["origins/"+name] = filepath.Join(dir, "origins", name)
 	}
@@ -388,6 +461,7 @@ func Load(dir string) (*Doc, error) {
 		if err != nil {
 			return nil, fmt.Errorf("components/%s/component.toml: %w", name, err)
 		}
+		c.key = name
 		doc.Components[name] = c
 		doc.PluginDirs["components/"+name] = filepath.Join(dir, "components", name)
 	}
@@ -401,14 +475,76 @@ func Load(dir string) (*Doc, error) {
 		if err != nil {
 			return nil, fmt.Errorf("clients/%s/client.toml: %w", name, err)
 		}
+		c.key = name
 		doc.Clients[name] = c
 		doc.PluginDirs["clients/"+name] = filepath.Join(dir, "clients", name)
+	}
+
+	// User plugin home (~/.stratum): namespaced user plugins. They are
+	// registered under "user/<key>" so they never collide with built-ins;
+	// the config opts in by referencing the namespaced key. See ADR-002.
+	doc.UserHome = UserPluginHome()
+	if doc.UserHome != "" {
+		if err := doc.loadUserPlugins(); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := doc.loadSources(); err != nil {
 		return nil, err
 	}
 	return doc, nil
+}
+
+// loadUserPlugins scans the user plugin home for namespaced plugins and
+// registers them under "user/<key>" on each axis. A user plugin is a
+// whole-bundle copy of a built-in (or a new plugin) under
+// ~/.stratum/<axis>/<key>/ with the same manifest file.
+func (d *Doc) loadUserPlugins() error {
+	type axisDef struct {
+		kind     string
+		manifest string
+	}
+	for _, axis := range []axisDef{
+		{"origins", "origin.toml"},
+		{"components", "component.toml"},
+		{"clients", "client.toml"},
+	} {
+		root := filepath.Join(d.UserHome, axis.kind)
+		names, err := pluginDirsWithManifest(root, axis.manifest)
+		if err != nil {
+			return fmt.Errorf("user plugins %s: %w", axis.kind, err)
+		}
+		for _, name := range names {
+			key := "user/" + name
+			manifestPath := filepath.Join(root, name, axis.manifest)
+			switch axis.kind {
+			case "origins":
+				o, err := decodeFile[OriginPlugin](manifestPath)
+				if err != nil {
+					return fmt.Errorf("user plugin origins/%s: %w", name, err)
+				}
+				o.key = key
+				d.Origins[key] = o
+			case "components":
+				c, err := decodeFile[Component](manifestPath)
+				if err != nil {
+					return fmt.Errorf("user plugin components/%s: %w", name, err)
+				}
+				c.key = key
+				d.Components[key] = c
+			case "clients":
+				c, err := decodeFile[ClientPlugin](manifestPath)
+				if err != nil {
+					return fmt.Errorf("user plugin clients/%s: %w", name, err)
+				}
+				c.key = key
+				d.Clients[key] = c
+			}
+			d.PluginDirs[axis.kind+"/"+key] = filepath.Join(root, name)
+		}
+	}
+	return nil
 }
 
 // loadSources resolves [kit].*_sources entries and registers the plugins
@@ -429,6 +565,7 @@ func (d *Doc) loadSources() error {
 				if _, exists := d.Origins[key]; exists {
 					return
 				}
+				p.key = key
 				d.Origins[key] = p
 			}
 		}},
@@ -437,6 +574,7 @@ func (d *Doc) loadSources() error {
 				if _, exists := d.Components[key]; exists {
 					return
 				}
+				p.key = key
 				d.Components[key] = p
 			}
 		}},
@@ -445,6 +583,7 @@ func (d *Doc) loadSources() error {
 				if _, exists := d.Clients[key]; exists {
 					return
 				}
+				p.key = key
 				d.Clients[key] = p
 			}
 		}},
