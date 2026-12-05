@@ -58,6 +58,10 @@
      "default": [],
      "description": "Named sources that clients/<name> can resolve from, as source/name."
     },
+    "kit_source": {
+      "type": "string",
+      "description": "Directory the built-in plugins are synced from. Leave empty to infer it: a config directory that carries plugin directories is its own source."
+    },
     "redact_env": {
      "type": "array",
      "items": {

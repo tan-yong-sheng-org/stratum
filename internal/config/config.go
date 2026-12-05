@@ -57,6 +57,10 @@ type Kit struct {
 	ComponentSources []string `toml:"component_sources"`
 	ClientSources    []string `toml:"client_sources"`
 	RedactEnv        []string `toml:"redact_env"`
+	// KitSource is the directory the built-in plugins are synced from. It
+	// may be empty, in which case the kit source is inferred: a config
+	// directory that carries plugin directories is its own source.
+	KitSource string `toml:"kit_source"`
 }
 
 // Origin is one origin instance: where machines come from, as a plugin type

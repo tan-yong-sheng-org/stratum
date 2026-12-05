@@ -36,6 +36,29 @@ func KitDir(configDir string) string {
 	return configDir
 }
 
+// KitSource resolves the directory the built-in plugins are synced from.
+//
+// Resolution order:
+//  1. [kit].kit_source in the fleet config, when it is set
+//  2. $STRATUM_KIT_SOURCE          explicit override (development, tests)
+//  3. the config directory, when it carries plugin directories
+//  4. the kit directory itself, when nothing else holds the plugins
+//
+// The kit source is where `stratum kit sync` reads from. It is separate
+// from the kit directory, which is where the plugins are installed.
+func KitSource(configDir string, configured string) string {
+	if configured != "" {
+		return configured
+	}
+	if v := os.Getenv("STRATUM_KIT_SOURCE"); v != "" {
+		return v
+	}
+	if configDirHasPlugins(configDir) {
+		return configDir
+	}
+	return KitDir(configDir)
+}
+
 // configDirHasPlugins reports whether configDir carries built-in plugin
 // directories (origins/, components/ or clients/). A directory that does is
 // treated as self-contained and used as its own kit home.

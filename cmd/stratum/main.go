@@ -31,6 +31,8 @@ func run(args []string) error {
 		return nil
 	case "config":
 		return runConfig(args[1:])
+	case "kit":
+		return runKit(args[1:])
 	case "plan":
 		return runPlan(args[1:])
 	case "apply":
@@ -57,6 +59,8 @@ func usage(w *os.File) {
 Usage:
   stratum config validate [dir]      check the config directory
   stratum config show [dir]          print the resolved fleet
+  stratum kit status [dir]           compare the installed kit with its source
+  stratum kit sync [dir]             copy the kit source's plugins into the kit
   stratum plan [dir] [--host NAME]   print the ordered deploy steps
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run]
                                  execute the deploy steps

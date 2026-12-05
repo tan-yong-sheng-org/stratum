@@ -37,6 +37,12 @@ default_runtime = "bare"        # bare | podman | docker
 # components (pi, codex, ...), and a machine may name one of them as its
 # default with `default_agent`. See [machines.<name>].default_agent.
 
+# Where `stratum kit sync` reads the built-in plugins from. Leave it empty
+# to infer the source: a config directory that carries plugin directories is
+# its own source. Set it to a checkout when the built-in plugins live apart
+# from the fleet config (ADR-002).
+# kit_source = "/path/to/stratum/config"
+
 # Extra sources for plugins, referenced as "source/name".
 # Bare names always resolve to plugins shipped with the kit.
 # Leave empty until you actually install from an external source.
