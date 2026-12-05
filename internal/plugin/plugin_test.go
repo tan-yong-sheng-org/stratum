@@ -172,6 +172,47 @@ func TestResetOfANonEjectedPluginFails(t *testing.T) {
 	}
 }
 
+// TestResetRemovesEmptyAxisDir covers the case where a reset empties the
+// axis directory: it must not leave a stray components/ behind.
+func TestResetRemovesEmptyAxisDir(t *testing.T) {
+	kit := makeKit(t)
+	user := t.TempDir()
+
+	if _, err := Eject(kit, user, "components", "pi", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reset(user, "components", "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(user, "components")); !os.IsNotExist(err) {
+		t.Error("the emptied axis directory must be removed")
+	}
+}
+
+// TestResetKeepsAxisDirWhenOtherPluginsRemain covers the inverse: a reset
+// must not remove the axis directory while other plugins still live in it.
+func TestResetKeepsAxisDirWhenOtherPluginsRemain(t *testing.T) {
+	kit := makeKit(t)
+	writeFile(t, kit, "components/codex/component.toml", "name = \"codex\"\nkind = \"install\"\n")
+	writeFile(t, kit, "components/codex/install.sh", "#!/bin/sh\necho codex\n")
+	user := t.TempDir()
+
+	for _, name := range []string{"pi", "codex"} {
+		if _, err := Eject(kit, user, "components", name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Reset(user, "components", "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(user, "components", "codex")); err != nil {
+		t.Error("the other plugin must survive")
+	}
+	if _, err := os.Stat(filepath.Join(user, "components")); err != nil {
+		t.Error("the axis directory must stay while a plugin remains")
+	}
+}
+
 func TestDiffReportsChanges(t *testing.T) {
 	kit := makeKit(t)
 	user := t.TempDir()

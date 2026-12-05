@@ -127,6 +127,9 @@ func Eject(kitDir, userHome, axis, name, key string) (*EjectResult, error) {
 //
 // It deletes only the user's copy; the built-in is untouched. A plugin that
 // is not ejected is reported, not deleted.
+//
+// The axis directory is removed too when it is left empty, so a reset does
+// not leave a stray components/ or origins/ behind.
 func Reset(userHome, axis, name string) (string, error) {
 	dst := filepath.Join(userHome, axis, name)
 	if _, err := os.Stat(filepath.Join(dst, Manifest(axis))); err != nil {
@@ -135,7 +138,19 @@ func Reset(userHome, axis, name string) (string, error) {
 	if err := os.RemoveAll(dst); err != nil {
 		return "", fmt.Errorf("reset %s/%s: %w", axis, name, err)
 	}
+	pruneEmptyAxisDir(userHome, axis)
 	return dst, nil
+}
+
+// pruneEmptyAxisDir removes an axis directory under the user plugin home
+// when nothing is left in it.
+func pruneEmptyAxisDir(userHome, axis string) {
+	parent := filepath.Join(userHome, axis)
+	entries, err := os.ReadDir(parent)
+	if err != nil || len(entries) != 0 {
+		return
+	}
+	_ = os.Remove(parent)
 }
 
 // FileDiff is one file's difference between a user plugin and its built-in.
