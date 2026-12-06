@@ -9,6 +9,8 @@ responsibility so each part can grow on its own:
 - [`implemented/fleet.md`](implemented/fleet.md) - fleet state and the CLI:
   applying and recording, drift, the kit and plugin homes, capabilities,
   skipping unchanged components.
+- [`implemented/create-pacing.md`](implemented/create-pacing.md) - create
+  pacing per provider type and provider cooldowns.
 
 Design decisions behind the code live in [`adr/`](adr/).
 
@@ -29,6 +31,7 @@ Design decisions behind the code live in [`adr/`](adr/).
 | Auto-tick MCP bridge | [fleet](implemented/fleet.md#13-auto-tick-mcp-bridge-agents-on-fresh-install-implemented-2026-12-03) | bridge agents tick on a fresh install |
 | kit status / kit sync, plugin verbs, capabilities | [fleet](implemented/fleet.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | kit drift, user plugin overrides, per-machine capabilities |
 | Skip unchanged components | [fleet](implemented/fleet.md#skip-unchanged-components-on-apply-2026-12-05) | `apply` stops reinstalling what is already there (ADR-010) |
+| Create pacing | [create-pacing](implemented/create-pacing.md#create-pacing-2026-12-06) | only a create is vendor-visible, so only creates are paced |
 
 ## What ships now
 
