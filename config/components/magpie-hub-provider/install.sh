@@ -33,7 +33,6 @@ GATEWAY_KEY="$(cat "$secrets_dir/hub-provider/gateway-key" 2>/dev/null || true)"
 if [ -z "${GATEWAY_KEY//[[:space:]]/}" ]; then
   fail "hub-provider/gateway-key is missing or empty under $secrets_dir"
 fi
-unset GATEWAY_KEY
 # Update in place when hub already exists. `provider rm` + `add` leaves the
 # target with no working provider when the add fails (daemon down, rejected
 # URL), and `rm` would also wipe operator customizations such as models and
