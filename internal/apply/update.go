@@ -100,8 +100,17 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 	if err := preflight(d, name, m, comps); err != nil {
 		return err
 	}
-	if err := ensureOrigin(d, name, m); err != nil {
+	created, err := ensureOrigin(d, name, m)
+	if err != nil {
 		return err
+	}
+	if created {
+		// update re-runs update.sh on installed components; an empty host
+		// has none. Clear the stale record so a later apply provisions it.
+		if _, err := prepareLock(d, name, m, true); err != nil {
+			return err
+		}
+		return fmt.Errorf("machine %s was missing and has been created on %s; run `stratum apply --host %s` to provision it before updating", name, *m.Origin, name)
 	}
 
 	mc, err := newCtx(d, name, m)

@@ -37,8 +37,10 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return err
 	}
 
-	// Origin first.
-	if err := ensureOrigin(d, name, m); err != nil {
+	// Origin first. A create means the host the steps below run against is
+	// brand new, which invalidates the previous apply record.
+	created, err := ensureOrigin(d, name, m)
+	if err != nil {
 		return err
 	}
 
@@ -69,19 +71,12 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 	// The lockfile is the record of what was actually applied. It is loaded
 	// before the run so a failed apply leaves the previous record intact,
-	// and updated only after the run succeeds.
-	lock, err := lockfile.Load(mc.d.Dir, name)
+	// and updated only after the run succeeds. A create is the exception:
+	// the record belongs to the old host and is cleared before anything runs.
+	lock, err := prepareLock(mc.d, name, mc.m, created)
 	if err != nil {
 		return err
 	}
-	if lock == nil {
-		lock = &lockfile.Lock{Machine: name}
-	}
-	lock.Machine = name
-	if mc.m.Origin != nil {
-		lock.Origin = *mc.m.Origin
-	}
-	lock.KitVersion = mc.d.Config.Kit.Version
 
 	for _, c := range comps {
 		if skipped(mc, lock, c, opts) {
@@ -170,46 +165,81 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 	})
 }
 
-// ensureOrigin makes sure the machine exists on its origin.
-func ensureOrigin(d *config.Doc, name string, m config.Machine) error {
+// prepareLock loads a machine's apply record, clearing it first when the
+// origin has just created the machine.
+//
+// A created host is empty by definition, so nothing the previous record says
+// holds on it. Left in place, the record makes skipped() report every
+// component as already installed on a machine that has never seen them, and
+// apply finishes having installed only the components whose config changed.
+// The cleared record is written immediately, before the first component
+// runs, so a failure halfway through leaves a lockfile that claims only what
+// actually installed rather than one that skips the rest on the next run.
+func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*lockfile.Lock, error) {
+	lock, err := lockfile.Load(d.Dir, name)
+	if err != nil {
+		return nil, err
+	}
+	if created {
+		lock = &lockfile.Lock{Machine: name}
+	} else if lock == nil {
+		lock = &lockfile.Lock{Machine: name}
+	}
+	lock.Machine = name
+	if m.Origin != nil {
+		lock.Origin = *m.Origin
+	}
+	lock.KitVersion = d.Config.Kit.Version
+	if created {
+		if err := lock.Save(d.Dir); err != nil {
+			return nil, fmt.Errorf("reset lockfile after create: %w", err)
+		}
+	}
+	return lock, nil
+}
+
+// ensureOrigin makes sure the machine exists on its origin. It reports
+// whether this call created the machine, which is the signal that the host
+// is new and any previous apply record no longer describes it.
+func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 	if m.Origin == nil {
-		return nil // ssh/address machines are assumed reachable
+		return false, nil // ssh/address machines are assumed reachable
 	}
 	inst, ok := d.Config.Origins[*m.Origin]
 	if !ok {
-		return fmt.Errorf("origin %q is not declared in config.toml [origins]", *m.Origin)
+		return false, fmt.Errorf("origin %q is not declared in config.toml [origins]", *m.Origin)
 	}
 	plugin := d.Origins[inst.Type]
 	if plugin == nil {
-		return fmt.Errorf("origin plugin %q is not loaded", inst.Type)
+		return false, fmt.Errorf("origin plugin %q is not loaded", inst.Type)
 	}
 	for _, verb := range []string{"exists", "exec", "push"} {
 		if !hasVerb(plugin.Verbs, verb) {
-			return fmt.Errorf("origin %s (%s) does not support the %q verb apply needs", *m.Origin, inst.Type, verb)
+			return false, fmt.Errorf("origin %s (%s) does not support the %q verb apply needs", *m.Origin, inst.Type, verb)
 		}
 	}
 	script, err := originScript(d, inst.Type)
 	if err != nil {
-		return err
+		return false, err
 	}
 	env, err := originEnv(d, *m.Origin, inst, m)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	_, code, err := runCapture(script, []string{"exists", name}, env)
 	if err != nil {
-		return fmt.Errorf("origin exists: %w", err)
+		return false, fmt.Errorf("origin exists: %w", err)
 	}
 	if code == 0 {
 		fmt.Printf("[ok] origin has machine %s\n", name)
-		return nil
+		return false, nil
 	}
 	if code != 1 {
-		return fmt.Errorf("origin exists returned exit %d", code)
+		return false, fmt.Errorf("origin exists returned exit %d", code)
 	}
 	if !hasVerb(plugin.Verbs, "create") {
-		return fmt.Errorf("origin %s (%s) cannot create machines (no create verb)", *m.Origin, inst.Type)
+		return false, fmt.Errorf("origin %s (%s) cannot create machines (no create verb)", *m.Origin, inst.Type)
 	}
 
 	args := []string{"create", name}
@@ -221,12 +251,12 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) error {
 	}
 	args = append(args, "--meta", "stratum="+name)
 	if _, code, err := runCapture(script, args, env); err != nil {
-		return fmt.Errorf("origin create: %w", err)
+		return false, fmt.Errorf("origin create: %w", err)
 	} else if code != 0 {
-		return fmt.Errorf("origin create exited %d", code)
+		return false, fmt.Errorf("origin create exited %d", code)
 	}
 	fmt.Printf("[ok] created machine %s on origin %s\n", name, inst.Type)
-	return nil
+	return true, nil
 }
 
 // stageSecrets pushes file bindings and writes exec.env for env bindings.
