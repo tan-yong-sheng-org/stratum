@@ -90,3 +90,10 @@ if ! sudo tailscale up "${up_args[@]}" --auth-key="file:$ts_key" > "$ts_login_ou
   fail "tailscale up failed"
 fi
 echo "    [OK] tailscale up succeeded"
+
+# t3's pairing step writes a Serve mapping as the machine user, and tailscaled
+# refuses that unless the user is the operator. Without this every fresh
+# machine fails its t3 link with TailscaleOperatorRequiredError.
+if ! sudo tailscale set --operator="$(id -un)" >/dev/null 2>&1; then
+  fail "tailscale set --operator failed"
+fi
