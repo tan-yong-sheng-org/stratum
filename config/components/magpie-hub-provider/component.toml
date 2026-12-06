@@ -20,11 +20,6 @@ version = "1.0.0"
 min_kit_version = 1
 kind = "configure"
 
-# Configure components always run their scripts on the host; without an
-# explicit runtime they would inherit a podman/docker machine runtime and
-# fail for want of a [container] recipe.
-runtime = "bare"
-
 program = "magpie"
 
 # Registers by calling the magpie CLI.
