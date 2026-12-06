@@ -59,6 +59,24 @@ client_sources = []
 # prints, never what the sandboxed process can read.
 redact_env = ["*_TOKEN", "*_KEY", "*_SECRET", "*_PASSWORD", "GH_TOKEN"]
 
+# --- create pacing -------------------------------------------------------
+# Creating a machine is the ONLY apply step an origin provider can see, and
+# the only one it polices. Install steps are invisible to the vendor, so the
+# limits below cover creates, never applies.
+#
+# Scope is the provider TYPE, not one account: a provider caps machines per
+# account itself (instabox: maxMachines), so one account is serial anyway,
+# and the only parallelism a provider can see is across accounts. Raising
+# max_parallel_creates to 2 therefore means "two creates at once, from two
+# different accounts", with the per-account cap coming from the vendor.
+#
+# Keep max_parallel_creates at 1 unless the provider tells you a higher rate
+# is fine. Simultaneous identical creates across accounts read as one fleet
+# and get locked (instabox: machine_cooldown, 24h, retryable).
+[deploy]
+max_parallel_creates = 1   # per provider type, across its accounts
+create_interval = "0s"     # minimum spacing between two creates ("2m", "90s")
+
 # --- origin instances -----------------------------------------------------
 # An instance is ONE account/org on ONE origin plugin. `type` selects the
 # plugin from origins/<type>/. You need an instance when you have more than

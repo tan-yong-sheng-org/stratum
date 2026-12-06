@@ -4,8 +4,10 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"stratum/internal/config"
 	"stratum/internal/lockfile"
@@ -241,6 +243,11 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 	if !hasVerb(plugin.Verbs, "create") {
 		return false, fmt.Errorf("origin %s (%s) cannot create machines (no create verb)", *m.Origin, inst.Type)
 	}
+	// A provider cooldown recorded earlier is a create that cannot succeed
+	// yet. Say so instead of sending it.
+	if c, at, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
+		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
+	}
 
 	args := []string{"create", name}
 	merged := config.MergeOriginSettings(inst, m.OriginSettings)
@@ -250,11 +257,31 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 		}
 	}
 	args = append(args, "--meta", "stratum="+name)
-	if _, code, err := runCapture(script, args, env); err != nil {
+	// Pacing gate: only the create is serialized per provider type. Installs
+	// run after the slot is released.
+	gate, err := acquireCreate(d, inst.Type)
+	if err != nil {
+		return false, err
+	}
+	out, code, err := runCapture(script, args, env)
+	gate.release()
+	if err != nil {
 		return false, fmt.Errorf("origin create: %w", err)
-	} else if code != 0 {
+	}
+	if code != 0 {
+		detail := lastLine(out)
+		if at, ok := parseCooldown(out, time.Now()); ok {
+			if rerr := recordCooldown(d, *m.Origin, detail, at); rerr != nil {
+				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
+			}
+			return false, errors.New(cooldownMessage(d, *m.Origin, at, detail))
+		}
+		if detail != "" {
+			return false, fmt.Errorf("origin create exited %d: %s", code, detail)
+		}
 		return false, fmt.Errorf("origin create exited %d", code)
 	}
+	clearCooldown(d, *m.Origin)
 	fmt.Printf("[ok] created machine %s on origin %s\n", name, inst.Type)
 	return true, nil
 }

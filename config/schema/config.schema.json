@@ -72,6 +72,25 @@
     }
    }
   },
+  "deploy": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Fleet-wide create pacing. Creating a machine is the only apply step an origin provider can see and police; component installs are invisible to it.",
+   "properties": {
+    "max_parallel_creates": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 1,
+     "description": "How many machines may be created at once for one origin provider type, across its accounts. Providers judge a fleet, not a single account; 1 makes creates serial."
+    },
+    "create_interval": {
+     "type": "string",
+     "default": "0s",
+     "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h)$",
+     "description": "Minimum spacing between two creates of one provider type, as a Go duration. Fixed and declared, not jitter."
+    }
+   }
+  },
   "origins": {
    "type": "object",
    "description": "Origin INSTANCES: where machines come from. Each selects a plugin via type and holds that plugin's settings.",

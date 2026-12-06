@@ -18,6 +18,22 @@ func isSHA256(s string) bool {
 	return true
 }
 
+// lastLine returns the last non-empty line of plugin output, which is where
+// a provider puts its error code. Capped so one giant body cannot flood the
+// error.
+func lastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if s := strings.TrimSpace(lines[i]); s != "" {
+			if len(s) > 400 {
+				return s[:400] + "..."
+			}
+			return s
+		}
+	}
+	return ""
+}
+
 // safeRelPath reports whether p is a plain relative path (no traversal, no
 // shell metacharacters) safe to interpolate into a remote command.
 func safeRelPath(p string) bool {

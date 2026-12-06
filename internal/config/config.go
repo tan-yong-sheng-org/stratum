@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -44,10 +45,53 @@ const (
 // Config is the parsed fleet configuration (config.toml).
 type Config struct {
 	Kit      Kit                `toml:"kit"`
+	Deploy   Deploy             `toml:"deploy"`
 	Origins  map[string]Origin  `toml:"origins"`
 	Machines map[string]Machine `toml:"machines"`
 	Secrets  map[string]Secret  `toml:"secrets"`
 	Stacks   StackConfig        `toml:"stacks"`
+}
+
+// Deploy holds fleet-wide create pacing.
+//
+// Creating a machine is the only apply step an origin provider can see and
+// police; component installs are invisible to it. So the pacing limits apply
+// to creates, not to applies, and they scope by provider type: providers
+// judge a fleet, not a single account.
+type Deploy struct {
+	// MaxParallelCreates caps how many machines may be created at once for
+	// one provider type, across all of its accounts. Zero means the default,
+	// 1: creates are serial unless the operator raises this.
+	MaxParallelCreates int `toml:"max_parallel_creates"`
+	// CreateInterval is the minimum spacing between two creates of one
+	// provider type, as a Go duration ("2m", "90s"). Empty or "0s" means no
+	// spacing. A fixed, declared interval: not jitter, which would only be
+	// an attempt to guess the provider's heuristic.
+	CreateInterval string `toml:"create_interval"`
+}
+
+// ParallelCreates returns the create slot count for one provider type,
+// defaulting to 1 when it is not declared.
+func (d Deploy) ParallelCreates() int {
+	if d.MaxParallelCreates < 1 {
+		return 1
+	}
+	return d.MaxParallelCreates
+}
+
+// Spacing returns the minimum gap between creates of one provider type.
+func (d Deploy) Spacing() (time.Duration, error) {
+	if strings.TrimSpace(d.CreateInterval) == "" {
+		return 0, nil
+	}
+	v, err := time.ParseDuration(d.CreateInterval)
+	if err != nil {
+		return 0, fmt.Errorf("[deploy] create_interval %q: %w", d.CreateInterval, err)
+	}
+	if v < 0 {
+		return 0, fmt.Errorf("[deploy] create_interval %q must not be negative", d.CreateInterval)
+	}
+	return v, nil
 }
 
 // StackConfig is the [stacks] table: which presets are switched on. Presence
