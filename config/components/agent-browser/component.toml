@@ -1,9 +1,9 @@
 # component.toml - manifest for the agent-browser component.
 #
-# kind = "install". A containerized component: the runtime
-# (podman/docker) owns the lifecycle - pull, run, stop, remove - from the
-# [container] recipe. install.sh/uninstall.sh exist only as the
-# bare-runtime fallback if a machine overrides runtime = "bare".
+# kind = "install". Bare-metal install: install.sh puts the npm package
+# on PATH and `agent-browser install` fetches the browser binaries into
+# the user's home. The [container] recipe below is kept for a podman/
+# docker runtime but is not used while runtime = "bare".
 
 name = "agent-browser"
 description = "Headless Chromium over CDP for agents, plus the browser MCP server."
@@ -15,7 +15,7 @@ version = "1.0.0"
 min_kit_version = 1
 kind = "install"
 
-runtime = "podman"
+runtime = "bare"
 
 # Nothing here is per-machine today; the list stays so the escape hatch
 # exists without a manifest change later.
