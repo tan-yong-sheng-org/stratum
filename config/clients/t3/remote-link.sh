@@ -108,12 +108,16 @@ try:
 except Exception:
     print("DEGRADED: tailscale status --json did not return valid JSON")
     sys.exit(0)
+health = d.get("Health")
 if d.get("BackendState") != "Running":
     print("LOGGED_OUT: tailscale is not logged in")
-elif d.get("Health") != "healthy":
-    print("DEGRADED: tailscale control connection is unhealthy")
-else:
+elif health in (None, "", [], "healthy"):
     print("HEALTHY")
+else:
+    # tailscale >= 1.8x reports Health as a list of warning strings;
+    # older versions used the string "healthy". Anything else is degraded.
+    detail = "; ".join(health) if isinstance(health, list) else str(health)
+    print("DEGRADED: tailscale control connection is unhealthy" + (": " + detail if detail else ""))
 ')"
 
 case "$TS_HEALTH" in
