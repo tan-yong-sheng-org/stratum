@@ -445,7 +445,12 @@ func TestSweepKeepsTheKeepListForALaterRetry(t *testing.T) {
 	if !recordClientLink(d, "t3", "dev-box", "hash") {
 		t.Fatal("could not write client hash")
 	}
-	if err := sweepClientRecords(d, "dev-box", "t3"); err != nil {
+	// A sweep that keeps a client keeps its record and still clears the
+	// sentinel: the retry the sentinel asked for just ran.
+	if err := os.MkdirAll(filepath.Dir(sweepPendingPath(d, "dev-box")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sweepPendingPath(d, "dev-box"), []byte("t3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := pendingSweepKeep(d, "dev-box")
@@ -456,7 +461,20 @@ func TestSweepKeepsTheKeepListForALaterRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !clientLinked(d, "t3", "dev-box") {
-		t.Fatal("the kept record was deleted by retry")
+		t.Fatal("the kept record was deleted by the retry")
+	}
+	if _, err := os.Stat(sweepPendingPath(d, "dev-box")); !os.IsNotExist(err) {
+		t.Fatal("a successful sweep left its sentinel behind")
+	}
+	// An unreadable sentinel is an error, not an empty keep list.
+	if err := os.WriteFile(sweepPendingPath(d, "dev-box"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sweepPendingPath(d, "dev-box"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pendingSweepKeep(d, "dev-box"); err == nil {
+		t.Fatal("an unreadable sentinel loaded as an empty keep list")
 	}
 }
 

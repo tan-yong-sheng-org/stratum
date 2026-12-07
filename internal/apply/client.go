@@ -378,19 +378,10 @@ func sweepClientRecords(d *config.Doc, machine string, keep ...string) error {
 		}
 		return err
 	}
-	if len(keep) > 0 {
-		// The sweep succeeded, but the kept records must stay kept:
-		// a later recreate sweeps with no keep list and would delete
-		// them. The marker records them until that sweep runs.
-		pending := sweepPendingPath(d, machine)
-		if merr := os.MkdirAll(filepath.Dir(pending), 0o755); merr != nil {
-			return fmt.Errorf("record kept client link records: %w", merr)
-		}
-		if werr := os.WriteFile(pending, []byte(strings.Join(keep, "\n")+"\n"), 0o644); werr != nil {
-			return fmt.Errorf("record kept client link records: %w", werr)
-		}
-		return nil
-	}
+	// The sentinel goes on success even when records were kept: its job
+	// was to make the retry keep them, and the retry just did. The next
+	// create sweeps with no keep list on purpose - a new host
+	// invalidates every record, kept or not.
 	if err := os.Remove(sweepPendingPath(d, machine)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("clear sweep-pending marker: %w", err)
 	}

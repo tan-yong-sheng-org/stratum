@@ -96,34 +96,19 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	// them.
 	//
 	// A pending sweep remembers the clients whose records must survive
-	// (a client whose unlink failed still holds a live link), so the
-	// keep list is loaded before the created-machine sweep too.
+	// (a client whose unlink failed still holds a live link), so its
+	// keep list is loaded and passed to the sweep below.
 	keep, err := pendingSweepKeep(d, name)
 	if err != nil {
 		return err
 	}
-	if created {
-		if err := sweepClientRecords(d, name, keep...); err != nil {
-			return err
-		}
-	} else if len(keep) > 0 {
-		if err := sweepClientRecords(d, name, keep...); err != nil {
-			return err
-		}
-	}
-	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
-		// A pending sweep remembers the clients whose records must
-		// survive: a client whose unlink failed still holds a live
-		// link, and its record is the recovery data.
-		keep, err := pendingSweepKeep(d, name)
-		if err != nil {
-			return err
-		}
-		if err := sweepClientRecords(d, name, keep...); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
+	if _, err := os.Lstat(sweepPendingPath(d, name)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("check sweep-pending marker: %w", err)
+	}
+	if created || len(keep) > 0 {
+		if err := sweepClientRecords(d, name, keep...); err != nil {
+			return err
+		}
 	}
 
 	for _, c := range comps {
