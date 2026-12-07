@@ -45,16 +45,18 @@ STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 RECORDED="$STATE_DIR/client-links/t3/$WANT.json"
 
 # fetch_list prints the environment list as JSON. It returns non-zero when
-# the CLI fails or the output is not a JSON array, so callers can tell
-# "no environments" from "could not look". The two are not the same: a
-# running T3 Code server owns ~/.t3/userdata and refuses every CLI call,
-# and treating that as an empty list once deleted a live link's record.
+# the CLI fails or the output is not a JSON array of environments, so
+# callers can tell "no environments" from "could not look". The two are
+# not the same: a running T3 Code server owns ~/.t3/userdata and refuses
+# every CLI call, and treating that as an empty list once deleted a live
+# link's record.
 #
 # The CLI prints notices of its own on stdout (an upgrade reminder, for
 # example), so the whole stream is not JSON. The list is the JSON array
-# inside it: python scans for the first complete array and prints it back
-# normalized. Anything that is not an array is a failure, not an empty
-# list.
+# inside it: python scans for the first complete array whose entries all
+# look like environments and prints it back normalized. An unrelated
+# array inside a notice is never mistaken for the fleet, and anything
+# that is not such an array is a failure, not an empty list.
 fetch_list() {
   local out
   if ! out="$("$T3_BIN" environment list --json 2>/dev/null)"; then
@@ -63,22 +65,30 @@ fetch_list() {
   printf '%s' "$out" | python3 -c '
 import json, sys
 raw = sys.stdin.read()
+def valid(d):
+    return isinstance(d, list) and all(
+        isinstance(e, dict) and "environmentId" in e for e in d
+    )
 try:
-    d = json.loads(raw)
+    cand = json.loads(raw)
+    d = cand if valid(cand) else None
 except Exception:
     d = None
-    # The CLI may print notices before the array. Scan for the first
-    # complete array and use that.
+if d is None:
+    # The CLI may print notices before or after the array. Scan for the
+    # first complete array that looks like an environment list.
     dec = json.JSONDecoder()
     for i, ch in enumerate(raw):
         if ch != "[":
             continue
         try:
-            d, _ = dec.raw_decode(raw, i)
-            break
+            cand, _ = dec.raw_decode(raw, i)
         except Exception:
             continue
-if not isinstance(d, list):
+        if valid(cand):
+            d = cand
+            break
+if d is None:
     sys.exit(1)
 json.dump(d, sys.stdout)
 ' 2>/dev/null || return 1
@@ -124,11 +134,8 @@ if LIST_JSON="$(fetch_list)"; then
 else
   echo "UNLINK_FAIL: 't3 environment list' failed or returned unreadable output;" >&2
   echo "  the link state is unknown, so any link record is left in place." >&2
-  if ! command -v python3 >/dev/null 2>&1; then
-    echo "  Note: python3 is not on PATH; it is required to read the list." >&2
-  else
-    echo "  A running T3 Code server owns ~/.t3/userdata; stop it and retry." >&2
-  fi
+  echo "  If a T3 Code server is running it owns ~/.t3/userdata and refuses" >&2
+  echo "  every CLI call - stop it and retry, or finish manually: t3 environment unlink <id>" >&2
   exit 7
 fi
 
@@ -145,6 +152,8 @@ if [ -f "$RECORDED" ]; then
     else
       echo "    [note] recorded environment id $RECORDED_ID is no longer linked; falling back to matching"
     fi
+  else
+    echo "    [note] record file $RECORDED has no environment_id; falling back to matching"
   fi
 fi
 
@@ -156,8 +165,9 @@ fi
 if [ -z "$ENV_ID" ]; then
   echo "NOT_LINKED: nothing matching '$WANT'"
   # The link is gone but a stale record may remain; clear it so it does not
-  # mislead a later unlink.
-  rm -f "$RECORDED"
+  # mislead a later unlink. The hash sidecars go with it: they describe the
+  # same link and would otherwise outlive it.
+  rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
   exit 0
 fi
 
@@ -179,7 +189,7 @@ if [ -f "$RECORDED" ]; then
   RECORDED_ID_NOW="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("environment_id",""))' "$RECORDED" 2>/dev/null)"
   if [ "$RECORDED_ID_NOW" = "$ENV_ID" ]; then
     # We just unlinked exactly what the record names; no re-check needed.
-    rm -f "$RECORDED"
+    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
   elif [ -n "$RECORDED_ID_NOW" ]; then
     # The record names a different environment. Keep it only while that
     # environment is still linked; a failed re-check is unknown, so the
@@ -199,7 +209,7 @@ for e in envs:
         break
 ' 2>/dev/null)"
       if [ "$STILL" != "yes" ]; then
-        rm -f "$RECORDED"
+        rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
       fi
     else
       echo "    [note] could not re-check the environment list; leaving the record in place" >&2

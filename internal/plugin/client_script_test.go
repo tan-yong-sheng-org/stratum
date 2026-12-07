@@ -1,0 +1,190 @@
+package plugin
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The t3 client's unlink.sh decides whether a link record survives. A
+// response it cannot read must be an error, never an empty list: an
+// empty list once deleted a live link's record. These tests run the real
+// script against a fake t3 CLI so the parsing contract is enforced by
+// the script itself.
+
+// t3UnlinkScript returns the path of the t3 client's unlink script in
+// the kit under test.
+func t3UnlinkScript(t *testing.T) string {
+	t.Helper()
+	script, err := filepath.Abs("../../config/clients/t3/unlink.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(script); err != nil {
+		t.Skipf("the t3 client unlink script is not present: %v", err)
+	}
+	return script
+}
+
+// unlinkFixture is a fake t3 CLI plus a state dir with a link record and
+// its sidecars, ready for unlink.sh to run against.
+type unlinkFixture struct {
+	dir    string
+	state  string
+	home   string
+	script string
+}
+
+func newUnlinkFixture(t *testing.T) *unlinkFixture {
+	t.Helper()
+	f := &unlinkFixture{
+		dir:    t.TempDir(),
+		script: t3UnlinkScript(t),
+	}
+	f.state = filepath.Join(f.dir, "state")
+	f.home = filepath.Join(f.dir, "home")
+	links := filepath.Join(f.state, "client-links", "t3")
+	if err := os.MkdirAll(links, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The fake t3 CLI: `environment list --json` prints FAKE_LIST (and
+	// fails when FAKE_LIST_FAIL=1); `environment unlink` always succeeds.
+	shim := filepath.Join(f.dir, "t3")
+	body := `#!/usr/bin/env bash
+case "$1 $2" in
+  "environment list")
+    if [ "${FAKE_LIST_FAIL:-0}" = 1 ]; then echo 'ServerOwnsDatabaseError' >&2; exit 1; fi
+    printf '%s\n' "${FAKE_LIST:-[]}"
+    exit 0
+    ;;
+  "environment unlink") echo "unlinked $3"; exit 0 ;;
+esac
+exit 2
+`
+	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A link record naming env-123, plus the hash sidecars stratum
+	// writes next to it.
+	record := `{"environment_id":"env-123","url":"https://dev-box.example","label":"dev-box","linked_at":"2026-12-07"}` + "\n"
+	for name, content := range map[string]string{
+		"dev-box.json":    record,
+		"dev-box.hash":    "deadbeef\n",
+		"dev-box.prehash": "pre\n",
+	} {
+		if err := os.WriteFile(filepath.Join(links, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+// run executes unlink.sh for dev-box with the given fake list output and
+// returns stdout, stderr and the exit code.
+func (f *unlinkFixture) run(t *testing.T, list string, listFail bool) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command("bash", f.script, "dev-box")
+	cmd.Env = append(os.Environ(),
+		"PATH="+f.dir+":"+os.Getenv("PATH"),
+		"HOME="+f.home,
+		"STRATUM_STATE_DIR="+f.state,
+		"FAKE_LIST="+list,
+		"FAKE_LIST_FAIL="+map[bool]string{true: "1", false: "0"}[listFail],
+	)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	exit := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatalf("running unlink.sh: %v", err)
+	}
+	return stdout.String(), stderr.String(), exit
+}
+
+// recordLeft reports whether any dev-box record or sidecar survives.
+func (f *unlinkFixture) recordLeft(t *testing.T) bool {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(f.state, "client-links", "t3", "dev-box.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(matches) > 0
+}
+
+const linkedEnv = `[{"environmentId":"env-123","label":"dev-box","urls":["https://dev-box.example"]}]`
+
+func TestUnlinkRemovesRecordAndSidecarsWhenLinked(t *testing.T) {
+	f := newUnlinkFixture(t)
+	stdout, _, exit := f.run(t, linkedEnv, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+	if f.recordLeft(t) {
+		t.Fatal("the record or a sidecar survived a successful unlink")
+	}
+}
+
+func TestUnlinkKeepsTheRecordWhenTheListFails(t *testing.T) {
+	f := newUnlinkFixture(t)
+	_, _, exit := f.run(t, "", true)
+	if exit != 7 {
+		t.Fatalf("unlink exited %d, want 7", exit)
+	}
+	if !f.recordLeft(t) {
+		t.Fatal("the record was removed although the link state was unknown")
+	}
+}
+
+// TestUnlinkRejectsAnUnrelatedArray pins the schema check: a notice
+// carrying an array that is not an environment list must not be accepted
+// as the fleet, or the unlink would report NOT_LINKED and delete the
+// record of a live link.
+func TestUnlinkRejectsAnUnrelatedArray(t *testing.T) {
+	f := newUnlinkFixture(t)
+	_, _, exit := f.run(t, `["a","b"]`, false)
+	if exit != 7 {
+		t.Fatalf("unlink exited %d, want 7", exit)
+	}
+	if !f.recordLeft(t) {
+		t.Fatal("the record was removed on an unreadable list")
+	}
+}
+
+// TestUnlinkFindsTheListAfterANotice covers the other side: a notice
+// before the real array must not hide it.
+func TestUnlinkFindsTheListAfterANotice(t *testing.T) {
+	f := newUnlinkFixture(t)
+	stdout, _, exit := f.run(t, `t3 upgrade available
+[{"environmentId":"env-123","label":"dev-box","urls":["https://dev-box.example"]}]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+}
+
+// TestUnlinkFindsTheListAfterAnUnrelatedArray covers a notice whose own
+// array precedes the real one: the first VALID array wins, not the
+// first array.
+func TestUnlinkFindsTheListAfterAnUnrelatedArray(t *testing.T) {
+	f := newUnlinkFixture(t)
+	stdout, _, exit := f.run(t, `["a","b"] [{"environmentId":"env-123","label":"dev-box","urls":["https://dev-box.example"]}]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+}
