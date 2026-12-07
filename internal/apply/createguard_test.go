@@ -444,6 +444,11 @@ func TestParseListedMachines(t *testing.T) {
 		// machine the config does not name into one it does.
 		{name: "line keeps leading space", in: "dev-box\n padded", want: []string{"dev-box", " padded"}},
 		{name: "crlf lines", in: "dev-box\r\nother\r\n", want: []string{"dev-box", "other"}},
+		// Boundary whitespace is part of the name: TrimSpace would eat
+		// it before the line split and turn an unlisted machine into
+		// one the config names.
+		{name: "trailing space on last line", in: "dev-box\nother ", want: []string{"dev-box", "other "}},
+		{name: "leading space on first line", in: " dev-box\nother", want: []string{" dev-box", "other"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

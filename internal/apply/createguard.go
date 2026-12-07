@@ -221,7 +221,12 @@ func parseListedMachines(out string) ([]string, error) {
 		return nil, fmt.Errorf("the list output is a JSON object; expected an array of machines with a name field")
 	}
 	var names []string
-	for _, line := range strings.Split(trimmed, "\n") {
+	// Split the original output, not trimmed: TrimSpace already ate the
+	// boundary whitespace, so a trailing space on the last machine name
+	// (or a leading one on the first) would silently match the
+	// configured name and let the guard pass on an origin that holds
+	// an unlisted machine.
+	for _, line := range strings.Split(out, "\n") {
 		// Keep the name verbatim apart from a CR: whitespace inside a
 		// name is the vendor's business, and trimming here could turn a
 		// machine the config does not name into one it does.

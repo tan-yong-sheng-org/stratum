@@ -260,6 +260,18 @@ func TestInstaboxListPreservesANewlineCursor(t *testing.T) {
 	}
 }
 
+// TestInstaboxListRejectsANulCursor: a NUL byte cannot round-trip
+// through `read -d ”` (it is the delimiter), so it would read back as
+// an empty cursor and end pagination early. The script must refuse it
+// while the value is still exact.
+func TestInstaboxListRejectsANulCursor(t *testing.T) {
+	page1 := `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":"\u0000abc"}`
+	_, stderr, exit, _ := listWith(t, page1, 200, `{"machines":[],"nextCursor":null}`)
+	if exit != 2 {
+		t.Fatalf("a NUL-bearing cursor exited %d, want 2; stderr %q", exit, stderr)
+	}
+}
+
 // TestInstaboxListRejectsDuplicateKeys: json.load keeps the last value
 // for a repeated key, so a page could hide machines behind an ambiguous
 // envelope. The parser must refuse it.

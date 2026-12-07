@@ -172,9 +172,27 @@ if not isinstance(d, dict) or not isinstance(d.get("machines"), list):
     sys.stderr.write("list: response has no machines array; refusing to report an empty fleet\n")
     sys.exit(2)
 try:
-    with open(sys.argv[2]) as f: all_machines = json.load(f)
-except Exception:
+    with open(sys.argv[2]) as f: acc_raw = f.read()
+except FileNotFoundError:
+    acc_raw = ""
+except Exception as e:
+    # The accumulator exists but is unreadable: starting over from
+    # empty would hide the machines earlier pages collected, and the
+    # guard would trust a truncated fleet.
+    sys.stderr.write("list: cannot read the accumulated page state (%s); refusing to report a partial fleet\n" % e)
+    sys.exit(2)
+if acc_raw.strip() == "":
+    # mktemp created the file but no page has been appended yet.
     all_machines = []
+else:
+    try:
+        all_machines = json.loads(acc_raw)
+    except Exception as e:
+        sys.stderr.write("list: accumulated page state is not valid JSON (%s); refusing to report a partial fleet\n" % e)
+        sys.exit(2)
+    if not isinstance(all_machines, list):
+        sys.stderr.write("list: accumulated page state is not a list; refusing to report a partial fleet\n")
+        sys.exit(2)
 all_machines.extend(d["machines"])
 with open(sys.argv[2], "w") as f: json.dump(all_machines, f)
 # Pagination contract, verified live on 2026-12-07: every page carries
@@ -198,6 +216,12 @@ elif isinstance(raw, str):
     cursor = raw
 else:
     sys.stderr.write("list: nextCursor is %s, not a string; refusing to guess the pagination\n" % type(raw).__name__)
+    sys.exit(2)
+# A NUL byte cannot round-trip through `read -d ''` (it is the
+# delimiter), so it would read back as an empty cursor and end
+# pagination early. Reject it here, where the value is still exact.
+if "\x00" in cursor:
+    sys.stderr.write("list: nextCursor contains a NUL byte; refusing to guess the pagination\n")
     sys.exit(2)
 with open(sys.argv[2] + ".cursor", "w") as f: f.write(cursor)
 PY
