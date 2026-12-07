@@ -139,6 +139,37 @@ func TestInstaboxListPrintsTheFleet(t *testing.T) {
 	}
 }
 
+// TestInstaboxListRejectsMalformedCursors pins the cursor contract:
+// only null and the empty string end the fleet. A falsy non-string
+// (0, false, [], {}) must be an error, not a silent end-of-fleet - that
+// would truncate the inventory and hide an unlisted machine.
+func TestInstaboxListRejectsMalformedCursors(t *testing.T) {
+	for _, cursor := range []string{`0`, `false`, `[]`, `{}`, `{"a":1}`, `12`} {
+		t.Run(cursor, func(t *testing.T) {
+			body := `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":` + cursor + `}`
+			stdout, _, exit := listWithBody(t, body, 200)
+			if exit == 0 {
+				t.Fatalf("list exited 0 for nextCursor=%s; it must refuse", cursor)
+			}
+			if strings.TrimSpace(stdout) != "" {
+				t.Fatalf("list printed %q on failure; it must print nothing", stdout)
+			}
+		})
+	}
+}
+
+// TestInstaboxListTreatsNullCursorAsTheEnd: the verified contract's end
+// of fleet.
+func TestInstaboxListTreatsNullCursorAsTheEnd(t *testing.T) {
+	stdout, stderr, exit := listWithBody(t, `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":null}`, 200)
+	if exit != 0 {
+		t.Fatalf("list exited %d: %s", exit, stderr)
+	}
+	if !strings.Contains(stdout, "build-runner") {
+		t.Fatalf("list did not print the machine: %q", stdout)
+	}
+}
+
 // TestInstaboxListFollowsTheCursor pins the pagination: a machine on the
 // second page must still be listed, because the create guard treats the
 // list as the whole fleet.

@@ -166,9 +166,19 @@ except Exception:
     all_machines = []
 all_machines.extend(d["machines"])
 with open(sys.argv[2], "w") as f: json.dump(all_machines, f)
-cursor = d.get("nextCursor") or d.get("next_cursor") or ""
-if not isinstance(cursor, str):
-    sys.stderr.write("list: nextCursor is %s, not a string; refusing to guess the pagination\n" % type(cursor).__name__)
+# Only null and the empty string end the fleet (the verified contract is
+# nextCursor: null|string). Any other non-string - 0, false, [], {} - is
+# a malformed page, and treating it as the end would truncate the
+# inventory and hide an unlisted machine.
+raw = d.get("nextCursor")
+if raw is None or raw == "":
+    raw = d.get("next_cursor")
+if raw is None or raw == "":
+    cursor = ""
+elif isinstance(raw, str):
+    cursor = raw
+else:
+    sys.stderr.write("list: nextCursor is %s, not a string; refusing to guess the pagination\n" % type(raw).__name__)
     sys.exit(2)
 with open(sys.argv[2] + ".cursor", "w") as f: f.write(cursor)
 PY
