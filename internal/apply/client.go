@@ -15,7 +15,16 @@ import (
 // applyClient links one machine into a local app: it runs the client's
 // remote_link script on the target through the origin, then pipes the
 // pairing line into the local link.sh on the control plane.
-func applyClient(mc *ctx, name string, runDir string) error {
+//
+// A client that recorded a successful link for this machine is skipped,
+// the same way an unchanged component is: linking is idempotent in
+// intent, and re-linking mints a fresh pairing token and drives the
+// local CLI for nothing. The record lives at
+// client-links/<client>/<machine>.json in the state dir; the client's
+// link script writes it only after the link is confirmed registered,
+// and its unlink script removes it. --force re-links regardless. A link
+// made or removed outside stratum is the documented blind spot.
+func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	c := mc.d.Clients[name]
 	if c == nil {
 		return fmt.Errorf("client %q is not loaded", name)
@@ -23,6 +32,10 @@ func applyClient(mc *ctx, name string, runDir string) error {
 	merged, err := clientConfig(mc.d, mc.m, c)
 	if err != nil {
 		return err
+	}
+	if !force && clientLinked(mc.d, name, mc.name) {
+		fmt.Printf("[skip] client %s already linked\n", name)
+		return nil
 	}
 
 	localDir := mc.d.PluginDir("clients", name)
@@ -84,6 +97,16 @@ func applyClient(mc *ctx, name string, runDir string) error {
 	}
 	fmt.Printf("[ok] client %s linked\n", name)
 	return nil
+}
+
+// clientLinked reports whether the client plugin recorded a link for this
+// machine: client-links/<client>/<machine>.json under the state dir. The
+// record is the idempotence signal apply uses to skip re-linking; its
+// absence means either never linked or linked before the record existed,
+// and both cases link again.
+func clientLinked(d *config.Doc, client, machine string) bool {
+	_, err := os.Stat(filepath.Join(d.Dir, "client-links", client, machine+".json"))
+	return err == nil
 }
 
 // clientSSHConfig asks the origin for an SSH config Host block for this

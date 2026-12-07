@@ -38,9 +38,29 @@ fi
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 RECORDED="$STATE_DIR/client-links/t3/$WANT.json"
 
-# list_json is fetched once and shared by the recorded-id path and the
-# fallback path.
-list_json() { "$T3_BIN" environment list --json 2>/dev/null; }
+# fetch_list prints the environment list as JSON. It returns non-zero when
+# the CLI fails or the output is not a JSON array, so callers can tell
+# "no environments" from "could not look". The two are not the same: a
+# running T3 Code server owns ~/.t3/userdata and refuses every CLI call,
+# and treating that as an empty list once deleted a live link's record.
+fetch_list() {
+  local out
+  if ! out="$("$T3_BIN" environment list --json 2>/dev/null)"; then
+    return 1
+  fi
+  if ! printf '%s' "$out" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+if not isinstance(d, list):
+    sys.exit(1)
+' 2>/dev/null; then
+    return 1
+  fi
+  printf '%s' "$out"
+}
 
 # find_id <json> <mode>: print the environment id for this machine.
 #   mode=recorded  match the exact environmentId from the record file
@@ -71,6 +91,20 @@ else:
 ' 2>/dev/null
 }
 
+# The list is fetched once and shared by the recorded-id path and the
+# fallback path. A failed fetch is UNKNOWN, not empty: the link may still
+# exist, so the record must survive and the unlink must fail rather than
+# report NOT_LINKED and delete it.
+LIST_JSON=""
+if LIST_JSON="$(fetch_list)"; then
+  :
+else
+  echo "UNLINK_FAIL: 't3 environment list' failed or returned unreadable output;" >&2
+  echo "  the link state is unknown, so any link record is left in place." >&2
+  echo "  A running T3 Code server owns ~/.t3/userdata; stop it and retry." >&2
+  exit 7
+fi
+
 ENV_ID=""
 USED_RECORD=0
 
@@ -78,7 +112,7 @@ USED_RECORD=0
 if [ -f "$RECORDED" ]; then
   RECORDED_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("environment_id",""))' "$RECORDED" 2>/dev/null)"
   if [ -n "$RECORDED_ID" ]; then
-    ENV_ID="$(find_id "$(list_json)" "$RECORDED_ID" recorded)"
+    ENV_ID="$(find_id "$LIST_JSON" "$RECORDED_ID" recorded)"
     if [ -n "$ENV_ID" ]; then
       USED_RECORD=1
     else
@@ -89,7 +123,7 @@ fi
 
 # --- 2. fall back to matching the machine name -------------------------------
 if [ -z "$ENV_ID" ]; then
-  ENV_ID="$(find_id "$(list_json)" "" fallback)"
+  ENV_ID="$(find_id "$LIST_JSON" "" fallback)"
 fi
 
 if [ -z "$ENV_ID" ]; then
@@ -116,8 +150,16 @@ echo "UNLINKED: $ENV_ID"
 # after the record was written) must survive: it describes a live link.
 if [ -f "$RECORDED" ]; then
   RECORDED_ID_NOW="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("environment_id",""))' "$RECORDED" 2>/dev/null)"
-  if [ -n "$RECORDED_ID_NOW" ]; then
-    STILL="$(printf '%s' "$(list_json)" | RECORDED_ID="$RECORDED_ID_NOW" python3 -c '
+  if [ "$RECORDED_ID_NOW" = "$ENV_ID" ]; then
+    # We just unlinked exactly what the record names; no re-check needed.
+    rm -f "$RECORDED"
+  elif [ -n "$RECORDED_ID_NOW" ]; then
+    # The record names a different environment. Keep it only while that
+    # environment is still linked; a failed re-check is unknown, so the
+    # record survives rather than being deleted on a guess.
+    AFTER_JSON=""
+    if AFTER_JSON="$(fetch_list)"; then
+      STILL="$(printf '%s' "$AFTER_JSON" | RECORDED_ID="$RECORDED_ID_NOW" python3 -c '
 import json, os, sys
 try:
     envs = json.load(sys.stdin)
@@ -129,8 +171,11 @@ for e in envs:
         print("yes")
         break
 ' 2>/dev/null)"
-    if [ "$STILL" != "yes" ]; then
-      rm -f "$RECORDED"
+      if [ "$STILL" != "yes" ]; then
+        rm -f "$RECORDED"
+      fi
+    else
+      echo "    [note] could not re-check the environment list; leaving the record in place" >&2
     fi
   fi
 fi

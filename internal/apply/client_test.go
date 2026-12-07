@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // fakeOrigin writes an origin.sh stub that answers the `url` verb with
@@ -127,5 +129,35 @@ Host one
 	got := sshConfigBlock(out)
 	if strings.Contains(got, "banner") {
 		t.Fatalf("the banner survived:\n%s", got)
+	}
+}
+
+func TestClientLinked(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+
+	// No record: not linked.
+	if clientLinked(d, "t3", "build-runner") {
+		t.Fatal("no record on disk, but clientLinked reported linked")
+	}
+
+	// A record for a DIFFERENT machine does not count.
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinked(d, "t3", "build-runner") {
+		t.Fatal("another machine's record counted for build-runner")
+	}
+	if !clientLinked(d, "t3", "dev-box") {
+		t.Fatal("dev-box's own record did not count")
+	}
+
+	// A record under a DIFFERENT client does not count.
+	if clientLinked(d, "herdr-app", "dev-box") {
+		t.Fatal("t3's record counted for herdr-app")
 	}
 }

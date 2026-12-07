@@ -101,7 +101,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 	for _, s := range steps {
 		if s.Kind == plan.KindClient {
-			if err := applyClient(mc, s.Target, runDir); err != nil {
+			if err := applyClient(mc, s.Target, runDir, opts.Force); err != nil {
 				return fmt.Errorf("client %s: %w", s.Target, err)
 			}
 		}

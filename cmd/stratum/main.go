@@ -74,7 +74,8 @@ Usage:
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
                                  [--allow-unlisted INSTANCE:NAME]
                                  execute the deploy steps; unchanged components
-                                 are skipped, --force re-runs them all
+                                 are skipped and already-linked clients are left
+                                 alone, --force re-runs them all
                                  --allow-unlisted INSTANCE:NAME: create past the
                                  create guard for a machine the origin holds that
                                  the config does not name, asserting it disposable
