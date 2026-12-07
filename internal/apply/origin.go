@@ -104,12 +104,12 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
-	killProcessGroup(cmd)
 	cmd.Env = os.Environ()
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	if timeout > 0 {
+		killProcessGroup(cmd)
 		// Killing the plugin is not enough: a grandchild that inherited
 		// the output pipe would hold CombinedOutput open until it exits.
 		// WaitDelay bounds that wait after the context fires.
@@ -137,7 +137,8 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 // the whole group when the context fires. exec.CommandContext kills
 // only the direct child, so a plugin that spawned a stuck grandchild
 // would outlive the timeout; the group kill takes it down with the
-// plugin.
+// plugin. It is only applied when a timeout is set: without one the
+// child must stay in the CLI's process group so Ctrl+C reaches it.
 func killProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -156,7 +157,6 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
-	killProcessGroup(cmd)
 	cmd.Env = os.Environ()
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -165,6 +165,7 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	if timeout > 0 {
+		killProcessGroup(cmd)
 		// Killing the plugin is not enough: a grandchild that inherited
 		// the output pipe would hold the read open until it exits.
 		// WaitDelay bounds that wait after the context fires.

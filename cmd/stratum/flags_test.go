@@ -24,7 +24,7 @@ func TestAllowUnlistedName(t *testing.T) {
 		{in: "build-runner", wantErr: true},
 		{in: ":build-runner", wantErr: true},
 		{in: "work1:", wantErr: true},
-		{in: "work1:build:runner", wantErr: true},
+		{in: "work1:build:runner", want: "work1:build:runner"},
 		{in: "--dry-run", wantErr: true},
 		{in: "-f", wantErr: true},
 		{in: "--force", wantErr: true},

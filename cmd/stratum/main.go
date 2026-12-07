@@ -440,9 +440,12 @@ func allowUnlistedName(v string) (string, error) {
 		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME, got the flag %q", v)
 	}
 	inst, name, ok := strings.Cut(v, ":")
-	if !ok || inst == "" || name == "" || strings.Contains(name, ":") {
+	if !ok || inst == "" || name == "" {
 		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME (origin instance, colon, machine name), got %q", v)
 	}
+	// The name may itself contain colons: the guard's suggestion is
+	// instance+":"+name, and splitting on the FIRST colon here is what
+	// makes that round-trip.
 	return v, nil
 }
 
