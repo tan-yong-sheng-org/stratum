@@ -101,8 +101,10 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	fmt.Printf("[ok] client %s linked\n", name)
 	// The hash goes down after the link succeeded: it records which client
 	// config produced this link, so a later apply knows whether the
-	// recorded link still matches the config.
-	recordClientLink(mc.d, name, mc.name, lockfile.ConfigHash(merged))
+	// recorded link still matches the config. A failed hash write leaves
+	// no proof of the link; the warning is printed and the next apply
+	// re-links.
+	_ = recordClientLink(mc.d, name, mc.name, lockfile.ConfigHash(merged))
 	return nil
 }
 
@@ -182,27 +184,33 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 		if err := os.WriteFile(marker, []byte("adopted\n"), 0o644); err != nil {
 			return false
 		}
-		recordClientLink(d, client, machine, configHash)
+		if !recordClientLink(d, client, machine, configHash) {
+			// The hash could not be persisted, so the link cannot be
+			// shown to match the config. Link now rather than skip on
+			// an unverifiable baseline.
+			return false
+		}
 		return true
 	}
 	return strings.TrimSpace(string(got)) == configHash
 }
 
 // recordClientLink stores the config hash of the link that was just made.
+// It reports whether the hash was persisted.
 //
 // A record without its hash cannot prove the link matches the config, and
 // the skip would adopt it as a baseline it cannot verify. So a failed
 // hash write removes the record too: the next apply re-links instead of
 // skipping on an unverifiable record.
-func recordClientLink(d *config.Doc, client, machine, configHash string) {
+func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 	if !recordSafeName(client) || !recordSafeName(machine) {
 		fmt.Printf("[warn] client %q / machine %q is not a plain name; link record not written\n", client, machine)
-		return
+		return false
 	}
 	path := clientHashPath(d, client, machine)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		fmt.Printf("[warn] could not create client link record dir: %v\n", err)
-		return
+		return false
 	}
 	if err := os.WriteFile(path, []byte(configHash+"\n"), 0o644); err != nil {
 		fmt.Printf("[warn] could not write client link hash %s: %v\n", path, err)
@@ -216,7 +224,9 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) {
 				fmt.Printf("[warn] could not mark unverified client link %s: %v\n", marker, werr)
 			}
 		}
+		return false
 	}
+	return true
 }
 
 // clientLinked reports whether the client plugin recorded a link for this
@@ -285,10 +295,11 @@ func sweepClientRecords(d *config.Doc, machine string) error {
 	}
 	if err := clearClientRecords(d, machine); err != nil {
 		pending := sweepPendingPath(d, machine)
-		if werr := os.MkdirAll(filepath.Dir(pending), 0o755); werr == nil {
-			if werr := os.WriteFile(pending, []byte("retry\n"), 0o644); werr != nil {
-				return fmt.Errorf("%w (and could not mark the sweep pending: %v)", err, werr)
-			}
+		if merr := os.MkdirAll(filepath.Dir(pending), 0o755); merr != nil {
+			return fmt.Errorf("%w (and could not create the sweep-pending dir: %v)", err, merr)
+		}
+		if werr := os.WriteFile(pending, []byte("retry\n"), 0o644); werr != nil {
+			return fmt.Errorf("%w (and could not mark the sweep pending: %v)", err, werr)
 		}
 		return err
 	}

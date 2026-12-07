@@ -48,6 +48,8 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		if err := sweepClientRecords(d, name); err != nil {
 			return err
 		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check sweep-pending marker: %w", err)
 	}
 
 	// Origin first. A create means the host the steps below run against is
