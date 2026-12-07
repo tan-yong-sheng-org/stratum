@@ -124,21 +124,46 @@ case "$verb" in
 
   list)
     need_py
-    # Single page: the fleet is small. Follow nextCursor if it ever matters.
-    api GET "/machines"
-    [ "$API_CODE" = "200" ] || api_fail "list machines"
-    python3 - "$API_BODY_FILE" <<'PY'
+    # Every page, so the guard sees the whole fleet. The create guard
+    # trusts this output to decide whether the account already holds a
+    # machine, so a machine on a later page must not be invisible.
+    ALL="$(mktemp)"
+    LIST_PATH="/machines"
+    trap 'rm -f "$ALL" "$API_BODY_FILE" 2>/dev/null || true' RETURN
+    while :; do
+      api GET "$LIST_PATH"
+      [ "$API_CODE" = "200" ] || api_fail "list machines"
+      # Parse the page into the accumulated array and the next cursor.
+      # Anything unexpected is an error, never an empty fleet - "[]"
+      # would let the guard create a second machine.
+      rc=0
+      python3 - "$API_BODY_FILE" "$ALL" <<'PY' || rc=$?
 import json, sys
-with open(sys.argv[1]) as f: d = json.load(f)
-# An unexpected envelope must not read as an empty fleet: the create
-# guard trusts this output to decide whether the account already holds a
-# machine, and "[]" would let it create a second one.
+try:
+    with open(sys.argv[1]) as f: d = json.load(f)
+except Exception as e:
+    sys.stderr.write("list: response is not JSON (%s); refusing to report an empty fleet\n" % e)
+    sys.exit(2)
 if not isinstance(d, dict) or not isinstance(d.get("machines"), list):
     sys.stderr.write("list: response has no machines array; refusing to report an empty fleet\n")
     sys.exit(2)
-json.dump(d["machines"], sys.stdout)
+try:
+    with open(sys.argv[2]) as f: all_machines = json.load(f)
+except Exception:
+    all_machines = []
+all_machines.extend(d["machines"])
+with open(sys.argv[2], "w") as f: json.dump(all_machines, f)
+cursor = d.get("nextCursor") or d.get("next_cursor") or ""
+with open(sys.argv[2] + ".cursor", "w") as f: f.write(str(cursor))
 PY
-    rm -f "$API_BODY_FILE"
+      rm -f "$API_BODY_FILE"
+      [ "$rc" -eq 0 ] || exit 2
+      CURSOR="$(cat "$ALL.cursor" 2>/dev/null || true)"
+      rm -f "$ALL.cursor"
+      [ -n "$CURSOR" ] || break
+      LIST_PATH="/machines?cursor=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$CURSOR")"
+    done
+    cat "$ALL"
     ;;
 
   create)

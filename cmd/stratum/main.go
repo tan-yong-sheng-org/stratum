@@ -75,7 +75,6 @@ Usage:
                                  [--allow-unlisted NAME]
                                  execute the deploy steps; unchanged components
                                  are skipped, --force re-runs them all
-                                 execute the deploy steps
                                  --allow-unlisted NAME: create past the create
                                  guard for a machine the origin holds that the
                                  config does not name, asserting it disposable
@@ -84,6 +83,9 @@ Usage:
                                  upgrade components that declare update.sh;
                                  skips configure/sync (re-run install.sh IS
                                  their update) and components without update
+                                 --allow-unlisted NAME: create past the create
+                                 guard for a machine the origin holds that the
+                                 config does not name, asserting it disposable
   stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge] [--force]
                                  delete a remote machine
                                  --purge: the uninstalls also remove the state they
@@ -282,11 +284,22 @@ func runApply(args []string) error {
 			opts.DryRun = true
 		case rest[i] == "--force":
 			opts.Force = true
-		case rest[i] == "--allow-unlisted" && i+1 < len(rest):
-			opts.AllowUnlisted = append(opts.AllowUnlisted, rest[i+1])
+		case rest[i] == "--allow-unlisted":
+			if i+1 >= len(rest) {
+				return fmt.Errorf("--allow-unlisted needs a machine name")
+			}
+			name, err := allowUnlistedName(rest[i+1])
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
 			i++
 		case strings.HasPrefix(rest[i], "--allow-unlisted="):
-			opts.AllowUnlisted = append(opts.AllowUnlisted, strings.TrimPrefix(rest[i], "--allow-unlisted="))
+			name, err := allowUnlistedName(strings.TrimPrefix(rest[i], "--allow-unlisted="))
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}
@@ -324,11 +337,22 @@ func runUpdate(args []string) error {
 			opts.Component = strings.TrimPrefix(rest[i], "--component=")
 		case rest[i] == "--dry-run":
 			opts.DryRun = true
-		case rest[i] == "--allow-unlisted" && i+1 < len(rest):
-			opts.AllowUnlisted = append(opts.AllowUnlisted, rest[i+1])
+		case rest[i] == "--allow-unlisted":
+			if i+1 >= len(rest) {
+				return fmt.Errorf("--allow-unlisted needs a machine name")
+			}
+			name, err := allowUnlistedName(rest[i+1])
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
 			i++
 		case strings.HasPrefix(rest[i], "--allow-unlisted="):
-			opts.AllowUnlisted = append(opts.AllowUnlisted, strings.TrimPrefix(rest[i], "--allow-unlisted="))
+			name, err := allowUnlistedName(strings.TrimPrefix(rest[i], "--allow-unlisted="))
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}
@@ -398,6 +422,23 @@ func splitDir(args []string) (string, []string) {
 		return args[0], args[1:]
 	}
 	return "", args
+}
+
+// allowUnlistedName validates the machine name given to --allow-unlisted.
+//
+// The flag asserts that an unlisted machine is disposable, so a missing
+// or nonsensical value must not be treated as a name. A value that looks
+// like a flag is refused: without that check "--allow-unlisted --dry-run"
+// would swallow the flag as a machine name and turn an intended dry run
+// into a real apply.
+func allowUnlistedName(v string) (string, error) {
+	if v == "" {
+		return "", fmt.Errorf("--allow-unlisted needs a machine name")
+	}
+	if strings.HasPrefix(v, "-") {
+		return "", fmt.Errorf("--allow-unlisted needs a machine name, got the flag %q", v)
+	}
+	return v, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
