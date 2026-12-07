@@ -134,7 +134,7 @@ type Origin struct {
 	// machine is refused unless the operator overrides it explicitly.
 	// A laptop is adopted by construction.
 	//
-	// See docs/design/adr/ADR-008-origin-lifecycle-owned-vs-adopted.md.
+	// See docs/adr/ADR-008-origin-lifecycle-owned-vs-adopted.md.
 	Lifecycle string `toml:"lifecycle"`
 }
 

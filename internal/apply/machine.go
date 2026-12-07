@@ -41,7 +41,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 
 	// Origin first. A create means the host the steps below run against is
 	// brand new, which invalidates the previous apply record.
-	created, err := ensureOrigin(d, name, m)
+	created, err := ensureOrigin(d, name, m, opts)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*l
 // ensureOrigin makes sure the machine exists on its origin. It reports
 // whether this call created the machine, which is the signal that the host
 // is new and any previous apply record no longer describes it.
-func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
+func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (bool, error) {
 	if m.Origin == nil {
 		return false, nil // ssh/address machines are assumed reachable
 	}
@@ -248,6 +248,49 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 	if c, at, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
 		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
 	}
+	// The guard and the create must be atomic against another apply
+	// process. The identity lock is exclusive per origin instance and
+	// machine name; the provider gate below is only a pacing semaphore,
+	// so it cannot serialize two applies for the same machine. Holding
+	// the identity lock from the exists re-check through the create
+	// means a second apply blocks, then re-lists and sees the machine
+	// this one just made.
+	identity, err := acquireIdentity(d, *m.Origin, name)
+	if err != nil {
+		return false, err
+	}
+	defer identity.release()
+
+	// Re-check under the lock: another apply may have created the
+	// machine while this one waited for the slot.
+	_, code, err = runCapture(script, []string{"exists", name}, env)
+	if err != nil {
+		return false, fmt.Errorf("origin exists: %w", err)
+	}
+	if code == 0 {
+		fmt.Printf("[ok] origin has machine %s\n", name)
+		return false, nil
+	}
+	if code != 1 {
+		return false, fmt.Errorf("origin exists returned exit %d", code)
+	}
+
+	// The create guard (ADR-011). "exists <name> says no" also means
+	// "this origin holds a machine under a different name". Creating here
+	// would make a second paid machine and orphan the first. Guarded
+	// before the create, on owned origins only, and before the provider
+	// gate so a slow inventory call does not hold a pacing slot other
+	// origins need. The identity lock above already serializes this
+	// machine against a concurrent apply, so the guard does not need
+	// the gate's protection.
+	if err := guardCreate(d, *m.Origin, m, name, opts.AllowUnlisted); err != nil {
+		return false, err
+	}
+
+	gate, err := acquireCreate(d, inst.Type)
+	if err != nil {
+		return false, err
+	}
 
 	args := []string{"create", name}
 	merged := config.MergeOriginSettings(inst, m.OriginSettings)
@@ -257,12 +300,7 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 		}
 	}
 	args = append(args, "--meta", "stratum="+name)
-	// Pacing gate: only the create is serialized per provider type. Installs
-	// run after the slot is released.
-	gate, err := acquireCreate(d, inst.Type)
-	if err != nil {
-		return false, err
-	}
+	// Installs run after the slot is released.
 	out, code, err := runCapture(script, args, env)
 	gate.release()
 	if err != nil {

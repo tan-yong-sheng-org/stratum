@@ -25,6 +25,9 @@ type UpdateOptions struct {
 	Host      string // only this machine
 	Component string // only this component on each selected machine
 	DryRun    bool   // print what would update, change nothing
+	// AllowUnlisted names a machine the operator asserts is disposable,
+	// so the create guard (ADR-011) may create past it.
+	AllowUnlisted []string
 }
 
 // RunUpdate updates the selected machines.
@@ -100,7 +103,11 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 	if err := preflight(d, name, m, comps); err != nil {
 		return err
 	}
-	created, err := ensureOrigin(d, name, m)
+	// UpdateOptions has no Force: an update never re-runs unchanged
+	// components, so the literal below is complete today. If Options
+	// grows a field UpdateOptions also has, pass it here explicitly -
+	// a partial literal drops it silently.
+	created, err := ensureOrigin(d, name, m, Options{AllowUnlisted: opts.AllowUnlisted})
 	if err != nil {
 		return err
 	}
