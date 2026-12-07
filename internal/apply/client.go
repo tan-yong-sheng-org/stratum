@@ -180,14 +180,23 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 	// fail closed the same way the record and marker checks do. Lstat
 	// first, so a broken symlink is not mistaken for "no hash".
 	haveHash := false
-	got, err := os.ReadFile(path)
-	if err == nil {
-		info, lerr := os.Lstat(path)
-		if lerr != nil || !info.Mode().IsRegular() {
+	var got []byte
+	// Lstat first: a symlink - even a broken one - must fail closed
+	// instead of being read as "no hash". A broken symlink read as
+	// "no hash" would enter the adoption path, which writes the
+	// marker and then removes the record it could not verify, so every
+	// apply would delete the link record and re-link.
+	if info, lerr := os.Lstat(path); lerr == nil {
+		if !info.Mode().IsRegular() {
 			return false
 		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return false
+		}
+		got = data
 		haveHash = true
-	} else if !os.IsNotExist(err) {
+	} else if !os.IsNotExist(lerr) {
 		return false
 	}
 	if !haveHash {

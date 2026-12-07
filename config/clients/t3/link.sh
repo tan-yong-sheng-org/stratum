@@ -134,7 +134,7 @@ MACHINE="${4:-}"
 # links dir. The kit validates config names, but this script is also
 # runnable standalone.
 case "$MACHINE" in
-  */*|*\\*|*..*)
+  */*|*\\*|.|..)
     echo "    [warn] machine name '$MACHINE' is not a plain name; no link record written"
     MACHINE=""
     ;;
@@ -151,15 +151,41 @@ if [ -n "$MACHINE" ]; then
     LIST_JSON="$("$T3_BIN" environment list --json 2>/dev/null || true)"
     RECORD="$(printf '%s' "$LIST_JSON" | PAIR_URL="$PAIR_URL" LABEL="$LABEL" MACHINE="$MACHINE" python3 -c '
 import json, os, sys
+raw = sys.stdin.read()
+def looks_like_a_list(d):
+    # The shape that says "this is the fleet": a list of objects. An
+    # id-less entry is still a real environment, so an id is not
+    # required here - whether the matching entry carries one is a
+    # separate question, answered below.
+    if not isinstance(d, list):
+        return False
+    return all(isinstance(e, dict) for e in d)
+envs = None
 try:
-    envs = json.load(sys.stdin)
+    cand = json.loads(raw)
 except Exception:
+    cand = None
+if looks_like_a_list(cand):
+    envs = cand
+else:
+    # The CLI prints notices of its own on stdout (an upgrade reminder,
+    # for example), so the whole stream is not JSON. Scan for the first
+    # complete array that looks like an environment list.
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(raw):
+        if ch != "[":
+            continue
+        try:
+            cand, _ = dec.raw_decode(raw, i)
+        except Exception:
+            continue
+        if looks_like_a_list(cand) and cand:
+            envs = cand
+            break
+if envs is None:
     # The list was not read. That is not the same as "the environment
     # has no id": the caller must not delete a record it knows nothing
     # about.
-    print("__PARSE_ERROR__")
-    sys.exit(0)
-if not isinstance(envs, list):
     print("__PARSE_ERROR__")
     sys.exit(0)
 url, label, machine = os.environ["PAIR_URL"], os.environ["LABEL"], os.environ["MACHINE"]

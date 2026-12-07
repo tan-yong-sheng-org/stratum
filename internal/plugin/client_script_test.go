@@ -441,6 +441,29 @@ func TestLinkRejectsAnUnsafeMachineName(t *testing.T) {
 	}
 }
 
+// TestUnlinkKeepsScanningPastAnIdlessMatch: an id-less entry cannot be
+// unlinked by id. The lookup must keep going, or a later entry with the
+// id is never found and the unlink reports NOT_LINKED.
+func TestUnlinkKeepsScanningPastAnIdlessMatch(t *testing.T) {
+	f := newUnlinkFixture(t)
+	// The record names no environment, so the lookup falls back to
+	// matching. The list has an id-less match first and the real
+	// environment second.
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"label":"dev-box"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := `[{"label":"dev-box","urls":["https://dev-box.example"]},` +
+		`{"environmentId":"env-123","label":"dev-box","urls":[]}]`
+	stdout, stderr, exit := f.run(t, list, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q stderr %q", exit, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+}
+
 // TestUnlinkRejectsAnUnsafeMachineName: the name is interpolated into
 // record paths, so slashes and dot-dot must be refused.
 func TestUnlinkRejectsAnUnsafeMachineName(t *testing.T) {

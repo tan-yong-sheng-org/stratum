@@ -701,6 +701,54 @@ func TestValidateRejectsJSONShapedMachineNames(t *testing.T) {
 	}
 }
 
+// The record files are named after the machine, and the filesystem is
+// not case-sensitive on every platform (macOS APFS and HFS+ are by
+// default). Two machine names that differ only in case would share one
+// record file, so the second machine would read the first one's record
+// and skip its link.
+func TestValidateRejectsCaseOnlyMachineNameCollisions(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"),
+		"\n[machines.dev]\norigin = \"work\"\n\n[machines.Dev]\norigin = \"work\"\n")
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "only in case") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("machines dev and Dev must be a config error, got %v", problems)
+	}
+}
+
+// The record directory is named after the client segment, so two
+// clients whose segments differ only in case share one directory.
+func TestValidateRejectsCaseOnlyClientSegmentCollisions(t *testing.T) {
+	dir := fixture(t)
+	clientDir := filepath.Join(dir, "clients", "T3")
+	if err := os.MkdirAll(clientDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clientDir, "client.toml"), []byte("name = \"T3\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	appendTOML(t, filepath.Join(dir, "config.toml"),
+		"\n[machines.dev]\norigin = \"box\"\nclients = [\"T3\"]\n")
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "would collide") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("clients t3 and T3 must be a config error, got %v", problems)
+	}
+}
+
 // A machine or client name becomes a file name under client-links/, so a
 // name with a path separator would escape the record directory. The
 // config rejects it rather than letting the record write do so.

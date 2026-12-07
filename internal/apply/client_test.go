@@ -549,6 +549,71 @@ func TestTheAdoptionMarkerIsNotFollowed(t *testing.T) {
 	}
 }
 
+// TestABrokenSymlinkHashIsNotMistakenForNoHash: a broken symlink at the
+// hash path must fail closed. Read as "no hash" it would enter the
+// adoption path, which removes the record it cannot verify, so every
+// apply would delete the link record and re-link.
+func TestABrokenSymlinkHashIsNotMistakenForNoHash(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
+	recDir := filepath.Join(dir, "client-links", "t3")
+	if err := os.MkdirAll(recDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(recDir, "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A broken symlink: Lstat sees it, ReadFile does not.
+	if err := os.Symlink(filepath.Join(dir, "does-not-exist"), filepath.Join(recDir, "dev-box.hash")); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinkCurrent(d, "t3", "dev-box", "hash") {
+		t.Fatal("a broken symlink hash was adopted as a baseline")
+	}
+	// The record must survive: the link is still there.
+	if !clientLinked(d, "t3", "dev-box") {
+		t.Fatal("the link record was deleted by a broken symlink hash")
+	}
+}
+
+// TestAnEmptyPendingMarkerStillOwedASweep: a failed sweep with nothing
+// to preserve writes an empty marker, and that still means a sweep is
+// owed. The retry is driven by the marker's presence, not by the keep
+// list it carries.
+func TestAnEmptyPendingMarkerStillOwedASweep(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
+	if err := os.MkdirAll(filepath.Dir(sweepPendingPath(d, "dev-box")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sweepPendingPath(d, "dev-box"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keep, err := pendingSweepKeep(d, "dev-box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keep) != 0 {
+		t.Fatalf("an empty marker carried a keep list: %v", keep)
+	}
+	// The marker exists, so a sweep runs. A stale record must not
+	// survive it.
+	rec := clientRecordPath(d, "t3", "dev-box")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepClientRecords(d, "dev-box", keep...); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("the stale record survived the retry")
+	}
+}
+
 // TestRecordClientLinkFailureRemovesTheRecord: a record without its
 // hash cannot prove the link matches the config, so a failed hash write
 // must not leave one behind - the next apply would adopt it as a

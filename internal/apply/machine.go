@@ -102,7 +102,14 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(sweepPendingPath(d, name)); err != nil && !os.IsNotExist(err) {
+	// The marker and its contents are two different facts: a failed
+	// sweep with nothing to preserve writes an empty marker, and that
+	// still means a sweep is owed. The retry is driven by the marker's
+	// presence, not by the keep list it carries.
+	pending := false
+	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
+		pending = true
+	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("check sweep-pending marker: %w", err)
 	}
 	if created {
@@ -116,7 +123,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		if err := sweepClientRecords(d, name); err != nil {
 			return err
 		}
-	} else if len(keep) > 0 {
+	} else if pending {
 		if err := sweepClientRecords(d, name, keep...); err != nil {
 			return err
 		}

@@ -22,6 +22,25 @@ type DeleteOptions struct {
 	Force          bool   // delete an adopted machine anyway
 }
 
+// clientRecordPresent reports whether a link record file exists for this
+// machine, whatever its contents. The unlink scripts deliberately keep a
+// record they cannot parse - the link state is unknown, or the
+// environment id is not known - and that record is the recovery data for
+// a link that may still be live. clientLinked cannot answer this: it
+// requires a parseable record, so it reports exactly those kept records
+// as absent.
+func clientRecordPresent(d *config.Doc, client, machine string) bool {
+	if !recordSafeName(machine) {
+		return false
+	}
+	segment := filepath.Base(clientRecordDir(d, client))
+	if !recordSafeName(segment) {
+		return false
+	}
+	_, err := os.Lstat(clientRecordPath(d, client, machine))
+	return err == nil
+}
+
 // Delete removes a machine.
 //
 // The user chose direct remote deletion over a mandatory uninstall-first
@@ -139,7 +158,11 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 		// record - the link state is unknown, or the environment is
 		// still linked. A record that survived a successful unlink is
 		// that recovery data, so it is kept too.
-		if clientLinked(d, clientName, opts.Host) {
+		//
+		// The test is for the file, not for a valid record: unlink.sh
+		// keeps an unparseable record on purpose, and clientLinked
+		// reports exactly that case as absent.
+		if clientRecordPresent(d, clientName, opts.Host) {
 			unlinked = append(unlinked, segment)
 		}
 	}

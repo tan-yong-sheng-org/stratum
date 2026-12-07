@@ -150,7 +150,11 @@ else:
             eid = e.get("environmentId")
             if isinstance(eid, str) and eid:
                 print(eid)
-            break
+                break
+            # An entry without a usable id cannot be unlinked by id.
+            # Keep looking: a later entry may be the one this record
+            # names.
+            continue
 ' 2>/dev/null
 }
 

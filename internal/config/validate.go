@@ -249,6 +249,12 @@ func (d *Doc) crossRefs() []Problem {
 		}
 	}
 
+	// The record files are named after the machine, and the filesystem is
+	// not case-sensitive on every platform (macOS APFS and HFS+ are by
+	// default). Two machine names that differ only in case would share
+	// one record file, so the second machine would read the first one's
+	// record and skip its link. The names are compared in lower case.
+	seenMachines := map[string]string{}
 	for _, name := range sortedKeys(cfg.Machines) {
 		m := cfg.Machines[name]
 		at := "machines." + name
@@ -270,6 +276,15 @@ func (d *Doc) crossRefs() []Problem {
 		if !plainKeyName(name) {
 			problems = append(problems, Problem{"config.toml",
 				fmt.Sprintf("%s: machine name %q is not a plain file name; client link records are files named after machines", at, name)})
+		}
+
+		if lower := strings.ToLower(name); true {
+			if other, dup := seenMachines[lower]; dup {
+				problems = append(problems, Problem{"config.toml",
+					fmt.Sprintf("%s: machine name %q differs from %q only in case; client link records are files named after machines and would collide", at, name, other)})
+			} else {
+				seenMachines[lower] = name
+			}
 		}
 
 		switch {
@@ -542,11 +557,15 @@ func (d *Doc) crossRefs() []Problem {
 			// Loaded but not named by any machine (an ejected copy of a
 			// built-in): no link record is ever written for it, so it
 			// cannot collide on disk.
-		} else if other, dup := seenSegments[segment]; dup {
+		} else if other, dup := seenSegments[strings.ToLower(segment)]; dup {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("client %q resolves to record segment %q, already used by %q; link records would collide", clientName, segment, other)})
 		} else {
-			seenSegments[segment] = clientName
+			// The record directory is not case-sensitive on every
+			// platform (macOS APFS and HFS+ are by default), so the
+			// segments are compared in lower case: t3 and T3 would
+			// share one client-links directory.
+			seenSegments[strings.ToLower(segment)] = clientName
 		}
 		if !pluginNameOK(c.Name, clientName) {
 			problems = append(problems, Problem{at,
