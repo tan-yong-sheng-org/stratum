@@ -146,8 +146,16 @@ for e in envs:
     urls = e.get("urls") or []
     name = e.get("label") or ""
     if url in urls or name == label or (machine and machine in name):
+        env_id = e.get("environmentId")
+        if not env_id:
+            # An entry without an id cannot be unlinked by id, and a
+            # record naming none is not proof of a link: stratum would
+            # skip the next apply on it. unlink.sh resolves the
+            # environment from the live list by URL or label, so the
+            # record is not needed.
+            sys.exit(0)
         print(json.dumps({
-            "environment_id": e.get("environmentId"),
+            "environment_id": env_id,
             "url": url,
             "label": name,
             "linked_at": e.get("linkedAt"),
@@ -160,6 +168,6 @@ for e in envs:
         && echo "    [note] recorded environment id for $MACHINE in $LINKS_DIR/$MACHINE.json"
     fi
   else
-    echo "    [note] could not look up the environment id; unlink will match by URL"
+    echo "    [note] could not look up the environment id; no record written, unlink will match by URL"
   fi
 fi

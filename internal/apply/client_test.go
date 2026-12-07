@@ -585,9 +585,10 @@ func TestClientLinkCurrentRejectsASymlinkedHash(t *testing.T) {
 	}
 }
 
-// A symlinked record directory is skipped by DirEntry.IsDir, but the
-// record lookup follows the parent path - so the sweep must clear it.
-func TestClearClientRecordsSweepsASymlinkedDirectory(t *testing.T) {
+// A symlinked record directory is skipped by the sweep, and the record
+// lookup refuses to follow it: a stale record inside it must not count
+// as a link, and the sweep must not delete files outside the state dir.
+func TestClearClientRecordsSkipsASymlinkedDirectory(t *testing.T) {
 	dir := t.TempDir()
 	d := &config.Doc{Dir: dir}
 	real := filepath.Join(dir, "elsewhere")
@@ -605,10 +606,13 @@ func TestClearClientRecordsSweepsASymlinkedDirectory(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(links, "t3")); err != nil {
 		t.Fatal(err)
 	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("a record reached through a symlinked record directory counted as a link")
+	}
 	if err := clearClientRecords(d, "dev-box"); err != nil {
 		t.Fatalf("clearClientRecords: %v", err)
 	}
-	if _, err := os.Stat(rec); !os.IsNotExist(err) {
-		t.Fatal("a record inside a symlinked record directory survived the sweep")
+	if _, err := os.Stat(rec); err != nil {
+		t.Fatal("the sweep deleted a file outside the state dir through a symlink")
 	}
 }

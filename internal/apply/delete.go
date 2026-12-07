@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -121,9 +122,17 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 
 	// Client unlink is best effort: the remote machine is already gone, so a
 	// local link failure must not turn a completed delete into an error.
+	// A failed unlink keeps its client out of the sweep: the unlink
+	// script preserved the record because the link state is unknown, and
+	// that record holds the environment id needed to finish unlinking.
+	unlinked := []string{}
 	for _, clientName := range m.Clients {
 		if err := unlinkClient(d, clientName, opts.Host); err != nil {
 			fmt.Printf("[warn] client %s unlink failed: %v\n", clientName, err)
+			// Its record is the recovery data for a link that may still
+			// be live; keep it out of the sweep.
+			unlinked = append(unlinked, filepath.Base(clientRecordDir(d, clientName)))
+			continue
 		}
 	}
 	// The machine is gone, so its lockfile goes with it. The record of a
@@ -135,7 +144,7 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	// link and report success while the client points at a dead host.
 	// A clear that fails is reported and marked pending, so the next
 	// apply retries it before it can skip on a surviving record.
-	if err := sweepClientRecords(d, opts.Host); err != nil {
+	if err := sweepClientRecords(d, opts.Host, unlinked...); err != nil {
 		return err
 	}
 	if err := removeLockfile(d.Dir, opts.Host); err != nil {

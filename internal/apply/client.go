@@ -271,6 +271,14 @@ func clientLinked(d *config.Doc, client, machine string) bool {
 	if !recordSafeName(segment) || !recordSafeName(machine) {
 		return false
 	}
+	// The record directory itself must be a real directory: a symlink
+	// there would let anything outside the state dir decide whether
+	// apply skips a link, and the sweep refuses to delete through it.
+	if info, err := os.Lstat(clientRecordDir(d, client)); err != nil {
+		return false
+	} else if !info.IsDir() {
+		return false
+	}
 	path := clientRecordPath(d, client, machine)
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -314,22 +322,28 @@ func clientRecordPath(d *config.Doc, client, machine string) string {
 // stale records; without the sentinel the retry sees created == false
 // and never sweeps again, so a surviving record would skip the link to
 // the new host.
-func sweepClientRecords(d *config.Doc, machine string) error {
+//
+// keep names clients whose records must survive: a client whose unlink
+// failed still holds a live link, and its record carries the recovery
+// data the unlink script deliberately preserved.
+func sweepClientRecords(d *config.Doc, machine string, keep ...string) error {
 	// The sentinel is a file named after the machine too; refuse unsafe
 	// names before either half runs.
 	if !recordSafeName(machine) {
 		return fmt.Errorf("machine %q is not a plain name; client link records not cleared", machine)
 	}
-	if err := clearClientRecords(d, machine); err != nil {
+	if err := clearClientRecords(d, machine, keep...); err != nil {
 		pending := sweepPendingPath(d, machine)
 		if merr := os.MkdirAll(filepath.Dir(pending), 0o755); merr != nil {
 			return fmt.Errorf("%w (and could not create the sweep-pending dir: %v)", err, merr)
 		}
-		if werr := os.WriteFile(pending, []byte("retry\n"), 0o644); werr != nil {
+		// The sentinel remembers the clients to keep, so a later retry
+		// does not delete what the failed unlink preserved.
+		if werr := os.WriteFile(pending, []byte(strings.Join(keep, "\n")+"\n"), 0o644); werr != nil {
 			// No durable retry signal: take the records down directly
 			// so nothing stale stays eligible for the skip, and report
 			// both failures.
-			if rerr := clearClientRecords(d, machine); rerr != nil {
+			if rerr := clearClientRecords(d, machine, keep...); rerr != nil {
 				return fmt.Errorf("%w (sweep-pending marker could not be written: %v; direct retry also failed: %v)", err, werr, rerr)
 			}
 			return fmt.Errorf("%w (sweep-pending marker could not be written: %v; records cleared directly)", err, werr)
@@ -342,10 +356,28 @@ func sweepClientRecords(d *config.Doc, machine string) error {
 	return nil
 }
 
+// pendingSweepKeep reads the client names a pending sweep must preserve.
+func pendingSweepKeep(d *config.Doc, machine string) []string {
+	data, err := os.ReadFile(sweepPendingPath(d, machine))
+	if err != nil {
+		return nil
+	}
+	var keep []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			keep = append(keep, line)
+		}
+	}
+	return keep
+}
+
 // sweepPendingPath is the sentinel file for a machine whose link-record
-// sweep still owes a retry.
+// sweep still owes a retry. It lives under locks/, not under
+// client-links/: the locks dir is stratum's own and writable even when
+// the record dir is not, so the retry signal survives the failure that
+// caused it.
 func sweepPendingPath(d *config.Doc, machine string) string {
-	return filepath.Join(d.Dir, "client-links", machine+".sweep-pending")
+	return filepath.Join(d.Dir, "locks", "client-sweeps", machine+".pending")
 }
 
 // clearClientRecords removes the link records of every client for a
@@ -362,9 +394,13 @@ func sweepPendingPath(d *config.Doc, machine string) string {
 // clients the config currently names: a client removed from the config
 // and later re-added would otherwise find its old record still there and
 // skip the link against a host that no longer exists.
-func clearClientRecords(d *config.Doc, machine string) error {
+func clearClientRecords(d *config.Doc, machine string, keep ...string) error {
 	if !recordSafeName(machine) {
 		return fmt.Errorf("machine %q is not a plain name; client link records not cleared", machine)
+	}
+	kept := map[string]bool{}
+	for _, k := range keep {
+		kept[k] = true
 	}
 	root := filepath.Join(d.Dir, "client-links")
 	entries, err := os.ReadDir(root)
@@ -376,17 +412,17 @@ func clearClientRecords(d *config.Doc, machine string) error {
 	}
 	var errs []error
 	for _, e := range entries {
-		// A symlinked record directory is not a directory as far as
-		// DirEntry.IsDir is concerned, but clientLinked follows the
-		// parent path, so a stale record inside it would still count.
-		// Sweep it like any other.
-		if !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
+		// A symlinked record directory is skipped: the record lookup
+		// refuses to follow it (clientLinked requires a real
+		// directory), so no stale record can survive through it, and
+		// deleting inside it would touch files outside the state dir.
+		if !e.IsDir() {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			// A broken symlink names nothing; there is no record to
-			// remove there.
+		if kept[e.Name()] {
+			// A client whose unlink failed: its record is the recovery
+			// data for a link that may still be live.
 			continue
 		}
 		for _, name := range []string{machine + ".json", machine + ".hash", machine + ".prehash"} {

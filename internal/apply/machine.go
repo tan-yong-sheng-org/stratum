@@ -100,7 +100,10 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		}
 	}
 	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
-		if err := sweepClientRecords(d, name); err != nil {
+		// A pending sweep remembers the clients whose records must
+		// survive: a client whose unlink failed still holds a live
+		// link, and its record is the recovery data.
+		if err := sweepClientRecords(d, name, pendingSweepKeep(d, name)...); err != nil {
 			return err
 		}
 	} else if !os.IsNotExist(err) {
