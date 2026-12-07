@@ -166,13 +166,21 @@ except Exception:
     all_machines = []
 all_machines.extend(d["machines"])
 with open(sys.argv[2], "w") as f: json.dump(all_machines, f)
-# Only null and the empty string end the fleet (the verified contract is
-# nextCursor: null|string). Any other non-string - 0, false, [], {} - is
-# a malformed page, and treating it as the end would truncate the
-# inventory and hide an unlisted machine.
-raw = d.get("nextCursor")
-if raw is None or raw == "":
-    raw = d.get("next_cursor")
+# Pagination contract, verified live on 2026-12-07: every page carries
+# nextCursor as null|string, and nextCursor is authoritative. Only an
+# ABSENT field falls back to the legacy next_cursor spelling; a present
+# null or empty string is the end of the fleet and must not fall
+# through. A page with machines but no pagination field at all is
+# malformed - treating it as the end would truncate the inventory and
+# hide an unlisted machine - so it is an error, like every other
+# malformed page. Any non-string, non-null value is an error too.
+_MISSING = object()
+raw = d.get("nextCursor", _MISSING)
+if raw is _MISSING:
+    raw = d.get("next_cursor", _MISSING)
+if raw is _MISSING:
+    sys.stderr.write("list: response has no nextCursor field; refusing to guess the pagination\n")
+    sys.exit(2)
 if raw is None or raw == "":
     cursor = ""
 elif isinstance(raw, str):

@@ -130,7 +130,7 @@ func TestInstaboxListRejectsUnreadableResponses(t *testing.T) {
 }
 
 func TestInstaboxListPrintsTheFleet(t *testing.T) {
-	stdout, stderr, exit := listWithBody(t, `{"machines":[{"id":"m1","name":"build-runner"}]}`, 200)
+	stdout, stderr, exit := listWithBody(t, `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":null}`, 200)
 	if exit != 0 {
 		t.Fatalf("list exited %d: %s", exit, stderr)
 	}
@@ -170,12 +170,60 @@ func TestInstaboxListTreatsNullCursorAsTheEnd(t *testing.T) {
 	}
 }
 
+// TestInstaboxListRejectsAMissingCursorField: every page carries
+// nextCursor per the verified contract, so a page with machines but no
+// pagination field is malformed. Treating it as the end of the fleet
+// would truncate the inventory and hide an unlisted machine.
+func TestInstaboxListRejectsAMissingCursorField(t *testing.T) {
+	stdout, _, exit := listWithBody(t, `{"machines":[{"id":"m1","name":"build-runner"}]}`, 200)
+	if exit == 0 {
+		t.Fatalf("list exited 0 without a nextCursor field; stdout was %q", stdout)
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Fatalf("list printed %q on failure; it must print nothing", stdout)
+	}
+}
+
+// TestInstaboxListEmptyCursorIsAuthoritative: an explicit empty
+// nextCursor means end of fleet even when the legacy next_cursor
+// spelling carries a value - the primary field wins.
+func TestInstaboxListEmptyCursorIsAuthoritative(t *testing.T) {
+	page1 := `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":"","next_cursor":"cur-2"}`
+	page2 := `{"machines":[{"id":"m2","name":"dev-box"}],"nextCursor":null}`
+	stdout, stderr, exit := listWith(t, page1, 200, page2)
+	if exit != 0 {
+		t.Fatalf("list exited %d: %s", exit, stderr)
+	}
+	if !strings.Contains(stdout, "build-runner") {
+		t.Fatalf("list did not print the first page's machine: %q", stdout)
+	}
+	if strings.Contains(stdout, "dev-box") {
+		t.Fatalf("list paged past an authoritative empty nextCursor: %q", stdout)
+	}
+}
+
+// TestInstaboxListFallsBackToSnakeCaseCursor: the legacy next_cursor
+// spelling is still honored when nextCursor is absent entirely.
+func TestInstaboxListFallsBackToSnakeCaseCursor(t *testing.T) {
+	page1 := `{"machines":[{"id":"m1","name":"build-runner"}],"next_cursor":"cur-2"}`
+	page2 := `{"machines":[{"id":"m2","name":"dev-box"}],"nextCursor":null}`
+	stdout, stderr, exit := listWith(t, page1, 200, page2)
+	if exit != 0 {
+		t.Fatalf("list exited %d: %s", exit, stderr)
+	}
+	for _, want := range []string{"build-runner", "dev-box"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("list did not print %s: %q", want, stdout)
+		}
+	}
+}
+
 // TestInstaboxListFollowsTheCursor pins the pagination: a machine on the
 // second page must still be listed, because the create guard treats the
 // list as the whole fleet.
 func TestInstaboxListFollowsTheCursor(t *testing.T) {
 	page1 := `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":"cur-2"}`
-	page2 := `{"machines":[{"id":"m2","name":"dev-box"}]}`
+	page2 := `{"machines":[{"id":"m2","name":"dev-box"}],"nextCursor":null}`
 	stdout, stderr, exit := listWith(t, page1, 200, page2)
 	if exit != 0 {
 		t.Fatalf("list exited %d: %s", exit, stderr)
