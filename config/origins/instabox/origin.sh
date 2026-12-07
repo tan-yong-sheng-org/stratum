@@ -153,7 +153,18 @@ case "$verb" in
       python3 - "$API_BODY_FILE" "$ALL" <<'PY' || rc=$?
 import json, sys
 try:
-    with open(sys.argv[1]) as f: d = json.load(f)
+    with open(sys.argv[1]) as f:
+        # object_pairs_hook rejects duplicate keys: json.load keeps the
+        # last one, so a page could hide machines or end pagination
+        # early behind an ambiguous envelope.
+        def _no_dupes(pairs):
+            out = {}
+            for k, v in pairs:
+                if k in out:
+                    raise ValueError("duplicate key %r" % k)
+                out[k] = v
+            return out
+        d = json.load(f, object_pairs_hook=_no_dupes)
 except Exception as e:
     sys.stderr.write("list: response is not JSON (%s); refusing to report an empty fleet\n" % e)
     sys.exit(2)
@@ -192,7 +203,11 @@ with open(sys.argv[2] + ".cursor", "w") as f: f.write(cursor)
 PY
       rm -f "$API_BODY_FILE"
       [ "$rc" -eq 0 ] || exit 2
-      CURSOR="$(cat "$ALL.cursor" 2>/dev/null || true)"
+      # Read the cursor without stripping bytes: command substitution
+      # drops trailing newlines, which would turn a newline-bearing
+      # cursor into the empty string and end pagination early.
+      CURSOR=""
+      IFS= read -r -d '' CURSOR < "$ALL.cursor" || true
       rm -f "$ALL.cursor"
       [ -n "$CURSOR" ] || break
       LIST_PATH="/machines?cursor=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$CURSOR")"
