@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -103,6 +104,7 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
+	killProcessGroup(cmd)
 	cmd.Env = os.Environ()
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -131,6 +133,21 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 // diagnostic the plugin prints on stderr must not be able to corrupt
 // it; callers that only need stdout+exit code use runCaptureTimeout,
 // which merges the streams as before.
+// killProcessGroup makes the command a process-group leader and kills
+// the whole group when the context fires. exec.CommandContext kills
+// only the direct child, so a plugin that spawned a stuck grandchild
+// would outlive the timeout; the group kill takes it down with the
+// plugin.
+func killProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
+
 func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
 	ctx := context.Background()
 	if timeout > 0 {
@@ -139,6 +156,7 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
+	killProcessGroup(cmd)
 	cmd.Env = os.Environ()
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
