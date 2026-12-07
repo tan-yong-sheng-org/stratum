@@ -133,7 +133,12 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	// lockfile removal must not leave a record for a machine that no
 	// longer exists, because that record makes the next apply skip the
 	// link and report success while the client points at a dead host.
-	clearClientRecords(d, opts.Host)
+	// A clear that fails is reported rather than warned: the record is
+	// the idempotence signal, and a surviving one silently misleads the
+	// next apply.
+	if err := clearClientRecords(d, opts.Host); err != nil {
+		return err
+	}
 	if err := removeLockfile(d.Dir, opts.Host); err != nil {
 		return err
 	}

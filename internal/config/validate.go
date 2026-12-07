@@ -262,6 +262,15 @@ func (d *Doc) crossRefs() []Problem {
 			problems = append(problems, Problem{"config.toml",
 				fmt.Sprintf("%s: machine name %q starts with %q, which the create guard's list parser treats as JSON; rename it", at, name, name[:1])})
 		}
+		// A machine name becomes a file name under client-links/<client>/
+		// (the link record, its hash and its marker), so a name with a
+		// path separator would write outside the record directory. The
+		// client unlink scripts already refuse such names; the config
+		// refuses them up front.
+		if !plainKeyName(name) {
+			problems = append(problems, Problem{"config.toml",
+				fmt.Sprintf("%s: machine name %q is not a plain file name; client link records are files named after machines", at, name)})
+		}
 
 		switch {
 		case m.Origin == nil && m.Address == "":
@@ -503,6 +512,11 @@ func (d *Doc) crossRefs() []Problem {
 	for _, clientName := range sortedKeys(d.Clients) {
 		c := d.Clients[clientName]
 		at := "clients/" + clientName + "/client.toml"
+		// The client name is also a file name under client-links/.
+		if !plainKeyName(clientName) {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("client name %q is not a plain file name; link records are files named after clients", clientName)})
+		}
 		if !pluginNameOK(c.Name, clientName) {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("name = %q does not match its directory %q", c.Name, clientName)})
@@ -673,6 +687,18 @@ func contains(list []string, want string) bool {
 // plugin name and the key carries the source prefix.
 func pluginNameOK(manifestName, key string) bool {
 	return manifestName == key || strings.HasSuffix(key, "/"+manifestName)
+}
+
+// plainKeyName reports whether a config key can be used as a file name
+// under the state dir: a plain name with no path separators and no "."
+// or ".." component. Client link records are files named after the
+// machine and the client, so a key with a separator would escape
+// client-links/<client>/.
+func plainKeyName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsAny(name, `/\`)
 }
 
 func sortedKeys[V any](m map[string]V) []string {

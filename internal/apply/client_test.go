@@ -343,7 +343,9 @@ func TestClearClientRecords(t *testing.T) {
 		recordClientLink(d, client, "dev-box", "hash")
 	}
 
-	clearClientRecords(d, "dev-box")
+	if err := clearClientRecords(d, "dev-box"); err != nil {
+		t.Fatalf("clearClientRecords: %v", err)
+	}
 
 	for _, client := range []string{"t3", "herdr-app"} {
 		if clientLinked(d, client, "dev-box") {
@@ -361,7 +363,9 @@ func TestClearClientRecords(t *testing.T) {
 	if err := os.WriteFile(other, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	clearClientRecords(d, "dev-box")
+	if err := clearClientRecords(d, "dev-box"); err != nil {
+		t.Fatalf("clearClientRecords: %v", err)
+	}
 	if !clientLinked(d, "t3", "build-runner") {
 		t.Fatal("another machine's record was cleared")
 	}
@@ -387,7 +391,9 @@ func TestClearClientRecordsCoversRemovedClients(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	clearClientRecords(d, "dev-box")
+	if err := clearClientRecords(d, "dev-box"); err != nil {
+		t.Fatalf("clearClientRecords: %v", err)
+	}
 
 	for _, p := range []string{rec, hash} {
 		if _, err := os.Stat(p); err == nil {
@@ -425,5 +431,75 @@ func TestRecordClientLinkFailureRemovesTheRecord(t *testing.T) {
 
 	if clientLinked(d, "t3", "dev-box") {
 		t.Fatal("a record without its hash survived a failed hash write")
+	}
+}
+
+// A record that is not parseable JSON - a partial write from a link
+// that died mid-record - is not proof of a link. Treating it as one
+// would skip the re-link that would have finished the job.
+func TestClientLinkedRejectsUnparseableRecords(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id": "abc"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("an unparseable record counted as a link")
+	}
+}
+
+// When the hash write fails and the record cannot be removed either,
+// the record stays without a hash and without an adoption marker. The
+// failure path must leave the marker so the next apply re-links instead
+// of adopting a baseline the link never recorded.
+func TestRecordClientLinkFailureMarksAnUnremovableRecord(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	recDir := filepath.Join(dir, "client-links", "t3")
+	if err := os.MkdirAll(filepath.Join(recDir, "dev-box.json", "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recDir, "dev-box.json", "inner", "x"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The hash path is a directory, so the hash write fails.
+	if err := os.MkdirAll(filepath.Join(recDir, "dev-box.hash"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recordClientLink(d, "t3", "dev-box", "newhash")
+	marker := filepath.Join(recDir, "dev-box.prehash")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the adoption marker must survive a failed hash write whose record cannot be removed: %v", err)
+	}
+}
+
+// A machine or client name with a path separator is not a plain file
+// name: the record path would escape client-links/<client>/. The
+// helpers refuse it, so a crafted config key cannot read, write or
+// remove files outside the record directory.
+func TestClientLinkHelpersRejectUnsafeNames(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id": "abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"../escape", "a/b", `a\b`, "..", "."} {
+		if clientLinked(d, "t3", bad) {
+			t.Fatalf("clientLinked accepted unsafe machine name %q", bad)
+		}
+		if clientLinked(d, bad, "dev-box") {
+			t.Fatalf("clientLinked accepted unsafe client name %q", bad)
+		}
+	}
+	if err := clearClientRecords(d, "../escape"); err == nil {
+		t.Fatal("clearClientRecords accepted an unsafe machine name")
 	}
 }

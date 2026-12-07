@@ -700,3 +700,25 @@ func TestValidateRejectsJSONShapedMachineNames(t *testing.T) {
 		t.Errorf("a machine named [] must be a config error, got %v", problems)
 	}
 }
+
+// A machine or client name becomes a file name under client-links/, so a
+// name with a path separator would escape the record directory. The
+// config rejects it rather than letting the record write do so.
+func TestValidateRejectsNonPlainNames(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"), `
+[machines."../escape"]
+origin = "box"
+`)
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "not a plain file name") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a machine named ../escape must be a config error, got %v", problems)
+	}
+}

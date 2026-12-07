@@ -1,6 +1,8 @@
 package apply
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -191,6 +193,10 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 // hash write removes the record too: the next apply re-links instead of
 // skipping on an unverifiable record.
 func recordClientLink(d *config.Doc, client, machine, configHash string) {
+	if !recordSafeName(client) || !recordSafeName(machine) {
+		fmt.Printf("[warn] client %q / machine %q is not a plain name; link record not written\n", client, machine)
+		return
+	}
 	path := clientHashPath(d, client, machine)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		fmt.Printf("[warn] could not create client link record dir: %v\n", err)
@@ -198,7 +204,16 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) {
 	}
 	if err := os.WriteFile(path, []byte(configHash+"\n"), 0o644); err != nil {
 		fmt.Printf("[warn] could not write client link hash %s: %v\n", path, err)
-		os.Remove(clientRecordPath(d, client, machine))
+		// The record cannot prove its link matches the config. Remove
+		// it; when it cannot be removed, leave the adoption marker so
+		// the next apply re-links instead of adopting a baseline the
+		// link never recorded.
+		if rerr := os.Remove(clientRecordPath(d, client, machine)); rerr != nil && !os.IsNotExist(rerr) {
+			marker := filepath.Join(filepath.Dir(path), machine+".prehash")
+			if werr := os.WriteFile(marker, []byte("unverified\n"), 0o644); werr != nil {
+				fmt.Printf("[warn] could not mark unverified client link %s: %v\n", marker, werr)
+			}
+		}
 	}
 }
 
@@ -210,13 +225,36 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) {
 //
 // The record is a regular file, not a directory or a symlink: a symlink
 // there would let anything outside the state dir decide whether apply
-// skips a link.
+// skips a link. It must also be parseable JSON: a partial write from a
+// link that died mid-record is not proof of a link, and treating it as
+// one would skip the re-link that would have finished the job.
 func clientLinked(d *config.Doc, client, machine string) bool {
-	info, err := os.Lstat(clientRecordPath(d, client, machine))
+	if !recordSafeName(client) || !recordSafeName(machine) {
+		return false
+	}
+	path := clientRecordPath(d, client, machine)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return false
 	}
-	return info.Mode().IsRegular()
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return json.Valid(data)
+}
+
+// recordSafeName reports whether name can be used as a file name under
+// client-links/<client>/: a plain name with no path separators and no
+// "." or ".." component, the same rule the client unlink scripts apply.
+func recordSafeName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsAny(name, `/\`)
 }
 
 // clientRecordPath is the path of one client's link record for a machine.
@@ -238,15 +276,19 @@ func clientRecordPath(d *config.Doc, client, machine string) string {
 // clients the config currently names: a client removed from the config
 // and later re-added would otherwise find its old record still there and
 // skip the link against a host that no longer exists.
-func clearClientRecords(d *config.Doc, machine string) {
+func clearClientRecords(d *config.Doc, machine string) error {
+	if !recordSafeName(machine) {
+		return fmt.Errorf("machine %q is not a plain name; client link records not cleared", machine)
+	}
 	root := filepath.Join(d.Dir, "client-links")
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			fmt.Printf("[warn] could not list client link records: %v\n", err)
+		if os.IsNotExist(err) {
+			return nil
 		}
-		return
+		return fmt.Errorf("list client link records: %w", err)
 	}
+	var errs []error
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -255,10 +297,11 @@ func clearClientRecords(d *config.Doc, machine string) {
 		for _, name := range []string{machine + ".json", machine + ".hash", machine + ".prehash"} {
 			path := filepath.Join(dir, name)
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				fmt.Printf("[warn] could not remove stale client link record %s: %v\n", path, err)
+				errs = append(errs, fmt.Errorf("remove stale client link record %s: %w", path, err))
 			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // clientSSHConfig asks the origin for an SSH config Host block for this

@@ -50,8 +50,12 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		// describe a machine that no longer exists under this name. Clear
 		// them now, before anything that can fail - a later failure must
 		// not leave a stale record that makes the next apply skip the link
-		// against a host that no longer exists.
-		clearClientRecords(d, name)
+		// against a host that no longer exists. A clear that fails is
+		// reported: a surviving record would skip the link to this new
+		// host.
+		if err := clearClientRecords(d, name); err != nil {
+			return err
+		}
 	}
 
 	mc, err := newCtx(d, name, m)
