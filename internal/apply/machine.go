@@ -40,35 +40,11 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return err
 	}
 
-	// A previous apply may have created the machine and then failed to
-	// clear its old link records; the sentinel says the sweep is still
-	// owed. It runs before anything links, on every apply, because the
-	// retry sees created == false and would otherwise never sweep.
-	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
-		if err := sweepClientRecords(d, name); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("check sweep-pending marker: %w", err)
-	}
-
 	// Origin first. A create means the host the steps below run against is
 	// brand new, which invalidates the previous apply record.
 	created, err := ensureOrigin(d, name, m, opts)
 	if err != nil {
 		return err
-	}
-	if created {
-		// A created machine is a new host: client link records from before
-		// describe a machine that no longer exists under this name. Clear
-		// them now, before anything that can fail - a later failure must
-		// not leave a stale record that makes the next apply skip the link
-		// against a host that no longer exists. A clear that fails is
-		// reported and marked pending: a surviving record would skip the
-		// link to this new host.
-		if err := sweepClientRecords(d, name); err != nil {
-			return err
-		}
 	}
 
 	mc, err := newCtx(d, name, m)
@@ -103,6 +79,32 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	lock, err := prepareLock(mc.d, name, mc.m, created)
 	if err != nil {
 		return err
+	}
+
+	// The client link records are swept here, after the lockfile reset
+	// and before anything links. A created machine is a new host, so
+	// records from before describe a machine that no longer exists; a
+	// record that outlived its host makes the next apply skip the link
+	// and report success while the client points at a dead machine. The
+	// sweep also runs when a previous apply created the machine and then
+	// failed to clear: the sentinel says the sweep is still owed, and
+	// the retry sees created == false and would never sweep on its own.
+	//
+	// It runs after prepareLock on purpose: a failed sweep must not
+	// leave the previous host's lockfile in place, or the retry would
+	// report every component as installed on a host that never saw
+	// them.
+	if created {
+		if err := sweepClientRecords(d, name); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
+		if err := sweepClientRecords(d, name); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check sweep-pending marker: %w", err)
 	}
 
 	for _, c := range comps {

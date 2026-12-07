@@ -115,13 +115,15 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 		// update re-runs update.sh on installed components; an empty host
 		// has none. Clear the stale records so a later apply provisions
 		// and links it: the lockfile belongs to the old host, and so do
-		// the client link records. A clear that fails is reported and
+		// the client link records. The lockfile reset runs first: a
+		// failed sweep must not leave the old host's record claiming the
+		// components are installed. A clear that fails is reported and
 		// marked pending: the next apply retries the sweep even though
 		// the machine now exists.
-		if err := sweepClientRecords(d, name); err != nil {
+		if _, err := prepareLock(d, name, m, true); err != nil {
 			return err
 		}
-		if _, err := prepareLock(d, name, m, true); err != nil {
+		if err := sweepClientRecords(d, name); err != nil {
 			return err
 		}
 		return fmt.Errorf("machine %s was missing and has been created on %s; run `stratum apply --host %s` to provision it before updating", name, *m.Origin, name)

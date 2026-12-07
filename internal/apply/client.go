@@ -165,11 +165,21 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 	}
 	dir := clientRecordDir(d, client)
 	path := filepath.Join(dir, machine+".hash")
+	// The hash sidecar must be a regular file: a symlink there could
+	// make a stale record look current, and the skip signal has to
+	// fail closed the same way the record and marker checks do.
+	haveHash := false
 	got, err := os.ReadFile(path)
-	if err != nil {
-		if !os.IsNotExist(err) {
+	if err == nil {
+		info, lerr := os.Lstat(path)
+		if lerr != nil || !info.Mode().IsRegular() {
 			return false
 		}
+		haveHash = true
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	if !haveHash {
 		marker := filepath.Join(dir, machine+".prehash")
 		// Lstat, not Stat: a symlink - even a broken one - is a marker
 		// someone left, and its presence must fail closed.
@@ -366,10 +376,19 @@ func clearClientRecords(d *config.Doc, machine string) error {
 	}
 	var errs []error
 	for _, e := range entries {
-		if !e.IsDir() {
+		// A symlinked record directory is not a directory as far as
+		// DirEntry.IsDir is concerned, but clientLinked follows the
+		// parent path, so a stale record inside it would still count.
+		// Sweep it like any other.
+		if !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			// A broken symlink names nothing; there is no record to
+			// remove there.
+			continue
+		}
 		for _, name := range []string{machine + ".json", machine + ".hash", machine + ".prehash"} {
 			path := filepath.Join(dir, name)
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

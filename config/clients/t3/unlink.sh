@@ -197,19 +197,55 @@ if [ -z "$ENV_ID" ]; then
   echo "NOT_LINKED: nothing matching '$WANT'"
   # The link is gone but a stale record may remain; clear it so it does
   # not mislead a later unlink. The hash sidecars go with it: they
-  # describe the same link and would otherwise outlive it. An
-  # unparseable record is unknown state, though - it may name a live
-  # environment the name match cannot see - so it survives like it
-  # does on the success path below.
-  if [ -f "$RECORDED" ] && [ "$(python3 -c 'import json,sys
+  # describe the same link and would otherwise outlive it.
+  #
+  # A record is deleted only when it names an environment that is not
+  # in the list: that environment is gone, so the record describes
+  # nothing live. A record that is unreadable, or that names no
+  # environment at all (link.sh can write a null environment_id next
+  # to the label and URL of a live link), is unknown state and
+  # survives - it may be the only recovery data for a link the name
+  # match cannot see.
+  if [ -f "$RECORDED" ]; then
+    RECORDED_ID_KEEP="$(python3 -c 'import json,sys
 try:
     r = json.load(open(sys.argv[1]))
-    print("OK" if isinstance(r, dict) else "PARSE_ERROR")
+    if not isinstance(r, dict):
+        print("PARSE_ERROR")
+    else:
+        print(r.get("environment_id") or "")
 except Exception:
-    print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)" = "PARSE_ERROR" ]; then
-    echo "    [note] record file $RECORDED is not a readable record object; leaving it in place" >&2
-  else
-    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+    print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)"
+    if [ "$RECORDED_ID_KEEP" = "PARSE_ERROR" ]; then
+      echo "    [note] record file $RECORDED is not a readable record object; leaving it in place" >&2
+    elif [ -z "$RECORDED_ID_KEEP" ]; then
+      echo "    [note] record file $RECORDED names no environment id; leaving it in place" >&2
+    else
+      STILL_KEEP="$(printf '%s' "$LIST_JSON" | RECORDED_ID="$RECORDED_ID_KEEP" python3 -c '
+import json, os, sys
+try:
+    envs = json.load(sys.stdin)
+except Exception:
+    print("UNKNOWN")
+    sys.exit(0)
+rid = os.environ["RECORDED_ID"]
+for e in envs:
+    if isinstance(e, dict) and e.get("environmentId") == rid:
+        print("yes")
+        break
+' 2>/dev/null)"
+      case "$STILL_KEEP" in
+        yes)
+          echo "    [note] recorded environment $RECORDED_ID_KEEP is still linked; leaving the record in place" >&2
+          ;;
+        UNKNOWN)
+          echo "    [note] could not read the environment list; leaving the record in place" >&2
+          ;;
+        *)
+          rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+          ;;
+      esac
+    fi
   fi
   exit 0
 fi
@@ -267,10 +303,13 @@ for e in envs:
       echo "    [note] could not re-check the environment list; leaving the record in place" >&2
     fi
   else
-    # The record names no environment (a missing or unreadable
-    # environment_id): it describes nothing live, so it goes with the
-    # sidecars rather than lingering as a record of a link that is gone.
-    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+    # The record names no environment (a missing, null or unreadable
+    # environment_id). It may still carry the label and URL of a live
+    # link - link.sh writes those even when the id lookup came back
+    # empty - and a fallback name match can miss a custom label. A
+    # record that describes nothing is still the only recovery data for
+    # a link we cannot see, so it survives with its sidecars.
+    echo "    [note] record file $RECORDED names no environment id; leaving it in place" >&2
   fi
 fi
 

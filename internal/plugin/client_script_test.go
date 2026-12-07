@@ -281,6 +281,26 @@ func TestUnlinkRejectsAnUnsafeMachineName(t *testing.T) {
 	}
 }
 
+// TestUnlinkKeepsARecordWithoutAnEnvironmentID: link.sh can write a
+// record with a null environment_id next to the label and URL of a live
+// link. A name match that misses a custom label must not delete the
+// only recovery data for that link.
+func TestUnlinkKeepsARecordWithoutAnEnvironmentID(t *testing.T) {
+	f := newUnlinkFixture(t)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	body := `{"environment_id": null, "url": "https://custom.example", "label": "custom-name"}`
+	if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, exit := f.run(t, `[]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if _, err := os.Stat(rec); err != nil {
+		t.Fatal("a record without an environment id was deleted; it may be the only recovery data for a live link")
+	}
+}
+
 // TestUnlinkNotLinkedKeepsAnUnparseableRecord: NOT_LINKED means the
 // name match found nothing, which cannot prove a live link is gone when
 // the record is unreadable - it may name an environment under another

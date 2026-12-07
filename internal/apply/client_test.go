@@ -559,3 +559,56 @@ func TestSweepClientRecordsMarksPendingOnFailure(t *testing.T) {
 		t.Fatal("the retried sweep left its sentinel behind")
 	}
 }
+
+// The hash sidecar is a skip signal, so it must be a regular file: a
+// symlink there could make a stale record look current.
+func TestClientLinkCurrentRejectsASymlinkedHash(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	recDir := filepath.Join(dir, "client-links", "t3")
+	if err := os.MkdirAll(recDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(recDir, "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "hash.txt")
+	if err := os.WriteFile(target, []byte("hash-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(recDir, "dev-box.hash")); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("a symlinked hash sidecar made a stale record look current")
+	}
+}
+
+// A symlinked record directory is skipped by DirEntry.IsDir, but the
+// record lookup follows the parent path - so the sweep must clear it.
+func TestClearClientRecordsSweepsASymlinkedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	real := filepath.Join(dir, "elsewhere")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(real, "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := filepath.Join(dir, "client-links")
+	if err := os.MkdirAll(links, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(links, "t3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearClientRecords(d, "dev-box"); err != nil {
+		t.Fatalf("clearClientRecords: %v", err)
+	}
+	if _, err := os.Stat(rec); !os.IsNotExist(err) {
+		t.Fatal("a record inside a symlinked record directory survived the sweep")
+	}
+}
