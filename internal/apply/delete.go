@@ -128,14 +128,15 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	}
 	// The machine is gone, so its lockfile goes with it. The record of a
 	// machine that no longer exists would only mislead.
+	//
+	// The client link records go first, and independently: a failed
+	// lockfile removal must not leave a record for a machine that no
+	// longer exists, because that record makes the next apply skip the
+	// link and report success while the client points at a dead host.
+	clearClientRecords(d, opts.Host)
 	if err := removeLockfile(d.Dir, opts.Host); err != nil {
 		return err
 	}
-	// Same for the client link records. A failed unlink above is best
-	// effort, so the record may well still be there - and a record for a
-	// machine that no longer exists would make the next apply skip the
-	// link and report success while the client points at a dead host.
-	clearClientRecords(d, opts.Host)
 	return nil
 }
 

@@ -223,6 +223,52 @@ func TestClientLinkCurrentFollowsTheConfigHash(t *testing.T) {
 	}
 }
 
+// TestClientLinkCurrentAdoptsOnlyOnce pins the baseline-adoption rule: a
+// record that predates hash tracking adopts the current config once, and
+// a sidecar that goes missing afterwards means the link cannot be shown
+// to match the config, so it re-links.
+func TestClientLinkCurrentAdoptsOnlyOnce(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("the first apply did not adopt the baseline")
+	}
+	// The sidecar goes missing - as it would if the write after a
+	// successful link had failed.
+	if err := os.Remove(clientHashPath(d, "t3", "dev-box")); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("a link whose hash vanished was treated as current")
+	}
+}
+
+// TestClientRecordDirUsesThePluginName pins the record layout: a client
+// registered under a namespaced key still keeps its records in the
+// directory its own script writes, not under the namespaced key.
+func TestClientRecordDirUsesThePluginName(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{
+		Dir:        dir,
+		UserHome:   filepath.Join(dir, "user-home"),
+		KitDir:     filepath.Join(dir, "kit"),
+		PluginDirs: map[string]string{},
+	}
+	// A user plugin is registered as "user/t3" and lives in
+	// <user home>/clients/t3.
+	want := filepath.Join(dir, "client-links", "t3")
+	if got := clientRecordDir(d, "user/t3"); got != want {
+		t.Fatalf("clientRecordDir(user/t3) = %q, want %q", got, want)
+	}
+}
+
 func TestClearClientRecords(t *testing.T) {
 	dir := t.TempDir()
 	d := &config.Doc{Dir: dir}
