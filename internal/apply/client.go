@@ -205,7 +205,7 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return false
 		}
-		if err := os.WriteFile(marker, []byte("adopted\n"), 0o644); err != nil {
+		if err := writeMarkerFile(marker, "adopted\n"); err != nil {
 			return false
 		}
 		if !recordClientLink(d, client, machine, configHash) {
@@ -267,7 +267,7 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 		// marker is eligible for adoption.
 		marker := filepath.Join(filepath.Dir(path), machine+".prehash")
 		if rerr := os.Remove(clientRecordPath(d, client, machine)); rerr != nil && !os.IsNotExist(rerr) {
-			if werr := os.WriteFile(marker, []byte("unverified\n"), 0o644); werr != nil {
+			if werr := writeMarkerFile(marker, "unverified\n"); werr != nil {
 				fmt.Printf("[warn] could not mark unverified client link %s: %v\n", marker, werr)
 				if rerr2 := os.Remove(clientRecordPath(d, client, machine)); rerr2 != nil && !os.IsNotExist(rerr2) {
 					fmt.Printf("[warn] record %s survives without a hash or marker and may be adopted as a baseline\n", clientRecordPath(d, client, machine))
@@ -277,6 +277,26 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 		return false
 	}
 	return true
+}
+
+// writeMarkerFile writes a marker sidecar without following a symlink at
+// the path. A marker planted as a symlink would redirect the write
+// outside the state dir, so a non-regular path is a failed write.
+func writeMarkerFile(path, content string) error {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file")
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // clientLinked reports whether the client plugin recorded a link for this
@@ -367,7 +387,7 @@ func sweepClientRecords(d *config.Doc, machine string, keep ...string) error {
 		}
 		// The sentinel remembers the clients to keep, so a later retry
 		// does not delete what the failed unlink preserved.
-		if werr := os.WriteFile(pending, []byte(strings.Join(keep, "\n")+"\n"), 0o644); werr != nil {
+		if werr := writeMarkerFile(pending, strings.Join(keep, "\n")+"\n"); werr != nil {
 			// No durable retry signal: take the records down directly
 			// so nothing stale stays eligible for the skip, and report
 			// both failures.

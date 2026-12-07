@@ -152,11 +152,22 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	// link and report success while the client points at a dead host.
 	// A clear that fails is reported and marked pending, so the next
 	// apply retries it before it can skip on a surviving record.
-	if err := sweepClientRecords(d, opts.Host, unlinked...); err != nil {
-		return err
+	//
+	// The lockfile goes even when the sweep fails: the machine is gone
+	// on the origin, and the sweep's failure is a local cleanup problem
+	// that the pending marker already records for the next apply.
+	// Leaving the lockfile behind would report the delete as failed
+	// and keep stale component state for a host that no longer exists.
+	sweepErr := sweepClientRecords(d, opts.Host, unlinked...)
+	lockErr := removeLockfile(d.Dir, opts.Host)
+	if sweepErr != nil {
+		if lockErr != nil {
+			return fmt.Errorf("%w (and the lockfile could not be removed: %v)", sweepErr, lockErr)
+		}
+		return sweepErr
 	}
-	if err := removeLockfile(d.Dir, opts.Host); err != nil {
-		return err
+	if lockErr != nil {
+		return lockErr
 	}
 	return nil
 }

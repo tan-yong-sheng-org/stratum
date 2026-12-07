@@ -105,7 +105,18 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if _, err := os.Lstat(sweepPendingPath(d, name)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("check sweep-pending marker: %w", err)
 	}
-	if created || len(keep) > 0 {
+	if created {
+		// A recreated machine is a new host. Every record for it
+		// describes the host that is gone, including the ones the
+		// keep list protects: their unlink failed on the old host,
+		// so their records are stale recovery data, and the old host's
+		// hash sidecar would make clientLinkCurrent skip the link on
+		// the new host. The keep list does not apply across a
+		// recreate.
+		if err := sweepClientRecords(d, name); err != nil {
+			return err
+		}
+	} else if len(keep) > 0 {
 		if err := sweepClientRecords(d, name, keep...); err != nil {
 			return err
 		}

@@ -129,48 +129,106 @@ echo "LINKED: $LABEL -> $PAIR_URL"
 # A lookup failure is not a link failure: the environment IS linked, and
 # unlink can still find it by URL. The note says so rather than failing.
 MACHINE="${4:-}"
+# The record path is built from the machine name, so the name must be a
+# plain name: a separator or a ".." component would write outside the
+# links dir. The kit validates config names, but this script is also
+# runnable standalone.
+case "$MACHINE" in
+  */*|*\\*|*..*)
+    echo "    [warn] machine name '$MACHINE' is not a plain name; no link record written"
+    MACHINE=""
+    ;;
+esac
 if [ -n "$MACHINE" ]; then
   STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
   LINKS_DIR="$STATE_DIR/client-links/t3"
-  LIST_JSON="$("$T3_BIN" environment list --json 2>/dev/null || true)"
-  RECORD="$(printf '%s' "$LIST_JSON" | PAIR_URL="$PAIR_URL" LABEL="$LABEL" MACHINE="$MACHINE" python3 -c '
+  # The lookup is best effort: a failure to read the list is not a
+  # failure to link. python3 is checked first, because a missing
+  # interpreter looks exactly like an unreadable list.
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "    [note] python3 is missing; no environment id recorded, unlink will match by URL"
+  else
+    LIST_JSON="$("$T3_BIN" environment list --json 2>/dev/null || true)"
+    RECORD="$(printf '%s' "$LIST_JSON" | PAIR_URL="$PAIR_URL" LABEL="$LABEL" MACHINE="$MACHINE" python3 -c '
 import json, os, sys
 try:
     envs = json.load(sys.stdin)
 except Exception:
+    # The list was not read. That is not the same as "the environment
+    # has no id": the caller must not delete a record it knows nothing
+    # about.
+    print("__PARSE_ERROR__")
+    sys.exit(0)
+if not isinstance(envs, list):
+    print("__PARSE_ERROR__")
     sys.exit(0)
 url, label, machine = os.environ["PAIR_URL"], os.environ["LABEL"], os.environ["MACHINE"]
-for e in envs:
-    if not isinstance(e, dict):
-        continue
+def matches(e):
     urls = e.get("urls") or []
     name = e.get("label") or ""
-    if url in urls or name == label or (machine and machine in name):
-        env_id = e.get("environmentId")
-        if not env_id:
-            # An entry without an id cannot be unlinked by id, and a
-            # record naming none is not proof of a link: stratum would
-            # skip the next apply on it. unlink.sh resolves the
-            # environment from the live list by URL or label, so the
-            # record is not needed.
-            sys.exit(0)
-        print(json.dumps({
-            "environment_id": env_id,
-            "url": url,
-            "label": name,
-            "linked_at": e.get("linkedAt"),
-        }))
-        break
+    return url in urls or name == label
+def loose(e):
+    name = e.get("label") or ""
+    return bool(machine) and machine in name
+entries = [e for e in envs if isinstance(e, dict)]
+# The exact match wins. The loose one (the machine name inside the
+# label) is only a fallback: a substring match can hit an unrelated
+# environment listed first.
+ordered = [e for e in entries if matches(e)] or [e for e in entries if loose(e)]
+idless = False
+for e in ordered:
+    env_id = e.get("environmentId")
+    if not isinstance(env_id, str) or not env_id:
+        # An entry without an id cannot be unlinked by id, and a
+        # record naming none is not proof of a link: stratum would
+        # skip the next apply on it. unlink.sh resolves the
+        # environment from the live list by URL or label, so the
+        # record is not needed. Keep scanning: a later entry may
+        # carry the id.
+        idless = True
+        continue
+    print(json.dumps({
+        "environment_id": env_id,
+        "url": url,
+        "label": e.get("label") or "",
+        "linked_at": e.get("linkedAt"),
+    }))
+    break
+else:
+    if idless:
+        # The list was read and the matching entry carries no id.
+        print("__NO_ID__")
+    else:
+        # The list was read but no entry matched this link at all:
+        # the environment is not there, which is not an id-less match
+        # either.
+        print("__NO_MATCH__")
 ' 2>/dev/null)"
-  if [ -n "$RECORD" ]; then
-    if mkdir -p "$LINKS_DIR" 2>/dev/null && printf '%s\n' "$RECORD" > "$LINKS_DIR/$MACHINE.json.tmp" 2>/dev/null; then
-      mv "$LINKS_DIR/$MACHINE.json.tmp" "$LINKS_DIR/$MACHINE.json" 2>/dev/null \
-        && echo "    [note] recorded environment id for $MACHINE in $LINKS_DIR/$MACHINE.json"
-    fi
-  else
-    # A record from a previous link names that link's environment, which
-    # this run just replaced: leaving it lets the next apply skip on it.
-    rm -f "$LINKS_DIR/$MACHINE.json" "$LINKS_DIR/$MACHINE.hash" "$LINKS_DIR/$MACHINE.prehash" 2>/dev/null
-    echo "    [note] could not look up the environment id; no record written, unlink will match by URL"
+    case "$RECORD" in
+      __PARSE_ERROR__)
+        # The list could not be read. The link itself succeeded, so
+        # the existing record is left alone: it still names the
+        # environment this link replaced, and deleting it would force
+        # every later apply to re-link.
+        echo "    [note] could not read the environment list; the existing record is kept, unlink will match by URL"
+        ;;
+      __NO_ID__|__NO_MATCH__)
+        # The list was read and no matching entry carries an id. A
+        # record from a previous link names that link's environment,
+        # which this run just replaced: leaving it lets the next apply
+        # skip on it.
+        rm -f "$LINKS_DIR/$MACHINE.json" "$LINKS_DIR/$MACHINE.hash" "$LINKS_DIR/$MACHINE.prehash" 2>/dev/null
+        echo "    [note] could not look up the environment id; no record written, unlink will match by URL"
+        ;;
+      "")
+        echo "    [note] could not look up the environment id; the existing record is kept, unlink will match by URL"
+        ;;
+      *)
+        if mkdir -p "$LINKS_DIR" 2>/dev/null && printf '%s\n' "$RECORD" > "$LINKS_DIR/$MACHINE.json.tmp" 2>/dev/null; then
+          mv "$LINKS_DIR/$MACHINE.json.tmp" "$LINKS_DIR/$MACHINE.json" 2>/dev/null \
+            && echo "    [note] recorded environment id for $MACHINE in $LINKS_DIR/$MACHINE.json"
+        fi
+        ;;
+    esac
   fi
 fi

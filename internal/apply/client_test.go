@@ -478,6 +478,77 @@ func TestSweepKeepsTheKeepListForALaterRetry(t *testing.T) {
 	}
 }
 
+// TestARecreatedMachineSweepsTheKeptRecords: a kept record describes
+// the host that is gone. On a recreate it must be swept with the rest,
+// or its hash sidecar makes the next apply skip the link on the new
+// host.
+func TestARecreatedMachineSweepsTheKeptRecords(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
+	rec := clientRecordPath(d, "t3", "dev-box")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !recordClientLink(d, "t3", "dev-box", "oldhash") {
+		t.Fatal("could not write client hash")
+	}
+	// The keep list names the client: the unlink failed on the old host.
+	if err := os.MkdirAll(filepath.Dir(sweepPendingPath(d, "dev-box")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sweepPendingPath(d, "dev-box"), []byte("t3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keep, err := pendingSweepKeep(d, "dev-box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A recreate sweeps with no keep list: the host is new.
+	if err := sweepClientRecords(d, "dev-box"); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("the old host's record survived the recreate sweep")
+	}
+	if _, err := os.Stat(clientHashPath(d, "t3", "dev-box")); !os.IsNotExist(err) {
+		t.Fatal("the old host's hash survived the recreate sweep")
+	}
+	_ = keep
+}
+
+// TestTheAdoptionMarkerIsNotFollowed: a symlink at the marker path must
+// not redirect the write outside the state dir.
+func TestTheAdoptionMarkerIsNotFollowed(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
+	rec := clientRecordPath(d, "t3", "dev-box")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("untouched\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(rec), "dev-box.prehash")
+	if err := os.Symlink(outside, marker); err != nil {
+		t.Fatal(err)
+	}
+	// The record has no hash sidecar, so the adoption path runs.
+	clientLinkCurrent(d, "t3", "dev-box", "hash")
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "untouched\n" {
+		t.Fatalf("the marker symlink was written through: %q %v", got, err)
+	}
+	if info, err := os.Lstat(marker); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the marker path is no longer the symlink: %v", err)
+	}
+}
+
 // TestRecordClientLinkFailureRemovesTheRecord: a record without its
 // hash cannot prove the link matches the config, so a failed hash write
 // must not leave one behind - the next apply would adopt it as a
