@@ -41,7 +41,11 @@ func applyClient(mc *ctx, name string, runDir string) error {
 	}
 
 	ttl := configString(merged, "ttl", "15m")
-	label := configString(merged, "label", name)
+	// A client that names no label gets one per machine. The label is
+	// often the name the host is known by in the client's app, and that
+	// name must be unique per host: a shared label means every link
+	// replaces the previous one.
+	label := configString(merged, "label", mc.name)
 	access := configString(merged, "access", "full-access")
 	publicURL := configString(merged, "public_url", "")
 	if publicURL == "" {

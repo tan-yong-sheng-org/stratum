@@ -29,13 +29,14 @@ fi
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 RECORDED="$STATE_DIR/client-links/herdr-app/$MACHINE.json"
 
-# Resolve the label: recorded value first, then the plugin default.
+# Resolve the label: recorded value first, then the machine name (the
+# default link.sh uses when no label is configured).
 LABEL=""
 if [ -f "$RECORDED" ]; then
   LABEL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("label",""))' "$RECORDED" 2>/dev/null || true)"
 fi
 if [ -z "$LABEL" ]; then
-  LABEL="stratum"
+  LABEL="$MACHINE"
 fi
 
 if ! command -v hc >/dev/null 2>&1; then

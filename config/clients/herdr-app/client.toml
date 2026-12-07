@@ -38,8 +38,11 @@ remote_link = "remote-link.sh"
 remote_unlink = "remote-unlink.sh"
 
 [config]
-# Label shown for the linked machine in Herdr.
-label = "stratum"
+# Label shown for the linked machine in Herdr. Empty means "name it after
+# the stratum machine". Herdr keeps one flat namespace of machine names and
+# link.sh removes any machine already holding the name before adding its
+# own, so a shared label would make every link replace the previous one.
+label = ""
 # The hc session on the target (default: its default session).
 session = ""
 # Mark the machine short-lived (a sandbox for a task).
