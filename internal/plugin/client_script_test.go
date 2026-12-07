@@ -241,6 +241,27 @@ func TestUnlinkKeepsAnUnparseableRecord(t *testing.T) {
 	}
 }
 
+// TestUnlinkKeepsANonObjectRecord: valid JSON that is not an object
+// (null, a list, a string) is not a link record either - the first
+// parser already treats it as PARSE_ERROR, so the NOT_LINKED path must
+// not delete it on the weaker json.load check.
+func TestUnlinkKeepsANonObjectRecord(t *testing.T) {
+	for _, body := range []string{`null`, `[]`, `"x"`} {
+		f := newUnlinkFixture(t)
+		rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+		if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stdout, _, exit := f.run(t, `[]`, false)
+		if exit != 0 {
+			t.Fatalf("unlink exited %d for record %s; stdout %q", exit, body, stdout)
+		}
+		if _, err := os.Stat(rec); err != nil {
+			t.Fatalf("a non-object record %s was deleted; unknown state must survive", body)
+		}
+	}
+}
+
 // TestUnlinkRejectsAnUnsafeMachineName: the name is interpolated into
 // record paths, so slashes and dot-dot must be refused.
 func TestUnlinkRejectsAnUnsafeMachineName(t *testing.T) {

@@ -177,6 +177,9 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 			// Already adopted once. The sidecar is missing for another
 			// reason, so the link cannot be shown to match the config.
 			return false
+		} else if !os.IsNotExist(err) {
+			// The marker's state is unknown; do not adopt a baseline.
+			return false
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return false
@@ -203,8 +206,12 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 // hash write removes the record too: the next apply re-links instead of
 // skipping on an unverifiable record.
 func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
-	if !recordSafeName(client) || !recordSafeName(machine) {
-		fmt.Printf("[warn] client %q / machine %q is not a plain name; link record not written\n", client, machine)
+	// The record directory is named after the resolved plugin segment,
+	// which is always a plain name; validate that segment, not the raw
+	// key, so namespaced clients like user/t3 are not rejected.
+	segment := filepath.Base(clientRecordDir(d, client))
+	if !recordSafeName(segment) || !recordSafeName(machine) {
+		fmt.Printf("[warn] client %q / machine %q does not resolve to a plain record name; link record not written\n", client, machine)
 		return false
 	}
 	path := clientHashPath(d, client, machine)
@@ -217,11 +224,16 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 		// The record cannot prove its link matches the config. Remove
 		// it; when it cannot be removed, leave the adoption marker so
 		// the next apply re-links instead of adopting a baseline the
-		// link never recorded.
+		// link never recorded. When even the marker cannot be written,
+		// try the removal once more: a record that survives without a
+		// marker is eligible for adoption.
+		marker := filepath.Join(filepath.Dir(path), machine+".prehash")
 		if rerr := os.Remove(clientRecordPath(d, client, machine)); rerr != nil && !os.IsNotExist(rerr) {
-			marker := filepath.Join(filepath.Dir(path), machine+".prehash")
 			if werr := os.WriteFile(marker, []byte("unverified\n"), 0o644); werr != nil {
 				fmt.Printf("[warn] could not mark unverified client link %s: %v\n", marker, werr)
+				if rerr2 := os.Remove(clientRecordPath(d, client, machine)); rerr2 != nil && !os.IsNotExist(rerr2) {
+					fmt.Printf("[warn] record %s survives without a hash or marker and may be adopted as a baseline\n", clientRecordPath(d, client, machine))
+				}
 			}
 		}
 		return false
@@ -241,7 +253,12 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 // link that died mid-record is not proof of a link, and treating it as
 // one would skip the re-link that would have finished the job.
 func clientLinked(d *config.Doc, client, machine string) bool {
-	if !recordSafeName(client) || !recordSafeName(machine) {
+	// The record directory is named after the resolved plugin segment
+	// (filepath.Base of the plugin dir), which is always a plain name;
+	// validate that segment, not the raw key, so namespaced clients
+	// like user/t3 are not rejected.
+	segment := filepath.Base(clientRecordDir(d, client))
+	if !recordSafeName(segment) || !recordSafeName(machine) {
 		return false
 	}
 	path := clientRecordPath(d, client, machine)
@@ -299,7 +316,13 @@ func sweepClientRecords(d *config.Doc, machine string) error {
 			return fmt.Errorf("%w (and could not create the sweep-pending dir: %v)", err, merr)
 		}
 		if werr := os.WriteFile(pending, []byte("retry\n"), 0o644); werr != nil {
-			return fmt.Errorf("%w (and could not mark the sweep pending: %v)", err, werr)
+			// No durable retry signal: take the records down directly
+			// so nothing stale stays eligible for the skip, and report
+			// both failures.
+			if rerr := clearClientRecords(d, machine); rerr != nil {
+				return fmt.Errorf("%w (sweep-pending marker could not be written: %v; direct retry also failed: %v)", err, werr, rerr)
+			}
+			return fmt.Errorf("%w (sweep-pending marker could not be written: %v; records cleared directly)", err, werr)
 		}
 		return err
 	}

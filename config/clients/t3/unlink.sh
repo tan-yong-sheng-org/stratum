@@ -201,8 +201,13 @@ if [ -z "$ENV_ID" ]; then
   # unparseable record is unknown state, though - it may name a live
   # environment the name match cannot see - so it survives like it
   # does on the success path below.
-  if [ -f "$RECORDED" ] && ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$RECORDED" 2>/dev/null; then
-    echo "    [note] record file $RECORDED is not readable JSON; leaving it in place" >&2
+  if [ -f "$RECORDED" ] && [ "$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    print("OK" if isinstance(r, dict) else "PARSE_ERROR")
+except Exception:
+    print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)" = "PARSE_ERROR" ]; then
+    echo "    [note] record file $RECORDED is not a readable record object; leaving it in place" >&2
   else
     rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
   fi
