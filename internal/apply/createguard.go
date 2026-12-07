@@ -1,0 +1,229 @@
+package apply
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// The create guard (ADR-011).
+//
+// `exists <name>` answering "no" means two different things: the machine
+// does not exist, or the machine exists under a different name. The kit
+// used to treat both as "create it". On 2026-12-07 that would have
+// created two paid machines while the real ones kept running.
+//
+// The guard closes that gap. Before creating on an owned origin, the kit
+// lists the origin. If the origin holds a machine the config does not
+// name, apply refuses and reports both names.
+//
+// The guard is a refusal, not a repair. Picking which of two names the
+// operator meant is the inference that caused the incident.
+
+// guardResult is the outcome of one guard check.
+type guardResult struct {
+	// Unlisted holds machine names the origin has that the config does
+	// not name for this origin instance.
+	Unlisted []string
+	// Known holds machine names the config does name for this origin
+	// instance. Used in the refusal message, so the operator can see
+	// which machine the config expected.
+	Known []string
+}
+
+// guardError says the guard refused to create.
+type guardError struct {
+	Instance  string   // the origin instance, e.g. "work1"
+	Machine   string   // the machine apply wanted to create
+	Unlisted  []string // machines the origin holds that config does not name
+	Known     []string // machines config names for this origin
+	Allowable bool     // whether --allow-unlisted covers this machine
+}
+
+func (e *guardError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "origin %q already holds a machine that config.toml does not name: ", e.Instance)
+	if len(e.Unlisted) == 1 {
+		fmt.Fprintf(&b, "%q", e.Unlisted[0])
+	} else {
+		fmt.Fprintf(&b, "%s", strings.Join(quoteAll(e.Unlisted), ", "))
+	}
+	fmt.Fprintf(&b, "\nrefusing to create %q: that would make a second machine and orphan %s.",
+		e.Machine, strings.Join(quoteAll(e.Unlisted), ", "))
+	if len(e.Known) > 0 {
+		fmt.Fprintf(&b, "\nconfig.toml names %s for origin %q.",
+			strings.Join(quoteAll(e.Known), ", "), e.Instance)
+	}
+	fmt.Fprintf(&b, "\nrename the machine instead (stratum rename), or pass --allow-unlisted %s to assert it is disposable.",
+		strings.Join(quoteAll(e.Unlisted), " --allow-unlisted "))
+	return b.String()
+}
+
+func quoteAll(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = fmt.Sprintf("%q", n)
+	}
+	return out
+}
+
+// guardCreate refuses to create a machine on an owned origin when that
+// origin already holds a machine the config does not name.
+//
+// It returns nil when creating is safe, or a *guardError when it is not.
+//
+// The rules, in order:
+//
+//   - Adopted origins are untouched. The kit does not own what is there
+//     (ADR-008), so an unlisted machine on an adopted origin is normal.
+//   - An origin with no `list` verb cannot be guarded. The kit refuses
+//     rather than creating blind: an unguarded create is the incident.
+//   - A list that fails, or that cannot be parsed, is unknown - not
+//     empty. Unknown means refuse. A plugin that returns an error and the
+//     kit reads it as "no machines" would fail open, which is exactly
+//     the bug being fixed.
+//   - The comparison is per origin instance, not fleet-wide. The config
+//     names one machine per instance here, but an origin may hold
+//     several, and the question is only whether THIS origin holds a
+//     machine this config does not account for.
+func guardCreate(d *config.Doc, instance string, m config.Machine, machine string, allowUnlisted []string) error {
+	inst, ok := d.Config.Origins[instance]
+	if !ok {
+		// The caller already checked the origin exists.
+		return nil
+	}
+	if inst.IsAdopted() {
+		return nil
+	}
+	plugin := d.Origins[inst.Type]
+	if plugin == nil {
+		return fmt.Errorf("origin plugin %q is not loaded", inst.Type)
+	}
+	if !hasVerb(plugin.Verbs, "list") {
+		return fmt.Errorf("origin %q (%s) cannot be guarded: it has no list verb, so apply cannot tell whether it already holds a machine this config does not name", instance, inst.Type)
+	}
+	script, err := originScript(d, inst.Type)
+	if err != nil {
+		return err
+	}
+	env, err := originEnv(d, instance, inst, m)
+	if err != nil {
+		return err
+	}
+
+	out, code, err := runCapture(script, []string{"list"}, env)
+	if err != nil {
+		return fmt.Errorf("origin %q list: %w", instance, err)
+	}
+	if code != 0 {
+		return fmt.Errorf("origin %q list exited %d, so apply cannot tell whether it already holds a machine this config does not name; refusing to create %q: %s",
+			instance, code, machine, strings.TrimSpace(out))
+	}
+	held, err := parseListedMachines(out)
+	if err != nil {
+		return fmt.Errorf("origin %q list: %w; refusing to create %q", instance, err, machine)
+	}
+
+	// What the config names for THIS origin instance.
+	configured := configuredMachinesFor(d, instance)
+
+	var unlisted []string
+	for _, h := range held {
+		if !configured[h] {
+			unlisted = append(unlisted, h)
+		}
+	}
+	if len(unlisted) == 0 {
+		return nil
+	}
+	sort.Strings(unlisted)
+
+	// The override names the machines the operator is asserting are
+	// disposable. It is not a global boolean: an operator who says
+	// "build-runner is disposable" has said nothing about the next
+	// machine that shows up. Every unlisted machine must be named -
+	// naming one of two still orphans the other.
+	allowed := true
+	for _, u := range unlisted {
+		if !contains(allowUnlisted, u) {
+			allowed = false
+			break
+		}
+	}
+	if allowed {
+		fmt.Printf("[ok] origin %s holds unlisted machine(s) %s; allowed by --allow-unlisted\n",
+			instance, strings.Join(unlisted, ", "))
+		return nil
+	}
+
+	known := make([]string, 0, len(configured))
+	for name := range configured {
+		known = append(known, name)
+	}
+	sort.Strings(known)
+	return &guardError{
+		Instance: instance,
+		Machine:  machine,
+		Unlisted: unlisted,
+		Known:    known,
+	}
+}
+
+// configuredMachinesFor returns the set of machine names the config names
+// for one origin instance.
+func configuredMachinesFor(d *config.Doc, instance string) map[string]bool {
+	out := map[string]bool{}
+	for name, m := range d.Config.Machines {
+		if m.Origin != nil && *m.Origin == instance {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// parseListedMachines reads the output of an origin's `list` verb.
+//
+// The verb's output shape is the plugin's own, so the kit accepts the two
+// shapes that carry a machine name: a JSON array of objects with a "name"
+// field, and a plain list of names, one per line. Anything else is an
+// error, not an empty list.
+func parseListedMachines(out string) ([]string, error) {
+	trimmed := strings.TrimSpace(out)
+	if trimmed == "" {
+		// An origin that holds no machines legitimately prints nothing.
+		return nil, nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var items []struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+			return nil, fmt.Errorf("cannot read the list output as JSON: %w", err)
+		}
+		names := make([]string, 0, len(items))
+		for _, it := range items {
+			if it.Name != "" {
+				names = append(names, it.Name)
+			}
+		}
+		return names, nil
+	}
+	// Plain lines, one name each. A JSON object (not an array) also
+	// arrives here; that is a shape this contract does not cover, and
+	// treating it as names would invent machines.
+	if strings.HasPrefix(trimmed, "{") {
+		return nil, fmt.Errorf("the list output is a JSON object; expected an array of machines with a name field")
+	}
+	var names []string
+	for _, line := range strings.Split(trimmed, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		names = append(names, line)
+	}
+	return names, nil
+}

@@ -41,7 +41,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 
 	// Origin first. A create means the host the steps below run against is
 	// brand new, which invalidates the previous apply record.
-	created, err := ensureOrigin(d, name, m)
+	created, err := ensureOrigin(d, name, m, opts)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*l
 // ensureOrigin makes sure the machine exists on its origin. It reports
 // whether this call created the machine, which is the signal that the host
 // is new and any previous apply record no longer describes it.
-func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
+func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (bool, error) {
 	if m.Origin == nil {
 		return false, nil // ssh/address machines are assumed reachable
 	}
@@ -247,6 +247,13 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 	// yet. Say so instead of sending it.
 	if c, at, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
 		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
+	}
+	// The create guard (ADR-011). "exists <name> says no" also means
+	// "this origin holds a machine under a different name". Creating here
+	// would make a second paid machine and orphan the first. Guarded
+	// before the create, on owned origins only.
+	if err := guardCreate(d, *m.Origin, m, name, opts.AllowUnlisted); err != nil {
+		return false, err
 	}
 
 	args := []string{"create", name}

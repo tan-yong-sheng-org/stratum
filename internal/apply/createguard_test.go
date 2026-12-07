@@ -1,0 +1,372 @@
+package apply
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// The create guard (ADR-011). These tests reproduce the 2026-12-07
+// incident exactly: an origin instance whose vendor-side machine is named
+// something other than the machine key in config.toml.
+//
+// The failure the guard prevents: `exists work1` answered 404 because
+// the account held `build-runner`, and apply read that as "does not
+// exist" and created a second, paid machine.
+
+// guardOrigin builds a Doc whose fake origin holds `held` (the names the
+// vendor side has) and whose config names `configured`.
+//
+// The fake origin answers `exists <name>` with "no" for every name, so
+// apply always reaches the create path where the guard lives.
+func guardOrigin(t *testing.T, held []string, configured []string, lifecycle string, verbs []string) (*config.Doc, config.Machine, string) {
+	t.Helper()
+	d, m, marker := guardOriginMulti(t, map[string][]string{"work1": held}, configured, lifecycle, verbs)
+	return d, m, marker
+}
+
+// guardOriginMulti is guardOrigin for a fleet where each origin instance
+// holds a different set of machines. The fake plugin reads the set from
+// the instance's own settings, so one script serves every instance.
+func guardOriginMulti(t *testing.T, held map[string][]string, configured []string, lifecycle string, verbs []string) (*config.Doc, config.Machine, string) {
+	t.Helper()
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "origins", "fake")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "create-ran")
+
+	// The list output is a JSON array of objects with a name field, the
+	// shape the instabox plugin produces. The names come from the
+	// instance's own setting, so two instances of one plugin type can
+	// hold different machines - the way two vendor accounts do.
+	script := `#!/usr/bin/env bash
+case "$1" in
+  exists) exit 1 ;;
+  list)
+    names="${STRATUM_ORIGIN_HELD:-}"
+    printf '['
+    first=1
+    for n in ${names//,/ }; do
+      [ "$first" = 1 ] || printf ','
+      first=0
+      printf '{"id":"id-%s","name":"%s"}' "$n" "$n"
+    done
+    printf ']'
+    ;;
+  create) touch "$STRATUM_TEST_MARKER" ; exit 0 ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	origins := map[string]config.Origin{}
+	for inst, names := range held {
+		origins[inst] = config.Origin{
+			Type:      "fake",
+			Lifecycle: lifecycle,
+			Settings:  map[string]any{"held": strings.Join(names, ",")},
+		}
+	}
+	machines := map[string]config.Machine{}
+	for _, c := range configured {
+		o := "work1"
+		machines[c] = config.Machine{Origin: &o}
+	}
+	d := &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins:  origins,
+			Machines: machines,
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"fake": {Name: "fake", Verbs: verbs},
+		},
+	}
+	instance := "work1"
+	m := config.Machine{Origin: &instance}
+	return d, m, marker
+}
+
+// TestGuardRefusesTheIncidentMachine is the case that actually happened:
+// the origin holds `build-runner`, the config names `work1`, and apply
+// must refuse to create `work1`.
+func TestGuardRefusesTheIncidentMachine(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"build-runner"},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	_, err := ensureOrigin(d, "work1", m, Options{})
+	if err == nil {
+		t.Fatal("ensureOrigin created the machine; the origin already holds build-runner")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "build-runner") {
+		t.Errorf("the refusal does not name the unlisted machine: %s", msg)
+	}
+	if !strings.Contains(msg, "work1") {
+		t.Errorf("the refusal does not name the machine it refused to create: %s", msg)
+	}
+	if !strings.Contains(msg, "allow-unlisted") {
+		t.Errorf("the refusal does not say how to override it: %s", msg)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran; the guard did not stop it")
+	}
+}
+
+// TestGuardRefusesWhenTheConfigNamesAnotherMachine covers the same
+// incident from the other side: the origin holds the machine the config
+// does not name, and the config names one that does not exist.
+func TestGuardRefusesWhenTheConfigNamesAnotherMachine(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"build-runner", "dev-box"},
+		[]string{"work1", "work2"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	_, err := ensureOrigin(d, "work1", m, Options{})
+	if err == nil {
+		t.Fatal("ensureOrigin created the machine; the origin already holds unlisted machines")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran; the guard did not stop it")
+	}
+}
+
+// TestGuardAllowsCreateWhenNothingIsUnlisted is the normal path: the
+// origin holds only machines the config names, so the create proceeds.
+func TestGuardAllowsCreateWhenNothingIsUnlisted(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"work3"},
+		[]string{"work3"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	created, err := ensureOrigin(d, "work3", m, Options{})
+	if err != nil {
+		t.Fatalf("ensureOrigin = %v, want the create to go ahead", err)
+	}
+	if !created {
+		t.Error("ensureOrigin did not report the create")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("the create did not run")
+	}
+}
+
+// TestGuardIgnoresAdoptedOrigins: on an adopted origin the kit does not
+// own what is there, so an unlisted machine is normal and must not stop
+// a create.
+func TestGuardIgnoresAdoptedOrigins(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"somebody-elses-box"},
+		[]string{"work1"},
+		"adopted",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	created, err := ensureOrigin(d, "work1", m, Options{})
+	if err != nil {
+		t.Fatalf("ensureOrigin = %v, want the create to go ahead on an adopted origin", err)
+	}
+	if !created {
+		t.Error("ensureOrigin did not report the create")
+	}
+}
+
+// TestGuardRefusesWhenListFails: a list that errors is unknown, not
+// empty. An unknown list must refuse, or the guard fails open and the
+// incident happens anyway.
+func TestGuardRefusesWhenListFails(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	// Replace the fake origin with one whose list exits non-zero.
+	dir := d.PluginDirs["origins/fake"]
+	if dir == "" {
+		dir = filepath.Join(d.Dir, "origins", "fake")
+	}
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo boom >&2; exit 2 ;;\n  create) exit 0 ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ensureOrigin(d, "work1", m, Options{})
+	if err == nil {
+		t.Fatal("ensureOrigin created the machine although the list failed")
+	}
+	if !strings.Contains(err.Error(), "refusing to create") {
+		t.Errorf("the refusal does not say it refused: %s", err.Error())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran; a failed list must not be read as an empty list")
+	}
+}
+
+// TestGuardRefusesWhenListIsUnreadable: output that is neither a JSON
+// array nor a list of names is unknown. The kit must not guess.
+func TestGuardRefusesWhenListIsUnreadable(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	dir := filepath.Join(d.Dir, "origins", "fake")
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo '{\"machines\":[]}' ;;\n  create) exit 0 ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ensureOrigin(d, "work1", m, Options{})
+	if err == nil {
+		t.Fatal("ensureOrigin created the machine although the list was unreadable")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran; an unreadable list must not be read as an empty list")
+	}
+}
+
+// TestGuardRefusesWhenOriginHasNoListVerb: an origin the kit cannot list
+// cannot be guarded. The kit refuses rather than creating blind.
+func TestGuardRefusesWhenOriginHasNoListVerb(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"build-runner"},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	_, err := ensureOrigin(d, "work1", m, Options{})
+	if err == nil {
+		t.Fatal("ensureOrigin created the machine on an origin it cannot list")
+	}
+	if !strings.Contains(err.Error(), "list") {
+		t.Errorf("the refusal does not explain that the origin has no list verb: %s", err.Error())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran on an unguarded origin")
+	}
+}
+
+// TestGuardAllowsWithAllowUnlisted: the override names the machine, and
+// the create proceeds.
+func TestGuardAllowsWithAllowUnlisted(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"build-runner"},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	created, err := ensureOrigin(d, "work1", m, Options{AllowUnlisted: []string{"build-runner"}})
+	if err != nil {
+		t.Fatalf("ensureOrigin = %v, want --allow-unlisted to let the create through", err)
+	}
+	if !created {
+		t.Error("ensureOrigin did not report the create")
+	}
+}
+
+// TestGuardOverrideNamesOneMachine: the override names a machine, so an
+// override for one unlisted machine does not silently permit another.
+func TestGuardOverrideNamesOneMachine(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"build-runner", "dev-box"},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	_, err := ensureOrigin(d, "work1", m, Options{AllowUnlisted: []string{"dev-box"}})
+	if err == nil {
+		t.Fatal("an override for dev-box permitted an unlisted build-runner as well")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran")
+	}
+}
+
+// TestGuardComparesPerOriginInstance: the guard asks whether THIS origin
+// holds a machine this config does not name. A machine on a different
+// origin instance is none of this origin's business.
+func TestGuardComparesPerOriginInstance(t *testing.T) {
+	// work1 holds nothing; work2 holds work3. The guard asks whether
+	// work1 holds a machine this config does not name. It does not, so
+	// the create goes ahead - work3 is work2's business.
+	d, m, marker := guardOriginMulti(t,
+		map[string][]string{"work1": {}, "work2": {"work3"}},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	other := "work2"
+	d.Config.Machines["work3"] = config.Machine{Origin: &other}
+
+	created, err := ensureOrigin(d, "work1", m, Options{})
+	if err != nil {
+		t.Fatalf("ensureOrigin = %v, want the create to go ahead: work3 belongs to another origin", err)
+	}
+	if !created {
+		t.Error("ensureOrigin did not report the create")
+	}
+}
+
+func TestParseListedMachines(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want []string
+		err  bool
+	}{
+		{name: "json array", in: `[{"id":"a","name":"build-runner"}]`, want: []string{"build-runner"}},
+		{name: "json array empty", in: `[]`, want: nil},
+		{name: "empty output", in: "", want: nil},
+		{name: "plain lines", in: "build-runner\ndev-box\n", want: []string{"build-runner", "dev-box"}},
+		{name: "json object", in: `{"machines":[]}`, err: true},
+		{name: "not json at all", in: "<<error>>", want: []string{"<<error>>"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseListedMachines(tc.in)
+			if tc.err {
+				if err == nil {
+					t.Fatalf("parseListedMachines(%q) = %v, want an error", tc.in, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseListedMachines(%q) = %v", tc.in, err)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("parseListedMachines(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("parseListedMachines(%q) = %v, want %v", tc.in, got, tc.want)
+				}
+			}
+		})
+	}
+}

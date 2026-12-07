@@ -2,8 +2,14 @@
 
 ## Status
 
-Proposed - nothing implemented yet. `rename` does not exist, the `create`
-guard does not exist, and the incident below is live on the fleet.
+Partially implemented - 2026-12-08. The `create` guard (decision 4) is
+implemented and verified against the live fleet: `internal/apply/createguard.go`,
+the `--allow-unlisted NAME` flag on `apply` and `update`. The `rename`
+verb (decision 2) does not exist yet.
+
+The incident below is no longer live. The config was reverted to the
+vendor-side names on 2026-12-07, and the guard was built afterwards, so
+the near-miss could not recur while the `rename` verb is still missing.
 
 ## Context
 
@@ -109,6 +115,40 @@ produced this incident.
   blind spot is a probe that reads a binary instead of an outcome, and it
   is repaired by writing better probes. A patch hook would have made
   unrecorded mutation the normal path instead.
+
+## Implementation notes: the create guard
+
+The guard lives in `internal/apply/createguard.go` and runs inside
+`ensureOrigin`, before the create, on owned origins only.
+
+`guardCreate` refuses when the origin holds a machine that config.toml
+does not name for THAT origin instance. The rules, in order:
+
+- Adopted origins are untouched. The kit does not own what is there
+  (ADR-008), so an unlisted machine on an adopted origin is normal.
+- An origin with no `list` verb cannot be guarded, so the kit refuses
+  rather than creating blind. An unguarded create is the incident.
+- A `list` that fails, or whose output cannot be read, is unknown - not
+  empty. Unknown means refuse. A plugin that returns an error and the kit
+  reads it as "no machines" would fail open, which is the bug being
+  fixed.
+- The comparison is per origin instance, not fleet-wide: the question is
+  only whether THIS origin holds a machine THIS config does not account
+  for.
+
+The `list` output is read as either a JSON array of objects with a `name`
+field (the instabox shape) or plain lines, one name each. Any other shape
+is an error, not an empty list.
+
+The override is `--allow-unlisted NAME`, and it must name EVERY unlisted
+machine on the origin. It is not a global boolean: an operator who says
+"build-runner is disposable" has said nothing about the next machine that
+shows up.
+
+Verified against the live fleet on 2026-12-08: with a config that
+reintroduced the incident (machine key `work1` on origin `work1`, whose
+vendor machine is `build-runner`), `stratum apply` refuses and names both
+machines. No machine was created.
 
 ## Follow-ups, not decided here
 

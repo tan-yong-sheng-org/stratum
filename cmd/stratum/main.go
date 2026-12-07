@@ -72,10 +72,15 @@ Usage:
                                  delete an ejected plugin
   stratum plan [dir] [--host NAME]   print the ordered deploy steps
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
+                                 [--allow-unlisted NAME]
                                  execute the deploy steps; unchanged components
                                  are skipped, --force re-runs them all
                                  execute the deploy steps
+                                 --allow-unlisted NAME: create past the create
+                                 guard for a machine the origin holds that the
+                                 config does not name, asserting it disposable
   stratum update [dir] [--host NAME] [--component NAME] [--dry-run]
+                                 [--allow-unlisted NAME]
                                  upgrade components that declare update.sh;
                                  skips configure/sync (re-run install.sh IS
                                  their update) and components without update
@@ -277,6 +282,11 @@ func runApply(args []string) error {
 			opts.DryRun = true
 		case rest[i] == "--force":
 			opts.Force = true
+		case rest[i] == "--allow-unlisted" && i+1 < len(rest):
+			opts.AllowUnlisted = append(opts.AllowUnlisted, rest[i+1])
+			i++
+		case strings.HasPrefix(rest[i], "--allow-unlisted="):
+			opts.AllowUnlisted = append(opts.AllowUnlisted, strings.TrimPrefix(rest[i], "--allow-unlisted="))
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}
@@ -314,6 +324,11 @@ func runUpdate(args []string) error {
 			opts.Component = strings.TrimPrefix(rest[i], "--component=")
 		case rest[i] == "--dry-run":
 			opts.DryRun = true
+		case rest[i] == "--allow-unlisted" && i+1 < len(rest):
+			opts.AllowUnlisted = append(opts.AllowUnlisted, rest[i+1])
+			i++
+		case strings.HasPrefix(rest[i], "--allow-unlisted="):
+			opts.AllowUnlisted = append(opts.AllowUnlisted, strings.TrimPrefix(rest[i], "--allow-unlisted="))
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}
