@@ -220,6 +220,27 @@ func TestUnlinkAcceptsAnEmptyFleetAsTheWholeOutput(t *testing.T) {
 	}
 }
 
+// TestUnlinkKeepsAnUnparseableRecord: a record that is not readable
+// JSON is unknown state, not an absent id - it must survive the unlink
+// rather than be deleted on a guess.
+func TestUnlinkKeepsAnUnparseableRecord(t *testing.T) {
+	f := newUnlinkFixture(t)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	if err := os.WriteFile(rec, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, exit := f.run(t, `[{"environmentId":"env-999","label":"dev-box","urls":["https://dev-box.example"]}]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+	if _, err := os.Stat(rec); err != nil {
+		t.Fatal("an unparseable record was deleted; unknown state must survive")
+	}
+}
+
 // TestUnlinkRejectsAnUnsafeMachineName: the name is interpolated into
 // record paths, so slashes and dot-dot must be refused.
 func TestUnlinkRejectsAnUnsafeMachineName(t *testing.T) {

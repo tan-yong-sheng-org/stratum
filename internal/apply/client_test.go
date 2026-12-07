@@ -250,6 +250,62 @@ func TestClientLinkCurrentAdoptsOnlyOnce(t *testing.T) {
 	}
 }
 
+// TestClientLinkCurrentMatrix pins the whole skip decision as a table:
+// the record and its sidecars together decide whether apply skips the
+// link. Each row is a file state and the expected answer.
+func TestClientLinkCurrentMatrix(t *testing.T) {
+	const configHash = "hash-a"
+	tests := []struct {
+		name    string
+		record  bool   // the .json link record exists
+		hash    string // contents of the .hash sidecar; "" = absent
+		prehash bool   // the .prehash marker exists
+		want    bool   // clientLinkCurrent
+	}{
+		{name: "no record re-links", record: false, want: false},
+		{name: "record with matching hash skips", record: true, hash: configHash, want: true},
+		{name: "record with stale hash re-links", record: true, hash: "hash-b", want: false},
+		{name: "record without hash adopts once", record: true, want: true},
+		{name: "adopted record whose hash vanished re-links", record: true, prehash: true, want: false},
+		{name: "hash wins over the marker", record: true, hash: configHash, prehash: true, want: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			d := &config.Doc{Dir: dir}
+			rec := clientRecordPath(d, "t3", "dev-box")
+			if tc.record {
+				if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.hash != "" {
+				if err := os.MkdirAll(filepath.Dir(clientHashPath(d, "t3", "dev-box")), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(clientHashPath(d, "t3", "dev-box"), []byte(tc.hash+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.prehash {
+				marker := filepath.Join(clientRecordDir(d, "t3"), "dev-box.prehash")
+				if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(marker, []byte("adopted\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := clientLinkCurrent(d, "t3", "dev-box", configHash); got != tc.want {
+				t.Fatalf("clientLinkCurrent = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestClientRecordDirUsesThePluginName pins the record layout: a client
 // registered under a namespaced key still keeps its records in the
 // directory its own script writes, not under the namespaced key.

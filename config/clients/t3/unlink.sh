@@ -178,6 +178,8 @@ except Exception:
   if [ "$RECORDED_ID" = "PARSE_ERROR" ]; then
     echo "    [note] record file $RECORDED is not readable JSON; falling back to matching"
     RECORDED_ID=""
+  elif [ -z "$RECORDED_ID" ]; then
+    echo "    [note] record file $RECORDED has no environment_id; falling back to matching"
   fi
   if [ -n "$RECORDED_ID" ]; then
     ENV_ID="$(find_id "$LIST_JSON" "$RECORDED_ID" recorded)"
@@ -186,8 +188,6 @@ except Exception:
     else
       echo "    [note] recorded environment id $RECORDED_ID is no longer linked; falling back to matching"
     fi
-  else
-    echo "    [note] record file $RECORDED has no environment_id; falling back to matching"
   fi
 fi
 
@@ -220,10 +220,19 @@ echo "UNLINKED: $ENV_ID"
 # record for a DIFFERENT id that is still linked (a re-link that happened
 # after the record was written) must survive: it describes a live link.
 if [ -f "$RECORDED" ]; then
-  RECORDED_ID_NOW="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("environment_id",""))' "$RECORDED" 2>/dev/null)"
+  # PARSE_ERROR distinguishes "no environment_id" from "the file is not
+  # readable JSON": an unparseable record is unknown state, so it must
+  # survive rather than be deleted on a guess.
+  RECORDED_ID_NOW="$(python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get("environment_id",""))
+except Exception:
+    print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)"
   if [ "$RECORDED_ID_NOW" = "$ENV_ID" ]; then
     # We just unlinked exactly what the record names; no re-check needed.
     rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+  elif [ "$RECORDED_ID_NOW" = "PARSE_ERROR" ]; then
+    echo "    [note] record file $RECORDED is not readable JSON; leaving it in place" >&2
   elif [ -n "$RECORDED_ID_NOW" ]; then
     # The record names a different environment. Keep it only while that
     # environment is still linked; a failed re-check is unknown, so the
