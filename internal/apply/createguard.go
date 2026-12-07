@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -193,21 +194,23 @@ func parseListedMachines(out string) ([]string, error) {
 		return nil, nil
 	}
 	if strings.HasPrefix(trimmed, "[") {
-		var items []struct {
-			Name string `json:"name"`
-		}
+		var items []json.RawMessage
 		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
 			return nil, fmt.Errorf("cannot read the list output as JSON: %w", err)
 		}
 		names := make([]string, 0, len(items))
-		for _, it := range items {
+		for _, item := range items {
+			name, err := listEntryName(item)
+			if err != nil {
+				return nil, err
+			}
 			// An entry with no usable name is a contract violation, not
 			// a machine to skip: dropping it would let the guard pass
 			// on an origin that does hold machines.
-			if strings.TrimSpace(it.Name) == "" {
+			if strings.TrimSpace(name) == "" {
 				return nil, fmt.Errorf("the list output has an entry with no name; cannot tell what machines the origin holds")
 			}
-			names = append(names, it.Name)
+			names = append(names, name)
 		}
 		return names, nil
 	}
@@ -229,6 +232,53 @@ func parseListedMachines(out string) ([]string, error) {
 		names = append(names, line)
 	}
 	return names, nil
+}
+
+// listEntryName extracts the "name" field of one list entry. Duplicate
+// keys are rejected: encoding/json keeps the last value, so
+// {"name":"unlisted","name":"configured"} would read as a configured
+// machine and let the guard pass on an origin that holds an unlisted
+// one - the paid duplicate ADR-011 exists to prevent.
+func listEntryName(entry json.RawMessage) (string, error) {
+	dec := json.NewDecoder(bytes.NewReader(entry))
+	tok, err := dec.Token()
+	if err != nil {
+		return "", fmt.Errorf("cannot read a list entry: %w", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return "", fmt.Errorf("a list entry is not an object; cannot read its name")
+	}
+	var name string
+	seen := false
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", fmt.Errorf("cannot read a list entry: %w", err)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return "", fmt.Errorf("a list entry has a non-string key; cannot read its name")
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return "", fmt.Errorf("cannot read a list entry: %w", err)
+		}
+		if key != "name" {
+			continue
+		}
+		if seen {
+			return "", fmt.Errorf("a list entry has a duplicate name key; cannot tell which machine it names")
+		}
+		seen = true
+		if err := json.Unmarshal(raw, &name); err != nil {
+			return "", fmt.Errorf("cannot read the name field of a list entry: %w", err)
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return "", fmt.Errorf("cannot read a list entry: %w", err)
+	}
+	return name, nil
 }
 
 // sanitizeOutput makes vendor bytes safe to print in an error: control

@@ -435,6 +435,11 @@ func TestParseListedMachines(t *testing.T) {
 		{name: "json entry with blank name", in: `[{"name":"  "}]`, err: true},
 		{name: "json null entry", in: `[null]`, err: true},
 		{name: "json two named entries", in: `[{"name":"a"},{"name":"b"}]`, want: []string{"a", "b"}},
+		// encoding/json keeps the last value for a repeated key, so an
+		// ambiguous entry must be an error, not a silent pick: it could
+		// read an unlisted machine as a configured one.
+		{name: "json duplicate name key", in: `[{"name":"unlisted","name":"configured"}]`, err: true},
+		{name: "json duplicate key elsewhere", in: `[{"id":"a","id":"b","name":"ok"}]`, want: []string{"ok"}},
 		// Plain-line names are kept verbatim: trimming could turn a
 		// machine the config does not name into one it does.
 		{name: "line keeps leading space", in: "dev-box\n padded", want: []string{"dev-box", " padded"}},
