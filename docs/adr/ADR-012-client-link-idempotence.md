@@ -72,3 +72,11 @@ re-link a machine whose real link state was unknown.
   skip re-linking until `--force` or the client's `unlink` verb runs.
   The record is stratum's source of truth; the client's `status` verb
   remains the way to see the real state.
+- Known limitation: the record directory is keyed by the plugin's own
+  name (the basename of its kit directory), and the client scripts
+  hardcode the same name. Two registrations of same-named clients from
+  different sources (for example the built-in `t3` and a user plugin
+  also named `t3`, enabled together) share one record directory, so
+  their records collide. The fix belongs in the script contract (pass
+  the record directory via env), not in this change; enabling two
+  same-named clients at once is a config smell either way.

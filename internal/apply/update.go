@@ -113,7 +113,10 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 	}
 	if created {
 		// update re-runs update.sh on installed components; an empty host
-		// has none. Clear the stale record so a later apply provisions it.
+		// has none. Clear the stale records so a later apply provisions
+		// and links it: the lockfile belongs to the old host, and so do
+		// the client link records.
+		clearClientRecords(d, name)
 		if _, err := prepareLock(d, name, m, true); err != nil {
 			return err
 		}

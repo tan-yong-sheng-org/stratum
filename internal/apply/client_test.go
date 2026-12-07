@@ -310,3 +310,64 @@ func TestClearClientRecords(t *testing.T) {
 		t.Fatal("another machine's record was cleared")
 	}
 }
+
+// TestClearClientRecordsCoversRemovedClients: a client dropped from the
+// config and later re-added must not find its old record still there.
+// The sweep reads the client-links directory, not the config.
+func TestClearClientRecordsCoversRemovedClients(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	// No clients in the config at all; the record directory exists from
+	// an earlier fleet state.
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hash := filepath.Join(dir, "client-links", "t3", "dev-box.hash")
+	if err := os.WriteFile(hash, []byte("h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	clearClientRecords(d, "dev-box")
+
+	for _, p := range []string{rec, hash} {
+		if _, err := os.Stat(p); err == nil {
+			t.Fatalf("%s survived clearClientRecords with no clients in config", p)
+		}
+	}
+}
+
+// TestRecordClientLinkFailureRemovesTheRecord: a record without its
+// hash cannot prove the link matches the config, so a failed hash write
+// must not leave one behind - the next apply would adopt it as a
+// baseline it cannot verify.
+func TestRecordClientLinkFailureRemovesTheRecord(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	d.Clients = map[string]*config.ClientPlugin{"t3": {Name: "t3"}}
+
+	// Make the hash path unwritable by putting a directory where the
+	// file must go.
+	hashDir := filepath.Dir(clientHashPath(d, "t3", "dev-box"))
+	if err := os.MkdirAll(hashDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(clientHashPath(d, "t3", "dev-box"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The record exists (the link succeeded); only the hash cannot be
+	// written.
+	rec := clientRecordPath(d, "t3", "dev-box")
+	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	recordClientLink(d, "t3", "dev-box", "hash")
+
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("a record without its hash survived a failed hash write")
+	}
+}

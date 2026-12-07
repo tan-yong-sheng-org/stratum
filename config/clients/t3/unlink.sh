@@ -41,6 +41,16 @@ if [ -z "$WANT" ]; then
   exit 6
 fi
 
+# The name is interpolated into record paths below, so it must be a plain
+# name: TOML permits quoted keys containing / and .., and this script is
+# also runnable standalone.
+case "$WANT" in
+  */*|*\\*|*..*)
+    echo "UNLINK_FAIL: machine name '$WANT' is not a plain name (no slashes, backslashes or '..')" >&2
+    exit 6
+    ;;
+esac
+
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 RECORDED="$STATE_DIR/client-links/t3/$WANT.json"
 
@@ -53,10 +63,13 @@ RECORDED="$STATE_DIR/client-links/t3/$WANT.json"
 #
 # The CLI prints notices of its own on stdout (an upgrade reminder, for
 # example), so the whole stream is not JSON. The list is the JSON array
-# inside it: python scans for the first complete array whose entries all
-# look like environments and prints it back normalized. An unrelated
-# array inside a notice is never mistaken for the fleet, and anything
-# that is not such an array is a failure, not an empty list.
+# inside it: python scans for the first complete NON-EMPTY array whose
+# entries all look like environments and prints it back normalized. An
+# unrelated array inside a notice is never mistaken for the fleet - a
+# stray [] included, which is why scan candidates must be non-empty -
+# and anything that is not such an array is a failure, not an empty
+# list. A whole-output [] is still accepted by the fast path above: that
+# is the CLI saying the fleet is empty, not a notice.
 fetch_list() {
   local out
   if ! out="$("$T3_BIN" environment list --json 2>/dev/null)"; then
@@ -67,7 +80,8 @@ import json, sys
 raw = sys.stdin.read()
 def valid(d):
     return isinstance(d, list) and all(
-        isinstance(e, dict) and "environmentId" in e for e in d
+        isinstance(e, dict) and isinstance(e.get("environmentId"), str)
+        and e["environmentId"] for e in d
     )
 try:
     cand = json.loads(raw)
@@ -76,7 +90,10 @@ except Exception:
     d = None
 if d is None:
     # The CLI may print notices before or after the array. Scan for the
-    # first complete array that looks like an environment list.
+    # first complete NON-EMPTY array that looks like an environment
+    # list. An empty candidate is ambiguous - a notice could carry one -
+    # so it never qualifies here; only the whole-output fast path above
+    # accepts an empty fleet.
     dec = json.JSONDecoder()
     for i, ch in enumerate(raw):
         if ch != "[":
@@ -85,7 +102,7 @@ if d is None:
             cand, _ = dec.raw_decode(raw, i)
         except Exception:
             continue
-        if valid(cand):
+        if valid(cand) and cand:
             d = cand
             break
 if d is None:
@@ -116,10 +133,17 @@ else:
     for e in envs:
         if not isinstance(e, dict):
             continue
-        label = e.get("label") or ""
-        urls = e.get("urls") or []
+        label = e.get("label")
+        if not isinstance(label, str):
+            label = ""
+        urls = e.get("urls")
+        if not isinstance(urls, list):
+            urls = []
+        urls = [u for u in urls if isinstance(u, str)]
         if want in label or any(want in u for u in urls):
-            print(e.get("environmentId"))
+            eid = e.get("environmentId")
+            if isinstance(eid, str) and eid:
+                print(eid)
             break
 ' 2>/dev/null
 }
@@ -144,7 +168,17 @@ USED_RECORD=0
 
 # --- 1. prefer the recorded environment id -----------------------------------
 if [ -f "$RECORDED" ]; then
-  RECORDED_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("environment_id",""))' "$RECORDED" 2>/dev/null)"
+  # PARSE_ERROR distinguishes "no environment_id" from "the file is not
+  # readable JSON": both fall back to matching, but the note says which.
+  RECORDED_ID="$(python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get("environment_id",""))
+except Exception:
+    print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)"
+  if [ "$RECORDED_ID" = "PARSE_ERROR" ]; then
+    echo "    [note] record file $RECORDED is not readable JSON; falling back to matching"
+    RECORDED_ID=""
+  fi
   if [ -n "$RECORDED_ID" ]; then
     ENV_ID="$(find_id "$LIST_JSON" "$RECORDED_ID" recorded)"
     if [ -n "$ENV_ID" ]; then
@@ -214,5 +248,10 @@ for e in envs:
     else
       echo "    [note] could not re-check the environment list; leaving the record in place" >&2
     fi
+  else
+    # The record names no environment (a missing or unreadable
+    # environment_id): it describes nothing live, so it goes with the
+    # sidecars rather than lingering as a record of a link that is gone.
+    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
   fi
 fi

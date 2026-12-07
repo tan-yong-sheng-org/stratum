@@ -45,6 +45,14 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if err != nil {
 		return err
 	}
+	if created {
+		// A created machine is a new host: client link records from before
+		// describe a machine that no longer exists under this name. Clear
+		// them now, before anything that can fail - a later failure must
+		// not leave a stale record that makes the next apply skip the link
+		// against a host that no longer exists.
+		clearClientRecords(d, name)
+	}
 
 	mc, err := newCtx(d, name, m)
 	if err != nil {
@@ -78,13 +86,6 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	lock, err := prepareLock(mc.d, name, mc.m, created)
 	if err != nil {
 		return err
-	}
-	// A created machine is a new host: any client link record from before
-	// describes a machine that no longer exists under this name, so it must
-	// not make apply skip the link. Same reasoning as the cleared lockfile
-	// above - the record belonged to the old host.
-	if created {
-		clearClientRecords(mc.d, name)
 	}
 
 	for _, c := range comps {

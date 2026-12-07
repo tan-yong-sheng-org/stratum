@@ -188,3 +188,53 @@ func TestUnlinkFindsTheListAfterAnUnrelatedArray(t *testing.T) {
 		t.Fatalf("unlink did not report success: %q", stdout)
 	}
 }
+
+// TestUnlinkSkipsAnEmptyArrayInANotice pins the empty-candidate rule: a
+// stray [] inside a notice validates under the schema but must not be
+// accepted as the fleet - that would read as NOT_LINKED and delete the
+// record of a live link.
+func TestUnlinkSkipsAnEmptyArrayInANotice(t *testing.T) {
+	f := newUnlinkFixture(t)
+	stdout, _, exit := f.run(t, `[] [{"environmentId":"env-123","label":"dev-box","urls":["https://dev-box.example"]}]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+}
+
+// TestUnlinkAcceptsAnEmptyFleetAsTheWholeOutput: a bare [] IS the CLI
+// saying the fleet is empty, so NOT_LINKED and the record goes.
+func TestUnlinkAcceptsAnEmptyFleetAsTheWholeOutput(t *testing.T) {
+	f := newUnlinkFixture(t)
+	stdout, _, exit := f.run(t, `[]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "NOT_LINKED") {
+		t.Fatalf("unlink did not report NOT_LINKED: %q", stdout)
+	}
+	if f.recordLeft(t) {
+		t.Fatal("the record survived an empty fleet")
+	}
+}
+
+// TestUnlinkRejectsAnUnsafeMachineName: the name is interpolated into
+// record paths, so slashes and dot-dot must be refused.
+func TestUnlinkRejectsAnUnsafeMachineName(t *testing.T) {
+	f := newUnlinkFixture(t)
+	for _, name := range []string{"../etc", "a/b", `a\b`} {
+		cmd := exec.Command("bash", f.script, name)
+		cmd.Env = append(os.Environ(),
+			"PATH="+f.dir+":"+os.Getenv("PATH"),
+			"HOME="+f.home,
+			"STRATUM_STATE_DIR="+f.state,
+			"FAKE_LIST="+linkedEnv,
+		)
+		err := cmd.Run()
+		if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 6 {
+			t.Fatalf("unlink %q: err = %v, want exit 6", name, err)
+		}
+	}
+}

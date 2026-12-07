@@ -185,6 +185,11 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 }
 
 // recordClientLink stores the config hash of the link that was just made.
+//
+// A record without its hash cannot prove the link matches the config, and
+// the skip would adopt it as a baseline it cannot verify. So a failed
+// hash write removes the record too: the next apply re-links instead of
+// skipping on an unverifiable record.
 func recordClientLink(d *config.Doc, client, machine, configHash string) {
 	path := clientHashPath(d, client, machine)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -193,6 +198,7 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) {
 	}
 	if err := os.WriteFile(path, []byte(configHash+"\n"), 0o644); err != nil {
 		fmt.Printf("[warn] could not write client link hash %s: %v\n", path, err)
+		os.Remove(clientRecordPath(d, client, machine))
 	}
 }
 
@@ -227,9 +233,25 @@ func clientRecordPath(d *config.Doc, client, machine string) string {
 // record goes stale are the two moments the host stops being the host the
 // record was written for - a create (the machine is new, so the old link
 // points at a different machine) and a delete (the machine is gone).
+//
+// The sweep covers every directory under client-links/, not only the
+// clients the config currently names: a client removed from the config
+// and later re-added would otherwise find its old record still there and
+// skip the link against a host that no longer exists.
 func clearClientRecords(d *config.Doc, machine string) {
-	for client := range d.Clients {
-		dir := clientRecordDir(d, client)
+	root := filepath.Join(d.Dir, "client-links")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Printf("[warn] could not list client link records: %v\n", err)
+		}
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
 		for _, name := range []string{machine + ".json", machine + ".hash", machine + ".prehash"} {
 			path := filepath.Join(dir, name)
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
