@@ -259,3 +259,76 @@ func TestUnlinkRejectsAnUnsafeMachineName(t *testing.T) {
 		}
 	}
 }
+
+// TestUnlinkNotLinkedKeepsAnUnparseableRecord: NOT_LINKED means the
+// name match found nothing, which cannot prove a live link is gone when
+// the record is unreadable - it may name an environment under another
+// label. The record survives, like on the success path.
+func TestUnlinkNotLinkedKeepsAnUnparseableRecord(t *testing.T) {
+	f := newUnlinkFixture(t)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	if err := os.WriteFile(rec, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, exit := f.run(t, `[]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "NOT_LINKED") {
+		t.Fatalf("unlink did not report NOT_LINKED: %q", stdout)
+	}
+	if _, err := os.Stat(rec); err != nil {
+		t.Fatal("an unparseable record was deleted on the NOT_LINKED path; unknown state must survive")
+	}
+}
+
+// TestUnlinkSweepsOrphanedSidecars: a successful unlink with no record
+// file leaves hash sidecars that describe the link just removed; they
+// must go with it.
+func TestUnlinkSweepsOrphanedSidecars(t *testing.T) {
+	f := newUnlinkFixture(t)
+	if err := os.Remove(filepath.Join(f.state, "client-links", "t3", "dev-box.json")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, exit := f.run(t, linkedEnv, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+	if f.recordLeft(t) {
+		t.Fatal("orphaned sidecars survived a successful unlink")
+	}
+}
+
+// TestUnlinkAllowsDotsWithinAName: '..' is only dangerous as a whole
+// name or path component; a name like a..b is a plain filename and must
+// not be refused.
+func TestUnlinkAllowsDotsWithinAName(t *testing.T) {
+	f := newUnlinkFixture(t)
+	cmd := exec.Command("bash", f.script, "a..b")
+	cmd.Env = append(os.Environ(),
+		"PATH="+f.dir+":"+os.Getenv("PATH"),
+		"HOME="+f.home,
+		"STRATUM_STATE_DIR="+f.state,
+		"FAKE_LIST=[]",
+		"FAKE_LIST_FAIL=0",
+	)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	exit := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatalf("running unlink.sh: %v", err)
+	}
+	if exit == 6 {
+		t.Fatalf("a..b was rejected as unsafe: %s", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "NOT_LINKED") {
+		t.Fatalf("expected NOT_LINKED for a..b, got %q", stdout.String())
+	}
+}

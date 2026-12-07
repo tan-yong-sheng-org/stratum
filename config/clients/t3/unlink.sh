@@ -45,8 +45,8 @@ fi
 # name: TOML permits quoted keys containing / and .., and this script is
 # also runnable standalone.
 case "$WANT" in
-  */*|*\\*|*..*)
-    echo "UNLINK_FAIL: machine name '$WANT' is not a plain name (no slashes, backslashes or '..')" >&2
+  */*|*\\*|..|../*|*/..|*/../*)
+    echo "UNLINK_FAIL: machine name '$WANT' is not a plain name (no slashes, backslashes, or '..' as a name or path component)" >&2
     exit 6
     ;;
 esac
@@ -164,7 +164,6 @@ else
 fi
 
 ENV_ID=""
-USED_RECORD=0
 
 # --- 1. prefer the recorded environment id -----------------------------------
 if [ -f "$RECORDED" ]; then
@@ -183,9 +182,7 @@ except Exception:
   fi
   if [ -n "$RECORDED_ID" ]; then
     ENV_ID="$(find_id "$LIST_JSON" "$RECORDED_ID" recorded)"
-    if [ -n "$ENV_ID" ]; then
-      USED_RECORD=1
-    else
+    if [ -z "$ENV_ID" ]; then
       echo "    [note] recorded environment id $RECORDED_ID is no longer linked; falling back to matching"
     fi
   fi
@@ -198,10 +195,17 @@ fi
 
 if [ -z "$ENV_ID" ]; then
   echo "NOT_LINKED: nothing matching '$WANT'"
-  # The link is gone but a stale record may remain; clear it so it does not
-  # mislead a later unlink. The hash sidecars go with it: they describe the
-  # same link and would otherwise outlive it.
-  rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+  # The link is gone but a stale record may remain; clear it so it does
+  # not mislead a later unlink. The hash sidecars go with it: they
+  # describe the same link and would otherwise outlive it. An
+  # unparseable record is unknown state, though - it may name a live
+  # environment the name match cannot see - so it survives like it
+  # does on the success path below.
+  if [ -f "$RECORDED" ] && ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$RECORDED" 2>/dev/null; then
+    echo "    [note] record file $RECORDED is not readable JSON; leaving it in place" >&2
+  else
+    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+  fi
   exit 0
 fi
 
@@ -263,4 +267,12 @@ for e in envs:
     # sidecars rather than lingering as a record of a link that is gone.
     rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
   fi
+fi
+
+# A sidecar whose record never existed (or was just removed above)
+# describes a link that is gone; sweep it. A record that survives this
+# unlink names a different, still-live environment, and its sidecars
+# describe that link - they stay.
+if [ ! -f "$RECORDED" ]; then
+  rm -f "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
 fi
