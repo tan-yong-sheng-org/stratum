@@ -249,11 +249,32 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
 	}
 	// The guard and the create must be atomic against another apply
-	// process: the gate is a file lock shared across processes, so
-	// holding it from before the guard's list through the create means
-	// a second apply blocks, then re-lists and sees the machine this
-	// one just made. Guarding before the gate would let two processes
-	// both pass the guard and both create.
+	// process. The identity lock is exclusive per origin instance and
+	// machine name; the provider gate below is only a pacing semaphore,
+	// so it cannot serialize two applies for the same machine. Holding
+	// the identity lock from the exists re-check through the create
+	// means a second apply blocks, then re-lists and sees the machine
+	// this one just made.
+	identity, err := acquireIdentity(d, *m.Origin, name)
+	if err != nil {
+		return false, err
+	}
+	defer identity.release()
+
+	// Re-check under the lock: another apply may have created the
+	// machine while this one waited for the slot.
+	_, code, err = runCapture(script, []string{"exists", name}, env)
+	if err != nil {
+		return false, fmt.Errorf("origin exists: %w", err)
+	}
+	if code == 0 {
+		fmt.Printf("[ok] origin has machine %s\n", name)
+		return false, nil
+	}
+	if code != 1 {
+		return false, fmt.Errorf("origin exists returned exit %d", code)
+	}
+
 	gate, err := acquireCreate(d, inst.Type)
 	if err != nil {
 		return false, err
