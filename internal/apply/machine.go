@@ -248,11 +248,22 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 	if c, at, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
 		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
 	}
+	// The guard and the create must be atomic against another apply
+	// process: the gate is a file lock shared across processes, so
+	// holding it from before the guard's list through the create means
+	// a second apply blocks, then re-lists and sees the machine this
+	// one just made. Guarding before the gate would let two processes
+	// both pass the guard and both create.
+	gate, err := acquireCreate(d, inst.Type)
+	if err != nil {
+		return false, err
+	}
 	// The create guard (ADR-011). "exists <name> says no" also means
 	// "this origin holds a machine under a different name". Creating here
 	// would make a second paid machine and orphan the first. Guarded
 	// before the create, on owned origins only.
 	if err := guardCreate(d, *m.Origin, m, name, opts.AllowUnlisted); err != nil {
+		gate.release()
 		return false, err
 	}
 
@@ -264,12 +275,7 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		}
 	}
 	args = append(args, "--meta", "stratum="+name)
-	// Pacing gate: only the create is serialized per provider type. Installs
-	// run after the slot is released.
-	gate, err := acquireCreate(d, inst.Type)
-	if err != nil {
-		return false, err
-	}
+	// Installs run after the slot is released.
 	out, code, err := runCapture(script, args, env)
 	gate.release()
 	if err != nil {

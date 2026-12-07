@@ -277,6 +277,21 @@ func TestInstaboxListRejectsARepeatedCursor(t *testing.T) {
 	}
 }
 
+// TestInstaboxListRejectsADashCursor: a cursor beginning with '-' (the
+// base64url alphabet includes it) must not be parsed as grep options;
+// the seen-set check terminates options with --.
+func TestInstaboxListRejectsADashCursor(t *testing.T) {
+	page1 := `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":"-abc"}`
+	page2 := `{"machines":[{"id":"m2","name":"dev-box"}],"nextCursor":"-abc"}`
+	_, stderr, exit, _ := listWith(t, page1, 200, page2)
+	if exit != 2 {
+		t.Fatalf("a repeated dash-cursor exited %d, want 2; stderr %q", exit, stderr)
+	}
+	if !strings.Contains(stderr, "repeated") {
+		t.Fatalf("the failure does not name the repeated cursor: %q", stderr)
+	}
+}
+
 // TestInstaboxListRejectsANulCursor: a NUL byte cannot round-trip
 // through `read -d ”` (it is the delimiter), so it would read back as
 // an empty cursor and end pagination early. The script must refuse it

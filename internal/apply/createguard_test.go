@@ -463,6 +463,11 @@ func TestParseListedMachines(t *testing.T) {
 		// read an unlisted machine as a configured one.
 		{name: "json duplicate name key", in: `[{"name":"unlisted","name":"configured"}]`, err: true},
 		{name: "json duplicate key elsewhere", in: `[{"id":"a","id":"b","name":"ok"}]`, want: []string{"ok"}},
+		// `[]` is the empty-fleet JSON shape, so a plain-line machine
+		// named [] would be invisible to the guard. Config validation
+		// rejects names starting with [ or { for exactly this reason;
+		// the parser keeps the JSON reading.
+		{name: "plain-line brackets read as json", in: "[]", want: nil},
 		// Plain-line names are kept verbatim: trimming could turn a
 		// machine the config does not name into one it does.
 		{name: "line keeps leading space", in: "dev-box\n padded", want: []string{"dev-box", " padded"}},

@@ -683,3 +683,20 @@ default_agent = "notanagent"
 		t.Error("an unknown default_agent must be a config error")
 	}
 }
+
+func TestValidateRejectsJSONShapedMachineNames(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"),
+		"\n[machines.\"[]\"]\norigin = \"box\"\n")
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "create guard's list parser") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a machine named [] must be a config error, got %v", problems)
+	}
+}

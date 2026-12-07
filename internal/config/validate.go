@@ -253,6 +253,16 @@ func (d *Doc) crossRefs() []Problem {
 		m := cfg.Machines[name]
 		at := "machines." + name
 
+		// The create guard parses an origin's list output by its first
+		// character: a leading [ or { is read as JSON. A machine name
+		// starting with either would be invisible to the guard (or
+		// impersonate another machine), so it is rejected here rather
+		// than discovered as a paid duplicate.
+		if strings.HasPrefix(name, "[") || strings.HasPrefix(name, "{") {
+			problems = append(problems, Problem{"config.toml",
+				fmt.Sprintf("%s: machine name %q starts with %q, which the create guard's list parser treats as JSON; rename it", at, name, name[:1])})
+		}
+
 		switch {
 		case m.Origin == nil && m.Address == "":
 			problems = append(problems, Problem{"config.toml", at + " has neither origin nor address"})

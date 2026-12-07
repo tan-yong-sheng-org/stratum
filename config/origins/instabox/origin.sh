@@ -271,7 +271,10 @@ PY
       # newlines, so a line-based seen-set is exact even for cursors
       # that carry them. A repeat means the API is not advancing.
       ENC_CURSOR="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$CURSOR")"
-      if grep -qxF "$ENC_CURSOR" "$SEEN"; then
+      # -- before the pattern: a cursor beginning with '-' (the
+      # base64url alphabet includes it) would otherwise be parsed as
+      # grep options and the seen-set check silently skipped.
+      if grep -qxF -- "$ENC_CURSOR" "$SEEN"; then
         echo "    [FAIL] list machines: the cursor repeated; the API is not advancing pagination" >&2
         exit 2
       fi
