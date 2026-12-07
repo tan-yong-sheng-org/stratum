@@ -144,7 +144,7 @@ func guardCreate(d *config.Doc, instance string, m config.Machine, machine strin
 	}
 	if allowed {
 		fmt.Printf("[ok] origin %s holds unlisted machine(s) %s; allowed by --allow-unlisted\n",
-			instance, strings.Join(unlisted, ", "))
+			instance, strings.Join(quoteAll(unlisted), ", "))
 		return nil
 	}
 

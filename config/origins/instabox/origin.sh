@@ -130,7 +130,13 @@ case "$verb" in
     python3 - "$API_BODY_FILE" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f: d = json.load(f)
-json.dump(d.get("machines", []), sys.stdout)
+# An unexpected envelope must not read as an empty fleet: the create
+# guard trusts this output to decide whether the account already holds a
+# machine, and "[]" would let it create a second one.
+if not isinstance(d, dict) or not isinstance(d.get("machines"), list):
+    sys.stderr.write("list: response has no machines array; refusing to report an empty fleet\n")
+    sys.exit(2)
+json.dump(d["machines"], sys.stdout)
 PY
     rm -f "$API_BODY_FILE"
     ;;
