@@ -103,6 +103,10 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 	if err := preflight(d, name, m, comps); err != nil {
 		return err
 	}
+	// UpdateOptions has no Force: an update never re-runs unchanged
+	// components, so the literal below is complete today. If Options
+	// grows a field UpdateOptions also has, pass it here explicitly -
+	// a partial literal drops it silently.
 	created, err := ensureOrigin(d, name, m, Options{AllowUnlisted: opts.AllowUnlisted})
 	if err != nil {
 		return err

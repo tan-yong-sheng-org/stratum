@@ -248,6 +248,88 @@ func TestGuardRefusesWhenListIsUnreadable(t *testing.T) {
 	}
 }
 
+// TestGuardReadsOnlyStdout: a plugin that prints diagnostics on stderr
+// must not corrupt the inventory the guard parses. Before the split
+// capture, stderr was merged into stdout and a diagnostic line could
+// invent a machine name (refusing every create) or break the parse.
+func TestGuardReadsOnlyStdout(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	dir := filepath.Join(d.Dir, "origins", "fake")
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo 'deprecated: list is slow' >&2; echo '[]' ;;\n  create) exit 0 ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := ensureOrigin(d, "work1", m, Options{})
+	if err != nil {
+		t.Fatalf("ensureOrigin = %v; a stderr diagnostic must not affect the guard", err)
+	}
+	if !created {
+		t.Error("ensureOrigin did not create; the empty fleet should allow it")
+	}
+}
+
+// TestGuardRefusesWhenStdoutIsEmptyButStderrIsNot: a plugin that prints
+// its answer on the wrong stream hands the guard an empty fleet, which
+// reads as "nothing to protect". Empty stdout with diagnostics on
+// stderr is unknown, not empty.
+func TestGuardRefusesWhenStdoutIsEmptyButStderrIsNot(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	dir := filepath.Join(d.Dir, "origins", "fake")
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo 'the fleet is empty' >&2; exit 0 ;;\n  create) exit 0 ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ensureOrigin(d, "work1", m, Options{})
+	if err == nil {
+		t.Fatal("ensureOrigin created the machine although the list printed nothing on stdout")
+	}
+	if !strings.Contains(err.Error(), "nothing on stdout") {
+		t.Errorf("the refusal does not say what is wrong: %s", err.Error())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran; an unreadable fleet must not be read as an empty one")
+	}
+}
+
+// TestGuardSurfacesListStderr: when the list fails, the plugin's stderr
+// is the diagnostic the operator needs. It must reach the error.
+func TestGuardSurfacesListStderr(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	dir := filepath.Join(d.Dir, "origins", "fake")
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo 'quota exceeded: maxMachines 1' >&2; exit 3 ;;\n  create) exit 0 ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ensureOrigin(d, "work1", m, Options{})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "maxMachines") {
+		t.Errorf("the plugin's stderr did not reach the error: %s", err.Error())
+	}
+}
+
 // TestGuardRefusesWhenOriginHasNoListVerb: an origin the kit cannot list
 // cannot be guarded. The kit refuses rather than creating blind.
 func TestGuardRefusesWhenOriginHasNoListVerb(t *testing.T) {

@@ -4,6 +4,7 @@
 package apply
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -123,6 +124,46 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 		return string(out), -1, err
 	}
 	return string(out), 0, nil
+}
+
+// runCaptureSplit is runCaptureTimeout with stderr kept apart from
+// stdout. The create guard parses stdout as the origin's inventory, so a
+// diagnostic the plugin prints on stderr must not be able to corrupt
+// it; callers that only need stdout+exit code use runCaptureTimeout,
+// which merges the streams as before.
+func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
+	ctx := context.Background()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
+	cmd.Env = os.Environ()
+	for k, v := range extraEnv {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	if timeout > 0 {
+		// Killing the plugin is not enough: a grandchild that inherited
+		// the output pipe would hold the read open until it exits.
+		// WaitDelay bounds that wait after the context fires.
+		cmd.WaitDelay = 5 * time.Second
+	}
+	err = cmd.Run()
+	stdout, stderr = outBuf.String(), errBuf.String()
+	if err != nil {
+		if ctx.Err() != nil {
+			return stdout, stderr, -1, ctx.Err()
+		}
+		if ee, ok := err.(*exec.ExitError); ok {
+			return stdout, stderr, ee.ExitCode(), nil
+		}
+		return stdout, stderr, -1, err
+	}
+	return stdout, stderr, 0, nil
 }
 
 // --- small helpers --------------------------------------------------------

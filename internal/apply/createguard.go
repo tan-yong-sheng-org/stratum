@@ -46,7 +46,7 @@ func (e *guardError) Error() string {
 		fmt.Fprintf(&b, "\nconfig.toml names %s for origin %q.",
 			strings.Join(quoteAll(e.Known), ", "), e.Instance)
 	}
-	fmt.Fprintf(&b, "\nrename the machine instead (stratum rename), or pass --allow-unlisted %s to assert it is disposable.",
+	fmt.Fprintf(&b, "\nrename the machine through the vendor's own tooling so the names match, or pass --allow-unlisted %s to assert it is disposable.",
 		strings.Join(quoteAll(e.Unlisted), " --allow-unlisted "))
 	return b.String()
 }
@@ -103,13 +103,20 @@ func guardCreate(d *config.Doc, instance string, m config.Machine, machine strin
 		return err
 	}
 
-	out, code, err := runCaptureTimeout(script, []string{"list"}, env, 30*time.Second)
+	out, errOut, code, err := runCaptureSplit(script, []string{"list"}, env, 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("origin %q list: %w", instance, err)
 	}
 	if code != 0 {
-		return fmt.Errorf("origin %q list exited %d, so apply cannot tell whether it already holds a machine this config does not name; refusing to create %q: %s",
-			instance, code, machine, sanitizeOutput(out))
+		return fmt.Errorf("origin %q list exited %d, so apply cannot tell whether it already holds a machine this config does not name; refusing to create %q: %s%s",
+			instance, code, machine, sanitizeOutput(out), sanitizeStderr(errOut))
+	}
+	if strings.TrimSpace(out) == "" && strings.TrimSpace(errOut) != "" {
+		// A plugin that prints its answer on the wrong stream hands the
+		// guard an empty fleet, which reads as "nothing to protect".
+		// Empty stdout with diagnostics on stderr is unknown, not empty.
+		return fmt.Errorf("origin %q list printed nothing on stdout but diagnostics on stderr, so apply cannot read the fleet; refusing to create %q: %s",
+			instance, machine, sanitizeOutput(errOut))
 	}
 	held, err := parseListedMachines(out)
 	if err != nil {
@@ -228,6 +235,17 @@ func parseListedMachines(out string) ([]string, error) {
 // characters (including the ESC that starts ANSI sequences) become '?',
 // and the result is capped so a runaway plugin cannot flood the
 // terminal.
+// sanitizeStderr renders a plugin's stderr for an error message. It is
+// empty when the plugin said nothing, so callers can append it without
+// leaving a dangling separator.
+func sanitizeStderr(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	return " (stderr: " + sanitizeOutput(s) + ")"
+}
+
 func sanitizeOutput(s string) string {
 	const max = 400
 	var b strings.Builder

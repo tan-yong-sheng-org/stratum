@@ -140,6 +140,17 @@ The `list` output is read as either a JSON array of objects with a `name`
 field (the instabox shape) or plain lines, one name each. Any other shape
 is an error, not an empty list.
 
+That shape is a contract every origin plugin must meet, and today only
+instabox has been checked against it. altare's `list` wraps `altr
+servers --json`, whose output shape is unverified: if it emits an
+object, JSON-lines or a table, every create on an altare origin is
+refused. That fails closed, but it breaks the feature for that plugin.
+Verifying each bundled origin against the parser is a follow-up.
+
+The guard reads stdout only. A plugin that prints its answer on stderr
+leaves stdout empty, which the guard treats as unknown - not as an
+empty fleet - when stderr carries diagnostics.
+
 The override is `--allow-unlisted NAME`, and it must name EVERY unlisted
 machine on the origin. It is not a global boolean: an operator who says
 "build-runner is disposable" has said nothing about the next machine that
@@ -155,5 +166,7 @@ machines. No machine was created.
 - `stratum inventory`: vendor-side machines per origin, diffed against
   config, reporting match, missing and unlisted. Closes the `plan` blind
   spot and gives the intended web UI its first view.
+- Verify every bundled origin's `list` output against the parser
+  contract above (altare first).
 - Components whose `probe` checks the outcome rather than the binary, so a
   declared `daemon = true` that never installed reports drift.

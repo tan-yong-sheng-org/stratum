@@ -127,10 +127,23 @@ case "$verb" in
     # Every page, so the guard sees the whole fleet. The create guard
     # trusts this output to decide whether the account already holds a
     # machine, so a machine on a later page must not be invisible.
+    #
+    # The API's pagination contract was verified live on 2026-12-07:
+    # {"machines": [...], "nextCursor": null|string}. nextCursor is the
+    # only continuation signal the API sends; a null or empty cursor is
+    # the end of the fleet.
     ALL="$(mktemp)"
     LIST_PATH="/machines"
-    trap 'rm -f "$ALL" "$API_BODY_FILE" 2>/dev/null || true' RETURN
+    # EXIT, not RETURN: a top-level script's RETURN trap never fires, so
+    # the temp files would leak on every list call.
+    trap 'rm -f "$ALL" "$ALL.cursor" "${API_BODY_FILE:-}" 2>/dev/null || true' EXIT
+    pages=0
     while :; do
+      pages=$((pages + 1))
+      # A cursor that never advances (a server that ignores the cursor
+      # parameter, say) must not loop until the guard's timeout: fail
+      # fast instead.
+      [ "$pages" -le 100 ] || { echo "    [FAIL] list machines: pagination did not terminate after 100 pages" >&2; exit 2; }
       api GET "$LIST_PATH"
       [ "$API_CODE" = "200" ] || api_fail "list machines"
       # Parse the page into the accumulated array and the next cursor.
@@ -154,7 +167,10 @@ except Exception:
 all_machines.extend(d["machines"])
 with open(sys.argv[2], "w") as f: json.dump(all_machines, f)
 cursor = d.get("nextCursor") or d.get("next_cursor") or ""
-with open(sys.argv[2] + ".cursor", "w") as f: f.write(str(cursor))
+if not isinstance(cursor, str):
+    sys.stderr.write("list: nextCursor is %s, not a string; refusing to guess the pagination\n" % type(cursor).__name__)
+    sys.exit(2)
+with open(sys.argv[2] + ".cursor", "w") as f: f.write(cursor)
 PY
       rm -f "$API_BODY_FILE"
       [ "$rc" -eq 0 ] || exit 2
