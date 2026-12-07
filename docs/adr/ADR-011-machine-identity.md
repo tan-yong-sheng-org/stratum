@@ -4,7 +4,7 @@
 
 Partially implemented - 2026-12-08. The `create` guard (decision 4) is
 implemented and verified against the live fleet: `internal/apply/createguard.go`,
-the `--allow-unlisted NAME` flag on `apply` and `update`. The `rename`
+the `--allow-unlisted INSTANCE:NAME` flag on `apply` and `update`. The `rename`
 verb (decision 2) does not exist yet.
 
 The incident below is no longer live. The config was reverted to the
@@ -151,10 +151,11 @@ The guard reads stdout only. A plugin that prints its answer on stderr
 leaves stdout empty, which the guard treats as unknown - not as an
 empty fleet - when stderr carries diagnostics.
 
-The override is `--allow-unlisted NAME`, and it must name EVERY unlisted
-machine on the origin. It is not a global boolean: an operator who says
-"build-runner is disposable" has said nothing about the next machine that
-shows up.
+The override is `--allow-unlisted INSTANCE:NAME`, and it must name EVERY
+unlisted machine on that origin instance. It is not a global boolean:
+an operator who says "work1:build-runner is disposable" has said nothing
+about the next machine that shows up, and the instance prefix keeps the
+same machine name on two origins two separate assertions.
 
 Verified against the live fleet on 2026-12-08: with a config that
 reintroduced the incident (machine key `work1` on origin `work1`, whose
