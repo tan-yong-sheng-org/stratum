@@ -402,6 +402,64 @@ func TestClearClientRecordsCoversRemovedClients(t *testing.T) {
 	}
 }
 
+func TestRecordClientLinkHashSidecarIsNotFollowed(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
+	if err := os.MkdirAll(clientRecordDir(d, "t3"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := clientRecordPath(d, "t3", "dev-box")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := clientHashPath(d, "t3", "dev-box")
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("deadbeef\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, path); err != nil {
+		t.Fatal(err)
+	}
+	if !recordClientLink(d, "t3", "dev-box", "newhash") {
+		// A failed sidecar write means false; the safety property is
+		// that it does not modify the symlink target or trust it.
+	}
+	if got, err := os.ReadFile(outside); err != nil || strings.TrimSpace(string(got)) != "deadbeef" {
+		t.Fatalf("the symlink target was written through: %q %v", got, err)
+	}
+	if clientLinkCurrent(d, "t3", "dev-box", "newhash") {
+		t.Fatal("a symlink hash sidecar was trusted")
+	}
+}
+
+func TestSweepKeepsTheKeepListForALaterRetry(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
+	rec := clientRecordPath(d, "t3", "dev-box")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !recordClientLink(d, "t3", "dev-box", "hash") {
+		t.Fatal("could not write client hash")
+	}
+	if err := sweepClientRecords(d, "dev-box", "t3"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := pendingSweepKeep(d, "dev-box")
+	if err != nil || len(loaded) != 1 || loaded[0] != "t3" {
+		t.Fatalf("pending keep list = %v, %v", loaded, err)
+	}
+	if err := sweepClientRecords(d, "dev-box", loaded...); err != nil {
+		t.Fatal(err)
+	}
+	if !clientLinked(d, "t3", "dev-box") {
+		t.Fatal("the kept record was deleted by retry")
+	}
+}
+
 // TestRecordClientLinkFailureRemovesTheRecord: a record without its
 // hash cannot prove the link matches the config, so a failed hash write
 // must not leave one behind - the next apply would adopt it as a

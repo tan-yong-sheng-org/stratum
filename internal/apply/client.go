@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -36,7 +37,23 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	if err != nil {
 		return err
 	}
-	if !force && clientLinkCurrent(mc.d, name, mc.name, lockfile.ConfigHash(merged)) {
+
+	// The link depends on values resolved from the origin, not only on
+	// the client config: the public URL (explicit or derived from the
+	// origin's url verb) and the SSH config the origin hands out. A
+	// rotated URL or key leaves the config hash unchanged, so they are
+	// resolved here and folded into the compared hash. Otherwise a
+	// changed origin URL would keep the old pairing.
+	publicURL := configString(merged, "public_url", "")
+	if publicURL == "" {
+		publicURL = clientPortURL(mc, configString(merged, "port", ""))
+	}
+	sshConfig := clientSSHConfig(mc)
+	linkHash := lockfile.ConfigHash(merged) + "\n" +
+		"public_url=" + publicURL + "\n" +
+		"ssh_config=" + sshConfig
+
+	if !force && clientLinkCurrent(mc.d, name, mc.name, linkHash) {
 		fmt.Printf("[skip] client %s already linked\n", name)
 		return nil
 	}
@@ -59,10 +76,6 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	ttl := configString(merged, "ttl", "15m")
 	label := configString(merged, "label", name)
 	access := configString(merged, "access", "full-access")
-	publicURL := configString(merged, "public_url", "")
-	if publicURL == "" {
-		publicURL = clientPortURL(mc, configString(merged, "port", ""))
-	}
 
 	remoteOut, code, err := mc.captureOutput(fmt.Sprintf("bash %s %s %s %s",
 		shellQuote(remoteDir+"/"+remoteScript), shellQuote(ttl), shellQuote(label), shellQuote(publicURL)))
@@ -75,11 +88,8 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 
 	// Some clients link over SSH rather than a minted token (herdr's
 	// `hc machine add`). The origin's ssh-config verb prints a Host block;
-	// the client script parses the target and key material out of it. Empty
-	// when the origin has no ssh-config verb or it fails - the client then
-	// falls back to whatever its remote script printed.
-	sshConfig := clientSSHConfig(mc)
-
+	// the client script parses the target and key material out of it. The
+	// block was resolved before the skip check, so it is in the hash.
 	linkPath := filepath.Join(localDir, localScript)
 	// The fourth argument is the machine name. Clients that record what they
 	// linked (t3's environment id, for example) key it by machine so the
@@ -104,7 +114,7 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	// recorded link still matches the config. A failed hash write leaves
 	// no proof of the link; the warning is printed and the next apply
 	// re-links.
-	_ = recordClientLink(mc.d, name, mc.name, lockfile.ConfigHash(merged))
+	_ = recordClientLink(mc.d, name, mc.name, linkHash)
 	return nil
 }
 
@@ -167,7 +177,8 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 	path := filepath.Join(dir, machine+".hash")
 	// The hash sidecar must be a regular file: a symlink there could
 	// make a stale record look current, and the skip signal has to
-	// fail closed the same way the record and marker checks do.
+	// fail closed the same way the record and marker checks do. Lstat
+	// first, so a broken symlink is not mistaken for "no hash".
 	haveHash := false
 	got, err := os.ReadFile(path)
 	if err == nil {
@@ -229,8 +240,25 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 		fmt.Printf("[warn] could not create client link record dir: %v\n", err)
 		return false
 	}
-	if err := os.WriteFile(path, []byte(configHash+"\n"), 0o644); err != nil {
-		fmt.Printf("[warn] could not write client link hash %s: %v\n", path, err)
+	var oerr error
+	if info, lerr := os.Lstat(path); lerr == nil && !info.Mode().IsRegular() {
+		// A symlink (or a directory) at the hash path: refuse to write
+		// through it, the same way the read side refuses to trust it.
+		oerr = fmt.Errorf("not a regular file")
+	} else if lerr != nil && !os.IsNotExist(lerr) {
+		oerr = lerr
+	} else {
+		f, ferr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o644)
+		if ferr == nil {
+			_, ferr = f.WriteString(configHash + "\n")
+			if cerr := f.Close(); ferr == nil {
+				ferr = cerr
+			}
+		}
+		oerr = ferr
+	}
+	if oerr != nil {
+		fmt.Printf("[warn] could not write client link hash %s: %v\n", path, oerr)
 		// The record cannot prove its link matches the config. Remove
 		// it; when it cannot be removed, leave the adoption marker so
 		// the next apply re-links instead of adopting a baseline the
@@ -350,6 +378,19 @@ func sweepClientRecords(d *config.Doc, machine string, keep ...string) error {
 		}
 		return err
 	}
+	if len(keep) > 0 {
+		// The sweep succeeded, but the kept records must stay kept:
+		// a later recreate sweeps with no keep list and would delete
+		// them. The marker records them until that sweep runs.
+		pending := sweepPendingPath(d, machine)
+		if merr := os.MkdirAll(filepath.Dir(pending), 0o755); merr != nil {
+			return fmt.Errorf("record kept client link records: %w", merr)
+		}
+		if werr := os.WriteFile(pending, []byte(strings.Join(keep, "\n")+"\n"), 0o644); werr != nil {
+			return fmt.Errorf("record kept client link records: %w", werr)
+		}
+		return nil
+	}
 	if err := os.Remove(sweepPendingPath(d, machine)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("clear sweep-pending marker: %w", err)
 	}
@@ -357,10 +398,15 @@ func sweepClientRecords(d *config.Doc, machine string, keep ...string) error {
 }
 
 // pendingSweepKeep reads the client names a pending sweep must preserve.
-func pendingSweepKeep(d *config.Doc, machine string) []string {
+// An unreadable marker is an error: treating it as an empty list would
+// delete the records the previous sweep deliberately kept.
+func pendingSweepKeep(d *config.Doc, machine string) ([]string, error) {
 	data, err := os.ReadFile(sweepPendingPath(d, machine))
 	if err != nil {
-		return nil
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read sweep-pending marker: %w", err)
 	}
 	var keep []string
 	for _, line := range strings.Split(string(data), "\n") {
@@ -368,7 +414,7 @@ func pendingSweepKeep(d *config.Doc, machine string) []string {
 			keep = append(keep, line)
 		}
 	}
-	return keep
+	return keep, nil
 }
 
 // sweepPendingPath is the sentinel file for a machine whose link-record

@@ -168,6 +168,9 @@ for e in envs:
         && echo "    [note] recorded environment id for $MACHINE in $LINKS_DIR/$MACHINE.json"
     fi
   else
+    # A record from a previous link names that link's environment, which
+    # this run just replaced: leaving it lets the next apply skip on it.
+    rm -f "$LINKS_DIR/$MACHINE.json" "$LINKS_DIR/$MACHINE.hash" "$LINKS_DIR/$MACHINE.prehash" 2>/dev/null
     echo "    [note] could not look up the environment id; no record written, unlink will match by URL"
   fi
 fi

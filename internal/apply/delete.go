@@ -127,12 +127,20 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	// that record holds the environment id needed to finish unlinking.
 	unlinked := []string{}
 	for _, clientName := range m.Clients {
+		segment := filepath.Base(clientRecordDir(d, clientName))
 		if err := unlinkClient(d, clientName, opts.Host); err != nil {
 			fmt.Printf("[warn] client %s unlink failed: %v\n", clientName, err)
 			// Its record is the recovery data for a link that may still
 			// be live; keep it out of the sweep.
-			unlinked = append(unlinked, filepath.Base(clientRecordDir(d, clientName)))
+			unlinked = append(unlinked, segment)
 			continue
+		}
+		// The unlink scripts exit 0 when they deliberately preserve the
+		// record - the link state is unknown, or the environment is
+		// still linked. A record that survived a successful unlink is
+		// that recovery data, so it is kept too.
+		if clientLinked(d, clientName, opts.Host) {
+			unlinked = append(unlinked, segment)
 		}
 	}
 	// The machine is gone, so its lockfile goes with it. The record of a

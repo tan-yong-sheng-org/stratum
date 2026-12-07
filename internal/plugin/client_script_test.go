@@ -262,6 +262,39 @@ func TestUnlinkKeepsANonObjectRecord(t *testing.T) {
 	}
 }
 
+// TestUnlinkAcceptsAListWithAnIdlessEntry: an environment without an id
+// is real - link.sh handles it - so one such entry must not make the
+// whole list unreadable and fail every unlink.
+func TestUnlinkAcceptsAListWithAnIdlessEntry(t *testing.T) {
+	f := newUnlinkFixture(t)
+	stdout, _, exit := f.run(t, `[{"label":"dev-box","urls":["https://dev-box.example"]},{"environmentId":"env-123","label":"dev-box"}]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+}
+
+// TestUnlinkKeepsARecordWithANonStringID: a record whose id is a number
+// or null names no environment. It is unknown state and survives.
+func TestUnlinkKeepsARecordWithANonStringID(t *testing.T) {
+	for _, body := range []string{`{"environment_id": 123}`, `{"environment_id": null}`} {
+		f := newUnlinkFixture(t)
+		rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+		if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stdout, _, exit := f.run(t, `[]`, false)
+		if exit != 0 {
+			t.Fatalf("unlink exited %d for %s; stdout %q", exit, body, stdout)
+		}
+		if _, err := os.Stat(rec); err != nil {
+			t.Fatalf("a record with a non-string id (%s) was deleted", body)
+		}
+	}
+}
+
 // TestUnlinkRejectsAnUnsafeMachineName: the name is interpolated into
 // record paths, so slashes and dot-dot must be refused.
 func TestUnlinkRejectsAnUnsafeMachineName(t *testing.T) {

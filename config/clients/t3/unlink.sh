@@ -78,14 +78,20 @@ fetch_list() {
   printf '%s' "$out" | python3 -c '
 import json, sys
 raw = sys.stdin.read()
-def valid(d):
-    return isinstance(d, list) and all(
-        isinstance(e, dict) and isinstance(e.get("environmentId"), str)
-        and e["environmentId"] for e in d
+def valid(d, allow_empty):
+    if not isinstance(d, list):
+        return False
+    if not d:
+        return allow_empty
+    # Entries without an id are real - link.sh handles them - so the
+    # shape that says "this is the fleet" is a list of objects with at
+    # least one usable id, not an id on every entry.
+    return all(isinstance(e, dict) for e in d) and any(
+        isinstance(e.get("environmentId"), str) and e["environmentId"] for e in d
     )
 try:
     cand = json.loads(raw)
-    d = cand if valid(cand) else None
+    d = cand if valid(cand, True) else None
 except Exception:
     d = None
 if d is None:
@@ -102,7 +108,7 @@ if d is None:
             cand, _ = dec.raw_decode(raw, i)
         except Exception:
             continue
-        if valid(cand) and cand:
+        if valid(cand, False) and cand:
             d = cand
             break
 if d is None:
@@ -171,7 +177,11 @@ if [ -f "$RECORDED" ]; then
   # readable JSON": both fall back to matching, but the note says which.
   RECORDED_ID="$(python3 -c 'import json,sys
 try:
-    print(json.load(open(sys.argv[1])).get("environment_id",""))
+    r = json.load(open(sys.argv[1]))
+    eid = r.get("environment_id") if isinstance(r, dict) else None
+    # A non-string id (null, a number) is not an id: print nothing, not
+    # the Python rendering of None.
+    print(eid if isinstance(eid, str) else "")
 except Exception:
     print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)"
   if [ "$RECORDED_ID" = "PARSE_ERROR" ]; then
@@ -213,7 +223,8 @@ try:
     if not isinstance(r, dict):
         print("PARSE_ERROR")
     else:
-        print(r.get("environment_id") or "")
+        eid = r.get("environment_id")
+        print(eid if isinstance(eid, str) else "")
 except Exception:
     print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)"
     if [ "$RECORDED_ID_KEEP" = "PARSE_ERROR" ]; then
@@ -270,7 +281,11 @@ if [ -f "$RECORDED" ]; then
   # survive rather than be deleted on a guess.
   RECORDED_ID_NOW="$(python3 -c 'import json,sys
 try:
-    print(json.load(open(sys.argv[1])).get("environment_id",""))
+    r = json.load(open(sys.argv[1]))
+    eid = r.get("environment_id") if isinstance(r, dict) else None
+    # A non-string id (null, a number) is not an id: print nothing, not
+    # the Python rendering of None.
+    print(eid if isinstance(eid, str) else "")
 except Exception:
     print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)"
   if [ "$RECORDED_ID_NOW" = "$ENV_ID" ]; then
