@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -23,24 +24,12 @@ import (
 // The guard is a refusal, not a repair. Picking which of two names the
 // operator meant is the inference that caused the incident.
 
-// guardResult is the outcome of one guard check.
-type guardResult struct {
-	// Unlisted holds machine names the origin has that the config does
-	// not name for this origin instance.
-	Unlisted []string
-	// Known holds machine names the config does name for this origin
-	// instance. Used in the refusal message, so the operator can see
-	// which machine the config expected.
-	Known []string
-}
-
 // guardError says the guard refused to create.
 type guardError struct {
-	Instance  string   // the origin instance, e.g. "work1"
-	Machine   string   // the machine apply wanted to create
-	Unlisted  []string // machines the origin holds that config does not name
-	Known     []string // machines config names for this origin
-	Allowable bool     // whether --allow-unlisted covers this machine
+	Instance string   // the origin instance, e.g. "work1"
+	Machine  string   // the machine apply wanted to create
+	Unlisted []string // machines the origin holds that config does not name
+	Known    []string // machines config names for this origin
 }
 
 func (e *guardError) Error() string {
@@ -114,13 +103,13 @@ func guardCreate(d *config.Doc, instance string, m config.Machine, machine strin
 		return err
 	}
 
-	out, code, err := runCapture(script, []string{"list"}, env)
+	out, code, err := runCaptureTimeout(script, []string{"list"}, env, 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("origin %q list: %w", instance, err)
 	}
 	if code != 0 {
 		return fmt.Errorf("origin %q list exited %d, so apply cannot tell whether it already holds a machine this config does not name; refusing to create %q: %s",
-			instance, code, machine, strings.TrimSpace(out))
+			instance, code, machine, sanitizeOutput(out))
 	}
 	held, err := parseListedMachines(out)
 	if err != nil {
@@ -205,9 +194,13 @@ func parseListedMachines(out string) ([]string, error) {
 		}
 		names := make([]string, 0, len(items))
 		for _, it := range items {
-			if it.Name != "" {
-				names = append(names, it.Name)
+			// An entry with no usable name is a contract violation, not
+			// a machine to skip: dropping it would let the guard pass
+			// on an origin that does hold machines.
+			if strings.TrimSpace(it.Name) == "" {
+				return nil, fmt.Errorf("the list output has an entry with no name; cannot tell what machines the origin holds")
 			}
+			names = append(names, it.Name)
 		}
 		return names, nil
 	}
@@ -219,11 +212,40 @@ func parseListedMachines(out string) ([]string, error) {
 	}
 	var names []string
 	for _, line := range strings.Split(trimmed, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		// Keep the name verbatim apart from a CR: whitespace inside a
+		// name is the vendor's business, and trimming here could turn a
+		// machine the config does not name into one it does.
+		line = strings.TrimSuffix(line, "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		names = append(names, line)
 	}
 	return names, nil
+}
+
+// sanitizeOutput makes vendor bytes safe to print in an error: control
+// characters (including the ESC that starts ANSI sequences) become '?',
+// and the result is capped so a runaway plugin cannot flood the
+// terminal.
+func sanitizeOutput(s string) string {
+	const max = 400
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if n >= max {
+			b.WriteString("...")
+			break
+		}
+		n++
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			b.WriteByte('?')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }

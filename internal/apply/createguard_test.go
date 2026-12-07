@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -346,6 +347,16 @@ func TestParseListedMachines(t *testing.T) {
 		{name: "plain lines", in: "build-runner\ndev-box\n", want: []string{"build-runner", "dev-box"}},
 		{name: "json object", in: `{"machines":[]}`, err: true},
 		{name: "not json at all", in: "<<error>>", want: []string{"<<error>>"}},
+		// An entry with no usable name is a contract violation: dropping
+		// it would let the guard pass on an origin that holds machines.
+		{name: "json entry without a name", in: `[{"id":"abc"}]`, err: true},
+		{name: "json entry with blank name", in: `[{"name":"  "}]`, err: true},
+		{name: "json null entry", in: `[null]`, err: true},
+		{name: "json two named entries", in: `[{"name":"a"},{"name":"b"}]`, want: []string{"a", "b"}},
+		// Plain-line names are kept verbatim: trimming could turn a
+		// machine the config does not name into one it does.
+		{name: "line keeps leading space", in: "dev-box\n padded", want: []string{"dev-box", " padded"}},
+		{name: "crlf lines", in: "dev-box\r\nother\r\n", want: []string{"dev-box", "other"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -368,5 +379,36 @@ func TestParseListedMachines(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRunCaptureTimeout(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "slow.sh")
+	if err := os.WriteFile(script, []byte("#!/usr/bin/env bash\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, _, err := runCaptureTimeout(script, nil, nil, 200*time.Millisecond)
+	if err == nil {
+		t.Fatal("runCaptureTimeout returned no error for a hung plugin")
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatalf("runCaptureTimeout did not kill the plugin promptly: %v", time.Since(start))
+	}
+}
+
+func TestSanitizeOutput(t *testing.T) {
+	got := sanitizeOutput("line1\x1b[2Jline2\n\tindented")
+	want := "line1?[2Jline2\n\tindented"
+	if got != want {
+		t.Fatalf("sanitizeOutput = %q, want %q", got, want)
+	}
+	long := sanitizeOutput(strings.Repeat("x", 500))
+	if !strings.HasSuffix(long, "...") {
+		t.Fatalf("sanitizeOutput did not mark truncation: %q", long)
+	}
+	if len(long) > 410 {
+		t.Fatalf("sanitizeOutput did not cap long output: %d chars", len(long))
 	}
 }
