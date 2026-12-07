@@ -150,7 +150,7 @@ case "$verb" in
       # Anything unexpected is an error, never an empty fleet - "[]"
       # would let the guard create a second machine.
       rc=0
-      python3 - "$API_BODY_FILE" "$ALL" <<'PY' || rc=$?
+      python3 - "$API_BODY_FILE" "$ALL" "$pages" <<'PY' || rc=$?
 import json, sys
 try:
     with open(sys.argv[1]) as f:
@@ -174,6 +174,13 @@ if not isinstance(d, dict) or not isinstance(d.get("machines"), list):
 try:
     with open(sys.argv[2]) as f: acc_raw = f.read()
 except FileNotFoundError:
+    if len(sys.argv) > 3 and sys.argv[3] != "1":
+        # Page 1 is the only iteration where a missing accumulator is
+        # legitimate (mktemp creates it empty; an external cleanup could
+        # remove it). On later pages the file held earlier machines, and
+        # starting over would report a truncated fleet.
+        sys.stderr.write("list: accumulated page state vanished after earlier pages; refusing to report a partial fleet\n")
+        sys.exit(2)
     acc_raw = ""
 except Exception as e:
     # The accumulator exists but is unreadable: starting over from
@@ -229,7 +236,14 @@ PY
       [ "$rc" -eq 0 ] || exit 2
       # Read the cursor without stripping bytes: command substitution
       # drops trailing newlines, which would turn a newline-bearing
-      # cursor into the empty string and end pagination early.
+      # cursor into the empty string and end pagination early. A cursor
+      # file that is missing or unreadable is not end-of-fleet: Python
+      # writes it on every successful page, so its absence means
+      # external interference, and guessing would truncate the fleet.
+      if [ ! -r "$ALL.cursor" ]; then
+        echo "    [FAIL] list machines: the cursor file is missing or unreadable; refusing to report a partial fleet" >&2
+        exit 2
+      fi
       CURSOR=""
       IFS= read -r -d '' CURSOR < "$ALL.cursor" || true
       rm -f "$ALL.cursor"

@@ -362,7 +362,7 @@ func TestGuardAllowsWithAllowUnlisted(t *testing.T) {
 		[]string{"exists", "list", "exec", "push", "create"})
 	t.Setenv("STRATUM_TEST_MARKER", marker)
 
-	created, err := ensureOrigin(d, "work1", m, Options{AllowUnlisted: []string{"build-runner"}})
+	created, err := ensureOrigin(d, "work1", m, Options{AllowUnlisted: []string{"work1:build-runner"}})
 	if err != nil {
 		t.Fatalf("ensureOrigin = %v, want --allow-unlisted to let the create through", err)
 	}
@@ -381,9 +381,29 @@ func TestGuardOverrideNamesOneMachine(t *testing.T) {
 		[]string{"exists", "list", "exec", "push", "create"})
 	t.Setenv("STRATUM_TEST_MARKER", marker)
 
-	_, err := ensureOrigin(d, "work1", m, Options{AllowUnlisted: []string{"dev-box"}})
+	_, err := ensureOrigin(d, "work1", m, Options{AllowUnlisted: []string{"work1:dev-box"}})
 	if err == nil {
-		t.Fatal("an override for dev-box permitted an unlisted build-runner as well")
+		t.Fatal("an override for work1:dev-box permitted an unlisted work1:build-runner as well")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the create ran")
+	}
+}
+
+// TestGuardOverrideIsScopedToTheOriginInstance: the same machine name
+// on two origin instances is two different machines. An override that
+// names work2:foo says nothing about work1:foo.
+func TestGuardOverrideIsScopedToTheOriginInstance(t *testing.T) {
+	d, m, marker := guardOrigin(t,
+		[]string{"build-runner"},
+		[]string{"work1"},
+		"owned",
+		[]string{"exists", "list", "exec", "push", "create"})
+	t.Setenv("STRATUM_TEST_MARKER", marker)
+
+	_, err := ensureOrigin(d, "work1", m, Options{AllowUnlisted: []string{"work2:build-runner"}})
+	if err == nil {
+		t.Fatal("an override for work2:build-runner permitted work1:build-runner")
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the create ran")

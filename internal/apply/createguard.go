@@ -48,8 +48,20 @@ func (e *guardError) Error() string {
 			strings.Join(quoteAll(e.Known), ", "), e.Instance)
 	}
 	fmt.Fprintf(&b, "\nrename the machine through the vendor's own tooling so the names match, or pass --allow-unlisted %s to assert it is disposable.",
-		strings.Join(quoteAll(e.Unlisted), " --allow-unlisted "))
+		strings.Join(quoteAll(e.scopedUnlisted()), " --allow-unlisted "))
 	return b.String()
+}
+
+// scopedUnlisted renders the unlisted machines as instance:name, the
+// form --allow-unlisted takes: the same machine name on two origin
+// instances is two different machines, and the override must name the
+// one the operator meant.
+func (e *guardError) scopedUnlisted() []string {
+	out := make([]string, len(e.Unlisted))
+	for i, u := range e.Unlisted {
+		out[i] = e.Instance + ":" + u
+	}
+	return out
 }
 
 func quoteAll(names []string) []string {
@@ -145,14 +157,21 @@ func guardCreate(d *config.Doc, instance string, m config.Machine, machine strin
 	// naming one of two still orphans the other.
 	allowed := true
 	for _, u := range unlisted {
-		if !contains(allowUnlisted, u) {
+		// The override is scoped to the origin instance: the same
+		// machine name on two origins is two different machines, and
+		// naming one asserts nothing about the other.
+		if !contains(allowUnlisted, instance+":"+u) {
 			allowed = false
 			break
 		}
 	}
 	if allowed {
+		scoped := make([]string, len(unlisted))
+		for i, u := range unlisted {
+			scoped[i] = instance + ":" + u
+		}
 		fmt.Printf("[ok] origin %s holds unlisted machine(s) %s; allowed by --allow-unlisted\n",
-			instance, strings.Join(quoteAll(unlisted), ", "))
+			instance, strings.Join(quoteAll(scoped), ", "))
 		return nil
 	}
 

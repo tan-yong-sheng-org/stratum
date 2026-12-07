@@ -72,20 +72,20 @@ Usage:
                                  delete an ejected plugin
   stratum plan [dir] [--host NAME]   print the ordered deploy steps
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
-                                 [--allow-unlisted NAME]
+                                 [--allow-unlisted INSTANCE:NAME]
                                  execute the deploy steps; unchanged components
                                  are skipped, --force re-runs them all
-                                 --allow-unlisted NAME: create past the create
-                                 guard for a machine the origin holds that the
-                                 config does not name, asserting it disposable
+                                 --allow-unlisted INSTANCE:NAME: create past the
+                                 create guard for a machine the origin holds that
+                                 the config does not name, asserting it disposable
   stratum update [dir] [--host NAME] [--component NAME] [--dry-run]
-                                 [--allow-unlisted NAME]
+                                 [--allow-unlisted INSTANCE:NAME]
                                  upgrade components that declare update.sh;
                                  skips configure/sync (re-run install.sh IS
                                  their update) and components without update
-                                 --allow-unlisted NAME: create past the create
-                                 guard for a machine the origin holds that the
-                                 config does not name, asserting it disposable
+                                 --allow-unlisted INSTANCE:NAME: create past the
+                                 create guard for a machine the origin holds that
+                                 the config does not name, asserting it disposable
   stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge] [--force]
                                  delete a remote machine
                                  --purge: the uninstalls also remove the state they
@@ -424,19 +424,24 @@ func splitDir(args []string) (string, []string) {
 	return "", args
 }
 
-// allowUnlistedName validates the machine name given to --allow-unlisted.
+// allowUnlistedName validates the INSTANCE:NAME given to --allow-unlisted.
 //
-// The flag asserts that an unlisted machine is disposable, so a missing
-// or nonsensical value must not be treated as a name. A value that looks
-// like a flag is refused: without that check "--allow-unlisted --dry-run"
-// would swallow the flag as a machine name and turn an intended dry run
-// into a real apply.
+// The flag asserts that one unlisted machine on one origin instance is
+// disposable. The instance prefix is required: the same machine name on
+// two origins is two different machines, and a bare name would waive both.
+// A value that looks like a flag is refused: without that check
+// "--allow-unlisted --dry-run" would swallow the flag as a name and turn
+// an intended dry run into a real apply.
 func allowUnlistedName(v string) (string, error) {
 	if v == "" {
-		return "", fmt.Errorf("--allow-unlisted needs a machine name")
+		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME")
 	}
 	if strings.HasPrefix(v, "-") {
-		return "", fmt.Errorf("--allow-unlisted needs a machine name, got the flag %q", v)
+		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME, got the flag %q", v)
+	}
+	inst, name, ok := strings.Cut(v, ":")
+	if !ok || inst == "" || name == "" || strings.Contains(name, ":") {
+		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME (origin instance, colon, machine name), got %q", v)
 	}
 	return v, nil
 }

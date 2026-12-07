@@ -5,20 +5,26 @@ import (
 	"testing"
 )
 
-// The --allow-unlisted flag asserts that an unlisted machine is
-// disposable, so a missing or nonsensical value must never be accepted
-// as a machine name. In particular a value that looks like a flag would
-// otherwise be swallowed: "--allow-unlisted --dry-run" would turn an
-// intended dry run into a real apply.
+// The --allow-unlisted flag asserts that one unlisted machine on one
+// origin instance is disposable, so a missing or nonsensical value
+// must never be accepted. The value is INSTANCE:NAME: the same machine
+// name on two origins is two different machines, and a bare name would
+// waive both. A value that looks like a flag would otherwise be
+// swallowed: "--allow-unlisted --dry-run" would turn an intended dry
+// run into a real apply.
 func TestAllowUnlistedName(t *testing.T) {
 	tests := []struct {
 		in      string
 		want    string
 		wantErr bool
 	}{
-		{in: "build-runner", want: "build-runner"},
-		{in: "dev-box", want: "dev-box"},
+		{in: "work1:build-runner", want: "work1:build-runner"},
+		{in: "work2:dev-box", want: "work2:dev-box"},
 		{in: "", wantErr: true},
+		{in: "build-runner", wantErr: true},
+		{in: ":build-runner", wantErr: true},
+		{in: "work1:", wantErr: true},
+		{in: "work1:build:runner", wantErr: true},
 		{in: "--dry-run", wantErr: true},
 		{in: "-f", wantErr: true},
 		{in: "--force", wantErr: true},
@@ -48,7 +54,7 @@ func TestRunApplyRejectsAFlagAsAMachineName(t *testing.T) {
 	if err == nil {
 		t.Fatal("runApply accepted --dry-run as a machine name")
 	}
-	if !strings.Contains(err.Error(), "machine name") {
+	if !strings.Contains(err.Error(), "INSTANCE:NAME") {
 		t.Fatalf("the error does not say what is wrong: %v", err)
 	}
 }
