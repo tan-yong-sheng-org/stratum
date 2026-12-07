@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -150,7 +151,11 @@ func killProcessGroup(cmd *exec.Cmd) {
 }
 
 func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
-	ctx := context.Background()
+	// The timeout path isolates the plugin in its own process group, so
+	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
+	// so an interrupt still cancels the context and kills the group.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)

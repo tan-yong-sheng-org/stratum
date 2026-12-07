@@ -189,7 +189,13 @@ except Exception as e:
     sys.stderr.write("list: cannot read the accumulated page state (%s); refusing to report a partial fleet\n" % e)
     sys.exit(2)
 if acc_raw.strip() == "":
-    # mktemp created the file but no page has been appended yet.
+    # mktemp created the file but no page has been appended yet. On a
+    # later page an empty accumulator means the earlier machines were
+    # lost (external cleanup, a failed write), and continuing would
+    # report a truncated fleet.
+    if len(sys.argv) > 3 and sys.argv[3] != "1":
+        sys.stderr.write("list: accumulated page state is empty after earlier pages; refusing to report a partial fleet\n")
+        sys.exit(2)
     all_machines = []
 else:
     try:
@@ -244,9 +250,19 @@ PY
         echo "    [FAIL] list machines: the cursor file is missing or unreadable; refusing to report a partial fleet" >&2
         exit 2
       fi
+      # A non-empty cursor file that reads back empty is a read failure
+      # (e.g. the path was replaced by a directory, which -r accepts),
+      # not end-of-fleet: Python writes a real cursor on every
+      # non-final page.
+      CURSOR_NONEMPTY=0
+      [ -s "$ALL.cursor" ] && CURSOR_NONEMPTY=1
       CURSOR=""
       IFS= read -r -d '' CURSOR < "$ALL.cursor" || true
       rm -f "$ALL.cursor"
+      if [ "$CURSOR_NONEMPTY" = 1 ] && [ -z "$CURSOR" ]; then
+        echo "    [FAIL] list machines: the cursor file could not be read; refusing to report a partial fleet" >&2
+        exit 2
+      fi
       [ -n "$CURSOR" ] || break
       LIST_PATH="/machines?cursor=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$CURSOR")"
     done
