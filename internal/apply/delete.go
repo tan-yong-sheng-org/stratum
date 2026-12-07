@@ -131,6 +131,11 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	if err := removeLockfile(d.Dir, opts.Host); err != nil {
 		return err
 	}
+	// Same for the client link records. A failed unlink above is best
+	// effort, so the record may well still be there - and a record for a
+	// machine that no longer exists would make the next apply skip the
+	// link and report success while the client points at a dead host.
+	clearClientRecords(d, opts.Host)
 	return nil
 }
 

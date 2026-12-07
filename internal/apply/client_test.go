@@ -161,3 +161,106 @@ func TestClientLinked(t *testing.T) {
 		t.Fatal("t3's record counted for herdr-app")
 	}
 }
+
+func TestClientLinkedIgnoresNonRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A DIRECTORY named like the record is not a record.
+	if err := os.MkdirAll(rec, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("a directory counted as a link record")
+	}
+	if err := os.Remove(rec); err != nil {
+		t.Fatal(err)
+	}
+	// A SYMLINK to a real record elsewhere is not a record either.
+	target := filepath.Join(dir, "elsewhere.json")
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, rec); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("a symlink counted as a link record")
+	}
+}
+
+func TestClientLinkCurrentFollowsTheConfigHash(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// No hash sidecar yet: the link predates hash tracking, so the
+	// current config is adopted as the baseline rather than forcing a
+	// re-link of every client in the fleet.
+	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("a link with no hash sidecar did not count as current")
+	}
+	if _, err := os.Stat(clientHashPath(d, "t3", "dev-box")); err != nil {
+		t.Fatalf("the baseline hash was not written: %v", err)
+	}
+
+	recordClientLink(d, "t3", "dev-box", "hash-a")
+	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("a link with a matching hash did not count as current")
+	}
+	// A changed client config must re-link, not skip.
+	if clientLinkCurrent(d, "t3", "dev-box", "hash-b") {
+		t.Fatal("a link with a stale hash counted as current")
+	}
+}
+
+func TestClearClientRecords(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	d.Clients = map[string]*config.ClientPlugin{
+		"t3":        {Name: "t3"},
+		"herdr-app": {Name: "herdr-app"},
+	}
+	for _, client := range []string{"t3", "herdr-app"} {
+		rec := clientRecordPath(d, client, "dev-box")
+		if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		recordClientLink(d, client, "dev-box", "hash")
+	}
+
+	clearClientRecords(d, "dev-box")
+
+	for _, client := range []string{"t3", "herdr-app"} {
+		if clientLinked(d, client, "dev-box") {
+			t.Fatalf("%s record survived clearClientRecords", client)
+		}
+		if _, err := os.Stat(clientHashPath(d, client, "dev-box")); err == nil {
+			t.Fatalf("%s hash survived clearClientRecords", client)
+		}
+	}
+	// Another machine's records are untouched.
+	other := clientRecordPath(d, "t3", "build-runner")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearClientRecords(d, "dev-box")
+	if !clientLinked(d, "t3", "build-runner") {
+		t.Fatal("another machine's record was cleared")
+	}
+}

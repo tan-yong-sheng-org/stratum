@@ -10,6 +10,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 )
 
 // applyClient links one machine into a local app: it runs the client's
@@ -33,7 +34,7 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	if err != nil {
 		return err
 	}
-	if !force && clientLinked(mc.d, name, mc.name) {
+	if !force && clientLinkCurrent(mc.d, name, mc.name, lockfile.ConfigHash(merged)) {
 		fmt.Printf("[skip] client %s already linked\n", name)
 		return nil
 	}
@@ -96,7 +97,63 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		fmt.Println()
 	}
 	fmt.Printf("[ok] client %s linked\n", name)
+	// The hash goes down after the link succeeded: it records which client
+	// config produced this link, so a later apply knows whether the
+	// recorded link still matches the config.
+	recordClientLink(mc.d, name, mc.name, lockfile.ConfigHash(merged))
 	return nil
+}
+
+// clientHashPath is the path of the sidecar that records which client
+// config produced the link record next to it.
+//
+// The link record itself is written by the client's own link script, so
+// stratum cannot put a hash inside it. The sidecar is stratum's own
+// file: after a successful link it stores the config hash of the merged
+// client settings that produced the link. A later apply compares the
+// hash and re-links when the settings changed - a different port,
+// access level, label or public URL. Without it the skip would be
+// existence-only and a changed pairing would never take effect.
+func clientHashPath(d *config.Doc, client, machine string) string {
+	return filepath.Join(d.Dir, "client-links", client, machine+".hash")
+}
+
+// clientLinkCurrent reports whether the recorded link still matches the
+// client config as merged now.
+//
+// A missing hash sidecar is not a mismatch: it means the link was made
+// before stratum kept hashes, and the config it was made with is not
+// knowable. The current config is adopted as the baseline and the sidecar
+// written, so the first apply after this change does not re-link every
+// client in the fleet - which would fail against a client whose CLI is
+// busy, exactly the failure this skip exists to remove. A sidecar that
+// exists but differs is a real config change and re-links.
+func clientLinkCurrent(d *config.Doc, client, machine string, configHash string) bool {
+	if !clientLinked(d, client, machine) {
+		return false
+	}
+	path := clientHashPath(d, client, machine)
+	got, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			recordClientLink(d, client, machine, configHash)
+			return true
+		}
+		return false
+	}
+	return strings.TrimSpace(string(got)) == configHash
+}
+
+// recordClientLink stores the config hash of the link that was just made.
+func recordClientLink(d *config.Doc, client, machine, configHash string) {
+	path := clientHashPath(d, client, machine)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		fmt.Printf("[warn] could not create client link record dir: %v\n", err)
+		return
+	}
+	if err := os.WriteFile(path, []byte(configHash+"\n"), 0o644); err != nil {
+		fmt.Printf("[warn] could not write client link hash %s: %v\n", path, err)
+	}
 }
 
 // clientLinked reports whether the client plugin recorded a link for this
@@ -104,9 +161,43 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 // record is the idempotence signal apply uses to skip re-linking; its
 // absence means either never linked or linked before the record existed,
 // and both cases link again.
+//
+// The record is a regular file, not a directory or a symlink: a symlink
+// there would let anything outside the state dir decide whether apply
+// skips a link.
 func clientLinked(d *config.Doc, client, machine string) bool {
-	_, err := os.Stat(filepath.Join(d.Dir, "client-links", client, machine+".json"))
-	return err == nil
+	info, err := os.Lstat(clientRecordPath(d, client, machine))
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsRegular()
+}
+
+// clientRecordPath is the path of one client's link record for a machine.
+func clientRecordPath(d *config.Doc, client, machine string) string {
+	return filepath.Join(d.Dir, "client-links", client, machine+".json")
+}
+
+// clearClientRecords removes the link records of every client for a
+// machine.
+//
+// A record that outlives the host it describes is worse than no record at
+// all: apply would skip the link and report success while the client
+// still points at a machine that no longer exists. The two moments a
+// record goes stale are the two moments the host stops being the host the
+// record was written for - a create (the machine is new, so the old link
+// points at a different machine) and a delete (the machine is gone).
+func clearClientRecords(d *config.Doc, machine string) {
+	for client := range d.Clients {
+		for _, path := range []string{
+			clientRecordPath(d, client, machine),
+			clientHashPath(d, client, machine),
+		} {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				fmt.Printf("[warn] could not remove stale client link record %s: %v\n", path, err)
+			}
+		}
+	}
 }
 
 // clientSSHConfig asks the origin for an SSH config Host block for this

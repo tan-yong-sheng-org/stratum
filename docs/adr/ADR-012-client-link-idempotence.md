@@ -55,6 +55,15 @@ re-link a machine whose real link state was unknown.
 - This amends ADR-010: client links now do participate in skip, but on
   link-record evidence rather than the component lockfile. Re-linking
   to refresh a pairing token requires `--force`.
+- The skip is not existence-only. Stratum stores a hash of the merged
+  client settings next to the record, so a changed port, access level,
+  label or public URL re-links. A record made before stratum kept hashes
+  adopts the current config as its baseline instead of forcing a
+  re-link of the whole fleet on the first apply.
+- A link record is cleared when the machine it describes stops being that
+  machine: on a create (the host is new) and on a delete (the host is
+  gone). A record that outlived its host would make `apply` skip the
+  link and report success while the client points at a dead machine.
 - herdr-app uses the same `client-links/<client>/<machine>.json`
   convention and benefits from the same skip; `hc machine add` is
   idempotent-safe when `--force` does run it.

@@ -30,6 +30,12 @@ if [ -z "$T3_BIN" ]; then
   exit 6
 fi
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "UNLINK_FAIL: python3 is not on PATH; it is needed to read the environment list" >&2
+  echo "  Finish manually: t3 environment unlink <id>" >&2
+  exit 6
+fi
+
 if [ -z "$WANT" ]; then
   echo "UNLINK_FAIL: no machine name given" >&2
   exit 6
@@ -43,23 +49,40 @@ RECORDED="$STATE_DIR/client-links/t3/$WANT.json"
 # "no environments" from "could not look". The two are not the same: a
 # running T3 Code server owns ~/.t3/userdata and refuses every CLI call,
 # and treating that as an empty list once deleted a live link's record.
+#
+# The CLI prints notices of its own on stdout (an upgrade reminder, for
+# example), so the whole stream is not JSON. The list is the JSON array
+# inside it: python scans for the first complete array and prints it back
+# normalized. Anything that is not an array is a failure, not an empty
+# list.
 fetch_list() {
   local out
   if ! out="$("$T3_BIN" environment list --json 2>/dev/null)"; then
     return 1
   fi
-  if ! printf '%s' "$out" | python3 -c '
+  printf '%s' "$out" | python3 -c '
 import json, sys
+raw = sys.stdin.read()
 try:
-    d = json.load(sys.stdin)
+    d = json.loads(raw)
 except Exception:
-    sys.exit(1)
+    d = None
+    # The CLI may print notices before the array. Scan for the first
+    # complete array and use that.
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(raw):
+        if ch != "[":
+            continue
+        try:
+            d, _ = dec.raw_decode(raw, i)
+            break
+        except Exception:
+            continue
 if not isinstance(d, list):
     sys.exit(1)
-' 2>/dev/null; then
-    return 1
-  fi
-  printf '%s' "$out"
+json.dump(d, sys.stdout)
+' 2>/dev/null || return 1
+  return 0
 }
 
 # find_id <json> <mode>: print the environment id for this machine.
@@ -101,7 +124,11 @@ if LIST_JSON="$(fetch_list)"; then
 else
   echo "UNLINK_FAIL: 't3 environment list' failed or returned unreadable output;" >&2
   echo "  the link state is unknown, so any link record is left in place." >&2
-  echo "  A running T3 Code server owns ~/.t3/userdata; stop it and retry." >&2
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "  Note: python3 is not on PATH; it is required to read the list." >&2
+  else
+    echo "  A running T3 Code server owns ~/.t3/userdata; stop it and retry." >&2
+  fi
   exit 7
 fi
 
