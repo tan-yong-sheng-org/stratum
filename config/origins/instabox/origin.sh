@@ -133,17 +133,20 @@ case "$verb" in
     # only continuation signal the API sends; a null or empty cursor is
     # the end of the fleet.
     ALL="$(mktemp)"
+    SEEN="$(mktemp)"
     LIST_PATH="/machines"
     # EXIT, not RETURN: a top-level script's RETURN trap never fires, so
     # the temp files would leak on every list call.
-    trap 'rm -f "$ALL" "$ALL.cursor" "${API_BODY_FILE:-}" 2>/dev/null || true' EXIT
+    trap 'rm -f "$ALL" "$SEEN" "$ALL.cursor" "${API_BODY_FILE:-}" 2>/dev/null || true' EXIT
     pages=0
     while :; do
       pages=$((pages + 1))
-      # A cursor that never advances (a server that ignores the cursor
-      # parameter, say) must not loop until the guard's timeout: fail
-      # fast instead.
-      [ "$pages" -le 100 ] || { echo "    [FAIL] list machines: pagination did not terminate after 100 pages" >&2; exit 2; }
+      # A repeated cursor is the real non-termination signal: a server
+      # that ignores the cursor parameter and echoes the same one must
+      # fail fast, not after a page cap. The cap is only a safety net
+      # for a fleet that legitimately needs many pages; the guard's
+      # wall-clock timeout is the practical bound.
+      [ "$pages" -le 500 ] || { echo "    [FAIL] list machines: pagination did not terminate after 500 pages" >&2; exit 2; }
       api GET "$LIST_PATH"
       [ "$API_CODE" = "200" ] || api_fail "list machines"
       # Parse the page into the accumulated array and the next cursor.
@@ -264,7 +267,16 @@ PY
         exit 2
       fi
       [ -n "$CURSOR" ] || break
-      LIST_PATH="/machines?cursor=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$CURSOR")"
+      # URL-encode once and remember it: the encoded form has no
+      # newlines, so a line-based seen-set is exact even for cursors
+      # that carry them. A repeat means the API is not advancing.
+      ENC_CURSOR="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$CURSOR")"
+      if grep -qxF "$ENC_CURSOR" "$SEEN"; then
+        echo "    [FAIL] list machines: the cursor repeated; the API is not advancing pagination" >&2
+        exit 2
+      fi
+      printf '%s\n' "$ENC_CURSOR" >> "$SEEN"
+      LIST_PATH="/machines?cursor=$ENC_CURSOR"
     done
     cat "$ALL"
     ;;

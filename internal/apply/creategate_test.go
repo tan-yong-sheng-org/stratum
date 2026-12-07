@@ -205,7 +205,7 @@ func fakeOriginMachine(t *testing.T, createBody string) (*config.Doc, config.Mac
 	// The origin holds no other machine, so the create guard sees an
 	// empty list and lets the create through. The guard's own tests
 	// build an origin that DOES hold an unlisted machine.
-	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) exit 0 ;;\n  create) " + createBody + " ;;\nesac\nexit 0\n"
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo '[]'; exit 0 ;;\n  create) " + createBody + " ;;\nesac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

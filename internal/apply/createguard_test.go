@@ -445,7 +445,10 @@ func TestParseListedMachines(t *testing.T) {
 	}{
 		{name: "json array", in: `[{"id":"a","name":"build-runner"}]`, want: []string{"build-runner"}},
 		{name: "json array empty", in: `[]`, want: nil},
-		{name: "empty output", in: "", want: nil},
+		// Empty output is not an empty fleet: silence means the listing
+		// produced nothing, and the guard would read it as "nothing to
+		// protect".
+		{name: "empty output", in: "", err: true},
 		{name: "plain lines", in: "build-runner\ndev-box\n", want: []string{"build-runner", "dev-box"}},
 		{name: "json object", in: `{"machines":[]}`, err: true},
 		{name: "not json at all", in: "<<error>>", want: []string{"<<error>>"}},

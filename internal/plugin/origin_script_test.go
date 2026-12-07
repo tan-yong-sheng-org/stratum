@@ -260,6 +260,23 @@ func TestInstaboxListPreservesANewlineCursor(t *testing.T) {
 	}
 }
 
+// TestInstaboxListRejectsARepeatedCursor: a server that ignores the
+// cursor parameter echoes the same one forever. The page cap alone
+// would burn 500 round-trips; the seen-set fails on the first repeat.
+func TestInstaboxListRejectsARepeatedCursor(t *testing.T) {
+	page1 := `{"machines":[{"id":"m1","name":"build-runner"}],"nextCursor":"cur-2"}`
+	// The shim answers every cursor request with page2; page2 carries
+	// the same cursor again, so the second request repeats it.
+	page2 := `{"machines":[{"id":"m2","name":"dev-box"}],"nextCursor":"cur-2"}`
+	_, stderr, exit, _ := listWith(t, page1, 200, page2)
+	if exit != 2 {
+		t.Fatalf("a repeated cursor exited %d, want 2; stderr %q", exit, stderr)
+	}
+	if !strings.Contains(stderr, "repeated") {
+		t.Fatalf("the failure does not name the repeated cursor: %q", stderr)
+	}
+}
+
 // TestInstaboxListRejectsANulCursor: a NUL byte cannot round-trip
 // through `read -d ”` (it is the delimiter), so it would read back as
 // an empty cursor and end pagination early. The script must refuse it

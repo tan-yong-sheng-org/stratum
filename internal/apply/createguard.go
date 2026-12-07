@@ -116,7 +116,12 @@ func guardCreate(d *config.Doc, instance string, m config.Machine, machine strin
 		return err
 	}
 
-	out, errOut, code, err := runCaptureSplit(script, []string{"list"}, env, 30*time.Second)
+	// Two minutes: the list verb walks every page of the fleet, and the
+	// budget must cover that walk or a large-but-legitimate fleet reads
+	// as a timeout (unknown) and every create is refused. The plugin
+	// caps pagination at 500 pages and fails on a repeated cursor, so
+	// this bound is a wall-clock backstop, not the pagination guard.
+	out, errOut, code, err := runCaptureSplit(script, []string{"list"}, env, 2*time.Minute)
 	if err != nil {
 		return fmt.Errorf("origin %q list: %w", instance, err)
 	}
@@ -209,8 +214,13 @@ func configuredMachinesFor(d *config.Doc, instance string) map[string]bool {
 func parseListedMachines(out string) ([]string, error) {
 	trimmed := strings.TrimSpace(out)
 	if trimmed == "" {
-		// An origin that holds no machines legitimately prints nothing.
-		return nil, nil
+		// Empty output is not an empty fleet: no bundled plugin prints
+		// nothing for an empty fleet (instabox prints [], the others
+		// print their shape), so silence means the listing silently
+		// produced nothing - a swallowed pipeline error, a wrapper that
+		// filtered everything - and the guard would read it as
+		// "nothing to protect" and create the duplicate.
+		return nil, fmt.Errorf("the list verb printed nothing; cannot tell what machines the origin holds")
 	}
 	if strings.HasPrefix(trimmed, "[") {
 		var items []json.RawMessage
