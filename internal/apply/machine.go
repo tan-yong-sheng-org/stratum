@@ -275,16 +275,20 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		return false, fmt.Errorf("origin exists returned exit %d", code)
 	}
 
-	gate, err := acquireCreate(d, inst.Type)
-	if err != nil {
-		return false, err
-	}
 	// The create guard (ADR-011). "exists <name> says no" also means
 	// "this origin holds a machine under a different name". Creating here
 	// would make a second paid machine and orphan the first. Guarded
-	// before the create, on owned origins only.
+	// before the create, on owned origins only, and before the provider
+	// gate so a slow inventory call does not hold a pacing slot other
+	// origins need. The identity lock above already serializes this
+	// machine against a concurrent apply, so the guard does not need
+	// the gate's protection.
 	if err := guardCreate(d, *m.Origin, m, name, opts.AllowUnlisted); err != nil {
-		gate.release()
+		return false, err
+	}
+
+	gate, err := acquireCreate(d, inst.Type)
+	if err != nil {
 		return false, err
 	}
 
