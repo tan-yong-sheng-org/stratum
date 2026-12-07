@@ -503,3 +503,59 @@ func TestClientLinkHelpersRejectUnsafeNames(t *testing.T) {
 		t.Fatal("clearClientRecords accepted an unsafe machine name")
 	}
 }
+
+// The sweep is what makes a recreated machine's stale records go away.
+// When it fails, the sentinel it leaves is what makes the NEXT apply
+// retry it, even though the machine already exists and created == false.
+func TestSweepClientRecordsMarksPendingOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+
+	// An unsafe machine name fails before touching anything, and must
+	// not leave a sentinel outside the record dir.
+	if err := sweepClientRecords(d, "../escape"); err == nil {
+		t.Fatal("sweepClientRecords accepted an unsafe machine name")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "escape.sweep-pending")); !os.IsNotExist(err) {
+		t.Fatal("an unsafe sweep wrote a sentinel outside client-links/")
+	}
+
+	// A successful sweep clears records and leaves no sentinel.
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id": "abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepClientRecords(d, "dev-box"); err != nil {
+		t.Fatalf("sweepClientRecords: %v", err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("record survived the sweep")
+	}
+	if _, err := os.Stat(sweepPendingPath(d, "dev-box")); !os.IsNotExist(err) {
+		t.Fatal("a successful sweep left its sentinel behind")
+	}
+
+	// A sentinel with a stale record: the sweep the sentinel asks for
+	// clears both.
+	if err := os.WriteFile(rec, []byte(`{"environment_id": "abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(sweepPendingPath(d, "dev-box")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sweepPendingPath(d, "dev-box"), []byte("retry\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepClientRecords(d, "dev-box"); err != nil {
+		t.Fatalf("sweepClientRecords: %v", err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("record survived the retried sweep")
+	}
+	if _, err := os.Stat(sweepPendingPath(d, "dev-box")); !os.IsNotExist(err) {
+		t.Fatal("the retried sweep left its sentinel behind")
+	}
+}

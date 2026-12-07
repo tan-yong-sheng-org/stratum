@@ -169,7 +169,9 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 			return false
 		}
 		marker := filepath.Join(dir, machine+".prehash")
-		if _, err := os.Stat(marker); err == nil {
+		// Lstat, not Stat: a symlink - even a broken one - is a marker
+		// someone left, and its presence must fail closed.
+		if _, err := os.Lstat(marker); err == nil {
 			// Already adopted once. The sidecar is missing for another
 			// reason, so the link cannot be shown to match the config.
 			return false
@@ -244,7 +246,14 @@ func clientLinked(d *config.Doc, client, machine string) bool {
 	if err != nil {
 		return false
 	}
-	return json.Valid(data)
+	// Any JSON value passes json.Valid, including null and strings;
+	// the clients write objects, so require one. A stray valid value
+	// is not a link record.
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal(data, &record); err != nil {
+		return false
+	}
+	return record != nil
 }
 
 // recordSafeName reports whether name can be used as a file name under
@@ -260,6 +269,39 @@ func recordSafeName(name string) bool {
 // clientRecordPath is the path of one client's link record for a machine.
 func clientRecordPath(d *config.Doc, client, machine string) string {
 	return filepath.Join(clientRecordDir(d, client), machine+".json")
+}
+
+// sweepClientRecords clears a machine's link records and, when the
+// clear fails, leaves a sentinel so the next apply retries it. A create
+// that succeeds and then fails to clear leaves the machine existing with
+// stale records; without the sentinel the retry sees created == false
+// and never sweeps again, so a surviving record would skip the link to
+// the new host.
+func sweepClientRecords(d *config.Doc, machine string) error {
+	// The sentinel is a file named after the machine too; refuse unsafe
+	// names before either half runs.
+	if !recordSafeName(machine) {
+		return fmt.Errorf("machine %q is not a plain name; client link records not cleared", machine)
+	}
+	if err := clearClientRecords(d, machine); err != nil {
+		pending := sweepPendingPath(d, machine)
+		if werr := os.MkdirAll(filepath.Dir(pending), 0o755); werr == nil {
+			if werr := os.WriteFile(pending, []byte("retry\n"), 0o644); werr != nil {
+				return fmt.Errorf("%w (and could not mark the sweep pending: %v)", err, werr)
+			}
+		}
+		return err
+	}
+	if err := os.Remove(sweepPendingPath(d, machine)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("clear sweep-pending marker: %w", err)
+	}
+	return nil
+}
+
+// sweepPendingPath is the sentinel file for a machine whose link-record
+// sweep still owes a retry.
+func sweepPendingPath(d *config.Doc, machine string) string {
+	return filepath.Join(d.Dir, "client-links", machine+".sweep-pending")
 }
 
 // clearClientRecords removes the link records of every client for a

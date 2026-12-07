@@ -115,9 +115,10 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 		// update re-runs update.sh on installed components; an empty host
 		// has none. Clear the stale records so a later apply provisions
 		// and links it: the lockfile belongs to the old host, and so do
-		// the client link records. A clear that fails is reported: a
-		// surviving record would skip the link to the new host.
-		if err := clearClientRecords(d, name); err != nil {
+		// the client link records. A clear that fails is reported and
+		// marked pending: the next apply retries the sweep even though
+		// the machine now exists.
+		if err := sweepClientRecords(d, name); err != nil {
 			return err
 		}
 		if _, err := prepareLock(d, name, m, true); err != nil {

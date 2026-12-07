@@ -6,6 +6,7 @@ package apply
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -39,6 +40,16 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return err
 	}
 
+	// A previous apply may have created the machine and then failed to
+	// clear its old link records; the sentinel says the sweep is still
+	// owed. It runs before anything links, on every apply, because the
+	// retry sees created == false and would otherwise never sweep.
+	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
+		if err := sweepClientRecords(d, name); err != nil {
+			return err
+		}
+	}
+
 	// Origin first. A create means the host the steps below run against is
 	// brand new, which invalidates the previous apply record.
 	created, err := ensureOrigin(d, name, m, opts)
@@ -51,9 +62,9 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		// them now, before anything that can fail - a later failure must
 		// not leave a stale record that makes the next apply skip the link
 		// against a host that no longer exists. A clear that fails is
-		// reported: a surviving record would skip the link to this new
-		// host.
-		if err := clearClientRecords(d, name); err != nil {
+		// reported and marked pending: a surviving record would skip the
+		// link to this new host.
+		if err := sweepClientRecords(d, name); err != nil {
 			return err
 		}
 	}

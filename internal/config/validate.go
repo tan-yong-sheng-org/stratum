@@ -512,10 +512,17 @@ func (d *Doc) crossRefs() []Problem {
 	for _, clientName := range sortedKeys(d.Clients) {
 		c := d.Clients[clientName]
 		at := "clients/" + clientName + "/client.toml"
-		// The client name is also a file name under client-links/.
-		if !plainKeyName(clientName) {
+		// The record directory is named after the resolved plugin
+		// segment, not the raw key: a namespaced key like user/t3
+		// records under client-links/t3. Validate that segment, the
+		// same way the apply helpers do.
+		segment := filepath.Base(d.PluginDir("clients", clientName))
+		if segment == "." || segment == string(filepath.Separator) || segment == "" {
+			segment = clientName
+		}
+		if !plainKeyName(segment) {
 			problems = append(problems, Problem{at,
-				fmt.Sprintf("client name %q is not a plain file name; link records are files named after clients", clientName)})
+				fmt.Sprintf("client name %q resolves to record segment %q, which is not a plain file name", clientName, segment)})
 		}
 		if !pluginNameOK(c.Name, clientName) {
 			problems = append(problems, Problem{at,
