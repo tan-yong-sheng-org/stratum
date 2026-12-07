@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"stratum/internal/config"
-	"stratum/internal/status"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/status"
 )
 
 func runGraph(args []string) error {

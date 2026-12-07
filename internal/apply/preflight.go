@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // preflight checks, for one machine, that every secret its components and

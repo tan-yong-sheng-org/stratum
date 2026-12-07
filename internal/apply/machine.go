@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"stratum/internal/config"
-	"stratum/internal/lockfile"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Step, opts Options) error {

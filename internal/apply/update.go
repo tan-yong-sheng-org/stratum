@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"strings"
 
-	"stratum/internal/config"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 // UpdateOptions narrows an update run.

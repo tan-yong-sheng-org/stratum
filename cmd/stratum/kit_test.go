@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // kitFixture builds a config directory with its own kit plugins and returns

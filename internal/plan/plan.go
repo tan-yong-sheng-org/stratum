@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // Kind is what a step acts on.

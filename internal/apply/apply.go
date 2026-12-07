@@ -21,8 +21,8 @@ package apply
 import (
 	"fmt"
 
-	"stratum/internal/config"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 // Options narrows an apply run.

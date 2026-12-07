@@ -3,8 +3,8 @@ package apply
 import (
 	"testing"
 
-	"stratum/internal/config"
-	"stratum/internal/lockfile"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 )
 
 // A machine the origin just created carries none of the previous record's

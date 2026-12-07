@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"stratum/internal/config"
-	"stratum/internal/kit"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/kit"
 )
 
 // runKit dispatches the kit subcommands: status and sync.

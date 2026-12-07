@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"stratum/internal/config"
-	"stratum/internal/lockfile"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 )
 
 // driftFixture is the status fixture plus a component with a configurable

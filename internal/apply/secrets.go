@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 func stageSecrets(mc *ctx, comps []*config.Component, secretsDir, runDir string) error {

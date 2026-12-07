@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // applyContainer converges a component that runs as a container: it pulls

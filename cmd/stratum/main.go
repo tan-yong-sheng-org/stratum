@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"stratum/internal/apply"
-	"stratum/internal/config"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/apply"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 func main() {

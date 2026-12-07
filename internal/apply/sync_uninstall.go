@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // uninstallSync removes a sync component's files on the machine.

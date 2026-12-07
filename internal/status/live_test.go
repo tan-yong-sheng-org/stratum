@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // liveFixture is status's fixture plus an origin adapter script, so originFor

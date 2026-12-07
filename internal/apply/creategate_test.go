@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 func gateDoc(t *testing.T, parallel int, interval string) *config.Doc {

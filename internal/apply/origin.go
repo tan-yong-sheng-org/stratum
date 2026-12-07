@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 func resolveSecret(d *config.Doc, name string) (string, error) {

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) error {

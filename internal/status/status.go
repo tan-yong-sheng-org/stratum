@@ -12,8 +12,8 @@ import (
 	"sort"
 	"strings"
 
-	"stratum/internal/config"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 // Report is the result of a read-only verb.

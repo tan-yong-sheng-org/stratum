@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 func TestEnvKey(t *testing.T) {

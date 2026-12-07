@@ -26,8 +26,8 @@
 package apply
 
 import (
-	"stratum/internal/config"
-	"stratum/internal/lockfile"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 )
 
 // shouldSkip reports whether a component's install step may be skipped.

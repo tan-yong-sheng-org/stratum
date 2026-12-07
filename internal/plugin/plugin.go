@@ -19,7 +19,7 @@ import (
 	"sort"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // Axes are the plugin axes a user plugin can live on.

@@ -3,7 +3,7 @@ package apply
 import (
 	"testing"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 func TestComponentConfigExpandsAgentWildcard(t *testing.T) {

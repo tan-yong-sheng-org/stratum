@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 type ctx struct {

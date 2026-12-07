@@ -1,4 +1,4 @@
-module stratum
+module github.com/tan-yong-sheng/stratum
 
 go 1.24.0
 

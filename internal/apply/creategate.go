@@ -33,7 +33,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 func createLockDir(d *config.Doc) string {

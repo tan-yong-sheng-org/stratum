@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"stratum/internal/config"
-	"stratum/internal/plugin"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plugin"
 )
 
 // runPlugin dispatches the plugin subcommands: eject, diff, reset and list.

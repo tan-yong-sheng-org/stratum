@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"stratum/internal/config"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 // Live returns Status's config-level lines, then probes each selected

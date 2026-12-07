@@ -16,3 +16,8 @@ references/
 # fleet, not source: they name machines and hosts, and they change on every
 # apply. The fleet's own copy lives in the config directory.
 locks/
+
+# Secret VALUES live in auth.json (or another source). config.toml only
+# says where each value comes from. Never commit credentials.
+auth.json
+*.local.json

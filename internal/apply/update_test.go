@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"stratum/internal/config"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 func updateDoc() *config.Doc {

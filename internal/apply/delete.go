@@ -6,9 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"stratum/internal/config"
-	"stratum/internal/lockfile"
-	"stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 // DeleteOptions narrows a delete run.

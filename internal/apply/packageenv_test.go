@@ -3,7 +3,7 @@ package apply
 import (
 	"testing"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // A package component gets the agent's own install and remove commands from

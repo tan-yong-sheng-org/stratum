@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // preflightDoc builds a minimal Doc with one origin plugin that declares an

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // applySync converges one kind=sync component: it resolves the source tree
