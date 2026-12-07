@@ -509,6 +509,11 @@ func (d *Doc) crossRefs() []Problem {
 		}
 	}
 
+	// The record directory is named after the resolved plugin segment,
+	// so two clients whose keys resolve to the same segment share one
+	// record directory and one hash sidecar: the second client's skip
+	// could read the first client's record. Reject the collision.
+	seenSegments := map[string]string{}
 	for _, clientName := range sortedKeys(d.Clients) {
 		c := d.Clients[clientName]
 		at := "clients/" + clientName + "/client.toml"
@@ -523,6 +528,11 @@ func (d *Doc) crossRefs() []Problem {
 		if !plainKeyName(segment) {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("client name %q resolves to record segment %q, which is not a plain file name", clientName, segment)})
+		} else if other, dup := seenSegments[segment]; dup {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("client %q resolves to record segment %q, already used by %q; link records would collide", clientName, segment, other)})
+		} else {
+			seenSegments[segment] = clientName
 		}
 		if !pluginNameOK(c.Name, clientName) {
 			problems = append(problems, Problem{at,

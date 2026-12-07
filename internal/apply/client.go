@@ -274,13 +274,13 @@ func clientLinked(d *config.Doc, client, machine string) bool {
 		return false
 	}
 	// Any JSON value passes json.Valid, including null and strings;
-	// the clients write objects, so require one. A stray valid value
-	// is not a link record.
+	// the clients write objects with identifying fields, so require a
+	// non-empty object. An empty or stray value is not a link record.
 	var record map[string]json.RawMessage
 	if err := json.Unmarshal(data, &record); err != nil {
 		return false
 	}
-	return record != nil
+	return len(record) > 0
 }
 
 // recordSafeName reports whether name can be used as a file name under

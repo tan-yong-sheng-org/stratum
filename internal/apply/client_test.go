@@ -146,7 +146,7 @@ func TestClientLinked(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if clientLinked(d, "t3", "build-runner") {
@@ -181,7 +181,7 @@ func TestClientLinkedIgnoresNonRegularFiles(t *testing.T) {
 	}
 	// A SYMLINK to a real record elsewhere is not a record either.
 	target := filepath.Join(dir, "elsewhere.json")
-	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, rec); err != nil {
@@ -199,7 +199,7 @@ func TestClientLinkCurrentFollowsTheConfigHash(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -234,7 +234,7 @@ func TestClientLinkCurrentAdoptsOnlyOnce(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
@@ -278,7 +278,7 @@ func TestClientLinkCurrentMatrix(t *testing.T) {
 				if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+				if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -337,7 +337,7 @@ func TestClearClientRecords(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+		if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		recordClientLink(d, client, "dev-box", "hash")
@@ -360,7 +360,7 @@ func TestClearClientRecords(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(other, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(other, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := clearClientRecords(d, "dev-box"); err != nil {
@@ -383,7 +383,7 @@ func TestClearClientRecordsCoversRemovedClients(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	hash := filepath.Join(dir, "client-links", "t3", "dev-box.hash")
@@ -423,7 +423,7 @@ func TestRecordClientLinkFailureRemovesTheRecord(t *testing.T) {
 	// The record exists (the link succeeded); only the hash cannot be
 	// written.
 	rec := clientRecordPath(d, "t3", "dev-box")
-	if err := os.WriteFile(rec, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
