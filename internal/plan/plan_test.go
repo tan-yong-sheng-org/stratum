@@ -252,7 +252,7 @@ func TestBuildNotesIsolatedAgentHomeOnT3Step(t *testing.T) {
 	d := &config.Doc{
 		Components: map[string]*config.Component{
 			"pi": {Name: "pi", Kind: config.KindAgent, Agent: &config.AgentContract{
-				CLI: "pi", ConfigDir: "~/.pi/agent", ClientHome: "/home/user/.t3/providers/pi/default",
+				CLI: "pi", ConfigDir: "~/.pi/agent", ClientHome: "/home/user/.t3/userdata/providers/pi/default",
 			}},
 			"magpie-agent-routing": {
 				Name: "magpie-agent-routing", Kind: config.KindConfigure,
@@ -281,7 +281,7 @@ func TestBuildNotesIsolatedAgentHomeOnT3Step(t *testing.T) {
 	if t3Step == nil {
 		t.Fatalf("no T3 component step in %v", steps)
 	}
-	for _, want := range []string{"isolated agent home", "pi", "~/.pi/agent", "/home/user/.t3/providers/pi/default"} {
+	for _, want := range []string{"isolated agent home", "pi", "~/.pi/agent", "/home/user/.t3/userdata/providers/pi/default"} {
 		if !strings.Contains(t3Step.Detail, want) {
 			t.Fatalf("T3 step detail = %q, want %q", t3Step.Detail, want)
 		}

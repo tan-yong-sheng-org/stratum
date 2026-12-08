@@ -8,10 +8,11 @@ invisible to that provider.
 
 ## What the kit knows
 
-The agent declares `client_home` in its `[agent]` contract: the isolated
-home path the client uses for that agent. Empty means the agent reads the
-user's real home. The value is the resolved home path, not a path relative
-to the client's state directory.
+The agent declares `client_home` in its `[agent]` contract: the fully
+resolved absolute path the client uses as the isolated home. Empty means
+the agent reads the user's real home. For T3's default state directory,
+a Pi provider instance can use a path like
+`/home/user/.t3/userdata/providers/pi/default`.
 
 The T3 component's `enable_providers` config lists the default provider
 instances Stratum enables. `stratum doctor` reports a gap when T3 enables
@@ -25,8 +26,9 @@ The report is drift, not a failure: the agent reads a different home from
 the one stratum configured. It names both paths so the operator can decide
 which side to move. The kit does not write into T3-managed state.
 
-`client_home` must be an absolute path. T3's `enable_providers` entries
-use provider names that match agent component names.
+`client_home` must be the fully resolved absolute path to the isolated
+home. T3's `enable_providers` entries use provider names that match agent
+component names.
 
 ## What upstream T3 Code does
 

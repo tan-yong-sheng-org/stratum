@@ -11,7 +11,7 @@ import (
 func agentHomeFixture(isolated bool) (*Doc, Machine) {
 	var clientHome string
 	if isolated {
-		clientHome = "/home/user/.t3/providers/pi/default"
+		clientHome = "/home/user/.t3/userdata/providers/pi/default"
 	}
 	d := &Doc{
 		Components: map[string]*Component{
@@ -45,7 +45,7 @@ func TestAgentHomeGapsReportsIsolatedConfiguredT3Provider(t *testing.T) {
 	if gap.Written != "~/.pi/agent" {
 		t.Fatalf("gap.Written = %q, want the agent's config_dir", gap.Written)
 	}
-	if gap.Isolated != "/home/user/.t3/providers/pi/default" {
+	if gap.Isolated != "/home/user/.t3/userdata/providers/pi/default" {
 		t.Fatalf("gap.Isolated = %q, want the agent's client_home", gap.Isolated)
 	}
 }
@@ -101,7 +101,7 @@ func TestValidateAgentContractClientHomePath(t *testing.T) {
 		home    string
 		wantBad bool
 	}{
-		{"absolute", "/home/user/.t3/providers/pi/default", false},
+		{"absolute", "/home/user/.t3/userdata/providers/pi/default", false},
 		{"relative", "providers/pi/default", true},
 		{"parent traversal", "../pi", true},
 		{"empty segment", "providers//pi", true},

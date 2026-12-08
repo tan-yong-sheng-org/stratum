@@ -136,7 +136,7 @@
         },
         "client_home": {
           "type": "string",
-          "description": "This agent's home when a client such as T3 launches it with an isolated home, as an absolute path. Empty means the agent reads the user's real home. The kit reports when the agent is enabled by the client while stratum configures its user-home paths."
+          "description": "The fully resolved absolute path to this agent's home when a client such as T3 launches it with an isolated home. Empty means the agent reads the user's real home. The kit reports when the agent is enabled by the client while stratum configures its user-home paths."
         }
       }
     },

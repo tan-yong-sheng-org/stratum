@@ -13,7 +13,7 @@ import (
 func agentHomeDoc(isolated bool) *config.Doc {
 	var clientHome string
 	if isolated {
-		clientHome = "/home/user/.t3/providers/pi/default"
+		clientHome = "/home/user/.t3/userdata/providers/pi/default"
 	}
 	return &config.Doc{
 		Components: map[string]*config.Component{
@@ -49,7 +49,7 @@ func TestDoctorAgentHomesCheckReportsGap(t *testing.T) {
 	}
 	if len(check.Details) != 1 || !strings.Contains(check.Details[0], "box") ||
 		!strings.Contains(check.Details[0], "~/.pi/agent") ||
-		!strings.Contains(check.Details[0], "/home/user/.t3/providers/pi/default") {
+		!strings.Contains(check.Details[0], "/home/user/.t3/userdata/providers/pi/default") {
 		t.Fatalf("check.Details = %v, want machine and both homes", check.Details)
 	}
 }
