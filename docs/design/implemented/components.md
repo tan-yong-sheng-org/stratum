@@ -229,3 +229,27 @@ daemon, which is the whole point.
 `t3` ships `restart.sh`, which restarts the server's systemd user unit and
 says so when the unit is absent. `magpie-agent-routing` declares
 `invalidates = ["t3"]` and marks the run only when a routing actually changed.
+
+## T3 service unit is upstream-owned (2026-12)
+
+`config/components/t3/install.sh` used to write `~/.config/systemd/user/t3code.service`
+by hand. Upstream T3 owns that exact path: `t3 service install`, `t3 up` and
+`t3 update` all render and write the same unit from `apps/server/src/cloud/bootService.ts`.
+Two writers, two different templates, and `t3 service status` reported
+"needs an update or repair" forever because the on-disk unit never matched
+upstream's template.
+
+The component now lets upstream install the service. The bind address and
+port go in `~/.t3/userdata/service.env` (`T3CODE_HOST=127.0.0.1`,
+`T3CODE_PORT=3773`), which upstream's `readServiceEnvironment` reads. PATH
+cannot go there (it is a managed name upstream refuses), so provider CLI
+visibility comes from a systemd drop-in at
+`~/.config/systemd/user/t3code.service.d/stratum.conf`.
+
+The uninstall script removes the drop-in and the stratum keys from
+`service.env`. Which keys are stratum's is decided by an ownership list
+(`~/.rb-t3-service-env`), not by the value: install.sh appends a key to
+that list only when it wrote the key itself, so a host that already had
+`T3CODE_HOST=127.0.0.1` keeps it through the uninstall even though the
+value is identical to the one stratum would write. A key on the list is
+updated in place on a later deploy, and the list is removed with it.
