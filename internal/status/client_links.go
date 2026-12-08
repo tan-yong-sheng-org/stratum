@@ -136,9 +136,12 @@ func inspectClientLinks(d *config.Doc, machines []string, includeLive bool) (map
 	for _, ref := range refs {
 		link := &byMachine[ref.machine][ref.index]
 		if err := listErrors[ref.bin]; err != nil {
+			// A failed list is a transient condition: the CLI may be
+			// missing, slow or briefly broken. It stays a detail so a
+			// healthy fleet does not fail status or doctor because the
+			// client could not be asked, not because a link is gone.
 			link.State = ClientLinkUnknown
 			link.Detail = err.Error()
-			problems = append(problems, fmt.Sprintf("machine %s: %s", ref.machine, err.Error()))
 			continue
 		}
 		var match *t3Environment
@@ -348,9 +351,11 @@ func doctorClientLinkCheck(d *config.Doc, machines []string) (Check, bool) {
 				linked++
 			}
 			// A missing environment is the warning this check exists for.
-			// An unreachable peer is reported in the detail (and by
-			// status --live) but is transient, so it does not fail doctor.
-			if link.State == ClientLinkMissing || link.State == ClientLinkUnknown {
+			// An unreachable peer and an unverifiable link (the CLI
+			// failed, timed out, or the record has no id) are transient or
+			// weaker, not gone, so they stay details: doctor must not fail
+			// a healthy fleet because the client could not be asked.
+			if link.State == ClientLinkMissing {
 				check.State = StateFailed
 			}
 		}

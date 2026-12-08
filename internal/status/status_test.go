@@ -255,6 +255,19 @@ func writeT3List(t *testing.T, output string) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// writeT3FailingList puts a t3 on PATH that fails, the way a missing,
+// slow or broken client behaves: the recorded link cannot be checked.
+func writeT3FailingList(t *testing.T) {
+	t.Helper()
+	binDir := t.TempDir()
+	path := filepath.Join(binDir, "t3")
+	write(t, path, "#!/bin/sh\necho 'list failed' >&2\nexit 1\n")
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func writeT3LinkRecord(t *testing.T, dir, environmentID string) {
 	t.Helper()
 	write(t, filepath.Join(dir, "client-links", "t3", "box.json"), `{"environment_id":"`+environmentID+`"}`)
@@ -342,6 +355,32 @@ func TestLiveReportsT3StatusAndRedactsCredentialLikeErrors(t *testing.T) {
 	}
 }
 
+// TestStatusKeepsUnverifiableClientLinkAsDetail: a client that cannot be
+// asked (CLI missing, slow or broken) leaves the link unverified, not
+// missing. status reports it but does not fail, because nothing is known
+// to be wrong.
+func TestStatusKeepsUnverifiableClientLinkAsDetail(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3FailingList(t)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkUnknown {
+		t.Fatalf("link = %+v, want unknown", link)
+	}
+	if link.Detail == "" {
+		t.Error("unknown link has no detail explaining why")
+	}
+	if r.Failed() {
+		t.Fatalf("an unverifiable link should not fail status: %+v", r.Problems)
+	}
+}
+
 func TestDoctorWarnsWhenRecordedT3EnvironmentIsMissing(t *testing.T) {
 	kitDir, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -396,5 +435,69 @@ verbs = ["link", "unlink", "status"]
 	}
 	if !found || !r.Failed() {
 		t.Fatalf("doctor checks = %v, problems = %v; want failed client links check", r.Checks, r.Problems)
+	}
+}
+
+// TestDoctorKeepsUnverifiableClientLinkAsDetail: doctor fails only on a link
+// that is known to be gone. A transient CLI failure is a detail, so a healthy
+// fleet does not exit nonzero because the client could not be asked.
+func TestDoctorKeepsUnverifiableClientLinkAsDetail(t *testing.T) {
+	kitDir, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STRATUM_KIT_DIR", filepath.Join(kitDir, "config"))
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+
+[origins]
+
+[secrets.gateway-key]
+source = "auth.json://secrets/gateway-key"
+
+[secrets.hub-key]
+source = "auth.json://secrets/hub-key"
+
+[secrets.tailscale-auth-key]
+source = "auth.json://secrets/tailscale-auth-key"
+
+[machines.box]
+address = "operator@example"
+clients = ["t3"]
+`)
+	write(t, filepath.Join(dir, "clients", "t3", "client.toml"), `
+name = "t3"
+version = "1.0.0"
+min_kit_version = 1
+local_bin = "t3"
+verbs = ["link", "unlink", "status"]
+`)
+	if err := os.Symlink(filepath.Join(kitDir, "config", "schema"), filepath.Join(dir, "schema")); err != nil {
+		t.Fatal(err)
+	}
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3FailingList(t)
+
+	r, err := Doctor(dir, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, check := range r.Checks {
+		if check.Subject != "client links" {
+			continue
+		}
+		found = true
+		if check.State == StateFailed {
+			t.Fatalf("client links check = %+v, want a detail rather than a failure", check)
+		}
+		if len(check.Details) == 0 {
+			t.Error("client links check lost the reason the link is unverified")
+		}
+	}
+	if !found {
+		t.Fatalf("doctor checks = %v, want a client links check", r.Checks)
 	}
 }
