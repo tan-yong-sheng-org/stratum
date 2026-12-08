@@ -500,4 +500,7 @@ verbs = ["link", "unlink", "status"]
 	if !found {
 		t.Fatalf("doctor checks = %v, want a client links check", r.Checks)
 	}
+	if r.Failed() {
+		t.Fatalf("an unverifiable client link must not fail doctor: %+v", r.Problems)
+	}
 }
