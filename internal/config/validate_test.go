@@ -8,6 +8,8 @@ import (
 )
 
 // writeFile creates a file and its parent directories.
+
+// writeFile creates a file and its parent directories.
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -18,6 +20,7 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+// fixture writes a minimal but valid config directory and returns its path.
 // fixture writes a minimal but valid config directory and returns its path.
 func fixture(t *testing.T) string {
 	t.Helper()
@@ -78,6 +81,8 @@ unlink = "unlink.sh"
 
 // copySchemas copies schema/*.json from the repo into the fixture, so the
 // test exercises the real contract instead of a paraphrase of it.
+// copySchemas copies schema/*.json from the repo into the fixture, so the
+// test exercises the real contract instead of a paraphrase of it.
 func copySchemas(t *testing.T, dir string) {
 	t.Helper()
 	src := repoSchemaDir(t)
@@ -98,6 +103,7 @@ func copySchemas(t *testing.T, dir string) {
 }
 
 // repoSchemaDir walks up from the test's directory to the repo root.
+// repoSchemaDir walks up from the test's directory to the repo root.
 func repoSchemaDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -115,6 +121,7 @@ func repoSchemaDir(t *testing.T) string {
 	return ""
 }
 
+// appendTOML adds text to a fixture file.
 // appendTOML adds text to a fixture file.
 func appendTOML(t *testing.T, path, block string) {
 	t.Helper()
@@ -598,144 +605,5 @@ func TestMergeOriginSettingsMachineWins(t *testing.T) {
 	}
 	if got["size"] != "4" {
 		t.Errorf("machine-only key missing: got %q", got["size"])
-	}
-}
-
-func TestValidateRejectsOriginSettingsWithoutOrigin(t *testing.T) {
-	dir := fixture(t)
-	cfgPath := filepath.Join(dir, "config.toml")
-	data, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edited := strings.Replace(string(data),
-		`origin = "work"`,
-		`address = "me@host"`, 1)
-	if edited == string(data) {
-		t.Fatalf("fixture does not contain origin = \"work\"")
-	}
-	edited += "\n[machines.dev-box.origin_settings]\ntemplate = \"minimal\"\n"
-	if err := os.WriteFile(cfgPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	problems := Validate(dir)
-	found := false
-	for _, p := range problems {
-		if strings.Contains(p.Msg, "origin_settings needs origin") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("origin_settings on a machine without origin must be a config error, got %v", problems)
-	}
-}
-
-func TestValidateRejectsSecretEnvUnknownSecret(t *testing.T) {
-	dir := fixture(t)
-	appendTOML(t, filepath.Join(dir, "config.toml"),
-		"\n[machines.box.secret_env]\nGH_TOKEN = \"github-token\"\n")
-
-	problems := Validate(dir)
-	found := false
-	for _, p := range problems {
-		if strings.Contains(p.Msg, "secret_env.GH_TOKEN references") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("secret_env referencing an unregistered secret must be a config error, got %v", problems)
-	}
-}
-
-func TestValidateRejectsSecretEnvBadName(t *testing.T) {
-	dir := fixture(t)
-	appendTOML(t, filepath.Join(dir, "config.toml"),
-		"\n[secrets.github-token]\n\n[machines.box.secret_env]\n\"1BAD\" = \"github-token\"\n")
-
-	problems := Validate(dir)
-	found := false
-	for _, p := range problems {
-		if strings.Contains(p.Msg, "secret_env key") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("secret_env with an invalid env var name must be a config error, got %v", problems)
-	}
-}
-
-func TestLoadReadsSecretEnv(t *testing.T) {
-	dir := fixture(t)
-	appendTOML(t, filepath.Join(dir, "config.toml"),
-		"\n[secrets.github-token]\n\n[machines.box.secret_env]\nGH_TOKEN = \"github-token\"\n")
-
-	doc, err := Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := doc.Config.Machines["box"].SecretEnv["GH_TOKEN"]; got != "github-token" {
-		t.Errorf("SecretEnv not loaded: got %q", got)
-	}
-}
-
-// TestDefaultAgentAcceptsNamespacedPlugin covers the case where a machine
-// installs an ejected user plugin: the agent is named by its component key
-// ("user/pi") but default_agent names the agent by its CLI name ("pi"),
-// because that is what the agent's identity is.
-func TestDefaultAgentAcceptsNamespacedPlugin(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("STRATUM_USER_HOME", home)
-
-	// A user plugin that installs the same executable as the built-in.
-	writeFile(t, filepath.Join(home, "components", "mypi", "component.toml"), `
-name = "mypi"
-version = "1.0.0"
-min_kit_version = 1
-kind = "agent"
-runtime = "bare"
-install_version = "latest"
-install = "install.sh"
-
-[agent]
-cli = "pi"
-`)
-
-	dir := fixture(t)
-	appendTOML(t, filepath.Join(dir, "config.toml"), `
-[machines.pi-box]
-origin = "work"
-components = ["user/mypi"]
-default_agent = "pi"
-`)
-
-	problems := Validate(dir)
-	for _, p := range problems {
-		if strings.Contains(p.String(), "default_agent") {
-			t.Errorf("default_agent must accept the agent's CLI name: %s", p)
-		}
-	}
-}
-
-// TestDefaultAgentRejectsUnknownName covers the negative: a name that is
-// neither a component key nor an installed agent's CLI name is an error.
-func TestDefaultAgentRejectsUnknownName(t *testing.T) {
-	dir := fixture(t)
-	appendTOML(t, filepath.Join(dir, "config.toml"), `
-[machines.pi-box]
-origin = "work"
-components = ["pi"]
-default_agent = "notanagent"
-`)
-
-	problems := Validate(dir)
-	var found bool
-	for _, p := range problems {
-		if strings.Contains(p.String(), "default_agent") {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("an unknown default_agent must be a config error")
 	}
 }

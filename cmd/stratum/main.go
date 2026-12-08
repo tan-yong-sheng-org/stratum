@@ -81,12 +81,21 @@ Usage:
   stratum plan [dir] [--host NAME] [--json] [-q]
                                  print the ordered deploy steps
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
+                                 [--allow-unlisted INSTANCE:NAME]
                                  execute the deploy steps; unchanged components
-                                 are skipped, --force re-runs them all
+                                 are skipped and already-linked clients are left
+                                 alone, --force re-runs them all
+                                 --allow-unlisted INSTANCE:NAME: create past the
+                                 create guard for a machine the origin holds that
+                                 the config does not name, asserting it disposable
   stratum update [dir] [--host NAME] [--component NAME] [--dry-run]
+                                 [--allow-unlisted INSTANCE:NAME]
                                  upgrade components that declare update.sh;
                                  skips configure/sync (re-run install.sh IS
                                  their update) and components without update
+                                 --allow-unlisted INSTANCE:NAME: create past the
+                                 create guard for a machine the origin holds that
+                                 the config does not name, asserting it disposable
   stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge] [--force]
                                  delete a remote machine
                                  --purge: the uninstalls also remove the state they
@@ -293,6 +302,22 @@ func runApply(args []string) error {
 			opts.DryRun = true
 		case rest[i] == "--force":
 			opts.Force = true
+		case rest[i] == "--allow-unlisted":
+			if i+1 >= len(rest) {
+				return fmt.Errorf("--allow-unlisted needs a machine name")
+			}
+			name, err := allowUnlistedName(rest[i+1])
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
+			i++
+		case strings.HasPrefix(rest[i], "--allow-unlisted="):
+			name, err := allowUnlistedName(strings.TrimPrefix(rest[i], "--allow-unlisted="))
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}
@@ -330,6 +355,22 @@ func runUpdate(args []string) error {
 			opts.Component = strings.TrimPrefix(rest[i], "--component=")
 		case rest[i] == "--dry-run":
 			opts.DryRun = true
+		case rest[i] == "--allow-unlisted":
+			if i+1 >= len(rest) {
+				return fmt.Errorf("--allow-unlisted needs a machine name")
+			}
+			name, err := allowUnlistedName(rest[i+1])
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
+			i++
+		case strings.HasPrefix(rest[i], "--allow-unlisted="):
+			name, err := allowUnlistedName(strings.TrimPrefix(rest[i], "--allow-unlisted="))
+			if err != nil {
+				return err
+			}
+			opts.AllowUnlisted = append(opts.AllowUnlisted, name)
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}
@@ -399,6 +440,31 @@ func splitDir(args []string) (string, []string) {
 		return args[0], args[1:]
 	}
 	return "", args
+}
+
+// allowUnlistedName validates the INSTANCE:NAME given to --allow-unlisted.
+//
+// The flag asserts that one unlisted machine on one origin instance is
+// disposable. The instance prefix is required: the same machine name on
+// two origins is two different machines, and a bare name would waive both.
+// A value that looks like a flag is refused: without that check
+// "--allow-unlisted --dry-run" would swallow the flag as a name and turn
+// an intended dry run into a real apply.
+func allowUnlistedName(v string) (string, error) {
+	if v == "" {
+		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME")
+	}
+	if strings.HasPrefix(v, "-") {
+		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME, got the flag %q", v)
+	}
+	inst, name, ok := strings.Cut(v, ":")
+	if !ok || inst == "" || name == "" {
+		return "", fmt.Errorf("--allow-unlisted needs INSTANCE:NAME (origin instance, colon, machine name), got %q", v)
+	}
+	// The name may itself contain colons: the guard's suggestion is
+	// instance+":"+name, and splitting on the FIRST colon here is what
+	// makes that round-trip.
+	return v, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {

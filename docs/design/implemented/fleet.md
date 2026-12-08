@@ -260,7 +260,7 @@ Verified live, not only in tests:
   re-links: the environment id is stable, so re-linking does not accumulate
   duplicates.
 
-Decision recorded in `docs/design/adr/ADR-010-skip-unchanged-components.md`.
+Decision recorded in `docs/adr/ADR-010-skip-unchanged-components.md`.
 
 ## Structured reports: status, inventory, doctor, start/stop (2026-12-08)
 

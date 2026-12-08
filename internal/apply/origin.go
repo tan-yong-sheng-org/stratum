@@ -4,11 +4,16 @@
 package apply
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -85,19 +90,104 @@ func originEnv(d *config.Doc, instance string, inst config.Origin, m config.Mach
 
 // runCapture runs an origin.sh verb with extra env, returning stdout and exit code.
 func runCapture(script string, args []string, extraEnv map[string]string) (string, int, error) {
-	cmd := exec.Command("bash", append([]string{script}, args...)...)
+	return runCaptureTimeout(script, args, extraEnv, 0)
+}
+
+// runCaptureTimeout is runCapture with an optional wall-clock limit. A
+// timeout kills the plugin and returns the context error, so callers
+// that need a bounded wait (the create guard's list) fail closed instead
+// of hanging on a stuck vendor API.
+func runCaptureTimeout(script string, args []string, extraEnv map[string]string, timeout time.Duration) (string, int, error) {
+	ctx := context.Background()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
 	cmd.Env = os.Environ()
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	if timeout > 0 {
+		killProcessGroup(cmd)
+		// Killing the plugin is not enough: a grandchild that inherited
+		// the output pipe would hold CombinedOutput open until it exits.
+		// WaitDelay bounds that wait after the context fires.
+		cmd.WaitDelay = 5 * time.Second
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() != nil {
+			return string(out), -1, ctx.Err()
+		}
 		if ee, ok := err.(*exec.ExitError); ok {
 			return string(out), ee.ExitCode(), nil
 		}
 		return string(out), -1, err
 	}
 	return string(out), 0, nil
+}
+
+// runCaptureSplit is runCaptureTimeout with stderr kept apart from
+// stdout. The create guard parses stdout as the origin's inventory, so a
+// diagnostic the plugin prints on stderr must not be able to corrupt
+// it; callers that only need stdout+exit code use runCaptureTimeout,
+// which merges the streams as before.
+// killProcessGroup makes the command a process-group leader and kills
+// the whole group when the context fires. exec.CommandContext kills
+// only the direct child, so a plugin that spawned a stuck grandchild
+// would outlive the timeout; the group kill takes it down with the
+// plugin. It is only applied when a timeout is set: without one the
+// child must stay in the CLI's process group so Ctrl+C reaches it.
+func killProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
+
+func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
+	// The timeout path isolates the plugin in its own process group, so
+	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
+	// so an interrupt still cancels the context and kills the group.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
+	cmd.Env = os.Environ()
+	for k, v := range extraEnv {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	if timeout > 0 {
+		killProcessGroup(cmd)
+		// Killing the plugin is not enough: a grandchild that inherited
+		// the output pipe would hold the read open until it exits.
+		// WaitDelay bounds that wait after the context fires.
+		cmd.WaitDelay = 5 * time.Second
+	}
+	err = cmd.Run()
+	stdout, stderr = outBuf.String(), errBuf.String()
+	if err != nil {
+		if ctx.Err() != nil {
+			return stdout, stderr, -1, ctx.Err()
+		}
+		if ee, ok := err.(*exec.ExitError); ok {
+			return stdout, stderr, ee.ExitCode(), nil
+		}
+		return stdout, stderr, -1, err
+	}
+	return stdout, stderr, 0, nil
 }
 
 // --- small helpers --------------------------------------------------------

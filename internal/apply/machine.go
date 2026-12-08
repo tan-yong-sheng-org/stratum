@@ -6,6 +6,7 @@ package apply
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -41,9 +42,20 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 
 	// Origin first. A create means the host the steps below run against is
 	// brand new, which invalidates the previous apply record.
-	created, err := ensureOrigin(d, name, m)
+	created, err := ensureOrigin(d, name, m, opts)
 	if err != nil {
 		return err
+	}
+	if created {
+		// A recreated machine is a new host: every recorded link
+		// describes the host that is gone, so no record may keep apply
+		// from linking again. This runs before any step that can fail,
+		// so a later failure still leaves every record invalidated. The
+		// records themselves survive as recovery data for a link whose
+		// unlink failed on the old host.
+		if err := invalidateClientLinks(d, name); err != nil {
+			return err
+		}
 	}
 
 	mc, err := newCtx(d, name, m)
@@ -80,6 +92,57 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return err
 	}
 
+	// The client link records are handled here, after the lockfile reset
+	// and before anything links. A created machine is a new host, and
+	// its records were already invalidated when the create was seen (so
+	// that a later failure cannot leave a link that would be skipped):
+	// the records stay as recovery data, only their hash sidecars are
+	// gone. Only the retry signal needs handling here, and it is dropped
+	// because invalidating every record covers the sweep it asked for.
+	//
+	// A pending sweep from an earlier delete still runs: it clears the
+	// records of clients whose unlink did not fail, and keeps the ones
+	// whose unlink did (their records are the recovery data for a link
+	// that may still be live).
+	//
+	// It runs after prepareLock on purpose: a failed sweep must not
+	// leave the previous host's lockfile in place, or the retry would
+	// report every component as installed on a host that never saw
+	// them.
+	//
+	// A pending sweep remembers the clients whose records must survive
+	// (a client whose unlink failed still holds a live link), so its
+	// keep list is loaded and passed to the sweep below.
+	keep, err := pendingSweepKeep(d, name)
+	if err != nil {
+		return err
+	}
+	// The marker and its contents are two different facts: a failed
+	// sweep with nothing to preserve writes an empty marker, and that
+	// still means a sweep is owed. The retry is driven by the marker's
+	// presence, not by the keep list it carries.
+	pending := false
+	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
+		pending = true
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check sweep-pending marker: %w", err)
+	}
+	if created {
+		// The records were already invalidated when the create was
+		// seen (invalidateClientLinks, before any step that can fail),
+		// and their recovery data stays on disk. Only the retry signal
+		// is dropped: invalidating every record covers the sweep the
+		// marker asked for, so a later pending sweep would delete the
+		// records this path just preserved.
+		if err := clearSweepPending(d, name); err != nil {
+			return err
+		}
+	} else if pending {
+		if err := sweepClientRecords(d, name, keep...); err != nil {
+			return err
+		}
+	}
+
 	for _, c := range comps {
 		if skipped(mc, lock, c, opts) {
 			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
@@ -101,7 +164,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 	for _, s := range steps {
 		if s.Kind == plan.KindClient {
-			if err := applyClient(mc, s.Target, runDir); err != nil {
+			if err := applyClient(mc, s.Target, runDir, opts.Force); err != nil {
 				return fmt.Errorf("client %s: %w", s.Target, err)
 			}
 		}
@@ -203,7 +266,7 @@ func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*l
 // ensureOrigin makes sure the machine exists on its origin. It reports
 // whether this call created the machine, which is the signal that the host
 // is new and any previous apply record no longer describes it.
-func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
+func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (bool, error) {
 	if m.Origin == nil {
 		return false, nil // ssh/address machines are assumed reachable
 	}
@@ -248,6 +311,49 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 	if c, at, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
 		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
 	}
+	// The guard and the create must be atomic against another apply
+	// process. The identity lock is exclusive per origin instance and
+	// machine name; the provider gate below is only a pacing semaphore,
+	// so it cannot serialize two applies for the same machine. Holding
+	// the identity lock from the exists re-check through the create
+	// means a second apply blocks, then re-lists and sees the machine
+	// this one just made.
+	identity, err := acquireIdentity(d, *m.Origin, name)
+	if err != nil {
+		return false, err
+	}
+	defer identity.release()
+
+	// Re-check under the lock: another apply may have created the
+	// machine while this one waited for the slot.
+	_, code, err = runCapture(script, []string{"exists", name}, env)
+	if err != nil {
+		return false, fmt.Errorf("origin exists: %w", err)
+	}
+	if code == 0 {
+		fmt.Printf("[ok] origin has machine %s\n", name)
+		return false, nil
+	}
+	if code != 1 {
+		return false, fmt.Errorf("origin exists returned exit %d", code)
+	}
+
+	// The create guard (ADR-011). "exists <name> says no" also means
+	// "this origin holds a machine under a different name". Creating here
+	// would make a second paid machine and orphan the first. Guarded
+	// before the create, on owned origins only, and before the provider
+	// gate so a slow inventory call does not hold a pacing slot other
+	// origins need. The identity lock above already serializes this
+	// machine against a concurrent apply, so the guard does not need
+	// the gate's protection.
+	if err := guardCreate(d, *m.Origin, m, name, opts.AllowUnlisted); err != nil {
+		return false, err
+	}
+
+	gate, err := acquireCreate(d, inst.Type)
+	if err != nil {
+		return false, err
+	}
 
 	args := []string{"create", name}
 	merged := config.MergeOriginSettings(inst, m.OriginSettings)
@@ -257,12 +363,7 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine) (bool, error) {
 		}
 	}
 	args = append(args, "--meta", "stratum="+name)
-	// Pacing gate: only the create is serialized per provider type. Installs
-	// run after the slot is released.
-	gate, err := acquireCreate(d, inst.Type)
-	if err != nil {
-		return false, err
-	}
+	// Installs run after the slot is released.
 	out, code, err := runCapture(script, args, env)
 	gate.release()
 	if err != nil {

@@ -202,7 +202,10 @@ func fakeOriginMachine(t *testing.T, createBody string) (*config.Doc, config.Mac
 		t.Fatal(err)
 	}
 	marker := filepath.Join(dir, "create-ran")
-	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  create) " + createBody + " ;;\nesac\nexit 0\n"
+	// The origin holds no other machine, so the create guard sees an
+	// empty list and lets the create through. The guard's own tests
+	// build an origin that DOES hold an unlisted machine.
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo '[]'; exit 0 ;;\n  create) " + createBody + " ;;\nesac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +220,7 @@ func fakeOriginMachine(t *testing.T, createBody string) (*config.Doc, config.Mac
 			Origins: map[string]config.Origin{instance: {Type: "fake"}},
 		},
 		Origins: map[string]*config.OriginPlugin{
-			"fake": {Name: "fake", Verbs: []string{"exists", "exec", "push", "create"}},
+			"fake": {Name: "fake", Verbs: []string{"exists", "list", "exec", "push", "create"}},
 		},
 	}
 	m := config.Machine{Origin: &instance}
@@ -232,7 +235,7 @@ func TestEnsureOriginSkipsCreateDuringCooldown(t *testing.T) {
 	if err := recordCooldown(d, instance, "machine_cooldown", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := ensureOrigin(d, "box", m)
+	_, err := ensureOrigin(d, "box", m, Options{})
 	if err == nil || !strings.Contains(err.Error(), "cooling down") {
 		t.Fatalf("ensureOrigin = %v, want a cooldown refusal", err)
 	}
@@ -241,7 +244,7 @@ func TestEnsureOriginSkipsCreateDuringCooldown(t *testing.T) {
 	}
 
 	clearCooldown(d, instance)
-	created, err := ensureOrigin(d, "box", m)
+	created, err := ensureOrigin(d, "box", m, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +259,7 @@ func TestEnsureOriginSkipsCreateDuringCooldown(t *testing.T) {
 func TestEnsureOriginRecordsProviderCooldown(t *testing.T) {
 	d, m, _ := fakeOriginMachine(t, `echo '{"error":"machine_cooldown","retryAfterSeconds":3600}'; exit 1`)
 
-	_, err := ensureOrigin(d, "box", m)
+	_, err := ensureOrigin(d, "box", m, Options{})
 	if err == nil || !strings.Contains(err.Error(), "cooling down") {
 		t.Fatalf("ensureOrigin = %v, want a cooldown error", err)
 	}
@@ -272,7 +275,7 @@ func TestEnsureOriginRecordsProviderCooldown(t *testing.T) {
 func TestEnsureOriginSurfacesCreateOutput(t *testing.T) {
 	d, m, _ := fakeOriginMachine(t, `echo 'quota exceeded: maxMachines 1' >&2; exit 3`)
 
-	_, err := ensureOrigin(d, "box", m)
+	_, err := ensureOrigin(d, "box", m, Options{})
 	if err == nil {
 		t.Fatal("expected an error")
 	}

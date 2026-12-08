@@ -31,6 +31,12 @@ type Options struct {
 	Component string // only this component on each selected machine
 	DryRun    bool   // print the plan, change nothing
 	Force     bool   // re-run every component, even unchanged ones
+	// AllowUnlisted names a machine the operator asserts is disposable.
+	// The create guard (ADR-011) refuses to create while an origin holds
+	// a machine the config does not name; this flag is how the operator
+	// overrides that refusal, naming the machine rather than switching
+	// the guard off for everything.
+	AllowUnlisted []string
 }
 
 // Run applies the selected machines.

@@ -12,7 +12,7 @@
 //
 // The lockfile lives in the config directory, not next to the plugin code:
 // it is state about the fleet, and it is credential-free, but it is still
-// fleet-scoped. See docs/design/adr/ADR-003-lockfile-per-machine.md.
+// fleet-scoped. See docs/adr/ADR-003-lockfile-per-machine.md.
 package lockfile
 
 import (
