@@ -94,27 +94,9 @@ func runInventory(args []string) error {
 	}
 	if orphansOnly {
 		// --orphans means "only what the provider has and config.toml does
-		// not". Filter the report itself so JSON, quiet and text agree;
-		// otherwise --orphans --json would return the full fleet.
-		r.Machines = nil
-		r.Graph = nil
-		r.Checks = nil
-		// Declared-machine absences are not orphan findings: drop them so
-		// --orphans --json and the exit code reflect only orphans and the
-		// origin failures that made detection unreliable.
-		kept := r.Problems[:0]
-		for _, p := range r.Problems {
-			if !status.MissingMachineProblem(p) {
-				kept = append(kept, p)
-			}
-		}
-		r.Problems = kept
-		r.Summary = fmt.Sprintf("%d orphan(s).", len(r.Orphans))
-		if len(r.Orphans) > 0 {
-			r.Next = "add the orphan to config.toml, then stratum delete --host <name>"
-		} else {
-			r.Next = ""
-		}
+		// not". Shaping the report itself keeps JSON, quiet and text in
+		// agreement; otherwise --orphans --json would return the full fleet.
+		status.OrphanReport(r)
 	}
 	if err := printReport(os.Stdout, r, opts); err != nil {
 		return err

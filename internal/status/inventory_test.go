@@ -1,8 +1,10 @@
 package status
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -182,6 +184,79 @@ func TestMissingMachineProblem(t *testing.T) {
 		if MissingMachineProblem(p) {
 			t.Errorf("%q should not be treated as a missing-machine entry", p)
 		}
+	}
+}
+
+// TestOrphanReportKeepsListFailuresAndDropsMissingMachines drives the
+// shaping --orphans performs on a real report: a declared machine missing
+// from a listed origin disappears (it is not an orphan), while an origin
+// that could not be listed at all stays, because it makes orphan detection
+// unreliable. It also pins the JSON shape, so removing the filter or
+// inverting it fails here.
+func TestOrphanReportKeepsListFailuresAndDropsMissingMachines(t *testing.T) {
+	d := invFixture(t)
+	// A second origin whose list verb fails: ghost is missing on acct,
+	// and acct2 cannot be listed at all.
+	brokenDir := filepath.Join(d.Dir, "origins", "broken")
+	if err := os.MkdirAll(brokenDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenDir, "origin.sh"),
+		[]byte("#!/usr/bin/env bash\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	acct2 := "acct2"
+	d.Config.Origins[acct2] = config.Origin{Type: "broken"}
+	d.Config.Machines["down"] = config.Machine{Origin: &acct2}
+	d.Origins["broken"] = &config.OriginPlugin{Name: "broken", Verbs: []string{"exists", "list"}}
+
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := append([]string(nil), r.Problems...)
+	var missing, failed bool
+	for _, p := range before {
+		if MissingMachineProblem(p) {
+			missing = true
+		}
+		if strings.Contains(p, "origin acct2:") {
+			failed = true
+		}
+	}
+	if !missing || !failed {
+		t.Fatalf("fixture problems = %q, want a missing machine and a list failure", before)
+	}
+
+	OrphanReport(r)
+	if len(r.Machines) != 0 || len(r.Graph) != 0 || len(r.Checks) != 0 {
+		t.Errorf("orphan report kept tables: machines=%d graph=%d checks=%d",
+			len(r.Machines), len(r.Graph), len(r.Checks))
+	}
+	for _, p := range r.Problems {
+		if MissingMachineProblem(p) {
+			t.Errorf("orphan report kept a missing-machine problem: %q", p)
+		}
+	}
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "origin acct2:") {
+		t.Errorf("problems = %q, want only the acct2 list failure", r.Problems)
+	}
+	if r.Summary != "1 orphan(s)." {
+		t.Errorf("summary = %q, want 1 orphan(s).", r.Summary)
+	}
+	if r.Next == "" {
+		t.Error("next is empty with an orphan present")
+	}
+
+	body, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "is missing on origin") {
+		t.Errorf("JSON kept the missing-machine problem: %s", body)
+	}
+	if !strings.Contains(string(body), "origin acct2:") {
+		t.Errorf("JSON dropped the list failure: %s", body)
 	}
 }
 

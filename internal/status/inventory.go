@@ -27,6 +27,31 @@ func MissingMachineProblem(problem string) bool {
 	return strings.HasPrefix(problem, "machine ") && strings.Contains(problem, " is missing on origin ")
 }
 
+// OrphanReport trims a full inventory report to what --orphans reports:
+// the orphans themselves, plus the origin failures that made orphan
+// detection unreliable. A declared machine that is missing from its origin
+// is dropped: it is a problem about a machine the config knows, not an
+// undeclared machine, and an orphan scan that found none must not fail
+// because a declared machine is gone.
+func OrphanReport(r *Report) {
+	r.Machines = nil
+	r.Graph = nil
+	r.Checks = nil
+	kept := r.Problems[:0]
+	for _, p := range r.Problems {
+		if !MissingMachineProblem(p) {
+			kept = append(kept, p)
+		}
+	}
+	r.Problems = kept
+	r.Summary = fmt.Sprintf("%d orphan(s).", len(r.Orphans))
+	if len(r.Orphans) > 0 {
+		r.Next = "add the orphan to config.toml, then stratum delete --host <name>"
+	} else {
+		r.Next = ""
+	}
+}
+
 // remoteMachine is one machine as the provider reports it.
 type remoteMachine struct {
 	Name  string
