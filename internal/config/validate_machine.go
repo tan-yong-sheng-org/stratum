@@ -71,9 +71,6 @@ func (d *Doc) machineRefs() []Problem {
 		}
 
 		for _, comp := range m.Components {
-			if strings.Contains(comp, "/") {
-				continue
-			}
 			if _, ok := d.Components[comp]; !ok {
 				problems = append(problems, Problem{"config.toml",
 					fmt.Sprintf("%s.components has %q but components/%s/component.toml does not exist", at, comp, comp)})
@@ -105,20 +102,19 @@ func (d *Doc) machineRefs() []Problem {
 			// and a component key that happens to collide with it (the
 			// built-in "pi" when the machine installs "user/pi") must not
 			// shadow the check.
-			if d.hasAgentByCLIName(m, m.DefaultAgent) {
-				continue
-			}
-			c, ok := d.Components[m.DefaultAgent]
-			switch {
-			case !ok:
-				problems = append(problems, Problem{"config.toml",
-					fmt.Sprintf("%s.default_agent = %q does not name an agent on this machine", at, m.DefaultAgent)})
-			case c.Kind != KindAgent:
-				problems = append(problems, Problem{"config.toml",
-					fmt.Sprintf("%s.default_agent = %q is a %q component, not an agent", at, m.DefaultAgent, c.Kind)})
-			case !contains(m.Components, m.DefaultAgent):
-				problems = append(problems, Problem{"config.toml",
-					fmt.Sprintf("%s.default_agent = %q but that agent is not in %s.components", at, m.DefaultAgent, at)})
+			if !d.hasAgentByCLIName(m, m.DefaultAgent) {
+				c, ok := d.Components[m.DefaultAgent]
+				switch {
+				case !ok:
+					problems = append(problems, Problem{"config.toml",
+						fmt.Sprintf("%s.default_agent = %q does not name an agent on this machine", at, m.DefaultAgent)})
+				case c.Kind != KindAgent:
+					problems = append(problems, Problem{"config.toml",
+						fmt.Sprintf("%s.default_agent = %q is a %q component, not an agent", at, m.DefaultAgent, c.Kind)})
+				case !contains(m.Components, m.DefaultAgent):
+					problems = append(problems, Problem{"config.toml",
+						fmt.Sprintf("%s.default_agent = %q but that agent is not in %s.components", at, m.DefaultAgent, at)})
+				}
 			}
 		}
 
@@ -135,9 +131,6 @@ func (d *Doc) machineRefs() []Problem {
 		}
 
 		for _, client := range m.Clients {
-			if strings.Contains(client, "/") {
-				continue
-			}
 			if _, ok := d.Clients[client]; !ok {
 				problems = append(problems, Problem{"config.toml",
 					fmt.Sprintf("%s.clients has %q but clients/%s/client.toml does not exist", at, client, client)})

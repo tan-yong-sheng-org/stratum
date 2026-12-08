@@ -97,7 +97,11 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("remote link exited %d: %s", code, strings.TrimSpace(remoteOut))
+		// The remote script's own output can carry a one-time pairing
+		// credential, so it is not repeated into the error. The exit
+		// code is the contract the client script documents (3: no
+		// client, 4: not ready, 5: no token).
+		return fmt.Errorf("remote link exited %d; run the client's remote link script on %s for the reason", code, mc.name)
 	}
 
 	// Some clients link over SSH rather than a minted token (herdr's

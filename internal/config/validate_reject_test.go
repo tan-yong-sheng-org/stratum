@@ -248,3 +248,76 @@ origin = "box"
 		t.Errorf("a machine named ../escape must be a config error, got %v", problems)
 	}
 }
+
+// A namespaced component reference (a user plugin or a sourced plugin)
+// must still name a component that exists. Skipping every name with a
+// "/" let a missing or misspelled plugin pass validation and fail later,
+// during apply.
+func TestValidateRejectsMissingNamespacedComponent(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"), `
+[machines.pi-box]
+origin = "work"
+components = ["pi", "user/ghost"]
+`)
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "user/ghost") && strings.Contains(p.Msg, "does not exist") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a missing namespaced component must be a config error, got %v", problems)
+	}
+}
+
+// The same holds for clients.
+func TestValidateRejectsMissingNamespacedClient(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"), `
+[machines.pi-box]
+origin = "work"
+clients = ["t3", "user/ghost"]
+`)
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "user/ghost") && strings.Contains(p.Msg, "does not exist") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("a missing namespaced client must be a config error, got %v", problems)
+	}
+}
+
+// A machine whose default_agent names an installed agent still has its
+// secret_env, client references and overrides checked. The installed
+// agent used to skip the rest of the machine's validation.
+func TestValidateChecksMachineAfterInstalledDefaultAgent(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "config.toml"), `
+[machines.pi-box]
+origin = "work"
+components = ["pi"]
+clients = ["t3"]
+default_agent = "pi"
+
+[machines.pi-box.secret_env]
+GH_TOKEN = "ghost"
+`)
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "secret_env.GH_TOKEN references") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("an installed default_agent must not skip the rest of the machine's checks, got %v", problems)
+	}
+}

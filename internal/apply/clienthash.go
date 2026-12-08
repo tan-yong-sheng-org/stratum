@@ -135,7 +135,15 @@ func sshConfigBlock(out string) string {
 			}
 			continue
 		}
-		key, _, _ := strings.Cut(trimmed, " ")
+		// The key is the first whitespace-separated word. ssh_config
+		// allows tabs and runs of spaces between a keyword and its
+		// value, so cutting on a single space dropped valid
+		// tab-separated directives.
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 {
+			continue
+		}
+		key := fields[0]
 		if !sshConfigDirectives[strings.ToLower(key)] {
 			continue
 		}
