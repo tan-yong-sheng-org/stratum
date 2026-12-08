@@ -60,7 +60,11 @@ install = "install.sh"
 
 [agent]
 cli = "pi"
+config_dir = "~/.pi/agent"
 capabilities = ["route", "packages", "mcp"]
+package = "pi install {source}"
+route = "pi route {group}"
+dotfiles_dir = "~/.pi/agent"
 `)
 	write(t, filepath.Join(dir, "components", "magpie", "component.toml"), `
 name = "magpie"
@@ -236,5 +240,161 @@ func TestDoctorRejectsMissingConfig(t *testing.T) {
 	}
 	if len(r.Checks) == 0 || r.Checks[0].State != StateFailed {
 		t.Fatalf("checks = %+v, want a failed config check", r.Checks)
+	}
+}
+
+func writeT3List(t *testing.T, output string) {
+	t.Helper()
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s' '" + output + "'\n"
+	path := filepath.Join(binDir, "t3")
+	write(t, path, script)
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func writeT3LinkRecord(t *testing.T, dir, environmentID string) {
+	t.Helper()
+	write(t, filepath.Join(dir, "client-links", "t3", "box.json"), `{"environment_id":"`+environmentID+`"}`)
+}
+
+func firstClientLink(t *testing.T, r *Report) ClientLinkHealth {
+	t.Helper()
+	if len(r.Machines) != 1 || len(r.Machines[0].ClientLinks) != 1 {
+		t.Fatalf("client link rows = %+v", r.Machines)
+	}
+	return r.Machines[0].ClientLinks[0]
+}
+
+func TestStatusReportsT3MachineThatIsNotLinked(t *testing.T) {
+	d := load(t, fixture(t))
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkNotLinked || link.Client != "t3" {
+		t.Fatalf("link = %+v, want t3 not_linked", link)
+	}
+	if r.Failed() {
+		t.Fatalf("an unlinked client should be reported without failing status: %+v", r.Problems)
+	}
+}
+
+func TestStatusReportsRecordedT3EnvironmentPresence(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"reachable","lastError":null}]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkPresent || link.EnvironmentID != "env-123" {
+		t.Fatalf("link = %+v, want env-123 present", link)
+	}
+	if link.EnvironmentStatus != "" || link.LastError != "" {
+		t.Fatalf("plain status exposed live fields: %+v", link)
+	}
+}
+
+func TestStatusReportsT3EnvironmentMissingFromList(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkMissing || !r.Failed() {
+		t.Fatalf("link=%+v problems=%v; want a missing link reported as a problem", link, r.Problems)
+	}
+}
+
+func TestLiveReportsT3StatusAndRedactsCredentialLikeErrors(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	machine := d.Config.Machines["box"]
+	machine.Origin = nil
+	d.Config.Machines["box"] = machine
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"unreachable","lastError":"Authorization: Bearer bearer-secret https://example.test/?token=pair-secret"}]`)
+
+	r, err := Live(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.EnvironmentStatus != "unreachable" || link.LastError == "" || !r.Failed() {
+		t.Fatalf("link=%+v problems=%v; want live failure details", link, r.Problems)
+	}
+	for _, secret := range []string{"bearer-secret", "pair-secret"} {
+		if strings.Contains(link.LastError, secret) {
+			t.Fatalf("lastError leaked %q: %q", secret, link.LastError)
+		}
+	}
+}
+
+func TestDoctorWarnsWhenRecordedT3EnvironmentIsMissing(t *testing.T) {
+	kitDir, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STRATUM_KIT_DIR", filepath.Join(kitDir, "config"))
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+
+[origins]
+
+[secrets.gateway-key]
+source = "auth.json://secrets/gateway-key"
+
+[secrets.hub-key]
+source = "auth.json://secrets/hub-key"
+
+[secrets.tailscale-auth-key]
+source = "auth.json://secrets/tailscale-auth-key"
+
+[machines.box]
+address = "operator@example"
+clients = ["t3"]
+`)
+	write(t, filepath.Join(dir, "clients", "t3", "client.toml"), `
+name = "t3"
+version = "1.0.0"
+min_kit_version = 1
+local_bin = "t3"
+verbs = ["link", "unlink", "status"]
+`)
+	if err := os.Symlink(filepath.Join(kitDir, "config", "schema"), filepath.Join(dir, "schema")); err != nil {
+		t.Fatal(err)
+	}
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[]`)
+
+	r, err := Doctor(dir, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, check := range r.Checks {
+		if check.Subject == "client links" {
+			found = true
+			if check.State != StateFailed {
+				t.Fatalf("client links check = %+v, want failed", check)
+			}
+		}
+	}
+	if !found || !r.Failed() {
+		t.Fatalf("doctor checks = %v, problems = %v; want failed client links check", r.Checks, r.Problems)
 	}
 }

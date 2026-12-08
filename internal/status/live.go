@@ -26,7 +26,7 @@ import (
 // A machine that cannot be reached is a Problem, not a fatal error: one dead
 // host must not hide the state of the others.
 func Live(d *config.Doc, host string) (*Report, error) {
-	r, err := Status(d, host)
+	r, err := statusReport(d, host, true)
 	if err != nil {
 		return nil, err
 	}

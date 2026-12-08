@@ -68,6 +68,16 @@ section 9.
 > first". Origins without the verb are skipped under `--all` and refused
 > under `--host`. Exit codes still follow the report: any failed probe,
 > missing machine or failed doctor check is nonzero.
+>
+> Client links are part of that report (2026-12-08). A machine that declares
+> a `t3` client gets a LINKS column (`linked`, `missing`, `not linked`,
+> `unknown`) and a detail line with the recorded environment id. Plain
+> `status` asks `t3 environment list --json` whether the environment still
+> exists; `--live` adds its `status` and `lastError` (credential-shaped text
+> redacted). `doctor` adds a `client links` check that fails only a
+> recorded link whose environment is gone; an unreachable peer or one
+> that could not be checked stays a detail. Only the environment id is
+> read from the link record; no verb links, unlinks or mints anything.
 
 ### What v2 should do
 
@@ -79,7 +89,7 @@ time, each backed by the dry-run `plan` output:
 | `config validate` / `show` | loader + validator | no |
 | `plan [--host]` | `internal/plan` | no |
 | `apply [--host] [--component] [--force] [--dry-run]` | plan + origin/component executors; unchanged components are skipped (ADR-010) | yes |
-| `status [--host]` | origin `info`/`exec` probes | no |
+| `status [--host]` | origin `info`/`exec` probes, `t3 environment list --json` for recorded client links | no |
 | `uninstall --host <m> [--component]` | component `uninstall.sh` | yes |
 | `doctor` | validate + origin `exists`/`reach` + CLI presence | no |
 

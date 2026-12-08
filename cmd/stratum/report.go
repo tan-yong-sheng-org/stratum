@@ -232,13 +232,26 @@ func printMachineTable(w io.Writer, rows []status.MachineRow, opts renderOptions
 			break
 		}
 	}
+	withLinks := false
+	for _, m := range rows {
+		if len(m.ClientLinks) > 0 {
+			withLinks = true
+			break
+		}
+	}
 	headers := []string{"MACHINE", "ORIGIN", "RUNTIME", "COMP", "STATE"}
+	if withLinks {
+		headers = append(headers, "LINKS")
+	}
 	if withRemote {
 		headers = append(headers, "REMOTE")
 	}
 	cells := make([][]string, 0, len(rows))
 	for _, m := range rows {
 		cell := []string{m.Name, m.Origin, m.Runtime, fmt.Sprint(m.Components), string(m.State)}
+		if withLinks {
+			cell = append(cell, clientLinkCell(m.ClientLinks))
+		}
 		if withRemote {
 			cell = append(cell, m.Remote)
 		}
@@ -288,6 +301,25 @@ type fact struct {
 	text  string
 }
 
+// clientLinkCell is the table's one-word-per-client summary. The full line,
+// including the recorded environment id, stays in the details below.
+func clientLinkCell(links []status.ClientLinkHealth) string {
+	parts := make([]string, 0, len(links))
+	for _, link := range links {
+		word := "unknown"
+		switch link.State {
+		case status.ClientLinkNotLinked:
+			word = "not linked"
+		case status.ClientLinkPresent:
+			word = "linked"
+		case status.ClientLinkMissing:
+			word = "missing"
+		}
+		parts = append(parts, link.Client+" "+word)
+	}
+	return strings.Join(parts, ", ")
+}
+
 func machineFacts(m status.MachineRow, wide bool) []fact {
 	var out []fact
 	if len(m.Missing) > 0 {
@@ -298,6 +330,15 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 	}
 	for _, d := range m.Unapplied {
 		out = append(out, fact{"unapplied", d})
+	}
+	for _, link := range m.ClientLinks {
+		label := "client-link"
+		if link.State == status.ClientLinkMissing {
+			label = "link-missing"
+		} else if link.State == status.ClientLinkUnknown || (link.EnvironmentStatus != "" && link.EnvironmentStatus != "reachable") {
+			label = "link-unknown"
+		}
+		out = append(out, fact{label, status.DescribeClientLink(link)})
 	}
 	for _, p := range m.Probes {
 		if p.OK && !wide {
@@ -436,8 +477,10 @@ func factColor(label string) string {
 	switch label {
 	case "blocked", "probe":
 		return "red"
-	case "drift", "note", "unapplied":
+	case "drift", "note", "unapplied", "link-unknown":
 		return "yellow"
+	case "link-missing":
+		return "red"
 	}
 	return ""
 }

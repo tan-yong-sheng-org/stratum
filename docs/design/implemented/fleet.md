@@ -313,3 +313,34 @@ already validate first, so neither reaches the impossible step.
 Verified: a docker machine running a podman component is refused by both
 `stratum config validate` and `stratum plan`; the repo's own config (all
 components bare on a podman host) still validates clean.
+failures, and `plan`/`graph` render from the same structures.
+
+## Client link health in status and doctor (2026-12-08)
+
+`stratum apply` records a T3 link in `<state>/client-links/t3/<machine>.json`
+and nothing read it back, so a link unlinked by hand, a revoked credential
+or an offline peer left every verb green. `status` now reads that record
+(environment id only) and asks `t3 environment list --json` whether the
+environment still exists:
+
+- `internal/status/client_links.go`: `ClientLinkHealth` per declared t3
+  client with state `not_linked`, `present`, `missing` or `unknown`. The
+  environment list is parsed tolerantly (the CLI prints upgrade notices on
+  stdout) and bounded by a 30s timeout.
+- `MachineRow.ClientLinks` renders as a LINKS column plus a detail line.
+  A missing environment is drift; a live probe that cannot reach the peer
+  is a failure. `--live` adds `status` and `lastError`, with bearer tokens,
+  URL credentials and query values redacted.
+- `doctor` adds one `client links` check and fails a recorded link whose
+  environment is gone. An unreachable peer and a link that could not be
+  checked (client missing, slow or broken) stay details: both are
+  transient or unverifiable, not known to be wrong, so a healthy fleet
+  does not exit nonzero because the client could not be asked.
+- `Doc.ClientRecordDir` is the one place that resolves the record
+  directory, shared by apply and status, so a namespaced client key cannot
+  make the two disagree.
+
+Verified against a temporary fleet with a stub `t3`: present -> `linked`,
+empty list -> `missing` (drift, exit 1), unreachable + token-bearing
+`lastError` -> `fail` with the token redacted, no record -> `not linked`
+(exit 0), `t3` off PATH -> `unknown`.
