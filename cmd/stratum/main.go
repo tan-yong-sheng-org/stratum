@@ -47,8 +47,14 @@ func run(args []string) error {
 		return runGraph(args[1:])
 	case "status":
 		return runStatus(args[1:])
+	case "inventory":
+		return runInventory(args[1:])
 	case "doctor":
 		return runDoctor(args[1:])
+	case "start":
+		return runStart(args[1:])
+	case "stop":
+		return runStop(args[1:])
 	default:
 		usage(os.Stderr)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -91,8 +97,15 @@ Usage:
                                  fleet status: state per machine, why, and
                                  what to run next; --live also probes each
                                  machine's components over its origin
+  stratum inventory [dir] [--host NAME] [--orphans] [--json] [-q]
+                                 declared machines against the provider
+                                 account: running, stopped, missing, orphan
   stratum doctor [dir] [--host NAME] [--json] [-q]
                                  check config, tools, secrets and machines
+  stratum start [dir] --host NAME | --all
+                                 power on existing machines
+  stratum stop [dir] --host NAME | --all [--yes]
+                                 power off machines (asks first)
   stratum version
 
 The config directory is --config, then $STRATUM_CONFIG_DIR, then

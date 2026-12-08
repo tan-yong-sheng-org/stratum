@@ -17,10 +17,11 @@ import (
 )
 
 type renderOptions struct {
-	JSON  bool
-	Quiet bool
-	Wide  bool
-	Color bool
+	JSON        bool
+	Quiet       bool
+	Wide        bool
+	OrphansOnly bool
+	Color       bool
 }
 
 func runGraph(args []string) error {
@@ -63,6 +64,45 @@ func runStatus(args []string) error {
 	}
 	if r.Failed() {
 		return fmt.Errorf("status found %d problem(s)", len(r.Problems))
+	}
+	return nil
+}
+
+func runInventory(args []string) error {
+	dirArg, rest := splitDir(args)
+	kept := rest[:0]
+	orphansOnly := false
+	for _, a := range rest {
+		if a == "--orphans" {
+			orphansOnly = true
+			continue
+		}
+		kept = append(kept, a)
+	}
+	host, opts, err := readOnlyFlags(kept)
+	if err != nil {
+		return err
+	}
+	opts.OrphansOnly = orphansOnly
+	d, err := config.Load(config.Dir(dirArg))
+	if err != nil {
+		return err
+	}
+	r, err := status.Inventory(d, host)
+	if err != nil {
+		return err
+	}
+	if orphansOnly {
+		// --orphans means "only what the provider has and config.toml does
+		// not". Shaping the report itself keeps JSON, quiet and text in
+		// agreement; otherwise --orphans --json would return the full fleet.
+		status.OrphanReport(r)
+	}
+	if err := printReport(os.Stdout, r, opts); err != nil {
+		return err
+	}
+	if r.Failed() {
+		return fmt.Errorf("inventory found %d problem(s)", len(r.Problems))
 	}
 	return nil
 }
@@ -153,10 +193,15 @@ func printReport(w io.Writer, r *status.Report, opts renderOptions) error {
 		fmt.Fprintln(w, r.Summary)
 		return nil
 	}
-	if len(r.Machines) > 0 {
+	if len(r.Machines) > 0 && !opts.OrphansOnly {
 		printMachineTable(w, r.Machines, opts)
 	}
-	printMachineDetails(w, r.Machines, opts)
+	if !opts.OrphansOnly {
+		printMachineDetails(w, r.Machines, opts)
+	}
+	if len(r.Orphans) > 0 {
+		printOrphans(w, r.Orphans, opts)
+	}
 	for _, row := range r.Graph {
 		printGraph(w, row)
 	}
@@ -305,6 +350,22 @@ func printMachineDetails(w io.Writer, rows []status.MachineRow, opts renderOptio
 		}
 		fmt.Fprintln(w)
 	}
+}
+
+func printOrphans(w io.Writer, orphans []status.Orphan, opts renderOptions) {
+	if !opts.OrphansOnly {
+		fmt.Fprintln(w, "orphans (the provider has these, config.toml does not)")
+	}
+	width := 0
+	for _, o := range orphans {
+		if len(o.Origin) > width {
+			width = len(o.Origin)
+		}
+	}
+	for _, o := range orphans {
+		fmt.Fprintf(w, "  %-*s  %-20s %s\n", width, o.Origin, o.Name, o.State)
+	}
+	fmt.Fprintln(w)
 }
 
 func printGraph(w io.Writer, row status.GraphRow) {

@@ -32,7 +32,7 @@ Design decisions behind the code live in [`adr/`](adr/).
 | kit status / kit sync, plugin verbs, capabilities | [fleet](implemented/fleet.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | kit drift, user plugin overrides, per-machine capabilities |
 | Skip unchanged components | [fleet](implemented/fleet.md#skip-unchanged-components-on-apply-2026-12-05) | `apply` stops reinstalling what is already there (ADR-010) |
 | Create pacing | [create-pacing](implemented/create-pacing.md#create-pacing-2026-12-06) | only a create is vendor-visible, so only creates are paced |
-| Structured reports | [fleet](implemented/fleet.md#structured-reports-status-doctor-graph-2026-12-08) | one report, one renderer, `--json`; same facts in every output |
+| Structured reports, inventory, start/stop | [fleet](implemented/fleet.md#structured-reports-status-inventory-doctor-startstop-2026-12-08) | one report, one renderer, `--json`; declared fleet vs provider account; power verbs |
 
 ## What ships now
 
