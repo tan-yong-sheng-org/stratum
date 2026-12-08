@@ -5,8 +5,9 @@ package apply
 
 import (
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -210,19 +211,31 @@ func buildRemoteScript(compDir string, c *config.Component, secretsDir string) s
 
 func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 	localDir := mc.d.PluginDir("components", c.Key())
-	entries, err := os.ReadDir(localDir)
-	if err != nil {
-		return err
-	}
 	if err := mc.mkdir([]string{remoteDir}); err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	// Every FILE is pushed, including the ones in subdirectories. A
+	// manifest may name a script in a subdirectory (`scripts/setup.sh`), and
+	// that script runs from the component directory on the host, so its
+	// subdirectory has to exist there too. Skipping directories would leave
+	// the declared script behind and the install would fail on the host.
+	files, err := collectFiles(localDir)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		rel, err := filepath.Rel(localDir, f)
+		if err != nil {
+			return err
 		}
-		if err := mc.push(filepath.Join(localDir, e.Name()), remoteDir+"/"+e.Name()); err != nil {
-			return fmt.Errorf("push %s: %w", e.Name(), err)
+		remote := remoteDir + "/" + filepath.ToSlash(rel)
+		if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
+			if err := mc.mkdir([]string{remoteDir + "/" + dir}); err != nil {
+				return err
+			}
+		}
+		if err := mc.push(f, remote); err != nil {
+			return fmt.Errorf("push %s: %w", rel, err)
 		}
 	}
 	// Restore the executable bits the origin's file API dropped.
@@ -234,12 +247,38 @@ func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 	// fails with permission denied. Chmod the local script names back to
 	// executable on the target so a component's own internal calls behave
 	// the same on every origin.
-	return mc.chmodExecutables(remoteDir, entries)
+	return mc.chmodExecutables(remoteDir, files, localDir)
+}
+
+// collectFiles lists every regular file under dir, recursively.
+//
+// The paths are returned in a stable order so a push is deterministic and
+// a failure is reproducible.
+func collectFiles(dir string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		out = append(out, path)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // chmodExecutables marks the pushed shell scripts executable on the target.
-func (c *ctx) chmodExecutables(remoteDir string, entries []os.DirEntry) error {
-	cmd := chmodExecutablesCommand(remoteDir, entries)
+func (c *ctx) chmodExecutables(remoteDir string, files []string, localDir string) error {
+	cmd := chmodExecutablesCommand(remoteDir, files, localDir)
 	if cmd == "" {
 		return nil
 	}
@@ -247,14 +286,23 @@ func (c *ctx) chmodExecutables(remoteDir string, entries []os.DirEntry) error {
 }
 
 // chmodExecutablesCommand builds the chmod command for the shell scripts
-// among the pushed entries. It returns "" when there is nothing to chmod.
-func chmodExecutablesCommand(remoteDir string, entries []os.DirEntry) string {
+// among the pushed files. It returns "" when there is nothing to chmod.
+//
+// The files are the paths that were pushed, absolute on this machine. A
+// script in a subdirectory is pushed too, so it needs its executable bit
+// back as well; the chmod path keeps the subdirectory, because that is
+// where the file landed.
+func chmodExecutablesCommand(remoteDir string, files []string, localDir string) string {
 	var names []string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sh") {
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".sh") {
 			continue
 		}
-		names = append(names, e.Name())
+		rel, err := filepath.Rel(localDir, f)
+		if err != nil {
+			continue
+		}
+		names = append(names, filepath.ToSlash(rel))
 	}
 	if len(names) == 0 {
 		return ""
