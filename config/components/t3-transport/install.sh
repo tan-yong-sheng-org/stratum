@@ -34,11 +34,20 @@ The edge proxy a sandbox uses to publish a port rewrites Host to
 127.0.0.1:<port> but forwards the original hostname in X-Forwarded-Host.
 T3 derives its OAuth issuer from Host, so restore it.
 
+WebSocket upgrades are tunneled as raw bytes after the handshake, so T3
+Code can hold an open /ws connection through the published port.
+
+The access log never stores a query string: T3 WebSocket URLs carry
+temporary connection credentials in their parameters.
+
 Args: listen_port backend_host:backend_port log_file
 """
 import http.client
 import http.server
+import socket
 import sys
+import threading
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 LISTEN_PORT = int(sys.argv[1])
 BACKEND_HOST, BACKEND_PORT = sys.argv[2].rsplit(":", 1)
@@ -47,17 +56,43 @@ LOG_FILE = sys.argv[3]
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate",
               "proxy-authorization", "te", "trailers",
               "transfer-encoding", "upgrade"}
+# Headers that carry the upgrade itself: they are hop-by-hop for ordinary
+# requests, but a WebSocket handshake needs them forwarded verbatim.
+UPGRADE_HEADERS = {"connection", "upgrade"}
+
+
+def redact_path(path):
+    """Return the request path with every query value replaced.
+
+    The query string is not logged at all: T3 WebSocket URLs carry
+    temporary connection credentials in their parameters, and a log file
+    that keeps them hands out access.
+    """
+    parts = urlsplit(path)
+    if not parts.query:
+        return path
+    redacted = urlencode([(k, "redacted") for k, _ in parse_qsl(parts.query, keep_blank_values=True)])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, redacted, parts.fragment))
 
 
 class Proxy(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt, *args):
+    def log_request(self, code="-", size="-"):
+        # The default handler logs the raw request line, which carries the
+        # query string. Redact it before anything is written.
         try:
+            request_line = self.requestline.split(" ")
+            target = request_line[1] if len(request_line) > 1 else "-"
             with open(LOG_FILE, "a") as fh:
-                fh.write("%s - %s\n" % (self.address_string(), fmt % args))
+                fh.write("%s - %s %s\n" % (self.address_string(), redact_path(target), code))
         except OSError:
             pass
+
+    def _is_upgrade(self):
+        upgrade = (self.headers.get("Upgrade") or "").lower()
+        connection = (self.headers.get("Connection") or "").lower()
+        return upgrade == "websocket" and "upgrade" in connection
 
     def _forward(self, method):
         length = int(self.headers.get("Content-Length") or 0)
@@ -77,6 +112,10 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         headers["Accept-Encoding"] = "identity"
         if self.headers.get("X-Forwarded-Proto"):
             headers["X-Forwarded-Proto"] = self.headers["X-Forwarded-Proto"]
+
+        if self._is_upgrade():
+            self._tunnel(method)
+            return
 
         try:
             conn = http.client.HTTPConnection(BACKEND_HOST, BACKEND_PORT, timeout=300)
@@ -101,6 +140,126 @@ class Proxy(http.server.BaseHTTPRequestHandler):
     do_PATCH = lambda self: self._forward("PATCH")
     do_DELETE = lambda self: self._forward("DELETE")
     do_OPTIONS = lambda self: self._forward("OPTIONS")
+
+    def _tunnel(self, method):
+        """Forward a WebSocket handshake, then splice the two sockets.
+
+        The handshake is sent to the backend over a plain socket. A 101
+        answer means the upgrade took; the response head and any early
+        frames are relayed, then both directions are pumped until either
+        side closes. A non-101 answer (a 400 from the backend, for
+        instance) is relayed as a normal response and the connection ends.
+        """
+        try:
+            backend = socket.create_connection((BACKEND_HOST, BACKEND_PORT), timeout=30)
+        except OSError as exc:
+            self.send_error(502, "backend unavailable: %s" % exc)
+            return
+        try:
+            lines = ["%s %s HTTP/1.1" % (method, self.path)]
+            for name, value in self.headers.items():
+                low = name.lower()
+                if low == "host":
+                    continue
+                if low in HOP_BY_HOP and low not in UPGRADE_HEADERS:
+                    continue
+                lines.append("%s: %s" % (name, value))
+            # Restore the original Host: the publisher rewrites it to the
+            # loopback target, and T3 derives its OAuth issuer from it.
+            fwd_host = self.headers.get("X-Forwarded-Host")
+            if fwd_host:
+                lines.append("Host: %s" % fwd_host)
+            backend.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = backend.recv(65536)
+                if not chunk:
+                    self.send_error(502, "backend closed during handshake")
+                    return
+                buf += chunk
+            head, _, rest = buf.partition(b"\r\n\r\n")
+            status_line = head.split(b"\r\n", 1)[0]
+            parts = status_line.split(b" ")
+            status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+            # send_response() is bypassed on this path, so log by hand.
+            try:
+                with open(LOG_FILE, "a") as fh:
+                    fh.write("%s - %s %s\n" % (self.address_string(), redact_path(self.path), status))
+            except OSError:
+                pass
+
+            if status != 101:
+                # Ordinary HTTP answer: relay it whole, body included.
+                headers = {}
+                for line in head.split(b"\r\n")[1:]:
+                    if b":" in line:
+                        k, _, v = line.partition(b":")
+                        headers[k.strip().lower()] = v.strip()
+                try:
+                    length = int(headers.get(b"content-length", b"0"))
+                except ValueError:
+                    length = 0
+                body = rest
+                while len(body) < length:
+                    chunk = backend.recv(65536)
+                    if not chunk:
+                        break
+                    body += chunk
+                self.wfile.write(head + b"\r\n\r\n" + body[:length])
+                self.wfile.flush()
+                self.close_connection = True
+                return
+
+            # Upgrade accepted: relay the head plus any early frames, then
+            # splice. The handler's rfile may already hold buffered bytes,
+            # so drain it into the backend first. peek() does one raw read
+            # when the buffer is empty, so bound it with a short timeout.
+            self.wfile.write(head + b"\r\n\r\n" + rest)
+            self.wfile.flush()
+            self.close_connection = True
+            backend.settimeout(None)
+            try:
+                self.connection.settimeout(0.05)
+                buffered = self.rfile.peek(65536)
+            except (OSError, ValueError):
+                buffered = b""
+            finally:
+                try:
+                    self.connection.settimeout(None)
+                except OSError:
+                    pass
+            if buffered:
+                backend.sendall(self.rfile.read(len(buffered)))
+
+            def pump(src, dst):
+                try:
+                    while True:
+                        data = src.recv(65536)
+                        if not data:
+                            break
+                        dst.sendall(data)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        dst.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+
+            to_backend = threading.Thread(target=pump, args=(self.connection, backend))
+            to_client = threading.Thread(target=pump, args=(backend, self.connection))
+            to_backend.start()
+            to_client.start()
+            to_backend.join()
+            to_client.join()
+        except OSError as exc:
+            self.send_error(502, "backend unavailable: %s" % exc)
+        finally:
+            try:
+                backend.close()
+            except OSError:
+                pass
 
 
 class Server(http.server.ThreadingHTTPServer):
