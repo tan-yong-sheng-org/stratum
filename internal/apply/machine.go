@@ -160,13 +160,29 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		if err := applyComponent(mc, c, runDir, secretsDir); err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
-		recordApplied(mc, lock, c)
+		// The component is recorded as applied only after the invalidation
+		// it caused has succeeded. A failed restart that had already been
+		// recorded would make the next apply skip this component and never
+		// retry the restart, leaving the daemon stale for good.
 		if len(c.Invalidates) > 0 {
 			changed := changedSinceLastApply(mc, runDir, c.Name)
-			if err := invalidate(mc, c, changed, runDir); err != nil {
+			if err := invalidate(mc, c, changed, runDir, lock); err != nil {
+				// The component's own change landed but the invalidation
+				// it caused did not. Leaving its old record in place
+				// would make the next apply skip it - the config hash
+				// would still match - and never retry the restart, so
+				// the daemon would stay stale for good.
+				//
+				// Drop its record and persist that, so the next apply
+				// re-runs the component and retries the invalidation.
+				lock.Remove(c.Name)
+				if err := lock.Save(mc.d.Dir); err != nil {
+					fmt.Printf("[warn] could not record the failed invalidation of %s: %v\n", c.Name, err)
+				}
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
+		recordApplied(mc, lock, c)
 	}
 	// The lockfile is written as soon as the components are done, before
 	// the clients run. A client link is a separate concern from what is on

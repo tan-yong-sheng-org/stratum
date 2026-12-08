@@ -29,6 +29,7 @@ import (
 	"fmt"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 )
 
 // changeMarkerEnv is the env var that carries the change marker path to a
@@ -58,7 +59,11 @@ func changedMarkerEnv(runDir, component string) string {
 //
 // The invalidated components are restarted in the order they are named, so
 // a component that invalidates two others restarts them predictably.
-func invalidate(mc *ctx, c *config.Component, changed bool, runDir string) error {
+//
+// lock is the record of what was applied on this machine. It says which
+// components stratum believes are here; a component that is not in it is
+// checked with its probe before being restarted.
+func invalidate(mc *ctx, c *config.Component, changed bool, runDir string, lock *lockfile.Lock) error {
 	if len(c.Invalidates) == 0 || !changed {
 		return nil
 	}
@@ -76,11 +81,43 @@ func invalidate(mc *ctx, c *config.Component, changed bool, runDir string) error
 			fmt.Printf("[skip] component %s invalidates %s, which has no restart script\n", c.Name, name)
 			continue
 		}
+		if !installedHere(mc, target, lock) {
+			// The component is not on this machine. Its daemon does not
+			// exist, so there is no cached state to refresh, and running
+			// its restart script would fail the apply over software that
+			// was never installed.
+			fmt.Printf("[skip] component %s invalidates %s, which is not installed here\n", c.Name, name)
+			continue
+		}
 		if err := restartComponent(mc, target, runDir); err != nil {
 			return fmt.Errorf("invalidate %s: %w", name, err)
 		}
 	}
 	return nil
+}
+
+// installedHere reports whether a component is present on the machine.
+//
+// The lockfile is the kit's own record of what it applied, so it is the
+// cheapest answer. A component that was installed by hand, or whose
+// lockfile was lost, is not in it - and it is still there, with a daemon
+// that caches state. So a component that is not in the lockfile is
+// checked with its probe, the same gate `stratum update` uses.
+//
+// A component with no probe cannot be checked, so the lockfile is all
+// there is: absent from it means absent from the machine.
+func installedHere(mc *ctx, c *config.Component, lock *lockfile.Lock) bool {
+	if lock != nil && lock.Has(c.Name) {
+		return true
+	}
+	if c.Probe == "" {
+		return false
+	}
+	ok, _, err := mc.probe(c)
+	if err != nil {
+		return false
+	}
+	return ok
 }
 
 // restartComponent runs a component's restart script on the machine.
