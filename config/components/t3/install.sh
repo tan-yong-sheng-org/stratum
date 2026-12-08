@@ -86,10 +86,27 @@ mkdir -p "$SERVICE_ENV_DIR"
 
 set_service_env() {
   local key="$1" value="$2"
+  if grep -qx "$key" "$SERVICE_ENV_KEYS" 2>/dev/null; then
+    # We added this key on an earlier deploy, so the value in service.env
+    # is ours and updating it is ours to do. Replace the line in place.
+    if [ -f "$SERVICE_ENV" ]; then
+      sed -i "s|^${key}=.*|${key}=${value}|" "$SERVICE_ENV"
+    else
+      printf '%s=%s\n' "$key" "$value" > "$SERVICE_ENV"
+    fi
+    echo "    [OK] $key=$value in service.env"
+    return 0
+  fi
   if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
+    # The host already has this key, so it is the operator's value and not
+    # ours to replace or to remove later. Record nothing for it.
+    echo "    [..] $key already set in service.env, left as is"
     return 0
   fi
   printf '%s=%s\n' "$key" "$value" >> "$SERVICE_ENV"
+  # Ownership marker: uninstall removes a key only when it is listed here,
+  # so a value that was already present before this deploy survives.
+  printf '%s\n' "$key" >> "$SERVICE_ENV_KEYS"
   echo "    [OK] $key=$value in service.env"
 }
 

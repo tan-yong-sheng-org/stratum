@@ -42,21 +42,31 @@ if [ -f "$DROPIN" ]; then
   echo "    [OK] removed the PATH drop-in"
 fi
 
-# service.env is upstream's file; only remove the keys stratum set, and
+# service.env is upstream's file; only remove the keys stratum added, and
 # only when nothing else is in the file.
+#
+# The ownership list is what makes that safe: install.sh records a key
+# there only when it wrote the key itself. A key the operator already had
+# with the same value is not on the list, so it survives the uninstall.
 SERVICE_ENV="$HOME/.t3/userdata/service.env"
-if [ -f "$SERVICE_ENV" ]; then
-  if grep -q '^T3CODE_HOST=127\.0\.0\.1$' "$SERVICE_ENV" 2>/dev/null && \
-     grep -q '^T3CODE_PORT=3773$' "$SERVICE_ENV" 2>/dev/null; then
-    # Check if these are the only keys; if so, remove the file.
-    non_stratum=$(grep -v '^T3CODE_HOST=127\.0\.0\.1$' "$SERVICE_ENV" | grep -v '^T3CODE_PORT=3773$' | grep -v '^$' | wc -l)
-    if [ "$non_stratum" -eq 0 ]; then
+SERVICE_ENV_KEYS="$HOME/.rb-t3-service-env"
+if [ -f "$SERVICE_ENV" ] && [ -f "$SERVICE_ENV_KEYS" ]; then
+  removed=0
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    if grep -q "^${key}=" "$SERVICE_ENV" 2>/dev/null; then
+      sed -i "/^${key}=/d" "$SERVICE_ENV"
+      removed=$((removed + 1))
+    fi
+  done < "$SERVICE_ENV_KEYS"
+  if [ "$removed" -gt 0 ]; then
+    # The file is upstream's, so it stays; only an empty one goes.
+    if ! grep -q '[^[:space:]]' "$SERVICE_ENV" 2>/dev/null; then
       rm -f "$SERVICE_ENV"
       echo "    [OK] removed service.env (only stratum's keys were present)"
     else
-      # Remove just the stratum keys, keep the rest.
-      grep -v '^T3CODE_HOST=127\.0\.0\.1$' "$SERVICE_ENV" | grep -v '^T3CODE_PORT=3773$' > "$SERVICE_ENV.tmp" && mv "$SERVICE_ENV.tmp" "$SERVICE_ENV"
       echo "    [OK] removed stratum's keys from service.env"
     fi
   fi
+  rm -f "$SERVICE_ENV_KEYS"
 fi

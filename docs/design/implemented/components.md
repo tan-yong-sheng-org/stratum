@@ -247,5 +247,9 @@ visibility comes from a systemd drop-in at
 `~/.config/systemd/user/t3code.service.d/stratum.conf`.
 
 The uninstall script removes the drop-in and the stratum keys from
-`service.env`, but only when they are the only keys present - a host that
-has been configured by hand keeps its values.
+`service.env`. Which keys are stratum's is decided by an ownership list
+(`~/.rb-t3-service-env`), not by the value: install.sh appends a key to
+that list only when it wrote the key itself, so a host that already had
+`T3CODE_HOST=127.0.0.1` keeps it through the uninstall even though the
+value is identical to the one stratum would write. A key on the list is
+updated in place on a later deploy, and the list is removed with it.
