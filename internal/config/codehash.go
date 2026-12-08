@@ -54,6 +54,17 @@ const (
 	roleUpdate  = "update"
 )
 
+// recipeKind reports whether a component is installed by a RECIPE rather
+// than by running a script.
+//
+// A sync component ships a tree to an agent and a package component hands
+// an artifact to an agent. Neither runs an install script, so the digest
+// has to cover the recipe, or the component's digest is permanently empty
+// and apply never notices that the recipe changed.
+func recipeKind(kind string) bool {
+	return kind == KindSync || kind == KindPackage
+}
+
 // ComponentCodeHashes returns the digests of a component's code, one per
 // command that runs it.
 //
@@ -104,8 +115,9 @@ func (d *Doc) roleDigest(c *Component, dir, role string) string {
 	}
 	if script == "" && role == roleInstall {
 		// A component with no install script has no install code, unless
-		// it installs a container image instead of running a script.
-		if c.Container == nil {
+		// it installs a container image or ships a recipe of its own
+		// instead of running a script.
+		if c.Container == nil && !recipeKind(c.Kind) {
 			return ""
 		}
 	}
@@ -169,6 +181,56 @@ func (d *Doc) roleDigest(c *Component, dir, role string) string {
 			sb.WriteString(c.Container.Environment[k])
 			sb.WriteString("\n")
 		}
+	}
+
+	// The RECIPE is what the command does, not what it is told to do. A
+	// sync component ships a tree and a package component hands an
+	// artifact to an agent, and both are described by fields that are
+	// NOT in the merged config hash. Without them a kit release that
+	// repoints a sync source or a package at a new artifact would leave
+	// the digest byte-identical, and apply would skip the component.
+	switch c.Kind {
+	case KindSync:
+		sb.WriteString("sync_source=")
+		sb.WriteString(c.Source)
+		sb.WriteString("\n")
+		sb.WriteString("sync_destination=")
+		sb.WriteString(c.Destination)
+		sb.WriteString("\n")
+		sb.WriteString("sync_mode=")
+		sb.WriteString(c.Mode)
+		sb.WriteString("\n")
+		sb.WriteString("sync_receipt=")
+		sb.WriteString(c.Receipt)
+		sb.WriteString("\n")
+		sb.WriteString("sync_backup=")
+		sb.WriteString(c.Backup)
+		sb.WriteString("\n")
+		sb.WriteString("targets=")
+		sb.WriteString(c.Targets)
+		sb.WriteString("\n")
+		// A local archive source ships a tree of files, and the tree's
+		// CONTENT is what lands on the host. The source NAME does not
+		// change when the files inside it do, so the tree is hashed.
+		if files, ok := d.syncArchiveFiles(c); ok {
+			for _, f := range files {
+				sb.WriteString("archive_file=")
+				sb.WriteString(f.name)
+				sb.WriteString(" ")
+				sb.WriteString(f.hash)
+				sb.WriteString("\n")
+			}
+		}
+	case KindPackage:
+		// The source is substituted into the target agent's install
+		// template, so it IS the command. The targets say which agent
+		// gets it, so they are part of it too.
+		sb.WriteString("package_source=")
+		sb.WriteString(c.Source)
+		sb.WriteString("\n")
+		sb.WriteString("targets=")
+		sb.WriteString(c.Targets)
+		sb.WriteString("\n")
 	}
 
 	// The files are hashed in a fixed order so the digest does not depend
@@ -297,7 +359,7 @@ func helperFiles(dir, script string, excluded map[string]bool, seen map[string]b
 		if base != "" {
 			rel = filepath.ToSlash(filepath.Join(base, name))
 		}
-		if excluded[rel] || excluded[name] || seen[rel] {
+		if excluded[rel] || seen[rel] {
 			continue
 		}
 		helpers = append(helpers, rel)
@@ -316,29 +378,95 @@ func helperFiles(dir, script string, excluded map[string]bool, seen map[string]b
 // would make this command re-run for a fix that lives in the other one.
 // A path that is BOTH this command's script and another command's script
 // is kept: the command runs it, so it is part of this command's code.
+//
+// The RESTART script belongs to the INSTALL side: apply runs it, when
+// another component invalidates this one. Leaving it out of both digests
+// meant a kit release that fixed a restart script changed neither digest,
+// so apply skipped the component and the fix never reached a host.
+//
+// The exclusion is by FULL RELATIVE PATH only. Excluding by base name
+// would hide a helper with the same name in another directory, which is
+// exactly the file a sourced helper could be.
 func excludedPaths(c *Component, role string) map[string]bool {
 	excluded := map[string]bool{
 		"component.toml": true,
 		"config.toml":    true,
 	}
 	own := c.Install
-	others := []string{c.Uninstall, c.Update, c.Restart}
+	others := []string{c.Uninstall, c.Update}
 	if role == roleUpdate {
 		own = c.Update
-		others = []string{c.Install, c.Uninstall, c.Restart}
+		others = []string{c.Install, c.Uninstall}
 	}
 	for _, path := range others {
 		if path == "" || path == own {
 			continue
 		}
-		// Both the declared path and its base name are excluded: the
-		// helper scan compares full relative paths, and the base name
-		// covers the case where the other script sits at the top of the
-		// component directory.
 		excluded[filepath.ToSlash(filepath.Clean(path))] = true
-		excluded[filepath.Base(path)] = true
 	}
 	return excluded
+}
+
+// syncArchiveFiles lists the files of a LOCAL sync source's tree, with
+// their content hashes.
+//
+// A sync source that names a local archive ships that tree's content to the
+// host. The source NAME does not change when the files inside it do, so
+// the tree is hashed; otherwise a kit release that changed a shipped file
+// would leave the digest unchanged.
+//
+// It returns false when the tree cannot be read, which makes the digest
+// unknown rather than wrong. A remote source (git, s3) is not a local
+// tree and is covered by its name alone.
+func (d *Doc) syncArchiveFiles(c *Component) ([]codeFile, bool) {
+	src := c.Source
+	if !strings.HasPrefix(src, "archive:") {
+		return nil, true
+	}
+	name := strings.TrimPrefix(src, "archive:")
+	if name == "" || strings.ContainsAny(name, "/\\") {
+		return nil, false
+	}
+	var root string
+	for _, candidate := range []string{
+		filepath.Join(d.Dir, "archives", name),
+		filepath.Join(d.PluginDir("components", c.Key()), "archive"),
+	} {
+		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
+			root = candidate
+			break
+		}
+	}
+	if root == "" {
+		return nil, false
+	}
+	var out []codeFile
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, codeFile{
+			name: filepath.ToSlash(rel),
+			hash: hashBytes(data),
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, false
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out, true
 }
 
 // sortedMapKeys returns a map's keys in a fixed order, so a digest that
