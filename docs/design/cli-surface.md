@@ -36,6 +36,7 @@ stratum config show    [dir]
 stratum plan           [dir] [--host NAME] [--json] [-q]
 stratum graph          [dir] [--host NAME] [--json] [-q]
 stratum status         [dir] [--host NAME] [--live] [--wide] [--json] [-q]
+stratum inventory      [dir] [--host NAME] [--orphans] [--json] [-q]
 stratum doctor         [dir] [--host NAME] [--json] [-q]
 stratum version
 ```
@@ -46,6 +47,8 @@ Mutating:
 stratum apply  [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
 stratum update [dir] [--host NAME] [--component NAME] [--dry-run]
 stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge] [--force]
+stratum start  [dir] --host NAME | --all
+stratum stop   [dir] --host NAME | --all [--yes]
 ```
 
 `apply` and `delete` arrived on 2026-12-02 (live-tested on one host); see
@@ -57,8 +60,14 @@ section 9.
 > a per-machine STATE column, a summary line and one `next:` command.
 > `--json` prints the report as data; `-q` prints only the summary; `--wide`
 > adds clients, capabilities, env and secret env; colour is TTY-only and
-> honours `NO_COLOR`. Exit codes still follow the report: any failed probe
-> or failed doctor check is nonzero.
+> honours `NO_COLOR`. `inventory` is new: it asks each origin account for
+> its `list` and compares that with `config.toml`, reporting declared
+> machines as ok/missing and undeclared provider machines as orphans.
+> `start`/`stop` expose the origin `start`/`stop` verbs; they never create,
+> and a machine the origin does not know is refused with "run stratum apply
+> first". Origins without the verb are skipped under `--all` and refused
+> under `--host`. Exit codes still follow the report: any failed probe,
+> missing machine or failed doctor check is nonzero.
 
 ### What v2 should do
 

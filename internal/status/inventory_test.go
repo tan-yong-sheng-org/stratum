@@ -1,0 +1,104 @@
+package status
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// invFixture declares box and ghost on one cloud origin. The adapter reports
+// box running and stray stopped, so box is present, ghost is missing and stray
+// is an orphan.
+func invFixture(t *testing.T) *config.Doc {
+	t.Helper()
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "origins", "cloud")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/usr/bin/env bash\nif [ \"$1\" = list ]; then\n  echo '{\"machines\":[{\"name\":\"box\",\"state\":\"running\"},{\"name\":\"stray\",\"state\":\"stopped\"}]}'\nfi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cloud := "acct"
+	d := &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins: map[string]config.Origin{cloud: {Type: "cloud"}},
+			Machines: map[string]config.Machine{
+				"box":   {Origin: &cloud},
+				"ghost": {Origin: &cloud},
+			},
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"cloud": {Name: "cloud", Verbs: []string{"exists", "list"}},
+		},
+	}
+	return d
+}
+
+func TestInventoryMatchesRemoteAndFindsOrphans(t *testing.T) {
+	d := invFixture(t)
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]MachineRow{}
+	for _, m := range r.Machines {
+		byName[m.Name] = m
+	}
+	if got := byName["box"].Remote; got != "running" {
+		t.Errorf("box remote = %q, want running", got)
+	}
+	if got := byName["box"].State; got != StateOK {
+		t.Errorf("box state = %q, want ok", got)
+	}
+	if got := byName["ghost"].State; got != StateMissing {
+		t.Errorf("ghost state = %q, want missing", got)
+	}
+	if len(r.Orphans) != 1 {
+		t.Fatalf("orphans = %+v, want stray", r.Orphans)
+	}
+	if r.Orphans[0].Name != "stray" || r.Orphans[0].State != "stopped" {
+		t.Errorf("orphan = %+v, want stray stopped", r.Orphans[0])
+	}
+}
+
+func TestInventoryUnknownWhenOriginCannotList(t *testing.T) {
+	d := invFixture(t)
+	d.Origins["cloud"].Verbs = []string{"exists"}
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range r.Machines {
+		if m.Remote != "unknown" {
+			t.Errorf("%s remote = %q, want unknown", m.Name, m.Remote)
+		}
+	}
+	if len(r.Orphans) != 0 {
+		t.Errorf("orphans = %+v, want none without a list verb", r.Orphans)
+	}
+}
+
+func TestParseRemoteListAcceptsWrappedAndBare(t *testing.T) {
+	for _, body := range []string{
+		`[{"name":"a","state":"running"}]`,
+		`{"servers":[{"label":"a","status":"running"}]}`,
+		`{"data":[{"id":"a","powerState":"running"}]}`,
+	} {
+		list, err := parseRemoteList([]byte(body))
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if len(list) != 1 || list[0].Name != "a" || list[0].State != "running" {
+			t.Errorf("%s parsed as %+v", body, list)
+		}
+	}
+}

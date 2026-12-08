@@ -49,6 +49,14 @@ type MachineRow struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
+// Orphan is a machine the provider account has but the config does not
+// declare under that origin.
+type Orphan struct {
+	Origin string `json:"origin"`
+	Name   string `json:"name"`
+	State  string `json:"state,omitempty"`
+}
+
 // GraphStep is one node of the ordered component graph.
 type GraphStep struct {
 	Index  int      `json:"index"`
@@ -79,6 +87,7 @@ type Check struct {
 type Report struct {
 	Verb     string       `json:"verb"`
 	Machines []MachineRow `json:"machines,omitempty"`
+	Orphans  []Orphan     `json:"orphans,omitempty"`
 	Graph    []GraphRow   `json:"graph,omitempty"`
 	Checks   []Check      `json:"checks,omitempty"`
 	// Steps carries the ordered plan for `plan`, so its JSON is the same

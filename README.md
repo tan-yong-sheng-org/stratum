@@ -42,12 +42,17 @@ stratum apply [dir] [--host NAME]  execute the deploy steps
 stratum delete [dir] --host NAME   delete a remote machine
 stratum graph [dir] [--host NAME]  print the ordered component graph
 stratum status [dir] [--host NAME] [--live] fleet status and what to run next
+stratum inventory [dir]            declared machines against the provider account
 stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
+stratum start [dir] --host NAME | --all   power on existing machines
+stratum stop [dir] --host NAME | --all    power off machines (asks first)
 ```
 
 Read-only verbs share `--json` (the report as data) and `-q` (summary only).
 `status` adds `--live` to probe each machine over its origin and `--wide`
-for the extra columns of the machine table; `plan` accepts neither.
+for the extra columns of the machine table; `plan` accepts neither;
+`inventory` adds `--orphans` to list only provider machines `config.toml`
+does not declare.
 
 ## Where the config lives
 
