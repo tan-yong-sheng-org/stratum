@@ -120,6 +120,12 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 		// components are installed. A clear that fails is reported and
 		// marked pending: the next apply retries the sweep even though
 		// the machine now exists.
+		//
+		// The marker goes down before prepareLock: a failure there
+		// must not leave the new host without the retry signal.
+		if err := markSweepPending(d, name); err != nil {
+			return err
+		}
 		if _, err := prepareLock(d, name, m, true); err != nil {
 			return err
 		}

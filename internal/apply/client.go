@@ -52,16 +52,16 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	if publicURL == "" {
 		publicURL = clientPortURL(mc, configString(merged, "port", ""))
 	}
-	sshConfig := clientSSHConfig(mc)
+	sshConfig, err := clientSSHConfig(mc)
+	if err != nil {
+		return err
+	}
 	// The link also depends on the client's own scripts: a plugin that
 	// ships a new link.sh changes what the link does without changing
 	// its TOML config. Without the scripts in the key, the changed
 	// behaviour would not be applied until --force.
 	scriptHash := clientScriptHash(localDir, c)
-	linkHash := lockfile.ConfigHash(merged) + "\n" +
-		"public_url=" + publicURL + "\n" +
-		"ssh_config=" + sshConfig + "\n" +
-		"scripts=" + scriptHash
+	linkHash := clientLinkHash(lockfile.ConfigHash(merged), publicURL, sshConfig, scriptHash)
 
 	if !force && clientLinkCurrent(mc.d, name, mc.name, linkHash) {
 		fmt.Printf("[skip] client %s already linked\n", name)
@@ -266,7 +266,7 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 	} else if lerr != nil && !os.IsNotExist(lerr) {
 		oerr = lerr
 	} else {
-		f, ferr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o644)
+		f, ferr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 		if ferr == nil {
 			_, ferr = f.WriteString(configHash + "\n")
 			if cerr := f.Close(); ferr == nil {
@@ -380,6 +380,22 @@ func recordSafeName(name string) bool {
 // clientRecordPath is the path of one client's link record for a machine.
 func clientRecordPath(d *config.Doc, client, machine string) string {
 	return filepath.Join(clientRecordDir(d, client), machine+".json")
+}
+
+// markSweepPending records that a sweep is owed for this machine before
+// any step that can fail runs. A create followed by a failed secret
+// upload or lockfile reset must still leave the retry signal, or the
+// next apply sees an existing machine, no marker, and stale records
+// that skip the link on the new host.
+func markSweepPending(d *config.Doc, machine string, keep ...string) error {
+	if !recordSafeName(machine) {
+		return fmt.Errorf("machine %q is not a plain name; sweep not marked pending", machine)
+	}
+	pending := sweepPendingPath(d, machine)
+	if err := os.MkdirAll(filepath.Dir(pending), 0o755); err != nil {
+		return fmt.Errorf("create sweep-pending dir: %w", err)
+	}
+	return writeMarkerFile(pending, strings.Join(keep, "\n")+"\n")
 }
 
 // sweepClientRecords clears a machine's link records and, when the
@@ -558,17 +574,30 @@ func clientScriptHash(dir string, c *config.ClientPlugin) string {
 // The client script writes the block to a file under the fleet's state
 // directory and points its CLI at it with `ssh -F`, so the key material
 // never touches the user's ~/.ssh/config.
-func clientSSHConfig(mc *ctx) string {
+func clientSSHConfig(mc *ctx) (string, error) {
 	out, code, err := runCapture(mc.script, []string{"ssh-config", mc.name}, mc.env)
-	if err != nil || code != 0 {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("resolve ssh config for %s: %w", mc.name, err)
+	}
+	if code != 0 {
+		return "", fmt.Errorf("origin ssh-config for %s exited %d", mc.name, code)
 	}
 	block := sshConfigBlock(out)
 	// The block must name a Host and a HostName to be usable.
 	if !strings.Contains(block, "HostName") {
-		return ""
+		return "", nil
 	}
-	return block
+	return block, nil
+}
+
+// clientLinkHash folds the values a link depends on into the string the
+// hash sidecar stores. The sidecar is a world-readable file next to the
+// record, and the SSH config it would otherwise carry verbatim can
+// contain key paths and user names, so only a digest is persisted.
+func clientLinkHash(configHash, publicURL, sshConfig, scriptHash string) string {
+	sum := sha256.Sum256([]byte(configHash + "\npublic_url=" + publicURL +
+		"\nssh_config=" + sshConfig + "\nscripts=" + scriptHash))
+	return hex.EncodeToString(sum[:])
 }
 
 // sshConfigBlock extracts the ssh_config directives from a blob of output.

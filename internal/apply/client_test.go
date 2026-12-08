@@ -212,6 +212,11 @@ func TestClientLinkCurrentFollowsTheConfigHash(t *testing.T) {
 	if _, err := os.Stat(clientHashPath(d, "t3", "dev-box")); err != nil {
 		t.Fatalf("the baseline hash was not written: %v", err)
 	}
+	// The adopted baseline must be the config that was current, not
+	// whatever the next recordClientLink call writes.
+	if got, err := os.ReadFile(clientHashPath(d, "t3", "dev-box")); err != nil || strings.TrimSpace(string(got)) != "hash-a" {
+		t.Fatalf("adopted baseline hash: %q %v", got, err)
+	}
 
 	recordClientLink(d, "t3", "dev-box", "hash-a")
 	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
@@ -430,6 +435,21 @@ func TestRecordClientLinkHashSidecarIsNotFollowed(t *testing.T) {
 	if clientLinkCurrent(d, "t3", "dev-box", "newhash") {
 		t.Fatal("a symlink hash sidecar was trusted")
 	}
+	// The comparison itself still works once the sidecar is a real
+	// file. The refused write above removed the record (a sidecar that
+	// cannot be persisted is not proof of a link), so write it again.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !recordClientLink(d, "t3", "dev-box", "newhash") {
+		t.Fatal("recordClientLink failed on a regular sidecar path")
+	}
+	if !clientLinkCurrent(d, "t3", "dev-box", "newhash") {
+		t.Fatal("a regular hash sidecar was not trusted")
+	}
 }
 
 func TestSweepKeepsTheKeepListForALaterRetry(t *testing.T) {
@@ -466,11 +486,14 @@ func TestSweepKeepsTheKeepListForALaterRetry(t *testing.T) {
 	if _, err := os.Stat(sweepPendingPath(d, "dev-box")); !os.IsNotExist(err) {
 		t.Fatal("a successful sweep left its sentinel behind")
 	}
-	// An unreadable sentinel is an error, not an empty keep list.
-	if err := os.WriteFile(sweepPendingPath(d, "dev-box"), nil, 0o644); err != nil {
+	// An unreadable sentinel is an error, not an empty keep list. A
+	// directory stands in for unreadable content: chmod 000 would not
+	// stop root, which some test runners are. The successful sweep
+	// above removed the sentinel, so recreate the parent first.
+	if err := os.MkdirAll(filepath.Dir(sweepPendingPath(d, "dev-box")), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(sweepPendingPath(d, "dev-box"), 0o000); err != nil {
+	if err := os.Mkdir(sweepPendingPath(d, "dev-box"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pendingSweepKeep(d, "dev-box"); err == nil {

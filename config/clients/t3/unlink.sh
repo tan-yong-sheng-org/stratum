@@ -144,6 +144,12 @@ if os.environ["MODE"] == "recorded":
 else:
     saved_url = os.environ.get("RECORD_URL", "")
     saved_label = os.environ.get("RECORD_LABEL", "")
+    # A name match is a substring test, so it can hit a different
+    # environment that merely shares the machine name (dev-box vs
+    # dev-box-staging). Once an id-less entry matched by name, only an
+    # entry the saved URL or label identifies exactly may still be the
+    # link this record names.
+    matched_idless = False
     for e in envs:
         if not isinstance(e, dict):
             continue
@@ -159,6 +165,8 @@ else:
         # match even when the machine name is not in them.
         by_record = bool(saved_url) and (saved_url in urls or saved_url == label) \
             or bool(saved_label) and saved_label == label
+        if matched_idless and not by_record:
+            continue
         if by_name or by_record:
             eid = e.get("environmentId")
             if isinstance(eid, str) and eid:
@@ -170,8 +178,9 @@ else:
                 print("1" if by_record and not by_name else "0")
                 break
             # An entry without a usable id cannot be unlinked by id.
-            # Keep looking: a later entry may be the one this record
-            # names.
+            # Keep looking, but only for an entry the saved URL or
+            # label names exactly: another name match is a lookalike.
+            matched_idless = True
             continue
 ' 2>/dev/null
 }

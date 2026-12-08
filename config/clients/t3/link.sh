@@ -145,6 +145,9 @@ if [ -n "$MACHINE" ]; then
   # The lookup is best effort: a failure to read the list is not a
   # failure to link. python3 is checked first, because a missing
   # interpreter looks exactly like an unreadable list.
+  # RECORD is set on every path: the script runs under set -u, and the
+  # case below reads it even when there was no interpreter to fill it.
+  RECORD=""
   if ! command -v python3 >/dev/null 2>&1; then
     echo "    [note] python3 is missing; no environment id recorded, unlink will match by URL"
   else

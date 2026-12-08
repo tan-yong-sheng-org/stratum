@@ -46,6 +46,15 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if err != nil {
 		return err
 	}
+	if created {
+		// The sweep below runs after several steps that can fail (the
+		// context, secret staging, the lockfile reset). Mark the sweep
+		// owed now so a failure in between still leaves the retry
+		// signal; the sweep itself clears the marker on success.
+		if err := markSweepPending(d, name); err != nil {
+			return err
+		}
+	}
 
 	mc, err := newCtx(d, name, m)
 	if err != nil {
