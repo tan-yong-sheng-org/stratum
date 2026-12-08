@@ -105,6 +105,13 @@
     "$ref": "#/$defs/machine"
    }
   },
+  "profiles": {
+   "type": "object",
+   "description": "Reusable sets of components, agents and origin defaults that machines inherit. A machine names one with profile = \"<name>\" and adds only its own deltas.",
+   "additionalProperties": {
+    "$ref": "#/$defs/profile"
+   }
+  },
   "secrets": {
    "type": "object",
    "description": "The ONE secret registry: name -> where the value comes from.",
@@ -130,6 +137,37 @@
   }
  },
  "$defs": {
+  "profile": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "A reusable set of components, agents and origin defaults. A profile composes lists; it does not inherit from another profile.",
+   "properties": {
+    "origin": {
+     "type": "string",
+     "description": "Origin INSTANCE name from [origins], used by a machine that does not name its own."
+    },
+    "components": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/plugin_ref"
+     },
+     "default": [],
+     "description": "Components every machine inheriting this profile gets."
+    },
+    "agents": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/plugin_ref"
+     },
+     "default": [],
+     "description": "Agent components every machine inheriting this profile gets. They are added to the profile's components."
+    },
+    "default_agent": {
+     "type": "string",
+     "description": "Which coding agent a machine that does not name one uses."
+    }
+   }
+  },
   "env_pattern": {
    "type": "string",
    "minLength": 1,
@@ -181,6 +219,11 @@
    "type": "object",
    "additionalProperties": false,
    "properties": {
+    "profile": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Name of a profile from [profiles] this machine inherits. The machine's own fields are the deltas and win over the profile's."
+    },
     "origin": {
      "type": "string",
      "description": "Origin INSTANCE name from [origins]. Absent means the machine already exists and is reached by address."

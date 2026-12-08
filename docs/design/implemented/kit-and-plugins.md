@@ -61,4 +61,17 @@ Three additions landed in one session, all verified live:
   headless-pairing.md. `--from` batch linking stays deferred (it does not
   fit the per-machine pairing-token flow).
 
-202 tests pass in 8 packages; gofmt and go vet clean.
+- **client record directories are per client source**: the record
+  directory was named after the plugin's own directory, so two clients
+  with the same plugin name from different sources (`user/t3` and
+  `fleet/t3`) shared `client-links/t3` and one link overwrote the
+  other's record. A source-qualified client now keeps its records in
+  `client-links/<source>-<client>`. The record is written by the
+  client's own script, so `apply` and `delete` pass the directory as
+  `STRATUM_CLIENT_RECORD_DIR` and the kit's scripts read it, falling back
+  to the old hardcoded path when the variable is absent. A bundle ejected
+  before this change hardcodes the old path: it keeps the bare directory,
+  and the config check reports the collision so the operator can
+  re-eject it. See `implemented/client-links.md`.
+
+440 tests pass in 8 packages; gofmt, go vet and go test -race clean.

@@ -325,6 +325,17 @@ default_agent = "magpie"`, 1))
 			wantSub: `after names "ghost", which is not a component`,
 		},
 		{
+			name: "invalidates names an unknown component",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "components", "pi", "component.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, strings.Replace(string(data),
+					`install_version = "latest"`,
+					"install_version = \"latest\"\ninvalidates = [\"ghost\"]", 1))
+			},
+			wantSub: `invalidates names "ghost", which is not a component`,
+		},
+		{
 			name: "sync targets a non-agent",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "magpie", "component.toml"), `

@@ -48,6 +48,11 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 	for k, v := range merged {
 		env["STRATUM_COMPONENT_"+envKey(k)] = envValue(v)
 	}
+	// A component that invalidates another one tells the kit whether it
+	// changed anything, by writing the marker file the kit names here.
+	if len(c.Invalidates) > 0 {
+		env[changeMarkerEnv] = changeMarkerPath(runDir, c.Name)
+	}
 	// A package's source is not a [config] key, so it would not reach the
 	// script through the merge above. Pass it explicitly: the script installs
 	// exactly this spec and nothing else.

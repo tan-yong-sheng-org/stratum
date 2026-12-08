@@ -30,9 +30,12 @@ uninstall = "uninstall.sh"
 update = "update.sh"
 install_version = "latest"
 
+# The server caches each provider's status and model list when it starts.
+# A component that changes a provider's configuration after that leaves the
+# server serving the old answer, so the kit restarts it when one does.
+restart = "restart.sh"
+
 [config]
-# Extra `t3 serve` flags.
-serve_flags = []
 # Which providers to enable in ~/.t3/userdata/settings.json when their
 # CLI is present on the machine.
 enable_providers = ["pi"]

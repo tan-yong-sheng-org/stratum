@@ -755,7 +755,10 @@ block itself rather than depend on the operator having done it.
 > flow. Status update (2026-12-05): `link.sh` now records the
 > linked environment id in `<state>/client-links/t3/<machine>.json` after a
 > successful link, and `unlink.sh` prefers that id, falling back to matching
-> the machine name against `t3 environment list --json`. `--from` batch
+> the machine name against `t3 environment list --json`. A client from a
+> named source keeps its records in `<state>/client-links/<source>-<client>/`
+> (2026-12-08), so two same-named clients do not share one directory.
+> `--from` batch
 > linking remains open (it would change the kit's one-machine-at-a-time
 > apply loop); the liveness-check note is moot because the script already
 > uses `t3 service status`.

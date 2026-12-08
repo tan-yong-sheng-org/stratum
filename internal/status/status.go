@@ -46,6 +46,9 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 			for _, dep := range c.Requires {
 				edges = append(edges, "requires="+dep)
 			}
+			for _, dep := range c.Invalidates {
+				edges = append(edges, "invalidates="+dep)
+			}
 			if c.Targets != "" {
 				targets := c.Targets
 				if c.Targets == config.TargetAllAgents {
