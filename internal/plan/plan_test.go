@@ -247,3 +247,68 @@ func TestComponentDetailShowsTheInvalidationEdge(t *testing.T) {
 		t.Fatalf("detail = %q, want no invalidation edge", plain)
 	}
 }
+
+func TestBuildNotesIsolatedAgentHomeOnT3Step(t *testing.T) {
+	d := &config.Doc{
+		Components: map[string]*config.Component{
+			"pi": {Name: "pi", Kind: config.KindAgent, Agent: &config.AgentContract{
+				CLI: "pi", ConfigDir: "~/.pi/agent", ClientHome: "providers/pi/default",
+			}},
+			"magpie-agent-routing": {
+				Name: "magpie-agent-routing", Kind: config.KindConfigure,
+				Config: map[string]any{"agents": []any{"*"}},
+			},
+			"t3": {Name: "t3", Kind: config.KindInstall,
+				Config: map[string]any{"enable_providers": []any{"pi"}}},
+		},
+		Config: &config.Config{
+			Machines: map[string]config.Machine{
+				"box": {Components: []string{"pi", "magpie-agent-routing", "t3"}},
+			},
+		},
+	}
+
+	steps, err := Build(d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var t3Step *Step
+	for i := range steps {
+		if steps[i].Kind == KindComponent && steps[i].Target == "t3" {
+			t3Step = &steps[i]
+		}
+	}
+	if t3Step == nil {
+		t.Fatalf("no T3 component step in %v", steps)
+	}
+	for _, want := range []string{"isolated agent home", "pi", "~/.pi/agent", "providers/pi/default"} {
+		if !strings.Contains(t3Step.Detail, want) {
+			t.Fatalf("T3 step detail = %q, want %q", t3Step.Detail, want)
+		}
+	}
+}
+
+func TestBuildOmitsIsolatedAgentHomeNoteForSharedT3Home(t *testing.T) {
+	d := &config.Doc{
+		Components: map[string]*config.Component{
+			"pi": {Name: "pi", Kind: config.KindAgent, Agent: &config.AgentContract{CLI: "pi"}},
+			"t3": {Name: "t3", Kind: config.KindInstall,
+				Config: map[string]any{"enable_providers": []any{"pi"}}},
+		},
+		Config: &config.Config{
+			Machines: map[string]config.Machine{
+				"box": {Components: []string{"pi", "t3"}},
+			},
+		},
+	}
+
+	steps, err := Build(d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range steps {
+		if s.Target == "t3" && strings.Contains(s.Detail, "isolated agent home") {
+			t.Fatalf("T3 step detail = %q, want no isolated-home note", s.Detail)
+		}
+	}
+}

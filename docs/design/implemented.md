@@ -43,6 +43,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Separate record directories per client source | [client-links](implemented/client-links.md#separate-record-directories-per-client-source-2026-12-08) | two same-named clients from different sources keep their own link records |
 | Moving a link to a new address | [client-links](implemented/client-links.md#moving-a-link-to-a-new-address-2026-12-08) | the t3 client drops a stale link before linking a machine's new address |
 | Snapshot verbs | [snapshots](implemented/snapshots.md#snapshot-verbs-reach-the-origin-2026-12-08) | `stratum snapshot save|list` reaches the origin's snapshot verb |
+| Agent homes and T3 isolation | [agent-homes](implemented/agent-homes.md) | `doctor`/`plan` report when T3 isolates an agent whose user-home paths stratum configures |
 | Kit status/sync, plugin eject/diff/reset | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | the kit can drift from its source, and a plugin can be ejected and edited |
 
 ## What ships now
