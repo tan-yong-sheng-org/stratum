@@ -29,11 +29,10 @@ fi
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 RECORDED="$STATE_DIR/client-links/herdr-app/$MACHINE.json"
 
-# Resolve the label: recorded value first. When no record exists the
-# link predates recording, and its label is ambiguous: links made before
-# the per-machine label change used "stratum", links made after it used
-# the machine name. Prefer "stratum" when that machine actually exists,
-# else fall back to the machine name.
+# Resolve the label: recorded value first. Without a record the label is
+# ambiguous: links made before link.sh recorded labels were added as
+# "stratum", newer links as the machine name. Prefer the machine name
+# when Herdr lists it, else the legacy "stratum" default.
 LABEL=""
 if [ -f "$RECORDED" ]; then
   LABEL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("label",""))' "$RECORDED" 2>/dev/null || true)"
@@ -43,10 +42,11 @@ if ! command -v hc >/dev/null 2>&1; then
   exit 0
 fi
 if [ -z "$LABEL" ]; then
-  if hc machine ls --json 2>/dev/null | grep -qF '"name":"stratum"'; then
+  LABEL="$MACHINE"
+  MACHINES="$(hc machine ls --json 2>/dev/null || true)"
+  if ! printf '%s' "$MACHINES" | grep -qF "\"name\":\"$MACHINE\"" \
+    && printf '%s' "$MACHINES" | grep -qF '"name":"stratum"'; then
     LABEL="stratum"
-  else
-    LABEL="$MACHINE"
   fi
 fi
 
