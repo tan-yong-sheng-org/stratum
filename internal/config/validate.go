@@ -249,6 +249,12 @@ func (d *Doc) crossRefs() []Problem {
 		}
 	}
 
+	// The record files are named after the machine, and the filesystem is
+	// not case-sensitive on every platform (macOS APFS and HFS+ are by
+	// default). Two machine names that differ only in case would share
+	// one record file, so the second machine would read the first one's
+	// record and skip its link. The names are compared in lower case.
+	seenMachines := map[string]string{}
 	for _, name := range sortedKeys(cfg.Machines) {
 		m := cfg.Machines[name]
 		at := "machines." + name
@@ -261,6 +267,23 @@ func (d *Doc) crossRefs() []Problem {
 		if strings.HasPrefix(name, "[") || strings.HasPrefix(name, "{") {
 			problems = append(problems, Problem{"config.toml",
 				fmt.Sprintf("%s: machine name %q starts with %q, which the create guard's list parser treats as JSON; rename it", at, name, name[:1])})
+		}
+		// A machine name becomes a file name under client-links/<client>/
+		// (the link record, its hash and its marker), so a name with a
+		// path separator would write outside the record directory. The
+		// client unlink scripts already refuse such names; the config
+		// refuses them up front.
+		if !plainKeyName(name) {
+			problems = append(problems, Problem{"config.toml",
+				fmt.Sprintf("%s: machine name %q is not a plain file name; client link records are files named after machines", at, name)})
+		}
+
+		lower := strings.ToLower(name)
+		if other, dup := seenMachines[lower]; dup {
+			problems = append(problems, Problem{"config.toml",
+				fmt.Sprintf("%s: machine name %q differs from %q only in case; client link records are files named after machines and would collide", at, name, other)})
+		} else {
+			seenMachines[lower] = name
 		}
 
 		switch {
@@ -500,9 +523,49 @@ func (d *Doc) crossRefs() []Problem {
 		}
 	}
 
+	// The record directory is named after the resolved plugin segment,
+	// so two clients whose keys resolve to the same segment share one
+	// record directory and one hash sidecar: the second client's skip
+	// could read the first client's record. Reject the collision - but
+	// only among clients a machine actually references, because a record
+	// is only written for a referenced client. A loaded but unreferenced
+	// copy (an ejected copy of a built-in) writes no record and cannot
+	// collide on disk.
+	referenced := map[string]bool{}
+	for _, m := range cfg.Machines {
+		for _, client := range m.Clients {
+			referenced[client] = true
+		}
+	}
+	seenSegments := map[string]string{}
 	for _, clientName := range sortedKeys(d.Clients) {
 		c := d.Clients[clientName]
 		at := "clients/" + clientName + "/client.toml"
+		// The record directory is named after the resolved plugin
+		// segment, not the raw key: a namespaced key like user/t3
+		// records under client-links/t3. Validate that segment, the
+		// same way the apply helpers do.
+		segment := filepath.Base(d.PluginDir("clients", clientName))
+		if segment == "." || segment == string(filepath.Separator) || segment == "" {
+			segment = clientName
+		}
+		if !plainKeyName(segment) {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("client name %q resolves to record segment %q, which is not a plain file name", clientName, segment)})
+		} else if !referenced[clientName] {
+			// Loaded but not named by any machine (an ejected copy of a
+			// built-in): no link record is ever written for it, so it
+			// cannot collide on disk.
+		} else if other, dup := seenSegments[strings.ToLower(segment)]; dup {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("client %q resolves to record segment %q, already used by %q; link records would collide", clientName, segment, other)})
+		} else {
+			// The record directory is not case-sensitive on every
+			// platform (macOS APFS and HFS+ are by default), so the
+			// segments are compared in lower case: t3 and T3 would
+			// share one client-links directory.
+			seenSegments[strings.ToLower(segment)] = clientName
+		}
 		if !pluginNameOK(c.Name, clientName) {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("name = %q does not match its directory %q", c.Name, clientName)})
@@ -673,6 +736,18 @@ func contains(list []string, want string) bool {
 // plugin name and the key carries the source prefix.
 func pluginNameOK(manifestName, key string) bool {
 	return manifestName == key || strings.HasSuffix(key, "/"+manifestName)
+}
+
+// plainKeyName reports whether a config key can be used as a file name
+// under the state dir: a plain name with no path separators and no "."
+// or ".." component. Client link records are files named after the
+// machine and the client, so a key with a separator would escape
+// client-links/<client>/.
+func plainKeyName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsAny(name, `/\`)
 }
 
 func sortedKeys[V any](m map[string]V) []string {

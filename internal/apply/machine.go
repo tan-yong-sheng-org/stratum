@@ -6,6 +6,7 @@ package apply
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -45,6 +46,17 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if err != nil {
 		return err
 	}
+	if created {
+		// A recreated machine is a new host: every recorded link
+		// describes the host that is gone, so no record may keep apply
+		// from linking again. This runs before any step that can fail,
+		// so a later failure still leaves every record invalidated. The
+		// records themselves survive as recovery data for a link whose
+		// unlink failed on the old host.
+		if err := invalidateClientLinks(d, name); err != nil {
+			return err
+		}
+	}
 
 	mc, err := newCtx(d, name, m)
 	if err != nil {
@@ -80,6 +92,57 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return err
 	}
 
+	// The client link records are handled here, after the lockfile reset
+	// and before anything links. A created machine is a new host, and
+	// its records were already invalidated when the create was seen (so
+	// that a later failure cannot leave a link that would be skipped):
+	// the records stay as recovery data, only their hash sidecars are
+	// gone. Only the retry signal needs handling here, and it is dropped
+	// because invalidating every record covers the sweep it asked for.
+	//
+	// A pending sweep from an earlier delete still runs: it clears the
+	// records of clients whose unlink did not fail, and keeps the ones
+	// whose unlink did (their records are the recovery data for a link
+	// that may still be live).
+	//
+	// It runs after prepareLock on purpose: a failed sweep must not
+	// leave the previous host's lockfile in place, or the retry would
+	// report every component as installed on a host that never saw
+	// them.
+	//
+	// A pending sweep remembers the clients whose records must survive
+	// (a client whose unlink failed still holds a live link), so its
+	// keep list is loaded and passed to the sweep below.
+	keep, err := pendingSweepKeep(d, name)
+	if err != nil {
+		return err
+	}
+	// The marker and its contents are two different facts: a failed
+	// sweep with nothing to preserve writes an empty marker, and that
+	// still means a sweep is owed. The retry is driven by the marker's
+	// presence, not by the keep list it carries.
+	pending := false
+	if _, err := os.Lstat(sweepPendingPath(d, name)); err == nil {
+		pending = true
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check sweep-pending marker: %w", err)
+	}
+	if created {
+		// The records were already invalidated when the create was
+		// seen (invalidateClientLinks, before any step that can fail),
+		// and their recovery data stays on disk. Only the retry signal
+		// is dropped: invalidating every record covers the sweep the
+		// marker asked for, so a later pending sweep would delete the
+		// records this path just preserved.
+		if err := clearSweepPending(d, name); err != nil {
+			return err
+		}
+	} else if pending {
+		if err := sweepClientRecords(d, name, keep...); err != nil {
+			return err
+		}
+	}
+
 	for _, c := range comps {
 		if skipped(mc, lock, c, opts) {
 			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
@@ -101,7 +164,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 	for _, s := range steps {
 		if s.Kind == plan.KindClient {
-			if err := applyClient(mc, s.Target, runDir); err != nil {
+			if err := applyClient(mc, s.Target, runDir, opts.Force); err != nil {
 				return fmt.Errorf("client %s: %w", s.Target, err)
 			}
 		}
