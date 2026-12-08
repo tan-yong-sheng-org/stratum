@@ -229,3 +229,23 @@ daemon, which is the whole point.
 `t3` ships `restart.sh`, which restarts the server's systemd user unit and
 says so when the unit is absent. `magpie-agent-routing` declares
 `invalidates = ["t3"]` and marks the run only when a routing actually changed.
+
+## T3 service unit is upstream-owned (2026-12)
+
+`config/components/t3/install.sh` used to write `~/.config/systemd/user/t3code.service`
+by hand. Upstream T3 owns that exact path: `t3 service install`, `t3 up` and
+`t3 update` all render and write the same unit from `apps/server/src/cloud/bootService.ts`.
+Two writers, two different templates, and `t3 service status` reported
+"needs an update or repair" forever because the on-disk unit never matched
+upstream's template.
+
+The component now lets upstream install the service. The bind address and
+port go in `~/.t3/userdata/service.env` (`T3CODE_HOST=127.0.0.1`,
+`T3CODE_PORT=3773`), which upstream's `readServiceEnvironment` reads. PATH
+cannot go there (it is a managed name upstream refuses), so provider CLI
+visibility comes from a systemd drop-in at
+`~/.config/systemd/user/t3code.service.d/stratum.conf`.
+
+The uninstall script removes the drop-in and the stratum keys from
+`service.env`, but only when they are the only keys present - a host that
+has been configured by hand keeps its values.

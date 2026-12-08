@@ -36,8 +36,6 @@ install_version = "latest"
 restart = "restart.sh"
 
 [config]
-# Extra `t3 serve` flags.
-serve_flags = []
 # Which providers to enable in ~/.t3/userdata/settings.json when their
 # CLI is present on the machine.
 enable_providers = ["pi"]

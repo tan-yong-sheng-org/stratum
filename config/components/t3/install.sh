@@ -54,48 +54,70 @@ if [ "$t3_installed_by_us" = true ]; then
   printf 't3\n' > "$HOME/.rb-installed-t3"
 fi
 
-# --- systemd user unit ----------------------------------------------------
-mkdir -p "$HOME/.config/systemd/user"
+# --- systemd user service (upstream-owned) -------------------------------
+#
+# Upstream T3 owns the t3code.service unit: `t3 service install`, `t3 up`
+# and `t3 update` all render and write it from the same template. Writing
+# our own unit at the same path meant two writers with two different
+# templates, and `t3 service status` reported "needs an update or repair"
+# forever because the on-disk unit never matched upstream's. See issue #28.
+#
+# The bind address and port go in ~/.t3/userdata/service.env, which
+# upstream's `readServiceEnvironment` reads. PATH cannot go there (it is a
+# managed name upstream refuses), so provider CLI visibility comes from a
+# systemd drop-in under the unit's .d directory.
 
-# ExecStart names the binary that was actually installed, and PATH is set
-# for the service: a user unit starts with a minimal PATH, so provider
-# CLIs (pi, node) under the user's home would be invisible to the T3
-# server it launches.
-t3_bin="$(command -v t3)"
-unit_path="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# Remove the hand-written unit a previous version of this script left
+# behind, so `t3 service install` can write its own template without
+# tripping over ours.
+if [ -f "$HOME/.config/systemd/user/t3code.service" ]; then
+  if grep -q 'stratum' "$HOME/.config/systemd/user/t3code.service" 2>/dev/null; then
+    rm -f "$HOME/.config/systemd/user/t3code.service"
+    echo "    [..] removed the stratum-written t3code.service"
+  fi
+fi
 
-serve_flags="${STRATUM_COMPONENT_SERVE_FLAGS:-}"
-serve_args=""
-while IFS= read -r flag; do
-  [ -n "$flag" ] && serve_args="$serve_args $flag"
-done < <(printf '%s\n' "$serve_flags" | tr ',' '\n' | sed 's/^ *//;s/ *$//')
+# Write the bind config upstream reads. Only set the keys that are not
+# already present, so a host that has been configured by hand keeps its
+# values.
+SERVICE_ENV_DIR="$HOME/.t3/userdata"
+SERVICE_ENV="$SERVICE_ENV_DIR/service.env"
+mkdir -p "$SERVICE_ENV_DIR"
 
-cat <<EOF > "$HOME/.config/systemd/user/t3code.service"
-[Unit]
-Description=T3 Code Headless Server
-After=network.target
+set_service_env() {
+  local key="$1" value="$2"
+  if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
+    return 0
+  fi
+  printf '%s=%s\n' "$key" "$value" >> "$SERVICE_ENV"
+  echo "    [OK] $key=$value in service.env"
+}
 
+set_service_env T3CODE_HOST 127.0.0.1
+set_service_env T3CODE_PORT 3773
+
+# PATH drop-in: a user unit starts with a minimal PATH, so provider CLIs
+# (pi, node) under the user's home would be invisible to the T3 server it
+# launches. Upstream's unit does not set PATH and refuses it in
+# service.env, so this is the only place it can go.
+DROPIN_DIR="$HOME/.config/systemd/user/t3code.service.d"
+DROPIN="$DROPIN_DIR/stratum.conf"
+mkdir -p "$DROPIN_DIR"
+cat <<EOF > "$DROPIN"
 [Service]
-Type=simple
-Environment=PATH=$unit_path
-ExecStart=$t3_bin serve --host 127.0.0.1 --port 3773$serve_args
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
+Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
 EOF
+echo "    [OK] PATH drop-in at $DROPIN"
 
-# Neither of these is best-effort: without them the unit is not loaded
-# and not running, and a swallowed failure would report a working T3
-# server.
+# Let upstream install and start the service. This renders the unit from
+# its own template, pins the runtime, and writes service-state.json - the
+# things `t3 service status` checks.
 systemctl --user daemon-reload || fail "systemctl --user daemon-reload failed; the t3code unit is not loaded"
-systemctl --user enable --now t3code || fail "could not enable the t3code service"
-# A unit left enabled but crash-looping (its ExecStart pointed at a
-# binary that was reinstalled) is not restarted by `enable --now`: it is
-# already "active" as far as systemd is concerned. Restart it so the
-# new ExecStart takes effect.
-systemctl --user restart t3code || fail "could not restart the t3code service"
+if t3 service install; then
+  echo "    [OK] t3 service installed by upstream"
+else
+  fail "t3 service install failed; the t3code service is not running"
+fi
 
 # Lingering lets user services run without a login session. The marker
 # records that the deploy is what turned it on, so uninstall can put it

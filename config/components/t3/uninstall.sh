@@ -31,3 +31,32 @@ if [ -f "$HOME/.rb-enabled-linger" ]; then
   rm -f "$HOME/.rb-enabled-linger"
   echo "    [OK] lingering disabled"
 fi
+
+# The PATH drop-in is stratum's, at a stratum-specific path. Remove it
+# whether or not stratum installed t3, since a pre-existing t3 would have
+# gotten the drop-in on the next apply.
+DROPIN="$HOME/.config/systemd/user/t3code.service.d/stratum.conf"
+if [ -f "$DROPIN" ]; then
+  rm -f "$DROPIN"
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  echo "    [OK] removed the PATH drop-in"
+fi
+
+# service.env is upstream's file; only remove the keys stratum set, and
+# only when nothing else is in the file.
+SERVICE_ENV="$HOME/.t3/userdata/service.env"
+if [ -f "$SERVICE_ENV" ]; then
+  if grep -q '^T3CODE_HOST=127\.0\.0\.1$' "$SERVICE_ENV" 2>/dev/null && \
+     grep -q '^T3CODE_PORT=3773$' "$SERVICE_ENV" 2>/dev/null; then
+    # Check if these are the only keys; if so, remove the file.
+    non_stratum=$(grep -v '^T3CODE_HOST=127\.0\.0\.1$' "$SERVICE_ENV" | grep -v '^T3CODE_PORT=3773$' | grep -v '^$' | wc -l)
+    if [ "$non_stratum" -eq 0 ]; then
+      rm -f "$SERVICE_ENV"
+      echo "    [OK] removed service.env (only stratum's keys were present)"
+    else
+      # Remove just the stratum keys, keep the rest.
+      grep -v '^T3CODE_HOST=127\.0\.0\.1$' "$SERVICE_ENV" | grep -v '^T3CODE_PORT=3773$' > "$SERVICE_ENV.tmp" && mv "$SERVICE_ENV.tmp" "$SERVICE_ENV"
+      echo "    [OK] removed stratum's keys from service.env"
+    fi
+  fi
+fi
