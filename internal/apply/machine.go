@@ -224,7 +224,8 @@ func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bo
 	if rec, ok := lock.Components[c.Name]; ok {
 		prev = &rec
 	}
-	return shouldSkip(c, prev, lockfile.ConfigHash(merged), opts.Component != "", opts.Force)
+	return shouldSkip(c, prev, lockfile.ConfigHash(merged),
+		mc.d.ComponentCodeHash(c), opts.Component != "", opts.Force)
 }
 
 // recordApplied writes one component's applied state into the lockfile.
@@ -245,6 +246,7 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 			Axis:       "components",
 			Version:    c.InstallVersion,
 			ConfigHash: "",
+			CodeHash:   mc.d.ComponentCodeHash(c),
 		})
 		return
 	}
@@ -258,6 +260,7 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 		Axis:       "components",
 		Version:    version,
 		ConfigHash: lockfile.ConfigHash(merged),
+		CodeHash:   mc.d.ComponentCodeHash(c),
 	})
 }
 

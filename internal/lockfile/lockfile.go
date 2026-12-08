@@ -48,6 +48,18 @@ type Record struct {
 	// ConfigHash is the hash of the merged configuration that was applied.
 	// It is what makes config drift detectable.
 	ConfigHash string `toml:"config_hash"`
+	// CodeHash is the digest of the component's CODE: its declared version
+	// and the content of the scripts the kit runs for it.
+	//
+	// The config hash says what the component was told to do. It says
+	// nothing about what the kit's own code does, so a kit change that
+	// fixes a component - a new install.sh, a bumped version - left every
+	// host reporting "unchanged" and the fix never reached anyone. This
+	// digest is what makes a code change visible without applying it.
+	//
+	// It is empty when the component's code could not be read. Empty means
+	// "unknown", and unknown is never "unchanged".
+	CodeHash string `toml:"code_hash"`
 	// AppliedAt is when this record was last written.
 	AppliedAt string `toml:"applied_at"`
 }

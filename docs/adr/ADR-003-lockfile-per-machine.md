@@ -43,6 +43,7 @@ kind = "agent"
 axis = "components"
 version = "latest"
 config_hash = "e3b0c442..."
+code_hash = "9f2a1c7e..."
 applied_at = "2026-12-05T12:34:23Z"
 ```
 
@@ -53,13 +54,26 @@ saw. A secret value is deliberately NOT part of the hash. A rotated secret
 must not read as config drift, and a secret must never reach a file.
 
 `status` compares the lockfile against the current config and reports
-three kinds of drift:
+four kinds of drift:
 
 | Kind | Meaning |
 |---|---|
 | `config` | the config changed; a re-apply would change the host |
 | `unrecorded` | the config asks for something never applied |
 | `stale` | it was applied, but the config no longer asks for it |
+| `behind` | the config is unchanged, but the kit ships newer code for it |
+
+The `code_hash` is the digest of the kit's own code for the component:
+its declared version plus the content of the scripts the kit runs
+(`install.sh`, `uninstall.sh`, `update.sh`, `restart.sh`). The config
+hash says what the component was TOLD to do; the code hash says what the
+kit DOES. A kit release that fixes a component's install script changes
+no config, so without the code hash every host reads "unchanged" and the
+fix never reaches anyone.
+
+An empty code hash is "unknown", and unknown never reads as unchanged:
+a missing code hash on either side means the digest is not compared, so
+the component is re-applied rather than wrongly skipped.
 
 The comparison is config-side only and never touches the machine, so it
 is safe in a plain `status`. Reality drift still needs the live probe

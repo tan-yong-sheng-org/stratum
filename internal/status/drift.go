@@ -35,6 +35,14 @@ const (
 	// DriftStale means the lockfile records a component the config no
 	// longer asks for: it is still on the host, unmanaged.
 	DriftStale DriftKind = "stale"
+	// DriftBehind means the host is running older code than the kit
+	// ships: the config is unchanged, but the component's scripts or
+	// declared version are not what was applied.
+	//
+	// This is the finding that makes a kit release visible. Without it, a
+	// merged fix to a component's install script leaves every host
+	// reporting "unchanged" and "no drift" until somebody notices.
+	DriftBehind DriftKind = "behind"
 )
 
 // Drift is one finding about one machine.
@@ -142,6 +150,26 @@ func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
 					Detail: fmt.Sprintf("config changed (lockfile %s, config %s)",
 						shortHash(rec.ConfigHash), shortHash(hash)),
 				})
+				continue
+			}
+			// The config is unchanged, so the only thing left that can
+			// differ is the code: the host may be running an older
+			// install script than the kit ships.
+			codeHash := d.ComponentCodeHash(c)
+			if codeHash == "" || rec.CodeHash == "" {
+				// The digest could not be computed on one side. "Unknown"
+				// is not "the same", but it is also not proof of a
+				// difference, so it is not reported as drift. The apply
+				// path still re-runs the component in this case.
+				continue
+			}
+			if codeHash != rec.CodeHash {
+				rep.Findings = append(rep.Findings, Drift{
+					Machine:   name,
+					Component: compName,
+					Kind:      DriftBehind,
+					Detail:    behindDetail(c, rec),
+				})
 			}
 		}
 		// Components the lockfile knows but the config no longer asks for
@@ -167,6 +195,37 @@ func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
 	return rep, nil
 }
 
+// behindDetail describes a host that is running older component code than
+// the kit ships, and names the verb that carries the change.
+//
+// The verb matters: a component with an update script is moved forward by
+// `stratum update` running that script, not by re-running install.sh.
+// Telling an operator to run apply for a component whose fix lives in
+// update.sh sends them to the wrong command.
+//
+// The two versions are on different axes and are labelled as such: the
+// record holds the INSTALL version that was applied ("latest" for most
+// components), the manifest holds the DECLARED version of the component
+// in the kit. They are context, not the comparison - the comparison is
+// the code digest, and the versions only say what the operator is
+// looking at.
+func behindDetail(c *config.Component, rec lockfile.Record) string {
+	applied := rec.Version
+	if applied == "" {
+		applied = "unknown"
+	}
+	current := c.Version
+	if current == "" {
+		current = "unknown"
+	}
+	verb := "stratum apply"
+	if c.Update != "" {
+		verb = "stratum update"
+	}
+	return fmt.Sprintf("host runs older kit code (applied %s, kit declares %s); run `%s`",
+		applied, current, verb)
+}
+
 // shortHash shortens a hash for display. An empty hash means "not
 // recorded", which is different from "matches".
 func shortHash(h string) string {
@@ -189,7 +248,7 @@ func (r *DriftReport) DriftSummary() string {
 		counts[f.Kind]++
 	}
 	var parts []string
-	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftStale} {
+	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftBehind, DriftStale} {
 		if counts[kind] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[kind], kind))
 		}

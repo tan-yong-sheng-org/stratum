@@ -303,3 +303,40 @@ Verified: `config validate` refuses an unknown profile and names the
 inheritors; `config show` and `plan` print the resolved components per
 machine; unit tests cover the merge order, dedup, scalar-override rule,
 stack-member profiles and the error message.
+
+## Code drift: the kit ships newer code than the host runs (2026-12-09)
+
+Issue #36. The config hash answers "what was this component told to do".
+It says nothing about "what does the kit's own code do", and those are
+different questions. A kit release that fixes a component's `install.sh`
+changes no config, so before this every host read "unchanged", `apply`
+skipped the component, and the fix reached nobody until somebody noticed.
+
+- `internal/config/codehash.go`: `ComponentCodeHash` digests the
+  component's declared version and the content of the scripts the kit
+  runs for it (`install.sh`, `uninstall.sh`, `update.sh`, `restart.sh`).
+  An absent script is hashed as absent, so removing one is a change. The
+  digest is empty when the component's version is unknown or its
+  directory cannot be read: empty means "unknown", and unknown is never
+  "unchanged".
+- `internal/lockfile/lockfile.go`: the record carries `code_hash`
+  alongside `config_hash`.
+- `internal/apply/skip.go`: a component is skipped only when the config
+  hash AND the code hash both match. A missing code hash on either side
+  means the component re-applies, so a fleet recorded before this change
+  re-applies once and then skips again.
+- `internal/status/drift.go`: a new `behind` drift kind. The config
+  matches but the kit's code does not, so the host is behind the kit.
+  The detail names the verb that carries the change: `stratum update`
+  for a component that declares an update script, `stratum apply`
+  otherwise. An empty digest on either side is not a finding - unknown
+  is not proof of a difference.
+- `internal/status/status.go`: `doctor` gained a `kit version` check
+  that reports the machines running older code. It is drift, not
+  failure: the host is not broken, it is behind, and `doctor` still
+  exits zero.
+
+Verified: unit tests cover the digest's stability and sensitivity, the
+skip rule with matching, changed and unknown digests, the `behind`
+finding with both verbs, the summary count, and the doctor check. Each
+new test fails against the pre-change code.

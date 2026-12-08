@@ -9,7 +9,12 @@
 //     different kind of thing must re-run),
 //   - the record's config hash matches the hash of the config as it is
 //     NOW, and that hash is non-empty (an empty hash is "unknown", and
-//     unknown is never "unchanged").
+//     unknown is never "unchanged"),
+//   - the record's code hash matches the digest of the kit's code for it,
+//     and that digest is non-empty. The config hash says what the component
+//     was told to do; the code hash says what the kit does. A kit release
+//     that fixes a component's script changes no config, so without this
+//     the fix would never reach the hosts.
 //
 // Two cases bypass the check entirely:
 //
@@ -35,7 +40,11 @@ import (
 // merged is the component's merged configuration (what the install script
 // would receive). hash is lockfile.ConfigHash(merged); it is passed in
 // rather than recomputed so the caller hashes once.
-func shouldSkip(c *config.Component, rec *lockfile.Record, hash string, explicit, force bool) bool {
+//
+// codeHash is the digest of the kit's code for the component: its declared
+// version and the content of the scripts the kit runs. It is passed in for
+// the same reason.
+func shouldSkip(c *config.Component, rec *lockfile.Record, hash, codeHash string, explicit, force bool) bool {
 	if force || explicit {
 		return false
 	}
@@ -55,5 +64,14 @@ func shouldSkip(c *config.Component, rec *lockfile.Record, hash string, explicit
 	if rec.ConfigHash == "" || hash == "" {
 		return false
 	}
-	return rec.ConfigHash == hash
+	if rec.ConfigHash != hash {
+		return false
+	}
+	// The same rule for the code digest: a record written before this
+	// field existed, or one written when the digest could not be
+	// computed, must not read as "the host is up to date".
+	if rec.CodeHash == "" || codeHash == "" {
+		return false
+	}
+	return rec.CodeHash == codeHash
 }

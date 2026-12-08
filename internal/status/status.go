@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
@@ -251,23 +252,76 @@ func Doctor(dir string, host string) (*Report, error) {
 	r.Checks = append(r.Checks, doctorTools(d, machines))
 	r.Checks = append(r.Checks, doctorSecrets(d, machines))
 	r.Checks = append(r.Checks, doctorMachines(d, machines))
+	if check, found := doctorKitVersion(d, machines); found {
+		r.Checks = append(r.Checks, check)
+	}
 	if check, found := doctorClientLinkCheck(d, machines); found {
 		r.Checks = append(r.Checks, check)
 	}
 	ok := 0
+	drift := 0
 	for _, c := range r.Checks {
-		if c.State == StateOK {
+		switch c.State {
+		case StateOK:
 			ok++
+		case StateDrift:
+			drift++
 		}
 	}
 	if r.Failed() {
 		r.Summary = fmt.Sprintf("%d checks, %d failed.", len(r.Checks), len(r.Checks)-ok)
 		r.Next = "fix the failed checks above, then run stratum doctor again"
+	} else if drift > 0 {
+		// A drifting check is not a failure, so the run still exits zero,
+		// but "all ok" would be a lie: the fleet is behind the kit.
+		r.Summary = fmt.Sprintf("%d checks, %d ok, %d drifted.", len(r.Checks), ok, drift)
+		r.Next = "stratum plan"
 	} else {
 		r.Summary = fmt.Sprintf("%d checks, all ok.", len(r.Checks))
 		r.Next = "stratum plan"
 	}
 	return r, nil
+}
+
+// doctorKitVersion reports the machines that are running older component
+// code than the kit ships.
+//
+// This is a drift check, not a failure: the host is not broken, it is just
+// behind. A kit release that fixes a component's install script changes no
+// config, so nothing else in doctor would notice that the fix never
+// reached the host. The check names the verb that carries the change.
+func doctorKitVersion(d *config.Doc, machines []string) (Check, bool) {
+	c := Check{Subject: "kit version", State: StateOK}
+	behind := 0
+	for _, name := range machines {
+		lock, err := lockfile.Load(d.Dir, name)
+		if err != nil || lock == nil {
+			// A machine with no lockfile has never been applied. That is
+			// the unrecorded finding's business, not this one's.
+			continue
+		}
+		for _, rec := range lock.Sorted() {
+			comp := d.Components[rec.Component]
+			if comp == nil {
+				continue
+			}
+			codeHash := d.ComponentCodeHash(comp)
+			if codeHash == "" || rec.CodeHash == "" {
+				continue
+			}
+			if codeHash == rec.CodeHash {
+				continue
+			}
+			behind++
+			c.State = StateDrift
+			c.Details = append(c.Details, fmt.Sprintf("%s  %s", name, behindDetail(comp, rec)))
+		}
+	}
+	if behind == 0 {
+		return c, false
+	}
+	c.Summary = fmt.Sprintf("%d component(s) behind the kit", behind)
+	return c, true
 }
 
 func doctorTools(d *config.Doc, machines []string) Check {
