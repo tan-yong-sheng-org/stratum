@@ -301,8 +301,9 @@ type fact struct {
 	text  string
 }
 
-// clientLinkCell is the table's one-word-per-client summary. The full line,
-// including the recorded environment id, stays in the details below.
+// clientLinkCell is the table's one-word-per-client summary. The full
+// description stays in the details below; it carries no recorded
+// environment id, which the status report never exposes.
 func clientLinkCell(links []status.ClientLinkHealth) string {
 	parts := make([]string, 0, len(links))
 	for _, link := range links {
