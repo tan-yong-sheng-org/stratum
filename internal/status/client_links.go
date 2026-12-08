@@ -355,8 +355,11 @@ func LinkUnreachable(status string) bool {
 // than echoed.
 func sanitizeT3Status(status string) string {
 	status = redactT3Error(status)
+	// An overlong value is replaced rather than truncated: a prefix of a
+	// credential is still a leak, and the first 64 characters of a token
+	// are exactly the part worth stealing.
 	if len(status) > 64 {
-		status = status[:64]
+		return "[redacted]"
 	}
 	// A status is a short token. Anything carrying a character a
 	// credential could hide behind is not a status.

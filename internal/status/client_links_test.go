@@ -431,3 +431,19 @@ func TestSanitizeT3StatusRedactsCredentialShapedText(t *testing.T) {
 		}
 	}
 }
+
+// TestSanitizeT3StatusRedactsAnOverlongStatus pins that an overlong
+// status is replaced rather than truncated. A prefix of a credential is
+// still a leak, and the first characters of a token are exactly the part
+// worth stealing.
+func TestSanitizeT3StatusRedactsAnOverlongStatus(t *testing.T) {
+	long := strings.Repeat("abcdef0123456789", 8)
+	if got := sanitizeT3Status(long); got != "[redacted]" {
+		t.Fatalf("sanitizeT3Status(overlong) = %q, want %q", got, "[redacted]")
+	}
+	// A status of exactly the limit is still a status.
+	atLimit := strings.Repeat("a", 64)
+	if got := sanitizeT3Status(atLimit); got != atLimit {
+		t.Fatalf("sanitizeT3Status(64 chars) = %q, want it unchanged", got)
+	}
+}
