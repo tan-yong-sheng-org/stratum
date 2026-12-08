@@ -346,7 +346,18 @@ except Exception:
     # We just unlinked exactly what the record names; no re-check needed.
     rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
   elif [ "$RECORDED_ID_NOW" = "PARSE_ERROR" ]; then
-    echo "    [note] record file $RECORDED is not readable JSON; leaving it in place" >&2
+    # The environment this record might name is gone, but the file is
+    # not readable JSON, so it cannot be shown to name it. Left in
+    # place it would keep reading as a live link and apply would skip
+    # the re-link on a host whose environment no longer exists. Move it
+    # aside (the data survives for debugging) and drop the sidecars, so
+    # the next apply links again.
+    if mv -f "$RECORDED" "$RECORDED.corrupt" 2>/dev/null; then
+      rm -f "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+      echo "    [note] record file $RECORDED was not readable JSON; moved to $RECORDED.corrupt" >&2
+    else
+      echo "    [note] record file $RECORDED is not readable JSON and could not be moved aside; leaving it in place" >&2
+    fi
   elif [ -n "$RECORDED_ID_NOW" ]; then
     # The record names a different environment. Keep it only while that
     # environment is still linked; a failed re-check is unknown, so the

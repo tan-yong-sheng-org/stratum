@@ -320,13 +320,62 @@ func TestClientRecordDirUsesThePluginName(t *testing.T) {
 		Dir:        dir,
 		UserHome:   filepath.Join(dir, "user-home"),
 		KitDir:     filepath.Join(dir, "kit"),
-		PluginDirs: map[string]string{},
+		PluginDirs: map[string]string{"clients/t3": filepath.Join(dir, "plugins", "t3-custom")},
+	}
+	// A kit plugin installed in a directory whose basename differs from
+	// the key: the record directory must follow the plugin directory,
+	// not the key.
+	want := filepath.Join(dir, "client-links", "t3-custom")
+	if got := clientRecordDir(d, "t3"); got != want {
+		t.Fatalf("clientRecordDir(t3) = %q, want %q", got, want)
 	}
 	// A user plugin is registered as "user/t3" and lives in
 	// <user home>/clients/t3.
-	want := filepath.Join(dir, "client-links", "t3")
-	if got := clientRecordDir(d, "user/t3"); got != want {
-		t.Fatalf("clientRecordDir(user/t3) = %q, want %q", got, want)
+	wantUser := filepath.Join(dir, "client-links", "t3")
+	if got := clientRecordDir(d, "user/t3"); got != wantUser {
+		t.Fatalf("clientRecordDir(user/t3) = %q, want %q", got, wantUser)
+	}
+}
+
+// TestInvalidateClientLinksKeepsTheRecordsDropsTheSkip: a recreated
+// host invalidates every recorded link, but the records are the
+// recovery data for an unlink that failed on the old host, so they are
+// kept while the hash sidecars go. A kept record must not read as
+// current either: the marker blocks baseline adoption.
+func TestInvalidateClientLinksKeepsTheRecordsDropsTheSkip(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	d.Clients = map[string]*config.ClientPlugin{
+		"t3":        {Name: "t3"},
+		"herdr-app": {Name: "herdr-app"},
+	}
+	for _, client := range []string{"t3", "herdr-app"} {
+		rec := clientRecordPath(d, client, "dev-box")
+		if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !recordClientLink(d, client, "dev-box", "hash") {
+			t.Fatalf("recordClientLink(%s) failed", client)
+		}
+	}
+
+	if err := invalidateClientLinks(d, "dev-box"); err != nil {
+		t.Fatalf("invalidateClientLinks: %v", err)
+	}
+
+	for _, client := range []string{"t3", "herdr-app"} {
+		if !clientLinked(d, client, "dev-box") {
+			t.Fatalf("%s record was deleted; it is the recovery data", client)
+		}
+		if _, err := os.Stat(clientHashPath(d, client, "dev-box")); !os.IsNotExist(err) {
+			t.Fatalf("%s hash sidecar survived invalidation", client)
+		}
+		if clientLinkCurrent(d, client, "dev-box", "hash") {
+			t.Fatalf("%s link read as current after invalidation", client)
+		}
 	}
 }
 
@@ -726,7 +775,17 @@ func TestClientLinkHelpersRejectUnsafeNames(t *testing.T) {
 	if err := os.WriteFile(rec, []byte(`{"environment_id": "abc"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A record reachable through a traversal name: client-links/t3/../
+	// dev-box.json resolves to client-links/dev-box.json, so Lstat
+	// would find it if the guard were missing.
+	traversal := filepath.Join(dir, "client-links", "dev-box.json")
+	if err := os.WriteFile(traversal, []byte(`{"environment_id":"abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range []string{"../escape", "a/b", `a\b`, "..", "."} {
+		if recordSafeName(bad) {
+			t.Fatalf("recordSafeName accepted %q", bad)
+		}
 		if clientLinked(d, "t3", bad) {
 			t.Fatalf("clientLinked accepted unsafe machine name %q", bad)
 		}
@@ -753,6 +812,29 @@ func TestSweepClientRecordsMarksPendingOnFailure(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "escape.sweep-pending")); !os.IsNotExist(err) {
 		t.Fatal("an unsafe sweep wrote a sentinel outside client-links/")
+	}
+
+	// A removal that genuinely fails leaves the retry sentinel behind.
+	// A non-empty directory at the record path is what os.Remove cannot
+	// delete, so the failure reaches the sentinel write.
+	obstruction := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(obstruction, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(obstruction, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepClientRecords(d, "dev-box"); err == nil {
+		t.Fatal("sweepClientRecords reported success while a removal failed")
+	}
+	if _, err := os.Stat(sweepPendingPath(d, "dev-box")); err != nil {
+		t.Fatalf("a failed sweep left no retry sentinel: %v", err)
+	}
+	if keep, err := pendingSweepKeep(d, "dev-box"); err != nil || len(keep) != 0 {
+		t.Fatalf("pending keep list = %v, %v; want empty", keep, err)
+	}
+	if err := os.RemoveAll(obstruction); err != nil {
+		t.Fatal(err)
 	}
 
 	// A successful sweep clears records and leaves no sentinel.

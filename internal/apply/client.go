@@ -382,20 +382,65 @@ func clientRecordPath(d *config.Doc, client, machine string) string {
 	return filepath.Join(clientRecordDir(d, client), machine+".json")
 }
 
-// markSweepPending records that a sweep is owed for this machine before
-// any step that can fail runs. A create followed by a failed secret
-// upload or lockfile reset must still leave the retry signal, or the
-// next apply sees an existing machine, no marker, and stale records
-// that skip the link on the new host.
-func markSweepPending(d *config.Doc, machine string, keep ...string) error {
+// invalidateClientLinks drops the hash sidecars of a machine's link
+// records without deleting the records themselves. A recreated machine
+// is a new host: every recorded link describes the host that is gone,
+// so no record may keep apply from linking again. The records are kept
+// because they carry the recovery data for a link whose unlink failed
+// on the old host, and that is still worth having. Only the skip signal
+// goes; the marker stops clientLinkCurrent from adopting the removed
+// sidecar as a fresh baseline.
+//
+// A sidecar that cannot be removed takes its record with it: with the
+// stale hash still present, clientLinkCurrent would report the link as
+// current and skip it on the new host. The marker is written first, so
+// even that fallback cannot be adopted as a baseline.
+func invalidateClientLinks(d *config.Doc, machine string) error {
 	if !recordSafeName(machine) {
-		return fmt.Errorf("machine %q is not a plain name; sweep not marked pending", machine)
+		return fmt.Errorf("machine %q is not a plain name; client link records not invalidated", machine)
 	}
-	pending := sweepPendingPath(d, machine)
-	if err := os.MkdirAll(filepath.Dir(pending), 0o755); err != nil {
-		return fmt.Errorf("create sweep-pending dir: %w", err)
+	root := filepath.Join(d.Dir, "client-links")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("list client link records: %w", err)
 	}
-	return writeMarkerFile(pending, strings.Join(keep, "\n")+"\n")
+	var errs []error
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		// The marker goes first: if the hash removal fails and the
+		// record has to go too, the marker must already be there.
+		if err := writeMarkerFile(filepath.Join(dir, machine+".prehash"), "invalidated\n"); err != nil {
+			errs = append(errs, fmt.Errorf("write link marker in %s: %w", dir, err))
+			continue
+		}
+		path := filepath.Join(dir, machine+".hash")
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			if rerr := os.Remove(filepath.Join(dir, machine+".json")); rerr != nil && !os.IsNotExist(rerr) {
+				errs = append(errs, fmt.Errorf("remove link hash %s: %w (record removal also failed: %v)", path, err, rerr))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// clearSweepPending drops a machine's sweep-pending marker. It is used
+// when the sweep it asked for is no longer wanted: invalidating every
+// record on a recreated host covers it, and leaving the marker would
+// make the next apply delete the records the recreate preserved.
+func clearSweepPending(d *config.Doc, machine string) error {
+	if !recordSafeName(machine) {
+		return fmt.Errorf("machine %q is not a plain name; sweep marker not cleared", machine)
+	}
+	if err := os.Remove(sweepPendingPath(d, machine)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("clear sweep-pending marker: %w", err)
+	}
+	return nil
 }
 
 // sweepClientRecords clears a machine's link records and, when the

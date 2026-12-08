@@ -47,11 +47,13 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return err
 	}
 	if created {
-		// The sweep below runs after several steps that can fail (the
-		// context, secret staging, the lockfile reset). Mark the sweep
-		// owed now so a failure in between still leaves the retry
-		// signal; the sweep itself clears the marker on success.
-		if err := markSweepPending(d, name); err != nil {
+		// A recreated machine is a new host: every recorded link
+		// describes the host that is gone, so no record may keep apply
+		// from linking again. This runs before any step that can fail,
+		// so a later failure still leaves every record invalidated. The
+		// records themselves survive as recovery data for a link whose
+		// unlink failed on the old host.
+		if err := invalidateClientLinks(d, name); err != nil {
 			return err
 		}
 	}
@@ -90,14 +92,18 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return err
 	}
 
-	// The client link records are swept here, after the lockfile reset
-	// and before anything links. A created machine is a new host, so
-	// records from before describe a machine that no longer exists; a
-	// record that outlived its host makes the next apply skip the link
-	// and report success while the client points at a dead machine. The
-	// sweep also runs when a previous apply created the machine and then
-	// failed to clear: the sentinel says the sweep is still owed, and
-	// the retry sees created == false and would never sweep on its own.
+	// The client link records are handled here, after the lockfile reset
+	// and before anything links. A created machine is a new host, and
+	// its records were already invalidated when the create was seen (so
+	// that a later failure cannot leave a link that would be skipped):
+	// the records stay as recovery data, only their hash sidecars are
+	// gone. Only the retry signal needs handling here, and it is dropped
+	// because invalidating every record covers the sweep it asked for.
+	//
+	// A pending sweep from an earlier delete still runs: it clears the
+	// records of clients whose unlink did not fail, and keeps the ones
+	// whose unlink did (their records are the recovery data for a link
+	// that may still be live).
 	//
 	// It runs after prepareLock on purpose: a failed sweep must not
 	// leave the previous host's lockfile in place, or the retry would
@@ -122,14 +128,13 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		return fmt.Errorf("check sweep-pending marker: %w", err)
 	}
 	if created {
-		// A recreated machine is a new host. Every record for it
-		// describes the host that is gone, including the ones the
-		// keep list protects: their unlink failed on the old host,
-		// so their records are stale recovery data, and the old host's
-		// hash sidecar would make clientLinkCurrent skip the link on
-		// the new host. The keep list does not apply across a
-		// recreate.
-		if err := sweepClientRecords(d, name); err != nil {
+		// The records were already invalidated when the create was
+		// seen (invalidateClientLinks, before any step that can fail),
+		// and their recovery data stays on disk. Only the retry signal
+		// is dropped: invalidating every record covers the sweep the
+		// marker asked for, so a later pending sweep would delete the
+		// records this path just preserved.
+		if err := clearSweepPending(d, name); err != nil {
 			return err
 		}
 	} else if pending {

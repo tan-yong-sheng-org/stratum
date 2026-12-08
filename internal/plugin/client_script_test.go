@@ -222,8 +222,9 @@ func TestUnlinkAcceptsAnEmptyFleetAsTheWholeOutput(t *testing.T) {
 }
 
 // TestUnlinkKeepsAnUnparseableRecord: a record that is not readable
-// JSON is unknown state, not an absent id - it must survive the unlink
-// rather than be deleted on a guess.
+// JSON cannot name the link that was just unlinked, but the data must
+// not be lost either. The record is moved aside so it stops reading as
+// a live link (apply must link again) and the bytes survive.
 func TestUnlinkKeepsAnUnparseableRecord(t *testing.T) {
 	f := newUnlinkFixture(t)
 	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
@@ -237,8 +238,14 @@ func TestUnlinkKeepsAnUnparseableRecord(t *testing.T) {
 	if !strings.Contains(stdout, "UNLINKED") {
 		t.Fatalf("unlink did not report success: %q", stdout)
 	}
-	if _, err := os.Stat(rec); err != nil {
-		t.Fatal("an unparseable record was deleted; unknown state must survive")
+	if _, err := os.Stat(rec); !os.IsNotExist(err) {
+		t.Fatal("an unparseable record stayed as a live-link signal")
+	}
+	if got, err := os.ReadFile(rec + ".corrupt"); err != nil || string(got) != "{not json" {
+		t.Fatalf("the unparseable record was not preserved: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.state, "client-links", "t3", "dev-box.hash")); !os.IsNotExist(err) {
+		t.Fatal("the hash sidecar of an unparseable record survived")
 	}
 }
 
