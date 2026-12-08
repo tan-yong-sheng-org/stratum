@@ -31,16 +31,22 @@ func runLifecycle(args []string, run func(*config.Doc, apply.LifecycleOptions) e
 		}
 	}
 
+	doc, err := loadValidatedDoc(dirArg)
+	if err != nil {
+		return err
+	}
+	return run(doc, opts)
+}
+
+// loadValidatedDoc refuses a config with problems before a verb acts on
+// it, and returns the loaded document otherwise.
+func loadValidatedDoc(dirArg string) (*config.Doc, error) {
 	dir := config.Dir(dirArg)
 	if problems := config.Validate(dir); len(problems) > 0 {
 		for _, p := range problems {
 			fmt.Println(p.String())
 		}
-		return fmt.Errorf("%d problem(s) in %s; fix them first", len(problems), dir)
+		return nil, fmt.Errorf("%d problem(s) in %s; fix them first", len(problems), dir)
 	}
-	doc, err := config.Load(dir)
-	if err != nil {
-		return err
-	}
-	return run(doc, opts)
+	return config.Load(dir)
 }

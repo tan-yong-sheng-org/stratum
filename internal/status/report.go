@@ -43,10 +43,14 @@ type MachineRow struct {
 
 	// Wide-only fields. They are collected once and rendered only on
 	// --wide so the default table stays scannable.
-	Clients      []string `json:"clients,omitempty"`
-	Env          []string `json:"env,omitempty"`
-	SecretEnv    []string `json:"secret_env,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
+	Clients []string `json:"clients,omitempty"`
+	// OriginCapabilities are the capabilities the machine's origin plugin
+	// declares (e.g. "snapshots"), so a fleet that mixes origins is
+	// visible in one report.
+	OriginCapabilities []string `json:"origin_capabilities,omitempty"`
+	Env                []string `json:"env,omitempty"`
+	SecretEnv          []string `json:"secret_env,omitempty"`
+	Capabilities       []string `json:"capabilities,omitempty"`
 }
 
 // Orphan is a machine the provider account has but the config does not

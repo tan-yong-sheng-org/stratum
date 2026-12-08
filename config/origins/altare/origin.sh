@@ -92,13 +92,15 @@ EOF
     ;;
 
   snapshot)
-    sub="${1:?usage: snapshot take|ls|restore}"
+    # Canonical vocabulary is save|list|restore (see origin.toml); take and
+    # ls stay as aliases for the vendor CLI's own words.
+    sub="${1:?usage: snapshot save|list|restore}"
     case "$sub" in
-      take)     name="${2:?usage: snapshot take <name> [snap-name]}"; shift 2
-                "$cli" snapshots take "$name" "$@" --json "${team_arg[@]}" ;;
-      restore)  name="${2:?usage: snapshot restore <name> <snap>}"; snap="${3:?}"
-                "$cli" snapshots restore "$name" "$snap" --json "${team_arg[@]}" ;;
-      ls)       "$cli" snapshots ls --json "${team_arg[@]}" ;;
+      save|take)  name="${2:?usage: snapshot save <name> [snap-name]}"; shift 2
+                  "$cli" snapshots take "$name" "$@" --json "${team_arg[@]}" ;;
+      restore)    name="${2:?usage: snapshot restore <name> <snap>}"; snap="${3:?}"
+                  "$cli" snapshots restore "$name" "$snap" --json "${team_arg[@]}" ;;
+      list|ls)    "$cli" snapshots ls --json "${team_arg[@]}" ;;
       *) fail "unknown snapshot verb '$sub'" ;;
     esac
     ;;

@@ -226,6 +226,46 @@ install = "install.sh"
 	}
 }
 
+// TestStatusReportsOriginSnapshotCapability pins the origin's declared
+// capabilities on the machine row: a fleet that mixes snapshot-capable and
+// plain origins has to be visible in one report.
+func TestStatusReportsOriginSnapshotCapability(t *testing.T) {
+	dir := fixture(t)
+	write(t, filepath.Join(dir, "origins", "instabox", "origin.toml"), `
+name = "instabox"
+version = "1.0.0"
+min_kit_version = 1
+cli = "instabox"
+verbs = ["exists"]
+capabilities = ["snapshots", "locations"]
+`)
+	d := load(t, dir)
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Machines) != 1 {
+		t.Fatalf("machines = %d, want 1", len(r.Machines))
+	}
+	got := r.Machines[0].OriginCapabilities
+	if len(got) != 2 || got[0] != "snapshots" || got[1] != "locations" {
+		t.Fatalf("origin capabilities = %v, want [snapshots locations]", got)
+	}
+}
+
+// TestStatusOmitsOriginCapabilitiesWithoutOrigin covers the negative: a
+// machine with no origin plugin loaded reports no origin capabilities.
+func TestStatusOmitsOriginCapabilitiesWithoutOrigin(t *testing.T) {
+	d := load(t, fixture(t))
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Machines[0].OriginCapabilities; len(got) != 0 {
+		t.Fatalf("an origin with no declared capabilities must report none: %v", got)
+	}
+}
+
 func TestDoctorRejectsMissingConfig(t *testing.T) {
 	r, err := Doctor(t.TempDir(), "")
 	if err != nil {

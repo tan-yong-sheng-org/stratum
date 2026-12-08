@@ -162,3 +162,60 @@ components = ["pi"]
 		t.Fatalf("fresh origin owners = %v, want [fleet]", got)
 	}
 }
+
+// TestOriginStepSaysWhetherTheOriginCanSnapshot pins the plan's snapshot
+// visibility: the origin step has to say whether the origin can capture a
+// machine, so a fleet mixing snapshot-capable and plain origins is visible.
+func TestOriginStepSaysWhetherTheOriginCanSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		full := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.toml", `
+[kit]
+version = 1
+
+[origins.work]
+type = "instabox"
+
+[machines.box]
+origin = "work"
+`)
+	write("origins/instabox/origin.toml", `
+name = "instabox"
+version = "1.0.0"
+min_kit_version = 1
+cli = "instabox"
+verbs = ["exists", "snapshot"]
+capabilities = ["snapshots"]
+`)
+
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := Build(d, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, st := range steps {
+		if st.Kind != KindOrigin {
+			continue
+		}
+		found = true
+		if !strings.Contains(st.Detail, "snapshots") {
+			t.Fatalf("origin step detail = %q, want it to mention snapshots", st.Detail)
+		}
+	}
+	if !found {
+		t.Fatalf("steps = %v, want an origin step", steps)
+	}
+}
