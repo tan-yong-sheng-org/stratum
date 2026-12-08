@@ -176,6 +176,13 @@ func (d *Doc) applyStack(name string, st *Stack, created map[string]string) erro
 		m, exists := d.Config.Machines[member]
 		declared := d.Provenance.Declared[Ref{Kind: ProvMachine, Machine: member}]
 
+		// A member that names a profile inherits the profile's origin. A
+		// stack that sets a different one is a conflict, not a silent
+		// choice: the machine would land on the wrong provider.
+		if err := d.checkProfileOrigin(name, member, st, st.Machines[member]); err != nil {
+			return err
+		}
+
 		switch {
 		case declared:
 			m.Components = union(m.Components, resolved.Components)
@@ -213,6 +220,35 @@ func (d *Doc) applyStack(name string, st *Stack, created map[string]string) erro
 		}
 	}
 	return nil
+}
+
+// checkProfileOrigin reports a conflict between a stack's origin and the
+// origin the member's profile names.
+//
+// The profile's origin fills in only when the machine names none of its own,
+// so a stack origin that differs from the profile's would silently win and
+// the machine would land on the wrong provider. A member that names its own
+// origin keeps it, and that is not a conflict: the profile only fills in a
+// value the machine left empty.
+func (d *Doc) checkProfileOrigin(stack, member string, st *Stack, over Machine) error {
+	if over.Profile == "" {
+		return nil
+	}
+	p, ok := d.Config.Profiles[over.Profile]
+	if !ok {
+		// The validator reports the unknown profile.
+		return nil
+	}
+	// A member that names an origin of its own keeps it, so the stack's
+	// value is not what would win.
+	if own := originName(over); own != "" {
+		return nil
+	}
+	if st.Origin == "" || p.Origin == "" || st.Origin == p.Origin {
+		return nil
+	}
+	return fmt.Errorf("stack %q member %q: origin %q conflicts with %q, which profile %q sets",
+		stack, member, st.Origin, p.Origin, over.Profile)
 }
 
 // stackMachine resolves one member: the stack's defaults with the member's own
