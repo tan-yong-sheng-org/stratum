@@ -50,6 +50,7 @@ type Config struct {
 	Machines map[string]Machine `toml:"machines"`
 	Secrets  map[string]Secret  `toml:"secrets"`
 	Stacks   StackConfig        `toml:"stacks"`
+	Profiles map[string]Profile `toml:"profiles"`
 }
 
 // Deploy holds fleet-wide create pacing.
@@ -196,6 +197,10 @@ func MergeOriginSettings(inst Origin, machine map[string]any) map[string]string 
 
 // Machine is one deploy target.
 type Machine struct {
+	// Profile names a reusable set of components, agents and origin
+	// defaults this machine inherits. The machine's own fields are the
+	// deltas: they win over the profile's.
+	Profile        string                    `toml:"profile"`
 	Origin         *string                   `toml:"origin"`
 	Address        string                    `toml:"address"`
 	Runtime        string                    `toml:"runtime"`
@@ -208,6 +213,26 @@ type Machine struct {
 	EnvPolicy      *EnvPolicy                `toml:"env_policy"`
 	Overrides      map[string]map[string]any `toml:"overrides"`
 	OriginSettings map[string]any            `toml:"origin_settings"`
+}
+
+// Profile is a reusable set of components, agents and origin defaults that
+// machines inherit.
+//
+// A profile is a plain list, not a hierarchy: it composes lists and does
+// not inherit from another profile. A machine names one profile and adds
+// its own deltas, so the fleet declares the common shape once and each
+// machine says only what is different.
+type Profile struct {
+	// Origin is the origin instance the machine uses, unless the machine
+	// names its own.
+	Origin string `toml:"origin"`
+	// Components are the components every inheriting machine gets.
+	Components []string `toml:"components"`
+	// DefaultAgent is the default coding agent, unless the machine names
+	// its own.
+	DefaultAgent string `toml:"default_agent"`
+	// Agents are the agent-kind components every inheriting machine gets.
+	Agents []string `toml:"agents"`
 }
 
 // EnvPolicy filters the environment passed to a machine. Deny wins over allow.
@@ -379,12 +404,17 @@ func Load(dir string) (*Doc, error) {
 	if err := doc.loadSources(); err != nil {
 		return nil, err
 	}
-	// Stacks expand last: they need the plugin maps so a stack can name any
-	// component or client the kit provides, and crossRefs (run by Validate)
-	// then sees the machines they created.
+	// Stacks expand before profiles: a stack can create a machine that
+	// names a profile, and that machine has to resolve the same way a
+	// hand-declared one does.
+	//
+	// Stacks expand last of the plugin steps: they need the plugin maps
+	// so a stack can name any component or client the kit provides, and
+	// crossRefs (run by Validate) then sees the machines they created.
 	if err := doc.expandStacks(); err != nil {
 		return nil, err
 	}
+	doc.expandProfiles()
 	return doc, nil
 }
 

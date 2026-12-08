@@ -110,6 +110,11 @@
           "description": "Replaces the stack's clients for this member."
         },
         "default_agent": { "type": "string" },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Profile from [profiles] this member inherits. The member's own fields are the deltas and win over the profile's."
+        },
         "secrets": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
