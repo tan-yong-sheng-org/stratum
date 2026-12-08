@@ -103,6 +103,15 @@ func originStep(d *config.Doc, name string, m config.Machine) Step {
 	}
 	inst := d.Config.Origins[*m.Origin]
 	detail := "origin " + inst.Type
+	// Say whether the origin can snapshot a machine: a fleet that mixes
+	// snapshot-capable and plain origins must be visible in the plan.
+	if plugin := d.Origins[inst.Type]; plugin != nil {
+		if plugin.HasCapability("snapshots") {
+			detail += " (snapshots)"
+		} else {
+			detail += " (no snapshots)"
+		}
+	}
 	// Show the merged origin settings that differ from the instance
 	// defaults, so a plan reveals a template that only the machine sets.
 	if merged := config.MergeOriginSettings(inst, m.OriginSettings); len(merged) > 0 {

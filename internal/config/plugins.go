@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // OriginPlugin is origins/<name>/origin.toml.
@@ -26,6 +27,28 @@ type OriginPlugin struct {
 	// key is the map key this plugin was registered under (e.g. "instabox"
 	// or "user/local"). It may differ from Name when the plugin is namespaced.
 	key string
+}
+
+// HasCapability reports whether the plugin declares the given capability.
+// The kit only reads the declaration; what the capability means is the
+// plugin's business.
+func (p *OriginPlugin) HasCapability(want string) bool {
+	for _, c := range p.Capabilities {
+		if strings.EqualFold(strings.TrimSpace(c), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasVerb reports whether the plugin declares the given verb.
+func (p *OriginPlugin) HasVerb(want string) bool {
+	for _, v := range p.Verbs {
+		if strings.EqualFold(strings.TrimSpace(v), want) {
+			return true
+		}
+	}
+	return false
 }
 
 // Key returns the registration key for this plugin. It falls back to
