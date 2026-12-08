@@ -32,7 +32,7 @@ func doctorAgentHomesCheck(d *config.Doc, machines []string) (Check, bool) {
 	if !found {
 		return Check{}, false
 	}
-	check.Summary = fmt.Sprintf("%d agent home(s) isolated by a client", len(check.Details))
+	check.Summary = fmt.Sprintf("%d agent home(s) isolated by T3", len(check.Details))
 	return check, true
 }
 
