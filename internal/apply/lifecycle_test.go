@@ -14,16 +14,24 @@ import (
 // prove what ran and what did not.
 func lifeFixture(t *testing.T, exists bool) (*config.Doc, string) {
 	t.Helper()
+	existsCode := "exit 0"
+	if !exists {
+		existsCode = "exit 1"
+	}
+	return lifeFixtureWithExists(t, existsCode)
+}
+
+// lifeFixtureWithExists is lifeFixture with the adapter's exists exit code
+// spelled out, so a test can cover "the check could not be made" (exit 2)
+// apart from "the machine is absent" (exit 1).
+func lifeFixtureWithExists(t *testing.T, existsCode string) (*config.Doc, string) {
+	t.Helper()
 	dir := t.TempDir()
 	pluginDir := filepath.Join(dir, "origins", "cloud")
 	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(dir, "calls")
-	existsCode := "exit 0"
-	if !exists {
-		existsCode = "exit 1"
-	}
 	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) " + existsCode + " ;;\n  start|stop) echo \"$1 $2\" >> \"$CALLS\" ;;\nesac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -111,5 +119,45 @@ func TestLifecycleNeedsAChoice(t *testing.T) {
 	d, _ := lifeFixture(t, true)
 	if err := Start(d, LifecycleOptions{}); err == nil {
 		t.Fatal("start with neither --host nor --all should fail")
+	}
+}
+
+// TestStartDoesNotCallAnExistsFailureAbsent: exit 1 means "the provider
+// does not know this machine"; exit 2 means the check itself failed. The
+// second must not be reported as absence, which would send the operator
+// to apply on a machine that may already exist.
+func TestStartDoesNotCallAnExistsFailureAbsent(t *testing.T) {
+	d, marker := lifeFixtureWithExists(t, "echo \"api down\"; exit 2")
+	err := Start(d, LifecycleOptions{Host: "box"})
+	if err == nil {
+		t.Fatal("start should fail when the existence check fails")
+	}
+	if strings.Contains(err.Error(), "run stratum apply first") {
+		t.Fatalf("start = %v, want a check failure, not an absence", err)
+	}
+	if !strings.Contains(err.Error(), "origin exists exited 2") {
+		t.Fatalf("start = %v, want the adapter exit code named", err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("start ran after a failed existence check")
+	}
+}
+
+// TestStopValidatesEveryMachineBeforeStopping: a config error on a later
+// machine must not leave earlier machines already stopped.
+func TestStopValidatesEveryMachineBeforeStopping(t *testing.T) {
+	d, marker := lifeFixture(t, true)
+	nowhere := "nowhere"
+	d.Config.Machines["ghost"] = config.Machine{Origin: &nowhere}
+	err := Stop(d, LifecycleOptions{All: true, Yes: true})
+	if err == nil {
+		t.Fatal("stop should fail on an undeclared origin")
+	}
+	if !strings.Contains(err.Error(), "not declared") {
+		t.Fatalf("stop = %v, want the undeclared origin named", err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		b, _ := os.ReadFile(marker)
+		t.Fatalf("stop ran before validating every machine: %q", strings.TrimSpace(string(b)))
 	}
 }
