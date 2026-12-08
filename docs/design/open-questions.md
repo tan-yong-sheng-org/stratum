@@ -134,21 +134,16 @@ does, the shape above is the shape to build.
 
 ## 3. Fleet templating
 
-`[machines.*]` repeats component lists. Ten VMs would repeat the same 8
-names ten times.
-
-Proposed, not built:
-
-```toml
-[profiles.agent-host]
-components = ["tailscale", "magpie", "pi", "pi-extensions"]
-
-[machines.build-01]
-profile = "agent-host"
-components = ["t3"]              # additive
-```
-
-Deferred because the fleet is 3 machines. Revisit at 5+.
+**Built (2026-12-09, issue #11).** `[profiles.<name>]` declares
+`origin`, `runtime`, `components`, `agents`, `clients`, `default_agent`
+and `secrets`; a machine names one with `profile = "<name>"` and adds
+only its own deltas. The profile's lists are added to the machine's
+(duplicates dropped); every other field is a default the machine's own
+value replaces. Profiles are a plain list, not a hierarchy, and expand
+at load time, so a plan, a status report and a validation message show
+what the machine resolved to. An unknown profile is a config error that
+names its inheritors. See `docs/design/implemented/fleet.md` for the
+merge rules and examples.
 
 ---
 ---

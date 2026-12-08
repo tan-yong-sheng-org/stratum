@@ -257,3 +257,49 @@ validate first, so neither reaches the impossible step.
 Verified: a docker machine running a podman component is refused by both
 `stratum config validate` and `stratum plan`; the repo's own config still
 validates clean.
+
+## Machine profiles (2026-12-09)
+
+Every machine in a fleet tends to carry the same component list, and
+writing it out N times means adding one component is N edits, and a
+machine that misses an edit silently diverges. A profile declares the
+common shape once.
+
+`[profiles.<name>]` holds `origin`, `runtime`, `components`, `agents`,
+`clients`, `default_agent` and `secrets`. A machine names one with
+`profile = "<name>"` and says only what is different:
+
+```toml
+[profiles.agent-host]
+components = ["tailscale", "magpie"]
+agents = ["pi"]
+clients = ["t3"]
+default_agent = "pi"
+
+[machines.work1]
+profile = "agent-host"
+address = "work1@vm1.tailnet.example"
+
+[machines.work2]
+profile = "agent-host"
+address = "work2@vm2.tailnet.example"
+components = ["t3"]   # work2 gets t3; the profile does not
+```
+
+The profile's lists are ADDED to the machine's: the machine's components
+are the profile's plus its own, with duplicates dropped. Every other
+field is a default the machine's own value replaces. A profile is a
+plain list, not a hierarchy: it composes lists and does not inherit from
+another profile, so resolution is a single merge with no cycle to
+detect. Profiles expand at load time, before validation, so a plan, a
+status report or a validation message shows what the machine actually
+resolved to rather than the reference.
+
+An unknown profile name is a config error, and the message names the
+machines that inherit it, so the operator sees the blast radius rather
+than one machine at a time.
+
+Verified: `config validate` refuses an unknown profile and names the
+inheritors; `config show` prints the resolved components per machine and
+a profiles section listing each profile's members; unit tests cover the
+merge order, the dedup, the scalar-override rule and the error message.
