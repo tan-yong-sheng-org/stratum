@@ -168,6 +168,19 @@ func TestTheSyncArchiveHashCoversEntryMetadata(t *testing.T) {
 		t.Fatal("install digest did not change when an archive entry's permissions changed")
 	}
 
+	// Directory headers are shipped too, so their mode must affect the digest.
+	nested := filepath.Join(archive, "nested")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	beforeDir := digestOf(t, dir, "pi", true)
+	if err := os.Chmod(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if after := digestOf(t, dir, "pi", true); beforeDir == after {
+		t.Fatal("install digest did not change when an archive directory's permissions changed")
+	}
+
 	// A symlink's target is part of the shipped tree, even when its
 	// contents match a regular file's contents.
 	link := filepath.Join(archive, "link")

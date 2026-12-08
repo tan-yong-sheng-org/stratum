@@ -214,7 +214,7 @@ func (d *Doc) roleDigest(c *Component, dir, role string) string {
 		// change when the files inside it do, so the tree is hashed.
 		if files, ok := d.syncArchiveFiles(c); ok {
 			for _, f := range files {
-				sb.WriteString("archive_file=")
+				sb.WriteString("archive_entry=")
 				sb.WriteString(f.name)
 				sb.WriteString(" ")
 				sb.WriteString(f.hash)
@@ -407,8 +407,9 @@ func excludedPaths(c *Component, role string) map[string]bool {
 	return excluded
 }
 
-// syncArchiveFiles lists the files of a LOCAL sync source's tree, with
-// their content hashes.
+// syncArchiveFiles lists the entries of a LOCAL sync source's tree, with
+// hashes that cover entry type, permissions, symlink targets, and file
+// contents.
 //
 // A sync source that names a local archive ships that tree's content to the
 // host. The source NAME does not change when the files inside it do, so
@@ -449,7 +450,11 @@ func (d *Doc) syncArchiveFiles(c *Component) ([]codeFile, bool) {
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
 			return nil
 		}
 		var data []byte
@@ -460,15 +465,13 @@ func (d *Doc) syncArchiveFiles(c *Component) ([]codeFile, bool) {
 			var target string
 			target, err = os.Readlink(path)
 			data = []byte(target)
+		case info.IsDir():
+			entryType = "directory"
 		case info.Mode().IsRegular():
 			data, err = os.ReadFile(path)
 		default:
 			return fmt.Errorf("unsupported archive entry type: %s", path)
 		}
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
