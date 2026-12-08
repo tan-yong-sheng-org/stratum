@@ -225,7 +225,8 @@ func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bo
 	if rec, ok := lock.Components[c.Name]; ok {
 		prev = &rec
 	}
-	return shouldSkip(c, prev, lockfile.ConfigHash(merged), opts.Component != "", opts.Force)
+	return shouldSkip(c, prev, lockfile.ConfigHash(merged),
+		mc.d.ComponentCodeHashes(c).Install, opts.Component != "", opts.Force)
 }
 
 // recordApplied writes one component's applied state into the lockfile.
@@ -235,17 +236,46 @@ func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bo
 // what the install script actually saw. A secret value is not part of it:
 // a rotated secret must not look like config drift, and a secret must
 // never reach a file.
+//
+// The install code hash is the digest of the code `stratum apply` runs, so
+// it is recorded here. The UPDATE code hash is not simply the current one:
+// apply did not run the update script, so recording the current update
+// digest would claim the host runs update code it never ran. The prior
+// update digest is carried over instead, and it is `stratum update` that
+// replaces it - when the update actually succeeds.
+//
+// That difference matters when both scripts change. The drift check
+// reports the install side first and asks for `stratum apply`; apply runs
+// the install and would then have recorded the NEW update digest too, so
+// the update that still has to run would look done. Carrying the old
+// digest over keeps the update owed.
 func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 	merged, err := componentConfig(mc.d, mc.m, c)
+	hashes := mc.d.ComponentCodeHashes(c)
+	// The update digest the host last actually ran.
+	//
+	// A component that was never applied has none, and apply installs it
+	// fresh, so the host runs the kit's current code and the current
+	// update digest is the honest one to record.
+	//
+	// A component that WAS applied keeps the digest it had. Apply did not
+	// run the update script, so recording the current update digest would
+	// claim the host runs update code it never ran.
+	priorUpdate := hashes.Update
+	if prior, ok := lock.Components[c.Name]; ok {
+		priorUpdate = prior.UpdateCodeHash
+	}
 	if err != nil {
 		// The merged config could not be built, so there is no hash to
 		// record. The component still applied; record what is known.
 		lock.Set(lockfile.Record{
-			Component:  c.Name,
-			Kind:       c.Kind,
-			Axis:       "components",
-			Version:    c.InstallVersion,
-			ConfigHash: "",
+			Component:       c.Name,
+			Kind:            c.Kind,
+			Axis:            "components",
+			Version:         c.InstallVersion,
+			ConfigHash:      "",
+			InstallCodeHash: hashes.Install,
+			UpdateCodeHash:  priorUpdate,
 		})
 		return
 	}
@@ -254,11 +284,13 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 		version = c.Version
 	}
 	lock.Set(lockfile.Record{
-		Component:  c.Name,
-		Kind:       c.Kind,
-		Axis:       "components",
-		Version:    version,
-		ConfigHash: lockfile.ConfigHash(merged),
+		Component:       c.Name,
+		Kind:            c.Kind,
+		Axis:            "components",
+		Version:         version,
+		ConfigHash:      lockfile.ConfigHash(merged),
+		InstallCodeHash: hashes.Install,
+		UpdateCodeHash:  priorUpdate,
 	})
 }
 

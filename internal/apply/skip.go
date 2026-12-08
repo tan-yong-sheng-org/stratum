@@ -9,7 +9,18 @@
 //     different kind of thing must re-run),
 //   - the record's config hash matches the hash of the config as it is
 //     NOW, and that hash is non-empty (an empty hash is "unknown", and
-//     unknown is never "unchanged").
+//     unknown is never "unchanged"),
+//   - the record's install code hash matches the digest of the code
+//     `stratum apply` runs for it, and that digest is non-empty. The
+//     config hash says what the component was told to do; the code hash
+//     says what the kit does. A kit release that fixes a component's
+//     install script changes no config, so without this the fix would
+//     never reach the hosts.
+//
+// The rule is about the INSTALL step only. A component's update code has
+// its own digest, tracked separately, and a change to it is carried by
+// `stratum update` - not by re-running the install, which would install
+// the component again rather than upgrade it.
 //
 // Two cases bypass the check entirely:
 //
@@ -35,7 +46,10 @@ import (
 // merged is the component's merged configuration (what the install script
 // would receive). hash is lockfile.ConfigHash(merged); it is passed in
 // rather than recomputed so the caller hashes once.
-func shouldSkip(c *config.Component, rec *lockfile.Record, hash string, explicit, force bool) bool {
+//
+// installCodeHash is the digest of the code `stratum apply` runs for the
+// component. It is passed in for the same reason.
+func shouldSkip(c *config.Component, rec *lockfile.Record, hash, installCodeHash string, explicit, force bool) bool {
 	if force || explicit {
 		return false
 	}
@@ -55,5 +69,14 @@ func shouldSkip(c *config.Component, rec *lockfile.Record, hash string, explicit
 	if rec.ConfigHash == "" || hash == "" {
 		return false
 	}
-	return rec.ConfigHash == hash
+	if rec.ConfigHash != hash {
+		return false
+	}
+	// The same rule for the install code digest: a record written before
+	// this field existed, or one written when the digest could not be
+	// computed, must not read as "the host is up to date".
+	if rec.InstallCodeHash == "" || installCodeHash == "" {
+		return false
+	}
+	return rec.InstallCodeHash == installCodeHash
 }

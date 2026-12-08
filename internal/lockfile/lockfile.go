@@ -48,6 +48,29 @@ type Record struct {
 	// ConfigHash is the hash of the merged configuration that was applied.
 	// It is what makes config drift detectable.
 	ConfigHash string `toml:"config_hash"`
+	// InstallCodeHash is the digest of the code `stratum apply` runs for
+	// this component.
+	//
+	// The config hash says what the component was told to do. It says
+	// nothing about what the kit's own code does, so a kit change that
+	// fixes a component - a new install.sh, a bumped version - left every
+	// host reporting "unchanged" and the fix never reached anyone. This
+	// digest is what makes a code change visible without applying it.
+	//
+	// It is empty when the component's code could not be read. Empty means
+	// "unknown", and unknown is never "unchanged".
+	InstallCodeHash string `toml:"install_code_hash"`
+	// UpdateCodeHash is the digest of the code `stratum update` runs for
+	// this component.
+	//
+	// It is tracked separately from the install digest because the two
+	// are carried by different commands. A kit change to update.sh does
+	// not change install.sh, and re-running the install carries that fix
+	// nowhere: the operator has to run `stratum update`.
+	//
+	// It is empty for a component with no update script, and empty means
+	// "unknown" here too.
+	UpdateCodeHash string `toml:"update_code_hash"`
 	// AppliedAt is when this record was last written.
 	AppliedAt string `toml:"applied_at"`
 }

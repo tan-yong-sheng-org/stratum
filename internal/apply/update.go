@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
@@ -156,19 +157,68 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 		return err
 	}
 
+	// The lockfile is loaded so a successful update can record the update
+	// code it ran. An update does not re-install the component, so the
+	// record's install digest is left alone: the install code on the host
+	// did not change.
+	lock, err := prepareLock(mc.d, name, m, false)
+	if err != nil {
+		return err
+	}
+
 	for _, c := range comps {
-		if err := updateComponent(mc, c, runDir, secretsDir); err != nil {
+		ran, err := updateComponent(mc, c, runDir, secretsDir)
+		if err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
+		// The update digest is recorded only after the update script
+		// actually ran. A failed update leaves the old digest in place, so
+		// the host is still reported as behind the kit until an update
+		// actually lands - and so is a component the probe gate skipped,
+		// where no update code ran at all.
+		if ran {
+			recordUpdated(mc, lock, c)
+		}
+	}
+	if err := lock.Save(mc.d.Dir); err != nil {
+		return fmt.Errorf("record the update in the lockfile: %w", err)
 	}
 	return nil
 }
 
+// recordUpdated records that a component's update code was run.
+//
+// Only the update digest changes. The install digest describes the code
+// `stratum apply` runs, and an update did not run it, so that digest
+// still says what the host runs. The config hash is untouched too: an
+// update moves the host forward, it does not change what it was told to
+// do.
+//
+// A component that is not in the lockfile gets no record: it was never
+// applied, so there is nothing to update. The update script's own probe
+// gate is what proves it is installed.
+func recordUpdated(mc *ctx, lock *lockfile.Lock, c *config.Component) {
+	rec, ok := lock.Components[c.Name]
+	if !ok {
+		return
+	}
+	rec.UpdateCodeHash = mc.d.ComponentCodeHashes(c).Update
+	// The record is written directly rather than through Set: Set stamps a
+	// fresh applied_at, and that would claim the component was installed
+	// just now when it was only updated. applied_at says when the install
+	// landed, and the install did not land again.
+	lock.Components[c.Name] = rec
+}
+
 // updateComponent runs one component's update.sh, gated on its probe.
-func updateComponent(mc *ctx, c *config.Component, runDir, secretsDir string) error {
+//
+// It reports whether the update script actually ran. The probe gate can
+// skip the component - the host does not have it installed - and a skip
+// did not run any update code, so the update digest must not advance.
+func updateComponent(mc *ctx, c *config.Component, runDir, secretsDir string) (bool, error) {
 	if c.Kind == config.KindSync || c.Kind == config.KindConfigure {
 		// Validation forbids update on these kinds; this is a defensive guard.
-		return fmt.Errorf("kind %q cannot be updated", c.Kind)
+		return false, fmt.Errorf("kind %q cannot be updated", c.Kind)
 	}
 	runtime := c.Runtime
 	if runtime == "" {
@@ -178,30 +228,30 @@ func updateComponent(mc *ctx, c *config.Component, runDir, secretsDir string) er
 		runtime = mc.d.Config.Kit.DefaultRuntime
 	}
 	if runtime != "bare" {
-		return fmt.Errorf("runtime %q is not supported by update", runtime)
+		return false, fmt.Errorf("runtime %q is not supported by update", runtime)
 	}
 
 	// Gate on the probe: update only an installed, healthy component.
 	ok, out, err := mc.probe(c)
 	if err != nil {
-		return fmt.Errorf("probe: %w", err)
+		return false, fmt.Errorf("probe: %w", err)
 	}
 	if !ok {
 		fmt.Printf("[skip] %s: probe failed, not installed or unhealthy; run apply first\n", c.Name)
 		if out != "" {
 			fmt.Printf("       probe: %s\n", strings.TrimSpace(out))
 		}
-		return nil
+		return false, nil
 	}
 
 	merged, err := componentConfig(mc.d, mc.m, c)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	compDir := runDir + "/components/" + c.Name
 	if err := pushComponent(mc, c, compDir); err != nil {
-		return err
+		return false, err
 	}
 
 	env := map[string]string{"STRATUM_SECRETS_DIR": secretsDir}
@@ -214,19 +264,19 @@ func updateComponent(mc *ctx, c *config.Component, runDir, secretsDir string) er
 
 	script := buildUpdateScript(compDir, c, secretsDir)
 	if err := mc.exec(script, env); err != nil {
-		return fmt.Errorf("update.sh: %w", err)
+		return false, fmt.Errorf("update.sh: %w", err)
 	}
 
 	// Re-probe: a probe failure after a successful update is the real signal.
 	ok, out, err = mc.probe(c)
 	if err != nil {
-		return fmt.Errorf("post-update probe: %w", err)
+		return false, fmt.Errorf("post-update probe: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("post-update probe failed: %s", strings.TrimSpace(out))
+		return false, fmt.Errorf("post-update probe failed: %s", strings.TrimSpace(out))
 	}
 	fmt.Printf("[ok] %s updated\n", c.Name)
-	return nil
+	return true, nil
 }
 
 // buildUpdateScript mirrors buildRemoteScript but runs update.sh instead of
