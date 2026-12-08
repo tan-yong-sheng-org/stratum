@@ -242,10 +242,6 @@ func Doctor(dir string, host string) (*Report, error) {
 	r.Checks = append(r.Checks, doctorTools(d, machines))
 	r.Checks = append(r.Checks, doctorSecrets(d, machines))
 	r.Checks = append(r.Checks, doctorMachines(d, machines))
-	if check, found := doctorClientLinkCheck(d, machines); found {
-		r.Checks = append(r.Checks, check)
-	}
-
 	ok := 0
 	for _, c := range r.Checks {
 		if c.State == StateOK {

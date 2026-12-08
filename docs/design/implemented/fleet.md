@@ -313,9 +313,8 @@ already validate first, so neither reaches the impossible step.
 Verified: a docker machine running a podman component is refused by both
 `stratum config validate` and `stratum plan`; the repo's own config (all
 components bare on a podman host) still validates clean.
-failures, and `plan`/`graph` render from the same structures.
 
-## Client link health in status and doctor (2026-12-08)
+## Client link health in status (2026-12-08)
 
 `stratum apply` records a T3 link in `<state>/client-links/t3/<machine>.json`
 and nothing read it back, so a link unlinked by hand, a revoked credential
@@ -331,12 +330,10 @@ environment still exists:
   A missing environment is drift; a live probe that cannot reach the peer
   is a failure. `--live` adds `status` and `lastError`, with bearer tokens,
   URL credentials and query values redacted.
-- `doctor` adds one `client links` check and fails a recorded link whose
-  environment is gone. An unreachable peer and a link that could not be
-  checked (client missing, slow or broken, record unreadable) stay
-  details: all are transient or unverifiable, not known to be wrong, so a
-  healthy fleet does not exit nonzero because the client could not be
-  asked.
+- Unreachable peers, unreadable records and failed environment-list
+  commands remain details because they are unverifiable, not known to be
+  wrong. A missing environment is reported as drift and causes status to
+  exit nonzero.
 - The report's colours follow the same severities as the row state: a
   missing link is drift (yellow), a live peer that cannot be reached is a
   failure (red), an unverifiable link is yellow. A missing link also

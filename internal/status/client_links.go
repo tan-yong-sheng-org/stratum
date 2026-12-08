@@ -384,36 +384,3 @@ func DescribeClientLink(link ClientLinkHealth) string {
 		return text
 	}
 }
-
-func doctorClientLinkCheck(d *config.Doc, machines []string) (Check, bool) {
-	linksByMachine, _, found := inspectClientLinks(d, machines, true)
-	if !found {
-		return Check{}, false
-	}
-	check := Check{Subject: "client links", State: StateOK}
-	linked, checked := 0, 0
-	for _, machine := range machines {
-		for _, link := range linksByMachine[machine] {
-			check.Details = append(check.Details, machine+": "+DescribeClientLink(link))
-			if link.State != ClientLinkNotLinked {
-				checked++
-			}
-			if link.State == ClientLinkPresent {
-				linked++
-			}
-			// A missing environment is the warning this check exists for.
-			// An unreachable peer and an unverifiable link (the CLI
-			// failed, timed out, or the record has no id) are transient or
-			// weaker, not gone, so they stay details: doctor must not fail
-			// a healthy fleet because the client could not be asked.
-			if link.State == ClientLinkMissing {
-				check.State = StateFailed
-			}
-		}
-	}
-	check.Summary = fmt.Sprintf("%d recorded T3 link(s), %d present", checked, linked)
-	if check.State != StateOK {
-		check.Summary = fmt.Sprintf("%d recorded T3 link(s), %d present, needs attention", checked, linked)
-	}
-	return check, true
-}

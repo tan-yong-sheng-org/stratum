@@ -151,13 +151,16 @@ func (m *MachineRow) settle() {
 		// A probe or other live failure stands over config-side facts.
 	case m.Remote == "missing":
 		m.State = StateMissing
+	case m.State == StateMissing:
+		// A caller already established that the machine is absent.
 	case len(m.Missing) > 0:
 		m.State = StateBlocked
 	case hasFailedProbe(m.Probes):
 		m.State = StateBlocked
-	case len(m.Drift) > 0 || len(m.Unapplied) > 0:
-		m.State = StateDrift
-	case m.linkDrift:
+	case m.State == StateBlocked:
+		// Preserve blockers established before the report was settled,
+		// such as a component-order error.
+	case len(m.Drift) > 0 || len(m.Unapplied) > 0 || m.linkDrift:
 		m.State = StateDrift
 	case m.State == "":
 		m.State = StateOK
@@ -173,12 +176,9 @@ func (m *MachineRow) settleLinks(live bool) {
 	for _, link := range m.ClientLinks {
 		switch {
 		case link.State == ClientLinkMissing:
-			// Drift, and remembered as such: a later settle pass must
-			// not overwrite it with ok.
+			// Remember the drift; settle applies it after higher-priority
+			// missing, blocked, and failed states.
 			m.linkDrift = true
-			if m.State != StateFailed {
-				m.State = StateDrift
-			}
 		case live && link.State == ClientLinkPresent &&
 			link.EnvironmentStatus != "" && link.EnvironmentStatus != "reachable":
 			m.State = StateFailed
