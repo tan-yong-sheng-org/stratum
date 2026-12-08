@@ -340,7 +340,7 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		switch {
 		case link.State == status.ClientLinkMissing:
 			label = "link-missing"
-		case link.EnvironmentStatus != "" && link.EnvironmentStatus != "reachable":
+		case status.LinkUnreachable(link.EnvironmentStatus):
 			label = "link-unreachable"
 		case link.State == status.ClientLinkUnknown:
 			label = "link-unknown"
