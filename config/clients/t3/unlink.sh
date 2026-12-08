@@ -174,8 +174,11 @@ else:
                 # A second line says whether the saved URL or label
                 # found this entry. The caller needs it: a match by
                 # name may be a different environment than the one the
-                # record describes.
-                print("1" if by_record and not by_name else "0")
+                # record describes. The record match wins even when the
+                # name also matches: the saved URL or label is what
+                # identifies the entry exactly, and the record describes
+                # exactly that link.
+                print("1" if by_record else "0")
                 break
             # An entry without a usable id cannot be unlinked by id.
             # Keep looking, but only for an entry the saved URL or

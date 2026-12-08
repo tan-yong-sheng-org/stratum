@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -429,7 +430,11 @@ func TestLinkKeepsTheRecordWhenNoEntryCarriesAnId(t *testing.T) {
 	if !strings.Contains(got, "https://pair.example") {
 		t.Fatalf("the record lost the link's URL: %q", got)
 	}
-	if strings.Contains(got, "environment_id\":\"env") {
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(got), &rec); err != nil {
+		t.Fatalf("the record is not JSON: %q", got)
+	}
+	if id, _ := rec["environment_id"].(string); id != "" {
 		t.Fatalf("the record names an environment id it does not have: %q", got)
 	}
 }
@@ -450,18 +455,28 @@ func TestLinkReplacesTheRecordWhenNoEntryCarriesAnId(t *testing.T) {
 	if strings.Contains(got, "env-old") {
 		t.Fatalf("the record still names the replaced environment: %q", got)
 	}
+	if !strings.Contains(got, "https://pair.example") {
+		t.Fatalf("the new record was not written: %q", got)
+	}
 }
 
 // TestLinkRejectsAListThatIsNotTheFleet: a diagnostic payload of plain
-// objects is not an environment list, so the link must not write a
-// record from it.
+// objects is not an environment list. The link must not write a record
+// from it, and - with a record already present - must not delete it:
+// the list was not read, so the existing record is unknown state. A
+// guard that only rejects the payload but lets the match run would
+// report __NO_MATCH__ and delete the record of a live link.
 func TestLinkRejectsAListThatIsNotTheFleet(t *testing.T) {
 	f := newLinkFixture(t, `[{"message":"a diagnostic"},{"hint":"try again"}]`)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-old"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, code := f.run(t, "dev-box"); code != 0 {
 		t.Fatalf("link.sh exited %d", code)
 	}
-	if got := f.record(t); got != "" {
-		t.Fatalf("a record was written from a diagnostic payload: %q", got)
+	if got := f.record(t); !strings.Contains(got, "env-old") {
+		t.Fatalf("the record was deleted on a list that is not the fleet: %q", got)
 	}
 }
 
@@ -543,6 +558,31 @@ func TestUnlinkFindsALinkByTheSavedLabel(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "UNLINKED") {
 		t.Fatalf("unlink did not find the link by its saved label: %q", stdout)
+	}
+}
+
+// TestUnlinkDropsTheRecordWhenNameAndRecordBothMatch: the record's
+// saved URL or label identifies the entry exactly even when the machine
+// name also matches. The record describes exactly that link, so it goes
+// with it; keeping it would make the next apply skip a re-link.
+func TestUnlinkDropsTheRecordWhenNameAndRecordBothMatch(t *testing.T) {
+	f := newUnlinkFixture(t)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"","url":"https://dev-box.example","label":"dev-box"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The entry's label contains the machine name AND the saved URL
+	// matches: both the name match and the record match hold.
+	list := `[{"environmentId":"env-77","label":"dev-box","urls":["https://dev-box.example"]}]`
+	stdout, stderr, exit := f.run(t, list, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q stderr %q", exit, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+	if f.recordLeft(t) {
+		t.Fatal("the record survived although it named exactly the unlinked entry")
 	}
 }
 

@@ -583,15 +583,19 @@ func clearClientRecords(d *config.Doc, machine string, keep ...string) error {
 // as "nothing": the skip must not treat an unreadable script as a
 // known state.
 func clientScriptHash(dir string, c *config.ClientPlugin) string {
-	names := []string{}
-	for _, rel := range []string{c.Scripts.Link, c.Scripts.RemoteLink} {
-		if rel != "" {
-			names = append(names, rel)
-		}
+	// The same defaults applyClient falls back to: a client that omits
+	// [scripts] still runs link.sh and remote-link.sh, so an edit to
+	// either must change the hash. Hashing only declared names made an
+	// edited default script invisible and apply skipped the re-link.
+	link := c.Scripts.Link
+	if link == "" {
+		link = "link.sh"
 	}
-	if len(names) == 0 {
-		return "none"
+	remote := c.Scripts.RemoteLink
+	if remote == "" {
+		remote = "remote-link.sh"
 	}
+	names := []string{link, remote}
 	h := sha256.New()
 	for _, rel := range names {
 		data, err := os.ReadFile(filepath.Join(dir, rel))
@@ -619,7 +623,30 @@ func clientScriptHash(dir string, c *config.ClientPlugin) string {
 // The client script writes the block to a file under the fleet's state
 // directory and points its CLI at it with `ssh -F`, so the key material
 // never touches the user's ~/.ssh/config.
+// originHasVerb reports whether the origin plugin declares verb. The
+// kit refuses a verb that is absent rather than calling a script that
+// will fail, and the client link path must honour the same contract:
+// an origin without ssh-config has no SSH endpoint to hand out, so the
+// link proceeds without one instead of aborting the apply.
+func (mc *ctx) originHasVerb(verb string) bool {
+	if mc.m.Origin == nil {
+		return false
+	}
+	inst, ok := mc.d.Config.Origins[*mc.m.Origin]
+	if !ok {
+		return false
+	}
+	plugin := mc.d.Origins[inst.Type]
+	if plugin == nil {
+		return false
+	}
+	return hasVerb(plugin.Verbs, verb)
+}
+
 func clientSSHConfig(mc *ctx) (string, error) {
+	if !mc.originHasVerb("ssh-config") {
+		return "", nil
+	}
 	out, code, err := runCapture(mc.script, []string{"ssh-config", mc.name}, mc.env)
 	if err != nil {
 		return "", fmt.Errorf("resolve ssh config for %s: %w", mc.name, err)
