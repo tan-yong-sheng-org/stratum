@@ -87,15 +87,24 @@ SERVICE_ENV="$SERVICE_ENV_DIR/service.env"
 SERVICE_ENV_KEYS="$HOME/.rb-t3-service-env"
 mkdir -p "$SERVICE_ENV_DIR"
 
+# A marker without the file it describes owns nothing: the values it
+# recorded are gone, so the list starts empty and this deploy rebuilds it.
+if [ ! -f "$SERVICE_ENV" ] && [ -f "$SERVICE_ENV_KEYS" ]; then
+  rm -f "$SERVICE_ENV_KEYS"
+fi
+
 set_service_env() {
   local key="$1" value="$2"
   if grep -qx "$key" "$SERVICE_ENV_KEYS" 2>/dev/null; then
     # We added this key on an earlier deploy, so the value in service.env
     # is ours and updating it is ours to do. Replace the line in place.
-    if [ -f "$SERVICE_ENV" ]; then
+    if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
       sed -i "s|^${key}=.*|${key}=${value}|" "$SERVICE_ENV"
     else
-      printf '%s=%s\n' "$key" "$value" > "$SERVICE_ENV"
+      # The file or the key is gone even though we still own it, so put
+      # it back. Appending keeps the other keys in the file; writing it
+      # would drop them.
+      printf '%s=%s\n' "$key" "$value" >> "$SERVICE_ENV"
     fi
     echo "    [OK] $key=$value in service.env"
     return 0
