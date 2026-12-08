@@ -166,19 +166,23 @@ components = ["pi"]
 // TestOriginStepSaysWhetherTheOriginCanSnapshot pins the plan's snapshot
 // visibility: the origin step has to say whether the origin can capture a
 // machine, so a fleet mixing snapshot-capable and plain origins is visible.
+// The detail is matched in full, because "snapshots" is a substring of
+// "no snapshots" and a loose match would accept either answer.
 func TestOriginStepSaysWhetherTheOriginCanSnapshot(t *testing.T) {
-	dir := t.TempDir()
-	write := func(path, body string) {
+	originDetail := func(t *testing.T, capabilities string) string {
 		t.Helper()
-		full := filepath.Join(dir, path)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
+		dir := t.TempDir()
+		write := func(path, body string) {
+			t.Helper()
+			full := filepath.Join(dir, path)
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("config.toml", `
+		write("config.toml", `
 [kit]
 version = 1
 
@@ -188,34 +192,38 @@ type = "instabox"
 [machines.box]
 origin = "work"
 `)
-	write("origins/instabox/origin.toml", `
+		write("origins/instabox/origin.toml", `
 name = "instabox"
 version = "1.0.0"
 min_kit_version = 1
 cli = "instabox"
-verbs = ["exists", "snapshot"]
-capabilities = ["snapshots"]
-`)
+verbs = ["exists", "snapshot"
+]`+capabilities)
 
-	d, err := config.Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	steps, err := Build(d, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var found bool
-	for _, st := range steps {
-		if st.Kind != KindOrigin {
-			continue
+		d, err := config.Load(dir)
+		if err != nil {
+			t.Fatal(err)
 		}
-		found = true
-		if !strings.Contains(st.Detail, "snapshots") {
-			t.Fatalf("origin step detail = %q, want it to mention snapshots", st.Detail)
+		steps, err := Build(d, Options{})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !found {
+		for _, st := range steps {
+			if st.Kind == KindOrigin {
+				return st.Detail
+			}
+		}
 		t.Fatalf("steps = %v, want an origin step", steps)
+		return ""
+	}
+
+	got := originDetail(t, "\ncapabilities = [\"snapshots\"]\n")
+	if !strings.Contains(got, "(snapshots)") || strings.Contains(got, "(no snapshots)") {
+		t.Fatalf("origin step detail = %q, want it to say (snapshots)", got)
+	}
+
+	got = originDetail(t, "\n")
+	if !strings.Contains(got, "(no snapshots)") {
+		t.Fatalf("origin step detail = %q, want it to say (no snapshots)", got)
 	}
 }
