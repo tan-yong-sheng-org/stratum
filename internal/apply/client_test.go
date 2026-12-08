@@ -933,3 +933,67 @@ func TestClearClientRecordsSkipsASymlinkedDirectory(t *testing.T) {
 		t.Fatal("the sweep deleted a file outside the state dir through a symlink")
 	}
 }
+
+// TestClientScriptHashUsesDefaultScriptNames: applyClient runs link.sh
+// and remote-link.sh when [scripts] is unset, so an edit to either must
+// change the hash. Hashing only declared names made the edit invisible
+// and apply skipped the re-link.
+func TestClientScriptHashUsesDefaultScriptNames(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"link.sh", "remote-link.sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("echo original\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &config.ClientPlugin{Name: "default-scripts"}
+	prev := clientScriptHash(dir, c)
+	if prev == "none" {
+		t.Fatal("the hash is 'none' although applyClient runs the default scripts")
+	}
+	for _, name := range []string{"link.sh", "remote-link.sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("echo edited\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got := clientScriptHash(dir, c)
+		if got == prev {
+			t.Fatalf("editing the default %s did not change the hash", name)
+		}
+		prev = got
+	}
+}
+
+// TestClientSSHConfigHonoursTheDeclaredVerbs: the kit refuses a verb an
+// origin does not declare rather than calling a script that fails, and
+// an origin without ssh-config links without a block. A declared verb
+// that fails is unknown state, so it still errors.
+func TestClientSSHConfigHonoursTheDeclaredVerbs(t *testing.T) {
+	dir := t.TempDir()
+	called := filepath.Join(dir, "called")
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\ntouch '" + called + "'\nexit 2\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{},
+	}
+
+	// The origin plugin in the fixture declares no verbs.
+	if got, err := clientSSHConfig(mc); err != nil || got != "" {
+		t.Fatalf("origin without ssh-config: got %q, err %v", got, err)
+	}
+	if _, err := os.Stat(called); err == nil {
+		t.Fatal("the ssh-config verb was called although the origin does not declare it")
+	}
+
+	// Declared: the verb runs, and its failure is not swallowed.
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	if _, err := clientSSHConfig(mc); err == nil {
+		t.Fatal("a declared ssh-config verb that fails must error")
+	}
+	if _, err := os.Stat(called); err != nil {
+		t.Fatal("the ssh-config verb was not called although the origin declares it")
+	}
+}
