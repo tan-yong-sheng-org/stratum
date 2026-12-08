@@ -111,22 +111,36 @@ func TestGraphOrdersComponentsAndShowsEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(r.Lines, "\n")
-	for _, want := range []string{
-		"machine box",
-		"origin work (instabox, plugin instabox cli=instabox)",
-		"component 01 magpie",
-		"component 02 pi",
-		"component 03 routing",
-		"after=tailscale",
-		"component 03 routing",
-		"after=magpie",
-		"after_optional=pi",
-		"client    t3",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("graph missing %q:\n%s", want, text)
+	if len(r.Graph) != 1 {
+		t.Fatalf("graph rows = %d, want 1", len(r.Graph))
+	}
+	steps := r.Graph[0].Steps
+	byName := map[string]GraphStep{}
+	for _, s := range steps {
+		byName[s.Name] = s
+	}
+	// The graph is the ordered apply sequence: components in topological
+	// order (magpie, pi, routing here), then the machine's clients appended.
+	// Assert the sequence itself, not just the edges, so a reorder or a
+	// duplicated/misplaced client fails.
+	wantNames := []string{"magpie", "pi", "routing", "t3"}
+	if len(steps) != len(wantNames) {
+		t.Fatalf("graph steps = %d, want %d: %v", len(steps), len(wantNames), steps)
+	}
+	for i, want := range wantNames {
+		if steps[i].Name != want || steps[i].Index != i+1 {
+			t.Errorf("step %d = {Name: %q, Index: %d}, want {Name: %q, Index: %d}",
+				i, steps[i].Name, steps[i].Index, want, i+1)
 		}
+	}
+	if got := byName["magpie"].Edges; len(got) != 1 || got[0] != "after=tailscale" {
+		t.Errorf("magpie edges = %v, want after=tailscale", got)
+	}
+	if got := byName["routing"].Edges; len(got) != 2 || got[0] != "after=magpie" || got[1] != "after_optional=pi" {
+		t.Errorf("routing edges = %v, want after=magpie, after_optional=pi", got)
+	}
+	if got := byName["t3"].Detail; got != "client" {
+		t.Errorf("client detail = %q, want client", got)
 	}
 }
 
@@ -136,20 +150,25 @@ func TestStatusReportsSecretsWithoutValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(r.Lines, "\n")
-	for _, want := range []string{
-		"runtime  podman",
-		"components 3 ordered: magpie, pi, routing",
-		"secret_env GH_TOKEN->github-token",
-		"secrets  gateway-key, github-token",
-		"values not shown",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("status missing %q:\n%s", want, text)
-		}
+	if len(r.Machines) != 1 {
+		t.Fatalf("machines = %d, want 1", len(r.Machines))
 	}
-	if len(r.Problems) == 0 || !strings.Contains(r.Problems[0], "missing required secret") {
-		t.Fatalf("expected missing secret problem, got %v", r.Problems)
+	m := r.Machines[0]
+	if m.Runtime != "podman" {
+		t.Errorf("runtime = %q, want podman", m.Runtime)
+	}
+	if m.Components != 3 {
+		t.Errorf("components = %d, want 3", m.Components)
+	}
+	if len(m.SecretEnv) != 1 || m.SecretEnv[0] != "GH_TOKEN->github-token" {
+		t.Errorf("secret_env = %v, want GH_TOKEN->github-token", m.SecretEnv)
+	}
+	want := []string{"gateway-key", "github-token"}
+	if strings.Join(m.Missing, ",") != strings.Join(want, ",") {
+		t.Errorf("missing secrets = %v, want %v", m.Missing, want)
+	}
+	if m.State != StateBlocked {
+		t.Errorf("state = %q, want blocked", m.State)
 	}
 }
 
@@ -162,13 +181,10 @@ func TestStatusShowsAgentCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(r.Lines, "\n")
-	for _, want := range []string{
-		"capabilities mcp:pi packages:pi route:pi",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("status missing %q:\n%s", want, text)
-		}
+	m := r.Machines[0]
+	joined := strings.Join(m.Capabilities, " ")
+	if !strings.Contains(joined, "mcp:pi") || !strings.Contains(joined, "route:pi") {
+		t.Errorf("capabilities = %v, want mcp:pi and route:pi", m.Capabilities)
 	}
 }
 
@@ -205,10 +221,8 @@ install = "install.sh"
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range r.Lines {
-		if strings.Contains(line, "capabilities") {
-			t.Errorf("a machine with no agents must not report capabilities: %q", line)
-		}
+	if got := r.Machines[0].Capabilities; len(got) != 0 {
+		t.Errorf("a machine with no agents must not report capabilities: %v", got)
 	}
 }
 
@@ -217,7 +231,10 @@ func TestDoctorRejectsMissingConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Problems) == 0 {
+	if !r.Failed() {
 		t.Fatal("expected validation problems for an empty config dir")
+	}
+	if len(r.Checks) == 0 || r.Checks[0].State != StateFailed {
+		t.Fatalf("checks = %+v, want a failed config check", r.Checks)
 	}
 }

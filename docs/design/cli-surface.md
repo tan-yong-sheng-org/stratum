@@ -28,21 +28,37 @@ the size.
 
 ### What stratum's CLI is today
 
-Four verbs, all read-only:
+Read-only:
 
 ```
 stratum config validate [dir]
 stratum config show    [dir]
-stratum plan           [dir] [--host NAME]
+stratum plan           [dir] [--host NAME] [--json] [-q]
+stratum graph          [dir] [--host NAME] [--json] [-q]
+stratum status         [dir] [--host NAME] [--live] [--wide] [--json] [-q]
+stratum doctor         [dir] [--host NAME] [--json] [-q]
 stratum version
 ```
 
-There is no `apply`/`deploy` yet - `plan` prints the ordered steps and
-stops. The origin adapters and component scripts exist but nothing in
-the CLI drives them end to end.
+Mutating:
 
-> Status update (2026-12-02): `apply` and `delete` now exist. See
-> section 9 for the live test.
+```
+stratum apply  [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
+stratum update [dir] [--host NAME] [--component NAME] [--dry-run]
+stratum delete [dir] --host NAME [--yes] [--uninstall-first] [--uninstall-only] [--purge] [--force]
+```
+
+`apply` and `delete` arrived on 2026-12-02 (live-tested on one host); see
+section 9.
+
+> Status update (2026-12-08): the read-only verbs now share one structured
+> report (`internal/status/report.go`) rendered once in
+> `cmd/stratum/report.go`. Output is machine-grouped and deduplicated, with
+> a per-machine STATE column, a summary line and one `next:` command.
+> `--json` prints the report as data; `-q` prints only the summary; `--wide`
+> adds clients, capabilities, env and secret env; colour is TTY-only and
+> honours `NO_COLOR`. Exit codes still follow the report: any failed probe
+> or failed doctor check is nonzero.
 
 ### What v2 should do
 

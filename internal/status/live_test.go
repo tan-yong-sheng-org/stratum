@@ -60,9 +60,9 @@ func TestLiveSkipsSshMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(r.Lines, "\n")
-	if !strings.Contains(joined, "skipped (no origin") {
-		t.Errorf("live report does not say the ssh machine was skipped:\n%s", joined)
+	joined := strings.Join(r.Machines[0].Notes, "\n")
+	if !strings.Contains(joined, "skipped") {
+		t.Errorf("live report does not say the ssh machine was skipped: %q", joined)
 	}
 	if len(r.Problems) != 0 {
 		t.Errorf("problems = %v, want none for a skipped machine", r.Problems)
@@ -89,5 +89,14 @@ func TestLiveReportsUnreachableOrigin(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("problems = %v, want an unreachable report", r.Problems)
+	}
+	if r.Machines[0].State != StateFailed {
+		t.Errorf("state = %q, want fail", r.Machines[0].State)
+	}
+	if !strings.Contains(r.Summary, "1 fail") {
+		t.Errorf("summary = %q, want the failed machine counted", r.Summary)
+	}
+	if !strings.Contains(r.Next, "connectivity") {
+		t.Errorf("next = %q, want a connectivity hint", r.Next)
 	}
 }
