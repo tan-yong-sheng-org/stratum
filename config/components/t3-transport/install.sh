@@ -44,10 +44,12 @@ Args: listen_port backend_host:backend_port log_file
 """
 import http.client
 import http.server
+import re
 import socket
 import sys
 import threading
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+_QUERY_RE = re.compile(r"\?[^\s\"']*")
 
 LISTEN_PORT = int(sys.argv[1])
 BACKEND_HOST, BACKEND_PORT = sys.argv[2].rsplit(":", 1)
@@ -56,23 +58,32 @@ LOG_FILE = sys.argv[3]
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate",
               "proxy-authorization", "te", "trailers",
               "transfer-encoding", "upgrade"}
-# Headers that carry the upgrade itself: they are hop-by-hop for ordinary
-# requests, but a WebSocket handshake needs them forwarded verbatim.
-UPGRADE_HEADERS = {"connection", "upgrade"}
+def _keepalive(sock):
+    """Let the kernel detect peers that die without a FIN.
+
+    The pump threads block in recv(); without keepalive a silently dead
+    peer would hold them forever. The probes are answered by the peer's
+    TCP stack, so an idle but alive WebSocket is unaffected.
+    """
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)):
+            opt = getattr(socket, name, None)
+            if opt is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, opt, value)
+    except OSError:
+        pass
 
 
 def redact_path(path):
-    """Return the request path with every query value replaced.
+    """Return the request target with the query string removed entirely.
 
     The query string is not logged at all: T3 WebSocket URLs carry
-    temporary connection credentials in their parameters, and a log file
-    that keeps them hands out access.
+    temporary connection credentials in their parameters, and even a
+    bare parameter name reveals which credential is in use. Splitting on
+    the first '?' also cannot crash on a malformed request target.
     """
-    parts = urlsplit(path)
-    if not parts.query:
-        return path
-    redacted = urlencode([(k, "redacted") for k, _ in parse_qsl(parts.query, keep_blank_values=True)])
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, redacted, parts.fragment))
+    return path.split("?", 1)[0]
 
 
 class Proxy(http.server.BaseHTTPRequestHandler):
@@ -86,6 +97,22 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             target = request_line[1] if len(request_line) > 1 else "-"
             with open(LOG_FILE, "a") as fh:
                 fh.write("%s - %s %s\n" % (self.address_string(), redact_path(target), code))
+        except OSError:
+            pass
+
+    def log_message(self, format, *args):
+        # send_error() reports through log_error() to here, and the
+        # default writes to stderr (journald under systemd) with the raw
+        # request line, query string included. Keep it in the access log
+        # with the query stripped instead.
+        try:
+            msg = format % args
+        except Exception:
+            msg = str(format)
+        msg = _QUERY_RE.sub("", msg)
+        try:
+            with open(LOG_FILE, "a") as fh:
+                fh.write("%s - - %s\n" % (self.address_string(), msg))
         except OSError:
             pass
 
@@ -114,7 +141,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             headers["X-Forwarded-Proto"] = self.headers["X-Forwarded-Proto"]
 
         if self._is_upgrade():
-            self._tunnel(method)
+            self._tunnel(method, headers)
             return
 
         try:
@@ -141,47 +168,65 @@ class Proxy(http.server.BaseHTTPRequestHandler):
     do_DELETE = lambda self: self._forward("DELETE")
     do_OPTIONS = lambda self: self._forward("OPTIONS")
 
-    def _tunnel(self, method):
+    def _tunnel(self, method, headers):
         """Forward a WebSocket handshake, then splice the two sockets.
 
-        The handshake is sent to the backend over a plain socket. A 101
-        answer means the upgrade took; the response head and any early
-        frames are relayed, then both directions are pumped until either
-        side closes. A non-101 answer (a 400 from the backend, for
-        instance) is relayed as a normal response and the connection ends.
+        The handshake is sent to the backend over a plain socket, built
+        from the same prepared headers as ordinary requests so the two
+        paths cannot drift. A 101 answer means the upgrade took; the
+        response head and any early frames are relayed, then both
+        directions are pumped until either side closes. A non-101 answer
+        (a 400 from the backend, for instance) is relayed as a normal
+        response and the connection ends.
         """
         try:
             backend = socket.create_connection((BACKEND_HOST, BACKEND_PORT), timeout=30)
         except OSError as exc:
             self.send_error(502, "backend unavailable: %s" % exc)
             return
+        upgraded = False
         try:
             lines = ["%s %s HTTP/1.1" % (method, self.path)]
-            for name, value in self.headers.items():
-                low = name.lower()
-                if low == "host":
-                    continue
-                if low in HOP_BY_HOP and low not in UPGRADE_HEADERS:
-                    continue
+            seen = set()
+            for name, value in headers.items():
                 lines.append("%s: %s" % (name, value))
+                seen.add(name.lower())
+            # Connection and Upgrade are hop-by-hop, so the prepared
+            # headers dropped them; a handshake needs them verbatim.
+            for name in ("Connection", "Upgrade"):
+                value = self.headers.get(name)
+                if value is not None:
+                    lines.append("%s: %s" % (name, value))
             # Restore the original Host: the publisher rewrites it to the
             # loopback target, and T3 derives its OAuth issuer from it.
-            fwd_host = self.headers.get("X-Forwarded-Host")
-            if fwd_host:
-                lines.append("Host: %s" % fwd_host)
+            # Without X-Forwarded-Host fall back to the loopback address,
+            # the same default http.client synthesizes for plain requests.
+            if "host" not in seen:
+                lines.append("Host: %s:%d" % (BACKEND_HOST, BACKEND_PORT))
             backend.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
 
-            buf = b""
-            while b"\r\n\r\n" not in buf:
-                chunk = backend.recv(65536)
-                if not chunk:
-                    self.send_error(502, "backend closed during handshake")
-                    return
-                buf += chunk
-            head, _, rest = buf.partition(b"\r\n\r\n")
-            status_line = head.split(b"\r\n", 1)[0]
-            parts = status_line.split(b" ")
-            status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+            def read_head(pending=b""):
+                buf = pending
+                while b"\r\n\r\n" not in buf:
+                    chunk = backend.recv(65536)
+                    if not chunk:
+                        return None, b"", 0
+                    buf += chunk
+                head, _, rest = buf.partition(b"\r\n\r\n")
+                status_line = head.split(b"\r\n", 1)[0]
+                parts = status_line.split(b" ")
+                st = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+                return head, rest, st
+
+            head, rest, status = read_head()
+            # Skip interim responses (100 Continue and friends); only the
+            # final head, or the 101 upgrade, is relayed. Bytes already
+            # read past an interim head are the next response, not garbage.
+            while head is not None and 100 <= status < 200 and status != 101:
+                head, rest, status = read_head(rest)
+            if head is None:
+                self.send_error(502, "backend closed during handshake")
+                return
             # send_response() is bypassed on this path, so log by hand.
             try:
                 with open(LOG_FILE, "a") as fh:
@@ -190,23 +235,83 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                 pass
 
             if status != 101:
-                # Ordinary HTTP answer: relay it whole, body included.
-                headers = {}
-                for line in head.split(b"\r\n")[1:]:
+                # Ordinary HTTP answer: read the whole body, then relay it
+                # with a plain Content-Length so chunked and
+                # close-delimited replies survive the tunnel intact.
+                head_lines = head.split(b"\r\n")
+                resp_headers = {}
+                for line in head_lines[1:]:
                     if b":" in line:
                         k, _, v = line.partition(b":")
-                        headers[k.strip().lower()] = v.strip()
-                try:
-                    length = int(headers.get(b"content-length", b"0"))
-                except ValueError:
-                    length = 0
-                body = rest
-                while len(body) < length:
-                    chunk = backend.recv(65536)
-                    if not chunk:
-                        break
-                    body += chunk
-                self.wfile.write(head + b"\r\n\r\n" + body[:length])
+                        resp_headers[k.strip().lower()] = v.strip()
+
+                has_body = method != "HEAD" and not (status < 200 or status in (204, 304))
+                buf = [rest]
+
+                def fill(n):
+                    while len(buf[0]) < n:
+                        chunk = backend.recv(65536)
+                        if not chunk:
+                            raise OSError("backend closed")
+                        buf[0] += chunk
+
+                def read_line():
+                    while b"\r\n" not in buf[0]:
+                        chunk = backend.recv(65536)
+                        if not chunk:
+                            raise OSError("backend closed")
+                        buf[0] += chunk
+                    line, _, buf[0] = buf[0].partition(b"\r\n")
+                    return line
+
+                def read_body():
+                    if not has_body:
+                        return b""
+                    cl = resp_headers.get(b"content-length")
+                    if cl is not None:
+                        try:
+                            length = int(cl)
+                        except ValueError:
+                            length = 0
+                        fill(length)
+                        body, buf[0] = buf[0][:length], buf[0][length:]
+                        return body
+                    if b"chunked" in resp_headers.get(b"transfer-encoding", b"").lower():
+                        body = bytearray()
+                        while True:
+                            size_line = read_line().strip()
+                            try:
+                                size = int(size_line.split(b";", 1)[0], 16)
+                            except ValueError:
+                                break
+                            if size == 0:
+                                while read_line() != b"":
+                                    pass
+                                break
+                            fill(size + 2)
+                            body += buf[0][:size]
+                            buf[0] = buf[0][size + 2:]
+                        return bytes(body)
+                    # Close-delimited body: read until the backend closes.
+                    body = bytearray(buf[0])
+                    buf[0] = b""
+                    while True:
+                        chunk = backend.recv(65536)
+                        if not chunk:
+                            break
+                        body += chunk
+                    return bytes(body)
+
+                body = read_body()
+                out = [head_lines[0]]
+                for line in head_lines[1:]:
+                    low = line.split(b":", 1)[0].strip().lower() if b":" in line else b""
+                    if low in (b"content-length", b"transfer-encoding", b"connection"):
+                        continue
+                    out.append(line)
+                out.append(b"Content-Length: %d" % len(body))
+                out.append(b"Connection: close")
+                self.wfile.write(b"\r\n".join(out) + b"\r\n\r\n" + body)
                 self.wfile.flush()
                 self.close_connection = True
                 return
@@ -218,6 +323,12 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             self.wfile.write(head + b"\r\n\r\n" + rest)
             self.wfile.flush()
             self.close_connection = True
+            upgraded = True
+            # Once the 101 head is on the wire an HTTP error response would
+            # corrupt the stream, so later failures only close the sockets.
+            # Keepalive lets the kernel reap peers that die without FIN.
+            _keepalive(self.connection)
+            _keepalive(backend)
             backend.settimeout(None)
             try:
                 self.connection.settimeout(0.05)
@@ -247,14 +358,15 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                     except OSError:
                         pass
 
-            to_backend = threading.Thread(target=pump, args=(self.connection, backend))
-            to_client = threading.Thread(target=pump, args=(backend, self.connection))
+            to_backend = threading.Thread(target=pump, args=(self.connection, backend), daemon=True)
+            to_client = threading.Thread(target=pump, args=(backend, self.connection), daemon=True)
             to_backend.start()
             to_client.start()
             to_backend.join()
             to_client.join()
         except OSError as exc:
-            self.send_error(502, "backend unavailable: %s" % exc)
+            if not upgraded:
+                self.send_error(502, "backend unavailable: %s" % exc)
         finally:
             try:
                 backend.close()
