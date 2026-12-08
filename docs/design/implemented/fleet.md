@@ -333,9 +333,15 @@ environment still exists:
   URL credentials and query values redacted.
 - `doctor` adds one `client links` check and fails a recorded link whose
   environment is gone. An unreachable peer and a link that could not be
-  checked (client missing, slow or broken) stay details: both are
-  transient or unverifiable, not known to be wrong, so a healthy fleet
-  does not exit nonzero because the client could not be asked.
+  checked (client missing, slow or broken, record unreadable) stay
+  details: all are transient or unverifiable, not known to be wrong, so a
+  healthy fleet does not exit nonzero because the client could not be
+  asked.
+- The report's colours follow the same severities as the row state: a
+  missing link is drift (yellow), a live peer that cannot be reached is a
+  failure (red), an unverifiable link is yellow. A missing link also
+  stays drift through every settle pass, so the row never settles back to
+  `ok`.
 - `Doc.ClientRecordDir` is the one place that resolves the record
   directory, shared by apply and status, so a namespaced client key cannot
   make the two disagree.

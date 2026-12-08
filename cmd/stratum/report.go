@@ -332,10 +332,17 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		out = append(out, fact{"unapplied", d})
 	}
 	for _, link := range m.ClientLinks {
+		// The label carries the severity, so it has to agree with
+		// settleLinks: a missing environment is drift, a live peer that
+		// cannot be reached is a failure, and an unverifiable link is
+		// neither.
 		label := "client-link"
-		if link.State == status.ClientLinkMissing {
+		switch {
+		case link.State == status.ClientLinkMissing:
 			label = "link-missing"
-		} else if link.State == status.ClientLinkUnknown || (link.EnvironmentStatus != "" && link.EnvironmentStatus != "reachable") {
+		case link.EnvironmentStatus != "" && link.EnvironmentStatus != "reachable":
+			label = "link-unreachable"
+		case link.State == status.ClientLinkUnknown:
 			label = "link-unknown"
 		}
 		out = append(out, fact{label, status.DescribeClientLink(link)})
@@ -477,9 +484,9 @@ func factColor(label string) string {
 	switch label {
 	case "blocked", "probe":
 		return "red"
-	case "drift", "note", "unapplied", "link-unknown":
+	case "drift", "note", "unapplied", "link-missing", "link-unknown":
 		return "yellow"
-	case "link-missing":
+	case "link-unreachable":
 		return "red"
 	}
 	return ""

@@ -64,6 +64,12 @@ type MachineRow struct {
 	ClientLinks []ClientLinkHealth `json:"client_links,omitempty"`
 	Notes       []string           `json:"notes,omitempty"`
 
+	// linkDrift records that a client link is known to be missing. It is
+	// kept apart from Drift so the drift survives every settle pass: a
+	// missing link is drift even when the lockfile has nothing to
+	// compare against.
+	linkDrift bool
+
 	// Wide-only fields. They are collected once and rendered only on
 	// --wide so the default table stays scannable.
 	Clients      []string `json:"clients,omitempty"`
@@ -151,6 +157,8 @@ func (m *MachineRow) settle() {
 		m.State = StateBlocked
 	case len(m.Drift) > 0 || len(m.Unapplied) > 0:
 		m.State = StateDrift
+	case m.linkDrift:
+		m.State = StateDrift
 	case m.State == "":
 		m.State = StateOK
 	}
@@ -165,7 +173,10 @@ func (m *MachineRow) settleLinks(live bool) {
 	for _, link := range m.ClientLinks {
 		switch {
 		case link.State == ClientLinkMissing:
-			if m.State == "" {
+			// Drift, and remembered as such: a later settle pass must
+			// not overwrite it with ok.
+			m.linkDrift = true
+			if m.State != StateFailed {
 				m.State = StateDrift
 			}
 		case live && link.State == ClientLinkPresent &&

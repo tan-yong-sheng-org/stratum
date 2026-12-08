@@ -86,9 +86,11 @@ func inspectClientLinks(d *config.Doc, machines []string, includeLive bool) (map
 			link := ClientLinkHealth{Client: key, State: ClientLinkNotLinked}
 			record, exists, err := readClientLinkRecord(d, key, machine)
 			if err != nil {
+				// An unreadable record is unverifiable, not known to be
+				// wrong: it stays a detail so a healthy fleet does not
+				// exit nonzero because a record file was unreadable.
 				link.State = ClientLinkUnknown
 				link.Detail = "link record is not readable"
-				problems = append(problems, fmt.Sprintf("machine %s: T3 link record is not readable", machine))
 				byMachine[machine] = append(byMachine[machine], link)
 				continue
 			}
@@ -294,6 +296,12 @@ var (
 	jsonSecretPattern   = regexp.MustCompile(`(?i)("(?:token|pairingCode|accessToken|authorization|pass(?:wd|phrase)|secret)"\s*:\s*")[^"]*(")`)
 	urlCredentials      = regexp.MustCompile(`(?i)(https?://)[^/@\s]+@`)
 	urlQueryValue       = regexp.MustCompile(`([?&][^=&#\s]+=)[^&#\s]*`)
+	// A pairing code can travel in the path of a URL (e.g.
+	// https://host/pair/ABCD1234), where no query pattern reaches it.
+	// Redact the segment that follows such a path word.
+	urlPathSecret = regexp.MustCompile(`(?i)(/(?:pair|pairing|code|token|secret|key)/)[^/?#\s]+`)
+	// A URL in the text, so its path segments can be examined one by one.
+	urlInText = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 )
 
 func redactT3Error(message string) string {
@@ -302,11 +310,54 @@ func redactT3Error(message string) string {
 	message = jsonSecretPattern.ReplaceAllString(message, `${1}[redacted]${2}`)
 	message = urlCredentials.ReplaceAllString(message, `${1}[redacted]@`)
 	message = urlQueryValue.ReplaceAllString(message, `${1}[redacted]`)
+	message = urlPathSecret.ReplaceAllString(message, `${1}[redacted]`)
+	message = urlInText.ReplaceAllStringFunc(message, redactURLPath)
 	message = strings.TrimSpace(message)
 	if len(message) > 256 {
 		message = message[:256] + "..."
 	}
 	return message
+}
+
+// redactURLPath redacts a path segment that looks like a credential: a
+// long run of mixed letters and digits. A short segment (an id, a
+// version, a word) is left alone, because over-redacting would hide the
+// context an operator needs.
+func redactURLPath(url string) string {
+	parts := strings.SplitN(url, "?", 2)
+	base := parts[0]
+	tail := ""
+	if len(parts) > 1 {
+		tail = "?" + parts[1]
+	}
+	segments := strings.Split(base, "/")
+	for i, seg := range segments {
+		if looksLikeSecretSegment(seg) {
+			segments[i] = "[redacted]"
+		}
+	}
+	return strings.Join(segments, "/") + tail
+}
+
+// looksLikeSecretSegment reports whether a path segment reads as a
+// credential rather than a name: at least 20 characters of letters and
+// digits, with both present, and no separator inside.
+func looksLikeSecretSegment(seg string) bool {
+	if len(seg) < 20 {
+		return false
+	}
+	var digits, letters bool
+	for _, r := range seg {
+		switch {
+		case r >= '0' && r <= '9':
+			digits = true
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+			letters = true
+		default:
+			return false
+		}
+	}
+	return digits && letters
 }
 
 // DescribeClientLink formats a client link without exposing its stored record.

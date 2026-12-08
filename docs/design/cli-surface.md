@@ -74,9 +74,10 @@ section 9.
 > `unknown`) and a detail line with the recorded environment id. Plain
 > `status` asks `t3 environment list --json` whether the environment still
 > exists; `--live` adds its `status` and `lastError` (credential-shaped text
-> redacted). `doctor` adds a `client links` check that fails only a
-> recorded link whose environment is gone; an unreachable peer or one
-> that could not be checked stays a detail. Only the environment id is
+> redacted, including a pairing code that travels in a URL path). `doctor`
+> adds a `client links` check that fails only a recorded link whose
+> environment is gone; an unreachable peer or one that could not be
+> checked stays a detail. Only the environment id is
 > read from the link record; no verb links, unlinks or mints anything.
 
 ### What v2 should do
