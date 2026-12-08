@@ -156,6 +156,14 @@ func (l *Lock) Remove(component string) {
 	delete(l.Components, component)
 }
 
+// Has reports whether the lockfile holds a record for the component. It is
+// how a caller asks "is this installed on the machine?" without walking
+// the records itself.
+func (l *Lock) Has(component string) bool {
+	_, ok := l.Components[component]
+	return ok
+}
+
 // Sorted returns the component records ordered by name, so output and
 // hashing are stable.
 func (l *Lock) Sorted() []Record {

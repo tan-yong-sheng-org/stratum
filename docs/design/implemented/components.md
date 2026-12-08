@@ -191,3 +191,41 @@ settle after "would update" proves annoying in practice.
 `stratum update [dir] [--host NAME] [--component NAME] [--dry-run]` shares
 ordering, preflight, origin handling and secret staging with `apply`, but
 filters to components that declare `update`. 80 tests pass (5 new).
+
+## Invalidating a cached component (2026-10)
+
+A `configure` or `sync` component that changes a provider's configuration can
+leave a daemon that cached that configuration at boot serving the old answer.
+The T3 server is the case that forced this: it probes each provider's status
+and model list once, when it starts, and keeps the result. Routing an agent to
+a different magpie group after that leaves the server showing the provider it
+had before.
+
+A component that invalidates another declares the edge in its manifest:
+
+```toml
+invalidates = ["t3"]
+```
+
+This is a consequence edge, not a sequence edge. It does not join the Kahn
+sort, so the component that invalidates another does not have to run after it.
+
+The invalidated component declares how to be restarted:
+
+```toml
+restart = "restart.sh"
+```
+
+The script runs on the machine with no arguments and exits non-zero when the
+restart fails. The kit pushes it the same way it pushes `install.sh`.
+
+The kit restarts an invalidated component only when the component that names
+it changed something. A `configure` or `sync` component learns that through
+`STRATUM_CHANGE_MARKER`: the kit sets it to a path on the machine, and the
+script touches that path when it changed something. The kit removes the marker
+before the run and reads it afterwards. A no-op run does not bounce a healthy
+daemon, which is the whole point.
+
+`t3` ships `restart.sh`, which restarts the server's systemd user unit and
+says so when the unit is absent. `magpie-agent-routing` declares
+`invalidates = ["t3"]` and marks the run only when a routing actually changed.

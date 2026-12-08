@@ -86,6 +86,11 @@ func applySyncTo(mc *ctx, c *config.Component, runDir, target string) error {
 		"STRATUM_SYNC_RECEIPT": c.Receipt,
 		"STRATUM_SYNC_BACKUP":  c.Backup,
 	}
+	// A component that invalidates another one tells the kit whether it
+	// changed anything, by writing the marker file the kit names here.
+	if len(c.Invalidates) > 0 {
+		env[changeMarkerEnv] = changeMarkerPath(runDir, c.Name)
+	}
 	if err := mc.exec(syncRemoteScript, env); err != nil {
 		return fmt.Errorf("sync script: %w", err)
 	}

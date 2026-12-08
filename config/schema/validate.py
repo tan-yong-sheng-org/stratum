@@ -222,7 +222,7 @@ def main():
             for bname in manifest.get("secret_bindings", {}):
                 if bname not in registered:
                     fail(f"components/{cname}: secret_bindings.{bname} is not in [secrets] in config.toml")
-            for ref in manifest.get("after", []) + manifest.get("after_optional", []) + manifest.get("requires", []):
+            for ref in manifest.get("after", []) + manifest.get("after_optional", []) + manifest.get("requires", []) + manifest.get("invalidates", []):
                 if ref not in component_names:
                     fail(f"components/{cname}: names '{ref}', which is not a component")
             target = manifest.get("targets")

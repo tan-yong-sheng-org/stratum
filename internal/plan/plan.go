@@ -239,6 +239,9 @@ func componentDetail(d *config.Doc, c *config.Component, m config.Machine, fleet
 		if c.InstallVersion != "" {
 			detail += ", version " + c.InstallVersion
 		}
+		if len(c.Invalidates) > 0 {
+			detail += ", invalidates " + strings.Join(c.Invalidates, ",")
+		}
 		return detail
 	case config.KindPackage:
 		// A package names its source and the agent that installs it, which is
