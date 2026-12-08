@@ -8,6 +8,7 @@
 package status
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,15 @@ import (
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
+
+// MissingMachineProblem reports whether a Problems entry is a declared
+// machine absent from its origin, as opposed to an origin that could not
+// be listed at all. inventory --orphans drops these entries: they describe
+// declared machines, not orphans, and an orphan scan that found none must
+// not fail because a declared machine is missing.
+func MissingMachineProblem(problem string) bool {
+	return strings.HasPrefix(problem, "machine ") && strings.Contains(problem, " is missing on origin ")
+}
 
 // remoteMachine is one machine as the provider reports it.
 type remoteMachine struct {
@@ -264,9 +274,17 @@ func captureOrigin(d *config.Doc, instance string, inst config.Origin) ([]byte, 
 // vendor, so the name and state are read from the common ones rather than
 // forcing every adapter to normalize.
 func parseRemoteList(out []byte) ([]remoteMachine, error) {
-	var v any
-	if err := json.Unmarshal(out, &v); err != nil {
+	// Plain text (one name per line) is only a valid answer when the
+	// output does not open like JSON. A fragment that starts with { or
+	// [ and fails to parse is a broken provider response, not a fleet of
+	// machines named after JSON tokens.
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
 		return parsePlainList(out)
+	}
+	var v any
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return nil, fmt.Errorf("list output is not valid JSON: %w", err)
 	}
 	items, found := remoteItems(v)
 	if !found {

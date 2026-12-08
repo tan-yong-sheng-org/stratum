@@ -152,6 +152,39 @@ func TestParseRemoteListRejectsUnknownShapes(t *testing.T) {
 	}
 }
 
+// TestParseRemoteListRejectsBrokenJSON: output that opens like JSON but
+// does not parse is a broken provider response. Falling back to the plain
+// list would turn JSON tokens into machine names - a false orphan or a
+// false "missing" - so it must be an error instead.
+func TestParseRemoteListRejectsBrokenJSON(t *testing.T) {
+	for _, body := range []string{
+		`{"machines": [`,
+		`[{"name":"a"`,
+		`[not json]`,
+	} {
+		if _, err := parseRemoteList([]byte(body)); err == nil {
+			t.Errorf("%s: want a parse error", body)
+		}
+	}
+}
+
+// TestMissingMachineProblem: --orphans keeps origin-listing failures (they
+// make orphan detection unreliable) but drops declared-machine absences.
+func TestMissingMachineProblem(t *testing.T) {
+	if !MissingMachineProblem("machine box is missing on origin cloud") {
+		t.Error("missing-machine entry not recognized")
+	}
+	for _, p := range []string{
+		"origin cloud: list exited 1",
+		"origin cloud is not declared",
+		"origin cloud: list output: invalid JSON",
+	} {
+		if MissingMachineProblem(p) {
+			t.Errorf("%q should not be treated as a missing-machine entry", p)
+		}
+	}
+}
+
 // TestInventoryMissingMachineIsAProblem: the exit-code contract says a
 // missing machine is nonzero, so inventory must record a problem.
 func TestInventoryMissingMachineIsAProblem(t *testing.T) {
