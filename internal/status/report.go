@@ -22,6 +22,27 @@ type Probe struct {
 	Command   string `json:"command,omitempty"`
 }
 
+// ClientLinkState describes whether a recorded client link is reflected in
+// the client's local environment list.
+type ClientLinkState string
+
+const (
+	ClientLinkNotLinked ClientLinkState = "not_linked"
+	ClientLinkPresent   ClientLinkState = "present"
+	ClientLinkMissing   ClientLinkState = "missing"
+	ClientLinkUnknown   ClientLinkState = "unknown"
+)
+
+// ClientLinkHealth is the safe, displayable health of one control-plane link.
+// It deliberately excludes pairing codes, environment IDs and the full client record.
+type ClientLinkHealth struct {
+	Client            string          `json:"client"`
+	State             ClientLinkState `json:"state"`
+	EnvironmentStatus string          `json:"environment_status,omitempty"`
+	LastError         string          `json:"last_error,omitempty"`
+	Detail            string          `json:"detail,omitempty"`
+}
+
 // MachineRow is one machine in the summary table. The cheap columns answer
 // "which machine, what state"; Notes, Drift, Missing and Probes answer
 // "why" and stay out of the default table.
@@ -37,9 +58,16 @@ type MachineRow struct {
 	// Unapplied is config that was never applied: no lockfile, or a
 	// component missing from it. Kept apart from Drift so "never ran"
 	// and "ran, then config changed" read differently.
-	Unapplied []string `json:"unapplied,omitempty"`
-	Probes    []Probe  `json:"probes,omitempty"`
-	Notes     []string `json:"notes,omitempty"`
+	Unapplied   []string           `json:"unapplied,omitempty"`
+	Probes      []Probe            `json:"probes,omitempty"`
+	ClientLinks []ClientLinkHealth `json:"client_links,omitempty"`
+	Notes       []string           `json:"notes,omitempty"`
+
+	// linkDrift records that a client link is known to be missing. It is
+	// kept apart from Drift so the drift survives every settle pass: a
+	// missing link is drift even when the lockfile has nothing to
+	// compare against.
+	linkDrift bool
 
 	// Wide-only fields. They are collected once and rendered only on
 	// --wide so the default table stays scannable.
@@ -119,18 +147,41 @@ func (r *Report) Failed() bool {
 func (m *MachineRow) settle() {
 	switch {
 	case m.State == StateFailed:
-		// An unreachable machine's remote state is unknown; the failure
-		// verdict stands over anything the config-side facts suggest.
+		// A probe or other live failure stands over config-side facts.
 	case m.Remote == "missing":
 		m.State = StateMissing
+	case m.State == StateMissing:
+		// A caller already established that the machine is absent.
 	case len(m.Missing) > 0:
 		m.State = StateBlocked
 	case hasFailedProbe(m.Probes):
 		m.State = StateBlocked
-	case len(m.Drift) > 0 || len(m.Unapplied) > 0:
+	case m.State == StateBlocked:
+		// Preserve blockers established before the report was settled,
+		// such as a component-order error.
+	case len(m.Drift) > 0 || len(m.Unapplied) > 0 || m.linkDrift:
 		m.State = StateDrift
 	case m.State == "":
 		m.State = StateOK
+	}
+}
+
+// settleLinks folds the recorded client links into the row verdict. A link
+// the control plane no longer lists is drift: the config still declares it,
+// the app no longer has it. A live probe that cannot reach the peer is a
+// failure, the same as a failed component probe. A config-side verdict that
+// is already worse (blocked, missing) wins in settle.
+func (m *MachineRow) settleLinks(live bool) {
+	for _, link := range m.ClientLinks {
+		switch {
+		case link.State == ClientLinkMissing:
+			// Remember the drift; settle applies it after higher-priority
+			// missing, blocked, and failed states.
+			m.linkDrift = true
+		case live && link.State == ClientLinkPresent &&
+			link.EnvironmentStatus != "" && link.EnvironmentStatus != "reachable":
+			m.State = StateFailed
+		}
 	}
 }
 

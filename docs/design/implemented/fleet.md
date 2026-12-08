@@ -302,14 +302,14 @@ inventory parsing/orphans and the start/stop guard rails.
 
 ## Refuse a runtime the host does not have (2026-12-08)
 
-`runtime` is overloaded - a component names the engine it runs in, a
-machine names the engine the host has - and the plan preferred the
-component's choice, so it could print a step the host cannot run.
-`config validate` now compares the two whenever both are set and refuses a
+`runtime` is overloaded: a component names the engine it runs in, a
+machine names the engine the host has, and the plan preferred the
+component's choice - so it could print a step the host cannot run.
+`config validate` now compares the two when both are set and refuses a
 container engine the machine does not declare, naming the machine, the
 component, the required engine and the declared one. `plan` and `apply`
-already validate first, so neither reaches the impossible step.
+validate first, so neither reaches the impossible step.
 
 Verified: a docker machine running a podman component is refused by both
-`stratum config validate` and `stratum plan`; the repo's own config (all
-components bare on a podman host) still validates clean.
+`stratum config validate` and `stratum plan`; the repo's own config still
+validates clean.

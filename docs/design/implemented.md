@@ -11,6 +11,8 @@ responsibility so each part can grow on its own:
   skipping unchanged components.
 - [`implemented/create-pacing.md`](implemented/create-pacing.md) - create
   pacing per provider type and provider cooldowns.
+- [`implemented/client-links.md`](implemented/client-links.md) - reading
+  client link records back: link health in `status`.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
@@ -33,6 +35,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Skip unchanged components | [fleet](implemented/fleet.md#skip-unchanged-components-on-apply-2026-12-05) | `apply` stops reinstalling what is already there (ADR-010) |
 | Create pacing | [create-pacing](implemented/create-pacing.md#create-pacing-2026-12-06) | only a create is vendor-visible, so only creates are paced |
 | Structured reports, inventory, start/stop | [fleet](implemented/fleet.md#structured-reports-status-inventory-doctor-startstop-2026-12-08) | one report, one renderer, `--json`; declared fleet vs provider account; power verbs |
+| Client link health in status | [client-links](implemented/client-links.md#client-link-health-in-status-2026-12-08) | `status` reads the link record back and reports a link that is gone |
 
 ## What ships now
 

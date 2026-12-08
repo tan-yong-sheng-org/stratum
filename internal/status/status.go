@@ -86,6 +86,10 @@ func countGraphNodes(rows []GraphRow) int {
 
 // Status returns a config-level health report for the selected machines.
 func Status(d *config.Doc, host string) (*Report, error) {
+	return statusReport(d, host, false)
+}
+
+func statusReport(d *config.Doc, host string, includeLiveLinks bool) (*Report, error) {
 	r := &Report{Verb: "status"}
 	machines, err := selectedMachines(d, host)
 	if err != nil {
@@ -118,9 +122,13 @@ func Status(d *config.Doc, host string) (*Report, error) {
 			}
 		}
 	}
+	links, problems, _ := inspectClientLinks(d, machines, includeLiveLinks)
 	for i := range rows {
+		rows[i].ClientLinks = links[rows[i].Name]
+		rows[i].settleLinks(includeLiveLinks)
 		rows[i].settle()
 	}
+	r.Problems = append(r.Problems, problems...)
 	r.Machines = rows
 	r.Summary, r.Next = statusSummary(rows)
 	return r, nil
@@ -234,7 +242,6 @@ func Doctor(dir string, host string) (*Report, error) {
 	r.Checks = append(r.Checks, doctorTools(d, machines))
 	r.Checks = append(r.Checks, doctorSecrets(d, machines))
 	r.Checks = append(r.Checks, doctorMachines(d, machines))
-
 	ok := 0
 	for _, c := range r.Checks {
 		if c.State == StateOK {
