@@ -9,9 +9,9 @@ invisible to that provider.
 ## What the kit knows
 
 The agent declares `client_home` in its `[agent]` contract: the isolated
-home path, relative to T3's per-instance state directory. Empty means the
-agent reads the user's real home. `"."` means the instance directory
-itself is the home.
+home path the client uses for that agent. Empty means the agent reads the
+user's real home. The value is the resolved home path, not a path relative
+to the client's state directory.
 
 The T3 component's `enable_providers` config lists the default provider
 instances Stratum enables. `stratum doctor` reports a gap when T3 enables
@@ -25,9 +25,8 @@ The report is drift, not a failure: the agent reads a different home from
 the one stratum configured. It names both paths so the operator can decide
 which side to move. The kit does not write into T3-managed state.
 
-`client_home` must be a relative path inside the T3 instance directory;
-`"."` is allowed. T3's `enable_providers` entries use provider names that
-match agent component names.
+`client_home` must be an absolute path. T3's `enable_providers` entries
+use provider names that match agent component names.
 
 ## What upstream T3 Code does
 

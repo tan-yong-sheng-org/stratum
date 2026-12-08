@@ -23,8 +23,8 @@ type AgentHomeGap struct {
 	// Written is the directory stratum writes, from the agent's contract.
 	Written string
 
-	// Isolated is the agent's home under T3's state directory, as declared
-	// by `client_home`.
+	// Isolated is the agent's home when T3 launches it with an isolated
+	// home, as declared by `client_home`.
 	Isolated string
 }
 
@@ -70,8 +70,8 @@ func (d *Doc) AgentsStratumConfigures(m Machine) []string {
 // AgentHomeGaps returns agents installed and configured on the machine that
 // T3 enables as provider instances and whose contract declares an isolated
 // home. Provider instance names in `enable_providers` match agent component
-// names. The agent contract declares `client_home` relative to T3's state
-// directory so the report can show where the agent reads.
+// names. The agent contract declares `client_home` as the absolute path the
+// client uses for that instance's home.
 func (d *Doc) AgentHomeGaps(m Machine) []AgentHomeGap {
 	t3 := d.Components["t3"]
 	if t3 == nil || !contains(m.Components, t3.Name) {

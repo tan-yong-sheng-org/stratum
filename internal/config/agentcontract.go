@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -104,14 +105,13 @@ type AgentContract struct {
 	// it. Unknown names are carried through, so a plugin can add its own.
 	Capabilities []string `toml:"capabilities"`
 
-	// ClientHome is the path, relative to the client's state directory,
-	// where this agent's home lives when the client launches it with an
-	// isolated home.
+	// ClientHome is the absolute path where this agent's home lives when
+	// the client launches it with an isolated home.
 	//
 	// It is empty when the agent reads the user's real home. A client that
-	// isolates the agent's home sets this to the relative path inside its
-	// state directory, so the kit can report that stratum's user-home
-	// configuration is invisible to the agent.
+	// isolates the agent's home sets this to the resolved home path, so the
+	// kit can report that stratum's user-home configuration is invisible to
+	// the agent.
 	//
 	// The value is the agent's home, not one file inside it: isolation
 	// covers the whole tree (skills, rules, MCP config), so pointing at one
@@ -244,28 +244,10 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 		}
 	}
 	if home := c.Agent.ClientHome; home != "" {
-		if !relativePathOK(home) {
+		if !filepath.IsAbs(home) {
 			problems = append(problems, Problem{at,
-				fmt.Sprintf("agent client_home = %q must be a relative path inside the client's state directory", home)})
+				fmt.Sprintf("agent client_home = %q must be an absolute path", home)})
 		}
 	}
 	return problems
-}
-
-// relativePathOK reports whether p is a relative path that stays inside its
-// base: no leading slash, no parent traversal, no empty segments. "." is
-// allowed and means the base directory itself.
-func relativePathOK(p string) bool {
-	if p == "." {
-		return true
-	}
-	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") {
-		return false
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-	}
-	return true
 }
