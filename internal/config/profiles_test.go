@@ -155,3 +155,57 @@ func TestProfileMachinesListsTheInheritors(t *testing.T) {
 		t.Fatalf("inheritors = %q, want box,laptop", got)
 	}
 }
+
+// TestAStackMemberKeepsItsProfile: a stack member that names a profile
+// inherits it. The stack merge copies the member's overrides, and a
+// dropped profile field would silently omit the profile's components.
+func TestAStackMemberKeepsItsProfile(t *testing.T) {
+	dir := profileFixture(t)
+	writeFile(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+default_runtime = "bare"
+
+[profiles.agent-host]
+components = ["tailscale"]
+clients = ["t3"]
+
+[stacks]
+enabled = ["fleet"]
+
+[machines.laptop]
+address = "laptop@example.com"
+`)
+	for _, axis := range []string{"origins", "components", "clients"} {
+		if err := os.MkdirAll(filepath.Join(dir, axis, "instabox"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(dir, "stacks", "fleet", "stack.toml"), `
+name = "fleet"
+version = "1.0.0"
+min_kit_version = 1
+members = ["box-a"]
+
+[machines.box-a]
+profile = "agent-host"
+`)
+
+	doc, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := doc.Config.Machines["box-a"]
+	if !ok {
+		t.Fatalf("stack did not create box-a; have %v", doc.Config.Machines)
+	}
+	if m.Profile != "agent-host" {
+		t.Fatalf("box-a.profile = %q, want agent-host", m.Profile)
+	}
+	if strings.Join(m.Components, ",") != "tailscale" {
+		t.Fatalf("box-a.components = %v, want [tailscale]", m.Components)
+	}
+	if strings.Join(m.Clients, ",") != "t3" {
+		t.Fatalf("box-a.clients = %v, want [t3]", m.Clients)
+	}
+}

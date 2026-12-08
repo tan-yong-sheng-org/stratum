@@ -258,6 +258,9 @@ func mergeMachine(base, over Machine) Machine {
 	if over.DefaultAgent != "" {
 		out.DefaultAgent = over.DefaultAgent
 	}
+	if over.Profile != "" {
+		out.Profile = over.Profile
+	}
 	if over.Secrets != nil {
 		out.Secrets = over.Secrets
 	}
