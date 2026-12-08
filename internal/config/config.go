@@ -319,6 +319,20 @@ func (d *Doc) PluginDir(axis, key string) string {
 	return filepath.Join(kit, axis, key)
 }
 
+// ClientRecordDir is the directory a client plugin keeps its per-machine
+// link records in: <state>/client-links/<plugin dir name>. It is named
+// after the plugin directory, not the registration key, because the
+// client's own scripts write there: a namespaced key ("user/t3") would
+// point at a directory the script never creates, so the record would never
+// be found and the link would be repeated forever.
+func (d *Doc) ClientRecordDir(client string) string {
+	segment := filepath.Base(d.PluginDir("clients", client))
+	if segment == "." || segment == string(filepath.Separator) || segment == "" {
+		segment = client
+	}
+	return filepath.Join(d.Dir, "client-links", segment)
+}
+
 // Load reads a configuration directory.
 func Load(dir string) (*Doc, error) {
 	doc := &Doc{

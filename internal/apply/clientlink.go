@@ -136,17 +136,6 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	return nil
 }
 
-// clientRecordDir is the directory a client's link records live in.
-//
-// The directory is named after the client's plugin directory, not after
-// the key it is registered under in the kit. Those differ for a user
-// plugin or a client from another source: the key is namespaced
-// ("user/t3", "<source>/<name>") while the client's own script writes
-// its records under its own name ("client-links/t3"). Using the key
-// would look in a directory the script never creates, so the skip would
-// never engage; and clearing would remove a directory that was never
-// written while the real record survived.
-
 // clientConfig merges the manifest [config], clients/<name>/config.toml
 // [config], and the machine's overrides for this client.
 func clientConfig(d *config.Doc, m config.Machine, c *config.ClientPlugin) (map[string]any, error) {

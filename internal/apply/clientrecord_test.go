@@ -177,7 +177,7 @@ func TestClientLinkCurrentMatrix(t *testing.T) {
 				}
 			}
 			if tc.prehash {
-				marker := filepath.Join(clientRecordDir(d, "t3"), "dev-box.prehash")
+				marker := filepath.Join(d.ClientRecordDir("t3"), "dev-box.prehash")
 				if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -207,21 +207,21 @@ func TestClientRecordDirUsesThePluginName(t *testing.T) {
 	// the key: the record directory must follow the plugin directory,
 	// not the key.
 	want := filepath.Join(dir, "client-links", "t3-custom")
-	if got := clientRecordDir(d, "t3"); got != want {
-		t.Fatalf("clientRecordDir(t3) = %q, want %q", got, want)
+	if got := d.ClientRecordDir("t3"); got != want {
+		t.Fatalf("client record dir (t3) = %q, want %q", got, want)
 	}
 	// A user plugin is registered as "user/t3" and lives in
 	// <user home>/clients/t3.
 	wantUser := filepath.Join(dir, "client-links", "t3")
-	if got := clientRecordDir(d, "user/t3"); got != wantUser {
-		t.Fatalf("clientRecordDir(user/t3) = %q, want %q", got, wantUser)
+	if got := d.ClientRecordDir("user/t3"); got != wantUser {
+		t.Fatalf("client record dir (user/t3) = %q, want %q", got, wantUser)
 	}
 }
 
 func TestRecordClientLinkHashSidecarIsNotFollowed(t *testing.T) {
 	dir := t.TempDir()
 	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
-	if err := os.MkdirAll(clientRecordDir(d, "t3"), 0o755); err != nil {
+	if err := os.MkdirAll(d.ClientRecordDir("t3"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	rec := clientRecordPath(d, "t3", "dev-box")

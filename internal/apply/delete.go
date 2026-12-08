@@ -33,7 +33,7 @@ func clientRecordPresent(d *config.Doc, client, machine string) bool {
 	if !recordSafeName(machine) {
 		return false
 	}
-	segment := filepath.Base(clientRecordDir(d, client))
+	segment := filepath.Base(d.ClientRecordDir(client))
 	if !recordSafeName(segment) {
 		return false
 	}
@@ -146,7 +146,7 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	// that record holds the environment id needed to finish unlinking.
 	unlinked := []string{}
 	for _, clientName := range m.Clients {
-		segment := filepath.Base(clientRecordDir(d, clientName))
+		segment := filepath.Base(d.ClientRecordDir(clientName))
 		if err := unlinkClient(d, clientName, opts.Host); err != nil {
 			fmt.Printf("[warn] client %s unlink failed: %v\n", clientName, err)
 			// Its record is the recovery data for a link that may still
