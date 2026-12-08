@@ -440,6 +440,10 @@ func TestRedactT3ErrorKeepsOrdinaryURLParts(t *testing.T) {
 func TestStatusReportsT3EnvironmentMissingFromList(t *testing.T) {
 	dir := fixture(t)
 	d := load(t, dir)
+	machine := d.Config.Machines["box"]
+	machine.Components = nil
+	machine.SecretEnv = nil
+	d.Config.Machines["box"] = machine
 	writeT3LinkRecord(t, dir, "env-123")
 	writeT3List(t, `[]`)
 
@@ -450,6 +454,9 @@ func TestStatusReportsT3EnvironmentMissingFromList(t *testing.T) {
 	link := firstClientLink(t, r)
 	if link.State != ClientLinkMissing || !r.Failed() {
 		t.Fatalf("link=%+v problems=%v; want a missing link reported as a problem", link, r.Problems)
+	}
+	if got := r.Machines[0].State; got != StateDrift {
+		t.Fatalf("machine state = %q, want %q", got, StateDrift)
 	}
 }
 
