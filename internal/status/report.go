@@ -101,6 +101,9 @@ func (r *Report) Failed() bool {
 // drift.
 func (m *MachineRow) settle() {
 	switch {
+	case m.State == StateFailed:
+		// An unreachable machine's remote state is unknown; the failure
+		// verdict stands over anything the config-side facts suggest.
 	case m.Remote == "missing":
 		m.State = StateMissing
 	case len(m.Missing) > 0:

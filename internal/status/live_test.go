@@ -90,4 +90,13 @@ func TestLiveReportsUnreachableOrigin(t *testing.T) {
 	if !found {
 		t.Errorf("problems = %v, want an unreachable report", r.Problems)
 	}
+	if r.Machines[0].State != StateFailed {
+		t.Errorf("state = %q, want fail", r.Machines[0].State)
+	}
+	if !strings.Contains(r.Summary, "1 fail") {
+		t.Errorf("summary = %q, want the failed machine counted", r.Summary)
+	}
+	if !strings.Contains(r.Next, "connectivity") {
+		t.Errorf("next = %q, want a connectivity hint", r.Next)
+	}
 }

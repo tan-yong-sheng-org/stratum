@@ -169,7 +169,7 @@ func statusSummary(rows []MachineRow) (summary, next string) {
 		}
 	}
 	parts := []string{fmt.Sprintf("%d machine(s)", len(rows))}
-	for _, state := range []State{StateOK, StateDrift, StateBlocked, StateMissing} {
+	for _, state := range []State{StateFailed, StateOK, StateDrift, StateBlocked, StateMissing} {
 		if counts[state] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[state], state))
 		}
@@ -180,6 +180,8 @@ func statusSummary(rows []MachineRow) (summary, next string) {
 	summary = strings.Join(parts, ", ") + "."
 
 	switch {
+	case counts[StateFailed] > 0:
+		next = "fix connectivity, then rerun"
 	case counts[StateMissing] > 0:
 		next = "stratum apply (the config declares machines the provider does not have)"
 	case counts[StateBlocked] > 0:
