@@ -124,3 +124,43 @@ func TestParseRemoteListAcceptsWrappedAndBare(t *testing.T) {
 		}
 	}
 }
+
+// TestParseRemoteListAcceptsPlainText: the local origin answers `list` with
+// one machine name per line, not JSON. Rejecting that shape made inventory
+// fail for healthy fleets.
+func TestParseRemoteListAcceptsPlainText(t *testing.T) {
+	list, err := parseRemoteList([]byte("box\nstray\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].Name != "box" || list[1].Name != "stray" {
+		t.Fatalf("plain list = %+v", list)
+	}
+}
+
+// TestParseRemoteListRejectsUnknownShapes: a payload with no recognizable
+// list must be an error, not an empty account - an empty account would read
+// as "nothing exists" and invite recreation.
+func TestParseRemoteListRejectsUnknownShapes(t *testing.T) {
+	for _, body := range []string{
+		`{"unexpected":{"nested":[]}}`,
+		`{"count":3}`,
+	} {
+		if _, err := parseRemoteList([]byte(body)); err == nil {
+			t.Errorf("%s: want an unrecognized-payload error", body)
+		}
+	}
+}
+
+// TestInventoryMissingMachineIsAProblem: the exit-code contract says a
+// missing machine is nonzero, so inventory must record a problem.
+func TestInventoryMissingMachineIsAProblem(t *testing.T) {
+	d := invFixture(t)
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Failed() {
+		t.Fatal("inventory with a missing machine should fail")
+	}
+}

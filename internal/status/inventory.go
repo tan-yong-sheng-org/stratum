@@ -115,7 +115,14 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 		}
 		if !declared || plugin == nil || !hasVerb(plugin.Verbs, "list") {
 			row.Remote = "unknown"
-			row.Notes = append(row.Notes, "origin "+inst.Type+" has no list verb; remote state unknown")
+			switch {
+			case !declared:
+				row.Notes = append(row.Notes, "origin "+*m.Origin+" is not declared; remote state unknown")
+			case plugin == nil:
+				row.Notes = append(row.Notes, "origin plugin "+inst.Type+" manifest missing; remote state unknown")
+			default:
+				row.Notes = append(row.Notes, "origin "+inst.Type+" has no list verb; remote state unknown")
+			}
 			rows = append(rows, row)
 			continue
 		}
@@ -130,6 +137,7 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 		if !found {
 			row.Remote = "missing"
 			row.State = StateMissing
+			r.Problems = append(r.Problems, fmt.Sprintf("machine %s is missing on origin %s", name, *m.Origin))
 			rows = append(rows, row)
 			continue
 		}
@@ -206,7 +214,9 @@ func inventorySummary(rows []MachineRow, orphans []Orphan) (summary, next string
 
 	switch {
 	case len(orphans) > 0:
-		next = "stratum delete --host <orphan>  (or add it to config.toml)"
+		// Delete only resolves declared machines, so the orphan has to be
+		// declared before the kit can remove it.
+		next = "add the orphan to config.toml, then stratum delete --host <name>"
 	case missing > 0:
 		next = "stratum apply  (declared machines the provider does not have)"
 	case unknown > 0:
@@ -239,7 +249,9 @@ func captureOrigin(d *config.Doc, instance string, inst config.Origin) ([]byte, 
 	out, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
-			return nil, fmt.Errorf("list exited %d: %s", ee.ExitCode(), strings.TrimSpace(string(ee.Stderr)))
+			// stderr can carry credentials (tokens, signed URLs); the exit
+			// code is the diagnosable part, so it is all that is reported.
+			return nil, fmt.Errorf("list exited %d", ee.ExitCode())
 		}
 		return nil, err
 	}
@@ -247,15 +259,19 @@ func captureOrigin(d *config.Doc, instance string, inst config.Origin) ([]byte, 
 }
 
 // parseRemoteList accepts the shapes providers actually print: a bare array,
-// or an object wrapping one under machines/servers/data/items. Field names
-// differ per vendor, so the name and state are read from the common ones
-// rather than forcing every adapter to normalize.
+// an object wrapping one under machines/servers/data/items, or one machine
+// name per line (the local origin answers that way). Field names differ per
+// vendor, so the name and state are read from the common ones rather than
+// forcing every adapter to normalize.
 func parseRemoteList(out []byte) ([]remoteMachine, error) {
 	var v any
 	if err := json.Unmarshal(out, &v); err != nil {
-		return nil, err
+		return parsePlainList(out)
 	}
-	items := remoteItems(v)
+	items, found := remoteItems(v)
+	if !found {
+		return nil, fmt.Errorf("unrecognized list payload")
+	}
 	list := make([]remoteMachine, 0, len(items))
 	for _, item := range items {
 		obj, ok := item.(map[string]any)
@@ -271,20 +287,37 @@ func parseRemoteList(out []byte) ([]remoteMachine, error) {
 	return list, nil
 }
 
-func remoteItems(v any) []any {
+// parsePlainList reads one machine name per line. An adapter that answers
+// with plain text has no state to report, so State stays empty.
+func parsePlainList(out []byte) ([]remoteMachine, error) {
+	var list []remoteMachine
+	for _, line := range strings.Split(string(out), "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" {
+			continue
+		}
+		list = append(list, remoteMachine{Name: name})
+	}
+	return list, nil
+}
+
+// remoteItems finds the machine array inside a decoded payload. found is
+// false when the payload has no recognizable list, which parseRemoteList
+// turns into an error: an unknown shape must not read as an empty account.
+func remoteItems(v any) ([]any, bool) {
 	switch typed := v.(type) {
 	case []any:
-		return typed
+		return typed, true
 	case map[string]any:
 		for _, key := range []string{"machines", "servers", "data", "items"} {
 			if child, ok := typed[key]; ok {
-				if items := remoteItems(child); len(items) > 0 {
-					return items
+				if items, found := remoteItems(child); found {
+					return items, true
 				}
 			}
 		}
 	}
-	return nil
+	return nil, false
 }
 
 func firstString(obj map[string]any, keys ...string) string {

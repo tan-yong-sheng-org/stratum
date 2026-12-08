@@ -115,6 +115,42 @@ func TestStopSendsStopAfterConfirmation(t *testing.T) {
 	}
 }
 
+// TestStopConfirmationPrompt: the prompt itself is exercised - "y" stops,
+// "n" and EOF cancel, and nothing runs in either case.
+func TestStopConfirmationPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stdin   string
+		wantErr string
+		wantRun bool
+	}{
+		{"yes", "y\n", "", true},
+		{"no", "n\n", "stop cancelled", false},
+		{"eof", "", "stop cancelled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, marker := lifeFixture(t, true)
+			err := Stop(d, LifecycleOptions{Host: "box", stdin: strings.NewReader(tc.stdin)})
+			if tc.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("stop = %v, want %q", err, tc.wantErr)
+				}
+			}
+			_, statErr := os.Stat(marker)
+			if tc.wantRun && statErr != nil {
+				t.Fatal("stop did not run after confirmation")
+			}
+			if !tc.wantRun && statErr == nil {
+				b, _ := os.ReadFile(marker)
+				t.Fatalf("stop ran despite cancellation: %q", strings.TrimSpace(string(b)))
+			}
+		})
+	}
+}
+
 func TestLifecycleNeedsAChoice(t *testing.T) {
 	d, _ := lifeFixture(t, true)
 	if err := Start(d, LifecycleOptions{}); err == nil {
@@ -140,6 +176,46 @@ func TestStartDoesNotCallAnExistsFailureAbsent(t *testing.T) {
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
 		t.Fatal("start ran after a failed existence check")
+	}
+}
+
+// TestStartPreflightsExistenceForEveryMachine: a later machine whose
+// existence check fails must stop the run before any verb runs, so the
+// fleet is never left half-started.
+func TestStartPreflightsExistenceForEveryMachine(t *testing.T) {
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "origins", "cloud")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "calls")
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) [ \"$2\" = box ] ;;\n  start|stop) echo \"$1 $2\" >> \"$CALLS\" ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CALLS", marker)
+
+	cloud := "cloud"
+	d := &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins:  map[string]config.Origin{cloud: {Type: "cloud"}},
+			Machines: map[string]config.Machine{"box": {Origin: &cloud}, "ghost": {Origin: &cloud}},
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"cloud": {Name: "cloud", Verbs: []string{"exists", "start", "stop"}},
+		},
+	}
+	err := Start(d, LifecycleOptions{All: true})
+	if err == nil || !strings.Contains(err.Error(), "run stratum apply first") {
+		t.Fatalf("start = %v, want the absent machine named", err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		b, _ := os.ReadFile(marker)
+		t.Fatalf("start ran before every existence check passed: %q", strings.TrimSpace(string(b)))
 	}
 }
 

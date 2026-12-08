@@ -92,6 +92,20 @@ func runInventory(args []string) error {
 	if err != nil {
 		return err
 	}
+	if orphansOnly {
+		// --orphans means "only what the provider has and config.toml does
+		// not". Filter the report itself so JSON, quiet and text agree;
+		// otherwise --orphans --json would return the full fleet.
+		r.Machines = nil
+		r.Graph = nil
+		r.Checks = nil
+		r.Summary = fmt.Sprintf("%d orphan(s).", len(r.Orphans))
+		if len(r.Orphans) > 0 {
+			r.Next = "add the orphan to config.toml, then stratum delete --host <name>"
+		} else {
+			r.Next = ""
+		}
+	}
 	if err := printReport(os.Stdout, r, opts); err != nil {
 		return err
 	}

@@ -10,6 +10,7 @@ package apply
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -22,6 +23,10 @@ type LifecycleOptions struct {
 	Host string // one machine by name
 	All  bool   // every machine the config declares
 	Yes  bool   // skip the stop confirmation
+
+	// stdin answers the stop confirmation; nil means os.Stdin. Tests inject
+	// answers here so the prompt is exercised without a terminal.
+	stdin io.Reader
 }
 
 // Start powers on existing machines.
@@ -49,7 +54,11 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 
 	if verb == "stop" && !opts.Yes {
 		fmt.Printf("Stop %d machine(s)? [y/N] ", len(targets))
-		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		stdin := opts.stdin
+		if stdin == nil {
+			stdin = os.Stdin
+		}
+		line, err := bufio.NewReader(stdin).ReadString('\n')
 		if err != nil && strings.TrimSpace(line) == "" {
 			return fmt.Errorf("stop cancelled")
 		}
@@ -59,11 +68,12 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		}
 	}
 
+	// Prove every machine exists before asking the account to change any
+	// power state: a create is apply's job, not start's, and a later
+	// failure must not leave earlier machines half-changed. Exit 1 is the
+	// adapter saying "absent"; any other failure means the check could not
+	// be made, and guessing "absent" would point at apply wrongly.
 	for _, t := range targets {
-		// Prove the machine exists before asking the account to change its
-		// power state: a create is apply's job, not start's. Exit 1 is the
-		// adapter saying "absent"; any other failure means the check could
-		// not be made, and guessing "absent" would point at apply wrongly.
 		out, code, err := runCapture(t.script, []string{"exists", t.name}, t.env)
 		if err != nil {
 			return fmt.Errorf("%s: origin exists: %w", t.name, err)
@@ -75,8 +85,10 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		default:
 			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code, strings.TrimSpace(out))
 		}
+	}
 
-		out, code, err = runCapture(t.script, []string{verb, t.name}, t.env)
+	for _, t := range targets {
+		out, code, err := runCapture(t.script, []string{verb, t.name}, t.env)
 		if err != nil {
 			return fmt.Errorf("%s: origin %s: %w", t.name, verb, err)
 		}
