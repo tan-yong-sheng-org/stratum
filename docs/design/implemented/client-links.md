@@ -27,6 +27,23 @@ means.
 - `Doc.ClientRecordDir` resolves the record directory for apply and
   status alike, so a namespaced client key cannot make them disagree.
 
+## The doctor client links check (2026-12-08)
+
+`doctor` groups its findings into one check per subject, so the link
+health status already reports becomes one `client links` check:
+
+- The check fails only for a link whose environment is absent from the
+  environment list. That is the one finding the control plane confirms.
+- An unreachable peer, a failed environment-list command and a record
+  without an id stay details: doctor must not fail a healthy fleet
+  because the client could not be asked.
+- The check is skipped entirely when no machine declares a t3 client, so
+  it never appears as a meaningless pass.
+
+Verified: a missing environment fails the `client links` check and the
+doctor run; a failing environment list leaves the check ok with a detail
+explaining why the link is unverified.
+
 Verified against a temporary fleet with a stub `t3`: present -> `linked`,
 empty list -> `missing` (drift, exit 1), unreachable + token-bearing
 `lastError` -> `fail` with the token redacted, no record -> `not linked`
