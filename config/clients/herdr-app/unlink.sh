@@ -27,7 +27,13 @@ if [ -z "$MACHINE" ]; then
 fi
 
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
-RECORDED="$STATE_DIR/client-links/herdr-app/$MACHINE.json"
+# The record directory is given by stratum when it runs this script: a
+# source-qualified client ("user/herdr-app") keeps its records apart from
+# a same-named client from another source, and only stratum knows which
+# one this is. The default is the unqualified client's directory, so a
+# script run by hand still works.
+LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/herdr-app}"
+RECORDED="$LINKS_DIR/$MACHINE.json"
 
 # Resolve the label: recorded value first. Without a record the label is
 # ambiguous: links made before link.sh recorded labels were added as

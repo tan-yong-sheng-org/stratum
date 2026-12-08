@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -33,7 +32,7 @@ func clientRecordPresent(d *config.Doc, client, machine string) bool {
 	if !recordSafeName(machine) {
 		return false
 	}
-	segment := filepath.Base(d.ClientRecordDir(client))
+	segment := d.ClientRecordSegment(client)
 	if !recordSafeName(segment) {
 		return false
 	}
@@ -146,7 +145,7 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	// that record holds the environment id needed to finish unlinking.
 	unlinked := []string{}
 	for _, clientName := range m.Clients {
-		segment := filepath.Base(d.ClientRecordDir(clientName))
+		segment := d.ClientRecordSegment(clientName)
 		if err := unlinkClient(d, clientName, opts.Host); err != nil {
 			fmt.Printf("[warn] client %s unlink failed: %v\n", clientName, err)
 			// Its record is the recovery data for a link that may still
@@ -314,6 +313,12 @@ func unlinkClient(d *config.Doc, clientName, host string) error {
 	}
 	out, code, err := runCapture(path, []string{host}, map[string]string{
 		"STRATUM_STATE_DIR": d.Dir,
+		// The script needs the record directory itself: a
+		// source-qualified client ("user/t3") keeps its records apart
+		// from a same-named client from another source, and only
+		// stratum knows which one this is. The script falls back to
+		// the unqualified directory when the variable is absent.
+		"STRATUM_CLIENT_RECORD_DIR": d.ClientRecordDir(clientName),
 	})
 	if out != "" {
 		fmt.Print(out)

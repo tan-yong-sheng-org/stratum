@@ -116,7 +116,16 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	// The script needs to know where the fleet's state lives, because it
 	// may write a file there that must outlive the script (hc runs the
 	// --via command later, not now).
-	cmd.Env = append(os.Environ(), "STRATUM_STATE_DIR="+mc.d.Dir)
+	//
+	// It also needs the record directory itself: a source-qualified
+	// client ("user/t3") keeps its records apart from a same-named
+	// client from another source, and only stratum knows which one
+	// this is. The script falls back to the unqualified directory when
+	// the variable is absent, so a script run by hand still works.
+	cmd.Env = append(os.Environ(),
+		"STRATUM_STATE_DIR="+mc.d.Dir,
+		"STRATUM_CLIENT_RECORD_DIR="+mc.d.ClientRecordDir(name),
+	)
 	cmd.Stdin = strings.NewReader(remoteOut)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

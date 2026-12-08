@@ -52,7 +52,13 @@ case "$WANT" in
 esac
 
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
-RECORDED="$STATE_DIR/client-links/t3/$WANT.json"
+# The record directory is given by stratum when it runs this script: a
+# source-qualified client ("user/t3", "fleet/t3") keeps its records
+# apart from a same-named client from another source, and only stratum
+# knows which one this is. The default is the unqualified client's
+# directory, so a script run by hand still works.
+LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/t3}"
+RECORDED="$LINKS_DIR/$WANT.json"
 
 # fetch_list prints the environment list as JSON. It returns non-zero when
 # the CLI fails or the output is not a JSON array of environments, so
@@ -338,7 +344,7 @@ for e in envs:
           echo "    [note] could not read the environment list; leaving the record in place" >&2
           ;;
         *)
-          rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+          rm -f "$RECORDED" "$LINKS_DIR/$WANT.hash" "$LINKS_DIR/$WANT.prehash"
           ;;
       esac
     fi
@@ -375,7 +381,7 @@ except Exception:
     print("PARSE_ERROR")' "$RECORDED" 2>/dev/null)"
   if [ "$RECORDED_ID_NOW" = "$ENV_ID" ]; then
     # We just unlinked exactly what the record names; no re-check needed.
-    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+    rm -f "$RECORDED" "$LINKS_DIR/$WANT.hash" "$LINKS_DIR/$WANT.prehash"
   elif [ "$RECORDED_ID_NOW" = "PARSE_ERROR" ]; then
     # The environment this record might name is gone, but the file is
     # not readable JSON, so it cannot be shown to name it. Left in
@@ -392,7 +398,7 @@ except Exception:
       DEST="$RECORDED.corrupt.$N"
     done
     if mv -f "$RECORDED" "$DEST" 2>/dev/null; then
-      rm -f "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+      rm -f "$LINKS_DIR/$WANT.hash" "$LINKS_DIR/$WANT.prehash"
       echo "    [note] record file $RECORDED was not readable JSON; moved to $DEST" >&2
     else
       echo "    [note] record file $RECORDED is not readable JSON and could not be moved aside; leaving it in place" >&2
@@ -416,7 +422,7 @@ for e in envs:
         break
 ' 2>/dev/null)"
       if [ "$STILL" != "yes" ]; then
-        rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+        rm -f "$RECORDED" "$LINKS_DIR/$WANT.hash" "$LINKS_DIR/$WANT.prehash"
       fi
     else
       echo "    [note] could not re-check the environment list; leaving the record in place" >&2
@@ -425,7 +431,7 @@ for e in envs:
     # The record names no environment id, but its saved URL or label is
     # what found the entry we just unlinked: the record describes
     # exactly that link, so it goes with it.
-    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+    rm -f "$RECORDED" "$LINKS_DIR/$WANT.hash" "$LINKS_DIR/$WANT.prehash"
   else
     # The record names no environment (a missing, null or unreadable
     # environment_id) and the match came from the machine name, which
@@ -444,5 +450,5 @@ fi
 # unlink names a different, still-live environment, and its sidecars
 # describe that link - they stay.
 if [ ! -f "$RECORDED" ]; then
-  rm -f "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
+  rm -f "$LINKS_DIR/$WANT.hash" "$LINKS_DIR/$WANT.prehash"
 fi

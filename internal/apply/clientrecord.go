@@ -189,10 +189,10 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 // hash write removes the record too: the next apply re-links instead of
 // skipping on an unverifiable record.
 func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
-	// The record directory is named after the resolved plugin segment,
+	// The record directory is named after the resolved record segment,
 	// which is always a plain name; validate that segment, not the raw
 	// key, so namespaced clients like user/t3 are not rejected.
-	segment := filepath.Base(d.ClientRecordDir(client))
+	segment := d.ClientRecordSegment(client)
 	if !recordSafeName(segment) || !recordSafeName(machine) {
 		fmt.Printf("[warn] client %q / machine %q does not resolve to a plain record name; link record not written\n", client, machine)
 		return false
@@ -257,11 +257,10 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 // link that died mid-record is not proof of a link, and treating it as
 // one would skip the re-link that would have finished the job.
 func clientLinked(d *config.Doc, client, machine string) bool {
-	// The record directory is named after the resolved plugin segment
-	// (filepath.Base of the plugin dir), which is always a plain name;
-	// validate that segment, not the raw key, so namespaced clients
-	// like user/t3 are not rejected.
-	segment := filepath.Base(d.ClientRecordDir(client))
+	// The record directory is named after the resolved record segment,
+	// which is always a plain name; validate that segment, not the raw
+	// key, so namespaced clients like user/t3 are not rejected.
+	segment := d.ClientRecordSegment(client)
 	if !recordSafeName(segment) || !recordSafeName(machine) {
 		return false
 	}
