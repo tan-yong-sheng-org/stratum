@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -19,6 +20,25 @@ type DeleteOptions struct {
 	UninstallOnly  bool   // run component uninstall scripts and keep the machine
 	Purge          bool   // uninstall scripts also remove the state they created
 	Force          bool   // delete an adopted machine anyway
+}
+
+// clientRecordPresent reports whether a link record file exists for this
+// machine, whatever its contents. The unlink scripts deliberately keep a
+// record they cannot parse - the link state is unknown, or the
+// environment id is not known - and that record is the recovery data for
+// a link that may still be live. clientLinked cannot answer this: it
+// requires a parseable record, so it reports exactly those kept records
+// as absent.
+func clientRecordPresent(d *config.Doc, client, machine string) bool {
+	if !recordSafeName(machine) {
+		return false
+	}
+	segment := filepath.Base(clientRecordDir(d, client))
+	if !recordSafeName(segment) {
+		return false
+	}
+	_, err := os.Lstat(clientRecordPath(d, client, machine))
+	return err == nil
 }
 
 // Delete removes a machine.
@@ -121,15 +141,56 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 
 	// Client unlink is best effort: the remote machine is already gone, so a
 	// local link failure must not turn a completed delete into an error.
+	// A failed unlink keeps its client out of the sweep: the unlink
+	// script preserved the record because the link state is unknown, and
+	// that record holds the environment id needed to finish unlinking.
+	unlinked := []string{}
 	for _, clientName := range m.Clients {
+		segment := filepath.Base(clientRecordDir(d, clientName))
 		if err := unlinkClient(d, clientName, opts.Host); err != nil {
 			fmt.Printf("[warn] client %s unlink failed: %v\n", clientName, err)
+			// Its record is the recovery data for a link that may still
+			// be live; keep it out of the sweep.
+			unlinked = append(unlinked, segment)
+			continue
+		}
+		// The unlink scripts exit 0 when they deliberately preserve the
+		// record - the link state is unknown, or the environment is
+		// still linked. A record that survived a successful unlink is
+		// that recovery data, so it is kept too.
+		//
+		// The test is for the file, not for a valid record: unlink.sh
+		// keeps an unparseable record on purpose, and clientLinked
+		// reports exactly that case as absent.
+		if clientRecordPresent(d, clientName, opts.Host) {
+			unlinked = append(unlinked, segment)
 		}
 	}
 	// The machine is gone, so its lockfile goes with it. The record of a
 	// machine that no longer exists would only mislead.
-	if err := removeLockfile(d.Dir, opts.Host); err != nil {
-		return err
+	//
+	// The client link records go first, and independently: a failed
+	// lockfile removal must not leave a record for a machine that no
+	// longer exists, because that record makes the next apply skip the
+	// link and report success while the client points at a dead host.
+	// A clear that fails is reported and marked pending, so the next
+	// apply retries it before it can skip on a surviving record.
+	//
+	// The lockfile goes even when the sweep fails: the machine is gone
+	// on the origin, and the sweep's failure is a local cleanup problem
+	// that the pending marker already records for the next apply.
+	// Leaving the lockfile behind would report the delete as failed
+	// and keep stale component state for a host that no longer exists.
+	sweepErr := sweepClientRecords(d, opts.Host, unlinked...)
+	lockErr := removeLockfile(d.Dir, opts.Host)
+	if sweepErr != nil {
+		if lockErr != nil {
+			return fmt.Errorf("%w (and the lockfile could not be removed: %v)", sweepErr, lockErr)
+		}
+		return sweepErr
+	}
+	if lockErr != nil {
+		return lockErr
 	}
 	return nil
 }

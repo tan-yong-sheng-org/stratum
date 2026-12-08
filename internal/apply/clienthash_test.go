@@ -5,40 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-// fakeOrigin writes an origin.sh stub that answers the `url` verb with
-// urlOut (exit code urlRC) and fails every other verb.
-func fakeOrigin(t *testing.T, urlOut string, urlRC int) string {
-	t.Helper()
-	dir := t.TempDir()
-	script := filepath.Join(dir, "origin.sh")
-	body := "#!/usr/bin/env bash\nif [ \"$1\" = url ]; then\n"
-	if urlRC == 0 {
-		body += "  printf '%s\\n' '" + urlOut + "'\n  exit 0\n"
-	} else {
-		body += "  echo 'stub: url verb failed' >&2\n  exit " + itoa(urlRC) + "\n"
-	}
-	body += "fi\nexit 2\n"
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return script
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [8]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
-}
+// Tests for what the link hash is made of: the public URL the origin
+// hands out, the SSH config it filters, and the client's own scripts.
 
 func TestClientPortURL(t *testing.T) {
 	mc := func(script string) *ctx { return &ctx{script: script, env: map[string]string{}} }
@@ -127,5 +99,69 @@ Host one
 	got := sshConfigBlock(out)
 	if strings.Contains(got, "banner") {
 		t.Fatalf("the banner survived:\n%s", got)
+	}
+}
+
+// TestClientScriptHashUsesDefaultScriptNames: applyClient runs link.sh
+// and remote-link.sh when [scripts] is unset, so an edit to either must
+// change the hash. Hashing only declared names made the edit invisible
+// and apply skipped the re-link.
+func TestClientScriptHashUsesDefaultScriptNames(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"link.sh", "remote-link.sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("echo original\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &config.ClientPlugin{Name: "default-scripts"}
+	prev := clientScriptHash(dir, c)
+	if prev == "none" {
+		t.Fatal("the hash is 'none' although applyClient runs the default scripts")
+	}
+	for _, name := range []string{"link.sh", "remote-link.sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("echo edited\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got := clientScriptHash(dir, c)
+		if got == prev {
+			t.Fatalf("editing the default %s did not change the hash", name)
+		}
+		prev = got
+	}
+}
+
+// TestClientSSHConfigHonoursTheDeclaredVerbs: the kit refuses a verb an
+// origin does not declare rather than calling a script that fails, and
+// an origin without ssh-config links without a block. A declared verb
+// that fails is unknown state, so it still errors.
+func TestClientSSHConfigHonoursTheDeclaredVerbs(t *testing.T) {
+	dir := t.TempDir()
+	called := filepath.Join(dir, "called")
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\ntouch '" + called + "'\nexit 2\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{},
+	}
+
+	// The origin plugin in the fixture declares no verbs.
+	if got, err := clientSSHConfig(mc); err != nil || got != "" {
+		t.Fatalf("origin without ssh-config: got %q, err %v", got, err)
+	}
+	if _, err := os.Stat(called); err == nil {
+		t.Fatal("the ssh-config verb was called although the origin does not declare it")
+	}
+
+	// Declared: the verb runs, and its failure is not swallowed.
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	if _, err := clientSSHConfig(mc); err == nil {
+		t.Fatal("a declared ssh-config verb that fails must error")
+	}
+	if _, err := os.Stat(called); err != nil {
+		t.Fatal("the ssh-config verb was not called although the origin declares it")
 	}
 }

@@ -12,7 +12,7 @@ responsibility so each part can grow on its own:
 - [`implemented/create-pacing.md`](implemented/create-pacing.md) - create
   pacing per provider type and provider cooldowns.
 
-Design decisions behind the code live in [`adr/`](adr/).
+Design decisions behind the code live in [`docs/adr/`](../adr/).
 
 ## Entries
 

@@ -2,6 +2,7 @@ package apply
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -26,6 +27,28 @@ func testDoc(t *testing.T) *config.Doc {
 		Origins:    map[string]*config.OriginPlugin{"instabox": {Name: "instabox"}},
 		Components: map[string]*config.Component{},
 		Clients:    map[string]*config.ClientPlugin{},
+	}
+}
+
+// TestClientRecordPresentFindsAnUnparseableRecord: the unlink scripts
+// keep a record they cannot parse on purpose, and that record is the
+// recovery data for a link that may still be live. The keep decision
+// must find it.
+func TestClientRecordPresentFindsAnUnparseableRecord(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{"t3": {Name: "t3"}}}
+	rec := clientRecordPath(d, "t3", "dev-box")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte("not json at all"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if clientLinked(d, "t3", "dev-box") {
+		t.Fatal("an unparseable record must not read as a link")
+	}
+	if !clientRecordPresent(d, "t3", "dev-box") {
+		t.Fatal("an unparseable record must still be found on disk")
 	}
 }
 

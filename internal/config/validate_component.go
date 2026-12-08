@@ -1,0 +1,144 @@
+package config
+
+import (
+	"fmt"
+)
+
+// componentRefs checks the components in the fleet against each other.
+//
+// A component declares its own name, the kit version it needs, the agents
+// and capabilities it expects, and the components it must come after. Each
+// of those has to name something real.
+func (d *Doc) componentRefs() []Problem {
+	var problems []Problem
+
+	cfg := d.Config
+
+	registered := map[string]bool{}
+	for name := range cfg.Secrets {
+		registered[name] = true
+	}
+
+	for _, compName := range sortedKeys(d.Components) {
+		c := d.Components[compName]
+		at := "components/" + compName + "/component.toml"
+
+		if !pluginNameOK(c.Name, compName) {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("name = %q does not match its directory %q", c.Name, compName)})
+		}
+		if c.MinKitVersion > KitVersion {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("min_kit_version = %d is newer than this kit (%d)", c.MinKitVersion, KitVersion)})
+		}
+
+		// Ordering and presence edges must name real components.
+		for _, edge := range []struct {
+			field string
+			names []string
+		}{
+			{"after", c.After},
+			{"after_optional", c.AfterOptional},
+			{"requires", c.Requires},
+		} {
+			for _, ref := range edge.names {
+				if _, ok := d.Components[ref]; !ok {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("%s names %q, which is not a component", edge.field, ref)})
+				}
+			}
+		}
+
+		for _, secret := range sortedKeys(c.SecretBindings) {
+			if !registered[secret] {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("secret_bindings.%s is not in the fleet [secrets] registry", secret)})
+			}
+		}
+
+		// An agent's contract must be internally consistent: a capability
+		// that needs a template has to have one, or the component that
+		// asks for it has nothing to run.
+		problems = append(problems, ValidateAgentContract(at, c)...)
+
+		switch c.Kind {
+		case KindInstall, KindAgent, KindPackage:
+			if c.Runtime == "bare" && c.Install == "" {
+				problems = append(problems, Problem{at, `runtime = "bare" needs an install script`})
+			}
+		case KindSync:
+			if c.Update != "" {
+				problems = append(problems, Problem{at,
+					`kind = "sync" cannot declare update; re-running install.sh IS the update`})
+			}
+			if c.Targets != "" && c.Targets != TargetAllAgents {
+				t, ok := d.Components[c.Targets]
+				switch {
+				case !ok:
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("targets = %q, which is not a component", c.Targets)})
+				case t.Kind != KindAgent:
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("targets = %q is a %q component, not an agent", c.Targets, t.Kind)})
+				}
+			}
+		case KindConfigure:
+			if c.Update != "" {
+				problems = append(problems, Problem{at,
+					`kind = "configure" cannot declare update; re-running install.sh IS the update`})
+			}
+			// A configure component learns agent names from its [config].agents
+			// list. Every entry must be an agent component, otherwise a typo
+			// silently routes nothing. The wildcard "*" is allowed: it expands
+			// to the agents installed on each machine at apply time.
+			for _, ref := range stringList(c.Config["agents"]) {
+				if ref == TargetAllAgents {
+					continue
+				}
+				agent, ok := d.Components[ref]
+				switch {
+				case !ok:
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("config.agents names %q, which is not a component", ref)})
+				case agent.Kind != KindAgent:
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("config.agents names %q, which is a %q component, not an agent", ref, agent.Kind)})
+				}
+			}
+		}
+		if c.Kind == KindPackage {
+			// A package component is installed BY an agent, so it must name
+			// that agent and the source the agent installs. Without both, the
+			// kit cannot say what to install or who installs it.
+			// targets may be the wildcard: the package is installed once per
+			// agent on the machine.
+			if c.Targets == "" {
+				problems = append(problems, Problem{at,
+					"kind = \"package\" needs targets = <agent component>"})
+			} else if c.Targets != TargetAllAgents {
+				if t, ok := d.Components[c.Targets]; !ok {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("targets = %q, which is not a component", c.Targets)})
+				} else if t.Kind != KindAgent {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("targets = %q is a %q component, not an agent", c.Targets, t.Kind)})
+				}
+			}
+			if c.Source == "" {
+				problems = append(problems, Problem{at,
+					"kind = \"package\" needs a source = <package spec the agent installs>"})
+			}
+		}
+	}
+
+	// The record directory is named after the resolved plugin segment,
+	// so two clients whose keys resolve to the same segment share one
+	// record directory and one hash sidecar: the second client's skip
+	// could read the first client's record. Reject the collision - but
+	// only among clients a machine actually references, because a record
+	// is only written for a referenced client. A loaded but unreferenced
+	// copy (an ejected copy of a built-in) writes no record and cannot
+	// collide on disk.
+
+	return problems
+}

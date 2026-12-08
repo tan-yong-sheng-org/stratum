@@ -21,6 +21,8 @@
 package apply
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -38,6 +40,41 @@ import (
 
 func createLockDir(d *config.Doc) string {
 	return filepath.Join(d.Dir, "locks", "creates")
+}
+
+// identityGate holds the exclusive slot for one origin instance and
+// machine name until release.
+type identityGate struct {
+	f *os.File
+}
+
+// acquireIdentity blocks until this run exclusively owns the
+// check-and-create slot for (instance, machine). The provider gate is a
+// semaphore and the exists check runs before it, so without this lock
+// two applies for the same machine can both pass exists and both
+// create. The lock key is a hash of the pair: machine names may carry
+// characters that are unsafe in a filename, and the lock dir is shared.
+func acquireIdentity(d *config.Doc, instance, machine string) (*identityGate, error) {
+	sum := sha256.Sum256([]byte(instance + "\x00" + machine))
+	dir := filepath.Join(createLockDir(d), "identities")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("identity lock dir: %w", err)
+	}
+	path := filepath.Join(dir, hex.EncodeToString(sum[:8])+".lock")
+	for {
+		f, ok, err := tryLockSlot(path)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return &identityGate{f: f}, nil
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func (g *identityGate) release() {
+	unlockSlot(g.f)
 }
 
 // createGate holds the slot this apply run owns until release.
