@@ -59,7 +59,7 @@ type GraphStep struct {
 
 // GraphRow is the graph for one machine.
 type GraphRow struct {
-	Machine string      `json:"machine"`
+	Machine string `json:"machine"`
 	// Origin reads the same way as MachineRow.Origin (type/instance, or the
 	// address) so `graph` and `status` name a machine's origin identically.
 	Origin string      `json:"origin,omitempty"`
@@ -83,10 +83,10 @@ type Report struct {
 	Checks   []Check      `json:"checks,omitempty"`
 	// Steps carries the ordered plan for `plan`, so its JSON is the same
 	// envelope as every other read-only verb instead of a bare array.
-	Steps    []plan.Step  `json:"steps,omitempty"`
-	Summary  string       `json:"summary"`
-	Next     string       `json:"next,omitempty"`
-	Problems []string     `json:"problems,omitempty"`
+	Steps    []plan.Step `json:"steps,omitempty"`
+	Summary  string      `json:"summary"`
+	Next     string      `json:"next,omitempty"`
+	Problems []string    `json:"problems,omitempty"`
 }
 
 // Failed reports whether the verb found a problem. A machine-scoped failure
