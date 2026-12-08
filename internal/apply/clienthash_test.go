@@ -77,12 +77,14 @@ instabox 0.8.474+a532e673d is outdated (latest 0.8.532): run instabox update
 
 // TestSSHConfigBlockKeepsTabSeparatedDirectives: ssh_config allows a tab
 // between a keyword and its value. Cutting the key on a single space
-// dropped those lines, so the link lost its connection settings.
+// dropped those lines, so the link lost its connection settings. The
+// fixture uses a tab as the separator, not as indentation, so the test
+// fails against the old cut-on-space code.
 func TestSSHConfigBlockKeepsTabSeparatedDirectives(t *testing.T) {
-	out := "Host one\n\tHostName one.example\n\tPort 2222\n\tUser m_example\n"
+	out := "Host\tone\nHostName\tone.example\nPort\t2222\nUser\tm_example\n"
 	got := sshConfigBlock(out)
 	for _, want := range []string{"Host one", "HostName one.example", "Port 2222", "User m_example"} {
-		if !strings.Contains(got, want) {
+		if !strings.Contains(strings.Join(strings.Fields(got), " "), want) {
 			t.Errorf("block missing %q:\n%s", want, got)
 		}
 	}
