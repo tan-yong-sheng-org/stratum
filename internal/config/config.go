@@ -275,6 +275,20 @@ type Doc struct {
 	KitDir string
 }
 
+// MachineOriginPlugin returns the origin plugin a machine comes from, or
+// nil when the machine has no origin, the origin is not declared, or the
+// plugin is not loaded.
+func (d *Doc) MachineOriginPlugin(m Machine) *OriginPlugin {
+	if m.Origin == nil {
+		return nil
+	}
+	inst, ok := d.Config.Origins[*m.Origin]
+	if !ok {
+		return nil
+	}
+	return d.Origins[inst.Type]
+}
+
 // Dir resolves the configuration directory: --config, then
 // $STRATUM_CONFIG_DIR, then $XDG_CONFIG_HOME/stratum, then ~/.config/stratum.
 func Dir(flag string) string {

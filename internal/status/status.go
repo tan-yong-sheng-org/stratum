@@ -140,6 +140,12 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	}
 	row.Components = len(ordered)
 
+	// The origin's capabilities, so a fleet that mixes
+	// snapshot-capable and plain origins is visible in one report.
+	if plugin := d.MachineOriginPlugin(m); plugin != nil {
+		row.OriginCapabilities = append(row.OriginCapabilities, plugin.Capabilities...)
+	}
+
 	row.Clients = append(row.Clients, m.Clients...)
 	for _, c := range d.AgentCapabilities(m) {
 		row.Capabilities = append(row.Capabilities, c.Capability+":"+strings.Join(c.Providers, ","))

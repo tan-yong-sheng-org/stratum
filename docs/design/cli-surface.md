@@ -68,6 +68,15 @@ section 9.
 > first". Origins without the verb are skipped under `--all` and refused
 > under `--host`. Exit codes still follow the report: any failed probe,
 > missing machine or failed doctor check is nonzero.
+>
+> `snapshot` is new (2026-12-08): `save` captures a prepared machine
+> through the origin's snapshot verb and prints the origin's answer (the id
+> to put in `origin_settings.snapshot`), `list` lists the account's
+> snapshots. `restore` is deliberately absent - creating a machine from a
+> snapshot stays declarative through `origin_settings.snapshot`, so the kit
+> grows no second way to create a machine. The origin's declared
+> capabilities are visible in `plan` (the origin step says whether it can
+> snapshot) and in `status --wide` (an `origin_caps` line).
 
 ### What v2 should do
 

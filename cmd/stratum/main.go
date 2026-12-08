@@ -55,6 +55,8 @@ func run(args []string) error {
 		return runStart(args[1:])
 	case "stop":
 		return runStop(args[1:])
+	case "snapshot":
+		return runSnapshot(args[1:])
 	default:
 		usage(os.Stderr)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -105,6 +107,10 @@ Usage:
   stratum start [dir] --host NAME | --all
                                  power on existing machines
   stratum stop [dir] --host NAME | --all [--yes]
+  stratum snapshot save|list [dir] --host NAME [snapshot-name]
+                                 capture a prepared machine as a snapshot and
+                                 print its id, or list the account's snapshots;
+                                 creating from one stays origin_settings.snapshot
                                  power off machines (asks first)
   stratum version
 
