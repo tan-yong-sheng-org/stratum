@@ -161,6 +161,8 @@ func TestRedactT3ErrorHidesAPairingCodeInAPath(t *testing.T) {
 		{"visit https://host/pair/ABCD1234 to link", "visit https://host/pair/[redacted] to link"},
 		{"https://host/pairing/xYzQ9876543210AbCd", "https://host/pairing/[redacted]"},
 		{"https://host/code/1234", "https://host/code/[redacted]"},
+		{"https://host/pairing-code/ABCD1234", "https://host/pairing-code/[redacted]"},
+		{"https://host/pairing_code/xYzQ9876543210AbCd", "https://host/pairing_code/[redacted]"},
 	}
 	for _, c := range cases {
 		if got := redactT3Error(c.in); got != c.want {
@@ -372,5 +374,76 @@ verbs = ["link", "unlink", "status"]
 	}
 	if r.Failed() {
 		t.Fatalf("an unverifiable client link must not fail doctor: %+v", r.Problems)
+	}
+}
+
+// TestLiveTreatsAnEmptyT3StatusAsUnverifiable pins that a CLI which lists
+// the environment but does not say whether it is reachable leaves the link
+// unverified, not failed: an empty status is "the CLI did not say", and
+// failing the report on it would fail a healthy fleet.
+func TestLiveTreatsAnEmptyT3StatusAsUnverifiable(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	machine := d.Config.Machines["box"]
+	machine.Origin = nil
+	d.Config.Machines["box"] = machine
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"","lastError":null}]`)
+
+	r, err := Live(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkPresent {
+		t.Fatalf("link = %+v, want present", link)
+	}
+	if link.EnvironmentStatus != "" {
+		t.Fatalf("empty status became %q", link.EnvironmentStatus)
+	}
+	if r.Failed() {
+		t.Fatalf("an empty status must not fail status: %+v", r.Problems)
+	}
+	if got := r.Machines[0].State; got == StateFailed {
+		t.Fatalf("machine state = %q, want not failed", got)
+	}
+}
+
+// TestSanitizeT3StatusRedactsCredentialShapedText pins that the status the
+// CLI reports is untrusted text: it reaches the JSON report and the detail
+// line, so a value carrying credential-shaped content is replaced rather
+// than echoed.
+func TestSanitizeT3StatusRedactsCredentialShapedText(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"reachable", "reachable"},
+		{"unreachable", "unreachable"},
+		{"", ""},
+		{"Bearer abc.def.ghi", "[redacted]"},
+		{"token=abc123", "[redacted]"},
+		{"a status with spaces", "[redacted]"},
+	}
+	for _, c := range cases {
+		if got := sanitizeT3Status(c.in); got != c.want {
+			t.Errorf("sanitizeT3Status(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestSanitizeT3StatusRedactsAnOverlongStatus pins that an overlong
+// status is replaced rather than truncated. A prefix of a credential is
+// still a leak, and the first characters of a token are exactly the part
+// worth stealing.
+func TestSanitizeT3StatusRedactsAnOverlongStatus(t *testing.T) {
+	long := strings.Repeat("abcdef0123456789", 8)
+	if got := sanitizeT3Status(long); got != "[redacted]" {
+		t.Fatalf("sanitizeT3Status(overlong) = %q, want %q", got, "[redacted]")
+	}
+	// A status of exactly the limit is still a status.
+	atLimit := strings.Repeat("a", 64)
+	if got := sanitizeT3Status(atLimit); got != atLimit {
+		t.Fatalf("sanitizeT3Status(64 chars) = %q, want it unchanged", got)
 	}
 }

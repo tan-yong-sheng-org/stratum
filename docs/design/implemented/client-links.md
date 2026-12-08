@@ -18,6 +18,13 @@ means.
 - `MachineRow.ClientLinks` renders as a LINKS column plus a detail line.
   A missing environment is drift; a live peer that cannot be reached is a
   failure. `--live` adds `status` and `lastError`, redacted.
+- The environment status is untrusted text: it is redacted, bounded, and
+  restricted to a token shape before it reaches the JSON report or the
+  detail line. An empty status means the CLI did not say, so it is
+  unverifiable rather than wrong, and it does not fail the report.
+- The problems list, the row verdict and the rendered label share one
+  `LinkUnreachable` predicate, so a status cannot be a problem in one
+  place and a detail in another.
 - Unreachable peers, unreadable records and failed list commands stay
   details: unverifiable is not known to be wrong. A missing environment is
   drift and exits nonzero.

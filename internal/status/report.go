@@ -183,7 +183,7 @@ func (m *MachineRow) settleLinks(live bool) {
 			// missing, blocked, and failed states.
 			m.linkDrift = true
 		case live && link.State == ClientLinkPresent &&
-			link.EnvironmentStatus != "" && link.EnvironmentStatus != "reachable":
+			LinkUnreachable(link.EnvironmentStatus):
 			m.State = StateFailed
 		}
 	}

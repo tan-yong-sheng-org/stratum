@@ -161,14 +161,14 @@ func inspectClientLinks(d *config.Doc, machines []string, includeLive bool) (map
 		}
 		link.State = ClientLinkPresent
 		if includeLive {
-			link.EnvironmentStatus = match.Status
+			link.EnvironmentStatus = sanitizeT3Status(match.Status)
 			link.LastError = match.lastError()
-			if match.Status != "reachable" {
-				state := match.Status
-				if state == "" {
-					state = "unknown"
-				}
-				problems = append(problems, fmt.Sprintf("machine %s: T3 environment status is %s", ref.machine, state))
+			// Only a status that says the peer cannot be reached is a
+			// failure. An empty status means the CLI did not say, which
+			// is unverifiable, not known to be wrong: adding a problem
+			// for it would fail a healthy fleet's status and doctor.
+			if LinkUnreachable(link.EnvironmentStatus) {
+				problems = append(problems, fmt.Sprintf("machine %s: T3 environment status is %s", ref.machine, link.EnvironmentStatus))
 			}
 		}
 	}
@@ -335,10 +335,43 @@ var (
 	// A pairing code can travel in the path of a URL (e.g.
 	// https://host/pair/ABCD1234), where no query pattern reaches it.
 	// Redact the segment that follows such a path word.
-	urlPathSecret = regexp.MustCompile(`(?i)(/(?:pair|pairing|code|token|secret|key)/)[^/?#\s]+`)
+	urlPathSecret = regexp.MustCompile(`(?i)(/(?:pair|pairing|pairing[-_]?code|code|token|secret|key)/)[^/?#\s]+`)
 	// A URL in the text, so its path segments can be examined one by one.
 	urlInText = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 )
+
+// LinkUnreachable reports whether a live T3 environment status says the
+// peer cannot be reached. Only "reachable" is known to be good; an empty
+// status means the CLI did not say, which is unverifiable rather than
+// wrong. The status report's problems, the row verdict and the rendered
+// label all use this one predicate so their severities cannot drift.
+func LinkUnreachable(status string) bool {
+	return status != "" && status != "reachable"
+}
+
+// sanitizeT3Status bounds and redacts the environment status the T3 CLI
+// reports. The value reaches the JSON report and the detail line, so it is
+// untrusted text: credential-shaped or overlong content is replaced rather
+// than echoed.
+func sanitizeT3Status(status string) string {
+	status = redactT3Error(status)
+	// An overlong value is replaced rather than truncated: a prefix of a
+	// credential is still a leak, and the first 64 characters of a token
+	// are exactly the part worth stealing.
+	if len(status) > 64 {
+		return "[redacted]"
+	}
+	// A status is a short token. Anything carrying a character a
+	// credential could hide behind is not a status.
+	for _, r := range status {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == '-' || r == '_' || r == '.' {
+			continue
+		}
+		return "[redacted]"
+	}
+	return status
+}
 
 func redactT3Error(message string) string {
 	message = bearerSecretPattern.ReplaceAllString(message, `${1}[redacted]`)
