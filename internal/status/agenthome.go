@@ -6,14 +6,14 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-// doctorAgentHomesCheck reports agents whose home a client isolates while
-// stratum writes that agent's configuration to the user's home.
+// doctorAgentHomesCheck reports agents whose home T3 isolates while
+// stratum configures that agent on the machine.
 //
 // The gap is drift, not a failure: the fleet is configured and reachable,
-// but the agent the user talks to reads a different home than the one
-// stratum wrote. Doctor says so once, with the two paths, so the operator
-// can decide which side to move. The check is absent when no client
-// isolates anything, which is the common case.
+// but the agent reads a different home than the one stratum configured.
+// Doctor says so once, with the two paths, so the operator can decide
+// which side to move. The check is absent when nothing is isolated, which
+// is the common case.
 func doctorAgentHomesCheck(d *config.Doc, machines []string) (Check, bool) {
 	check := Check{Subject: "agent homes", State: StateOK}
 	found := false
@@ -37,7 +37,7 @@ func doctorAgentHomesCheck(d *config.Doc, machines []string) (Check, bool) {
 }
 
 // describeAgentHomeGap states the two homes in the agent's own terms, so
-// the reader can see which one stratum wrote and which one the client runs.
+// the reader can see which one stratum configures and which one T3 runs.
 func describeAgentHomeGap(machine string, gap config.AgentHomeGap) string {
 	return fmt.Sprintf(
 		"%s: T3 enables %s with isolated home %s; stratum configures it at %s, "+

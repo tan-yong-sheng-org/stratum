@@ -216,9 +216,9 @@ func orderComponents(d *config.Doc, names []string) ([]string, error) {
 	return ordered, nil
 }
 
-// agentHomeNote names the agents this client launches from a private home
-// while stratum configures their user-home paths. It appears on the
-// client's component step in the plan.
+// agentHomeNote names the agents T3 runs from a private home while stratum
+// configures their user-home paths. It appears on T3's component step in
+// the plan.
 func agentHomeNote(d *config.Doc, m config.Machine, clientName string) string {
 	var homes []string
 	for _, gap := range d.AgentHomeGaps(m) {
