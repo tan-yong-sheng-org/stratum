@@ -74,4 +74,4 @@ Three additions landed in one session, all verified live:
   and the config check reports the collision so the operator can
   re-eject it. See `implemented/client-links.md`.
 
-438 tests pass in 8 packages; gofmt, go vet and go test -race clean.
+440 tests pass in 8 packages; gofmt, go vet and go test -race clean.

@@ -2,7 +2,9 @@
 
 A client link is a record stratum writes when a client registers itself
 with a remote service: the T3 client writes an environment id into
-`<state>/client-links/t3/<machine>.json`. Nothing read that record back,
+`<state>/client-links/t3/<machine>.json` (a source-qualified client
+keeps its own directory - see "Separate record directories per client
+source" below). Nothing read that record back,
 so a link unlinked by hand, a revoked credential, or an offline peer left
 every verb green. This entry records what reads it and what that reading
 means.
