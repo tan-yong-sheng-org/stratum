@@ -1,6 +1,8 @@
 package apply
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +40,8 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		return err
 	}
 
+	localDir := mc.d.PluginDir("clients", name)
+
 	// The link depends on values resolved from the origin, not only on
 	// the client config: the public URL (explicit or derived from the
 	// origin's url verb) and the SSH config the origin hands out. A
@@ -49,16 +53,21 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		publicURL = clientPortURL(mc, configString(merged, "port", ""))
 	}
 	sshConfig := clientSSHConfig(mc)
+	// The link also depends on the client's own scripts: a plugin that
+	// ships a new link.sh changes what the link does without changing
+	// its TOML config. Without the scripts in the key, the changed
+	// behaviour would not be applied until --force.
+	scriptHash := clientScriptHash(localDir, c)
 	linkHash := lockfile.ConfigHash(merged) + "\n" +
 		"public_url=" + publicURL + "\n" +
-		"ssh_config=" + sshConfig
+		"ssh_config=" + sshConfig + "\n" +
+		"scripts=" + scriptHash
 
 	if !force && clientLinkCurrent(mc.d, name, mc.name, linkHash) {
 		fmt.Printf("[skip] client %s already linked\n", name)
 		return nil
 	}
 
-	localDir := mc.d.PluginDir("clients", name)
 	remoteDir := runDir + "/clients/" + name
 	if err := pushClient(mc, localDir, remoteDir); err != nil {
 		return err
@@ -403,7 +412,11 @@ func sweepClientRecords(d *config.Doc, machine string, keep ...string) error {
 			if rerr := clearClientRecords(d, machine, keep...); rerr != nil {
 				return fmt.Errorf("%w (sweep-pending marker could not be written: %v; direct retry also failed: %v)", err, werr, rerr)
 			}
-			return fmt.Errorf("%w (sweep-pending marker could not be written: %v; records cleared directly)", err, werr)
+			// The direct retry cleared everything, so the cleanup
+			// succeeded. There is no retry signal to leave behind
+			// either, so the sweep is done: reporting an error here
+			// would fail an apply whose cleanup worked.
+			return nil
 		}
 		return err
 	}
@@ -499,6 +512,36 @@ func clearClientRecords(d *config.Doc, machine string, keep ...string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// clientScriptHash digests the client's link-side scripts. The link
+// behaviour is in these files, so a plugin that ships a changed script
+// has a different link even when its TOML config is unchanged.
+//
+// A script that cannot be read hashes as a fixed marker rather than
+// as "nothing": the skip must not treat an unreadable script as a
+// known state.
+func clientScriptHash(dir string, c *config.ClientPlugin) string {
+	names := []string{}
+	for _, rel := range []string{c.Scripts.Link, c.Scripts.RemoteLink} {
+		if rel != "" {
+			names = append(names, rel)
+		}
+	}
+	if len(names) == 0 {
+		return "none"
+	}
+	h := sha256.New()
+	for _, rel := range names {
+		data, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			h.Write([]byte(rel + "\x00unreadable\x00"))
+			continue
+		}
+		h.Write([]byte(rel + "\x00"))
+		h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // clientSSHConfig asks the origin for an SSH config Host block for this

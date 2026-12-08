@@ -121,6 +121,12 @@ json.dump(d, sys.stdout)
 # find_id <json> <mode>: print the environment id for this machine.
 #   mode=recorded  match the exact environmentId from the record file
 #   mode=fallback  match label containing WANT, or a URL containing WANT
+#
+# The fallback also matches the URL and label saved in the record. A
+# record written without an environment id still names the link, and a
+# custom label or URL that does not contain the machine name is not
+# found by the name match alone - so the link would be impossible to
+# unlink.
 find_id() {
   printf '%s' "$1" | WANT="$WANT" RECORDED_ID="$2" MODE="$3" python3 -c '
 import json, os, sys
@@ -136,6 +142,8 @@ if os.environ["MODE"] == "recorded":
             print(rid)
             break
 else:
+    saved_url = os.environ.get("RECORD_URL", "")
+    saved_label = os.environ.get("RECORD_LABEL", "")
     for e in envs:
         if not isinstance(e, dict):
             continue
@@ -146,10 +154,20 @@ else:
         if not isinstance(urls, list):
             urls = []
         urls = [u for u in urls if isinstance(u, str)]
-        if want in label or any(want in u for u in urls):
+        by_name = want in label or any(want in u for u in urls)
+        # The saved URL and label identify the link exactly, so they
+        # match even when the machine name is not in them.
+        by_record = bool(saved_url) and (saved_url in urls or saved_url == label) \
+            or bool(saved_label) and saved_label == label
+        if by_name or by_record:
             eid = e.get("environmentId")
             if isinstance(eid, str) and eid:
                 print(eid)
+                # A second line says whether the saved URL or label
+                # found this entry. The caller needs it: a match by
+                # name may be a different environment than the one the
+                # record describes.
+                print("1" if by_record and not by_name else "0")
                 break
             # An entry without a usable id cannot be unlinked by id.
             # Keep looking: a later entry may be the one this record
@@ -204,7 +222,30 @@ fi
 
 # --- 2. fall back to matching the machine name -------------------------------
 if [ -z "$ENV_ID" ]; then
-  ENV_ID="$(find_id "$LIST_JSON" "" fallback)"
+  # The record's URL and label identify the link exactly. They are
+  # passed along because a custom label or URL does not contain the
+  # machine name, and without them the link could not be located.
+  RECORD_URL=""
+  RECORD_LABEL=""
+  if [ -f "$RECORDED" ]; then
+    RECORD_URL="$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    print(r.get("url") if isinstance(r, dict) and isinstance(r.get("url"), str) else "")
+except Exception:
+    print("")' "$RECORDED" 2>/dev/null)"
+    RECORD_LABEL="$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    print(r.get("label") if isinstance(r, dict) and isinstance(r.get("label"), str) else "")
+except Exception:
+    print("")' "$RECORDED" 2>/dev/null)"
+  fi
+  FALLBACK_OUT="$(RECORD_URL="$RECORD_URL" RECORD_LABEL="$RECORD_LABEL" find_id "$LIST_JSON" "" fallback)"
+  ENV_ID="$(printf '%s\n' "$FALLBACK_OUT" | sed -n '1p')"
+  # 1 when the record's saved URL or label found the entry, 0 when the
+  # machine name did. Empty when nothing was found.
+  RECORD_MATCH="$(printf '%s\n' "$FALLBACK_OUT" | sed -n '2p')"
 fi
 
 if [ -z "$ENV_ID" ]; then
@@ -321,13 +362,20 @@ for e in envs:
     else
       echo "    [note] could not re-check the environment list; leaving the record in place" >&2
     fi
+  elif [ "$RECORD_MATCH" = "1" ]; then
+    # The record names no environment id, but its saved URL or label is
+    # what found the entry we just unlinked: the record describes
+    # exactly that link, so it goes with it.
+    rm -f "$RECORDED" "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
   else
     # The record names no environment (a missing, null or unreadable
-    # environment_id). It may still carry the label and URL of a live
-    # link - link.sh writes those even when the id lookup came back
-    # empty - and a fallback name match can miss a custom label. A
-    # record that describes nothing is still the only recovery data for
-    # a link we cannot see, so it survives with its sidecars.
+    # environment_id) and the match came from the machine name, which
+    # may be a different environment than the one the record describes.
+    # It may still carry the label and URL of a live link - link.sh
+    # writes those even when the id lookup came back empty - and a
+    # fallback name match can miss a custom label. A record that
+    # describes nothing is still the only recovery data for a link we
+    # cannot see, so it survives with its sidecars.
     echo "    [note] record file $RECORDED names no environment id; leaving it in place" >&2
   fi
 fi

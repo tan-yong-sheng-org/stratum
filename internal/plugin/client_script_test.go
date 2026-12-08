@@ -409,10 +409,28 @@ func TestLinkSkipsAnIdlessEntryAndKeepsScanning(t *testing.T) {
 	}
 }
 
-// TestLinkRemovesTheRecordWhenNoEntryCarriesAnId: the list was read and
-// the matching entry has no id, so the old record names a replaced
-// environment and must go.
-func TestLinkRemovesTheRecordWhenNoEntryCarriesAnId(t *testing.T) {
+// TestLinkKeepsTheRecordWhenNoEntryCarriesAnId: the list was read and
+// the matching entry has no id. The link IS live, so the record is
+// written without an environment_id but with the URL and label that
+// identify it - that is what unlink.sh falls back to.
+func TestLinkKeepsTheRecordWhenNoEntryCarriesAnId(t *testing.T) {
+	f := newLinkFixture(t, `[{"label":"dev-box","urls":["https://pair.example"]}]`)
+	if _, _, code := f.run(t, "dev-box"); code != 0 {
+		t.Fatalf("link.sh exited %d", code)
+	}
+	got := f.record(t)
+	if !strings.Contains(got, "https://pair.example") {
+		t.Fatalf("the record lost the link's URL: %q", got)
+	}
+	if strings.Contains(got, "environment_id\":\"env") {
+		t.Fatalf("the record names an environment id it does not have: %q", got)
+	}
+}
+
+// TestLinkReplacesTheRecordWhenNoEntryCarriesAnId: a record from a
+// previous link names a replaced environment, so it must not survive
+// next to the new one.
+func TestLinkReplacesTheRecordWhenNoEntryCarriesAnId(t *testing.T) {
 	f := newLinkFixture(t, `[{"label":"dev-box","urls":["https://pair.example"]}]`)
 	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
 	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-old"}`), 0o600); err != nil {
@@ -421,8 +439,22 @@ func TestLinkRemovesTheRecordWhenNoEntryCarriesAnId(t *testing.T) {
 	if _, _, code := f.run(t, "dev-box"); code != 0 {
 		t.Fatalf("link.sh exited %d", code)
 	}
-	if _, err := os.Stat(rec); !os.IsNotExist(err) {
-		t.Fatalf("the stale record survived: %v", err)
+	got := f.record(t)
+	if strings.Contains(got, "env-old") {
+		t.Fatalf("the record still names the replaced environment: %q", got)
+	}
+}
+
+// TestLinkRejectsAListThatIsNotTheFleet: a diagnostic payload of plain
+// objects is not an environment list, so the link must not write a
+// record from it.
+func TestLinkRejectsAListThatIsNotTheFleet(t *testing.T) {
+	f := newLinkFixture(t, `[{"message":"a diagnostic"},{"hint":"try again"}]`)
+	if _, _, code := f.run(t, "dev-box"); code != 0 {
+		t.Fatalf("link.sh exited %d", code)
+	}
+	if got := f.record(t); got != "" {
+		t.Fatalf("a record was written from a diagnostic payload: %q", got)
 	}
 }
 
@@ -461,6 +493,49 @@ func TestUnlinkKeepsScanningPastAnIdlessMatch(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "UNLINKED") {
 		t.Fatalf("unlink did not report success: %q", stdout)
+	}
+}
+
+// TestUnlinkFindsALinkByTheSavedURL: a record written without an
+// environment_id keeps the link's URL and label. When the machine name
+// is not in the entry (a custom label), the name match alone cannot
+// find it, so the saved URL must be used.
+func TestUnlinkFindsALinkByTheSavedURL(t *testing.T) {
+	f := newUnlinkFixture(t)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"","url":"https://saved.example","label":"custom label"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No entry mentions "dev-box"; the saved URL is the only way to
+	// find the link.
+	list := `[{"environmentId":"env-77","label":"custom label","urls":["https://saved.example"]}]`
+	stdout, stderr, exit := f.run(t, list, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q stderr %q", exit, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not find the link by its saved URL: %q", stdout)
+	}
+	if f.recordLeft(t) {
+		t.Fatal("the record survived a successful unlink")
+	}
+}
+
+// TestUnlinkFindsALinkByTheSavedLabel: the same, when the URL does not
+// match but the saved label does.
+func TestUnlinkFindsALinkByTheSavedLabel(t *testing.T) {
+	f := newUnlinkFixture(t)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"","url":"https://other.example","label":"custom label"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := `[{"environmentId":"env-77","label":"custom label","urls":["https://other.example"]}]`
+	stdout, stderr, exit := f.run(t, list, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q stderr %q", exit, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "UNLINKED") {
+		t.Fatalf("unlink did not find the link by its saved label: %q", stdout)
 	}
 }
 
