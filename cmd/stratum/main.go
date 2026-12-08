@@ -70,7 +70,8 @@ Usage:
                                  compare an ejected plugin with the built-in
   stratum plugin reset [dir] AXIS/NAME
                                  delete an ejected plugin
-  stratum plan [dir] [--host NAME]   print the ordered deploy steps
+  stratum plan [dir] [--host NAME] [--json] [-q]
+                                 print the ordered deploy steps
   stratum apply [dir] [--host NAME] [--component NAME] [--dry-run] [--force]
                                  [--allow-unlisted INSTANCE:NAME]
                                  execute the deploy steps; unchanged components
@@ -93,11 +94,14 @@ Usage:
                                  created (config, providers, borrowed library)
                                  --force: delete a machine on an adopted origin,
                                  which is otherwise refused
-  stratum graph [dir] [--host NAME]   print the ordered component graph
-  stratum status [dir] [--host NAME] [--live]
-                                 config-level fleet status; --live also probes
-                                 each machine's components over its origin
-  stratum doctor [dir] [--host NAME]  validate config, plugins and secrets
+  stratum graph [dir] [--host NAME] [--json]
+                                 print the ordered component graph
+  stratum status [dir] [--host NAME] [--live] [--wide] [--json] [-q]
+                                 fleet status: state per machine, why, and
+                                 what to run next; --live also probes each
+                                 machine's components over its origin
+  stratum doctor [dir] [--host NAME] [--json] [-q]
+                                 check config, tools, secrets and machines
   stratum version
 
 The config directory is --config, then $STRATUM_CONFIG_DIR, then
@@ -218,6 +222,7 @@ func ownerSuffix(owners []string) string {
 func runPlan(args []string) error {
 	dirArg, rest := splitDir(args)
 	opts := plan.Options{}
+	render := renderOptions{Color: colorEnabled()}
 	for i := 0; i < len(rest); i++ {
 		switch {
 		case rest[i] == "--host" && i+1 < len(rest):
@@ -225,6 +230,10 @@ func runPlan(args []string) error {
 			i++
 		case strings.HasPrefix(rest[i], "--host="):
 			opts.Host = strings.TrimPrefix(rest[i], "--host=")
+		case rest[i] == "--json":
+			render.JSON = true
+		case rest[i] == "-q", rest[i] == "--quiet":
+			render.Quiet = true
 		default:
 			return fmt.Errorf("unexpected argument %q", rest[i])
 		}
@@ -234,7 +243,7 @@ func runPlan(args []string) error {
 	problems := config.Validate(dir)
 	if len(problems) > 0 {
 		for _, p := range problems {
-			fmt.Println(p.String())
+			fmt.Fprintln(os.Stderr, p.String())
 		}
 		return fmt.Errorf("%d problem(s) in %s; fix them before planning", len(problems), dir)
 	}
@@ -247,22 +256,11 @@ func runPlan(args []string) error {
 	if err != nil {
 		return err
 	}
-
-	last := ""
-	n := 0
-	for _, s := range steps {
-		if s.Machine != last {
-			if last != "" {
-				fmt.Println()
-			}
-			last = s.Machine
-			n = 0
-			fmt.Printf("%s\n", s.Machine)
-		}
-		n++
-		fmt.Printf("  %d. %-8s %-14s %-12s %s%s\n", n, s.Kind, s.Target, s.Action, s.Detail, ownerSuffix(s.Owners))
+	if render.Quiet && !render.JSON {
+		fmt.Printf("%d step(s)\n", len(steps))
+		return nil
 	}
-	fmt.Printf("\n%d step(s)\n", len(steps))
+	renderPlan(os.Stdout, steps, render)
 	return nil
 }
 

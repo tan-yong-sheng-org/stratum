@@ -41,9 +41,13 @@ stratum plan [dir] [--host NAME]   print the ordered deploy steps
 stratum apply [dir] [--host NAME]  execute the deploy steps
 stratum delete [dir] --host NAME   delete a remote machine
 stratum graph [dir] [--host NAME]  print the ordered component graph
-stratum status [dir] [--host NAME] fleet status
-stratum doctor [dir] [--host NAME] validate config, plugins and secrets
+stratum status [dir] [--host NAME] [--live] fleet status and what to run next
+stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
 ```
+
+Read-only verbs share `--json` (the report as data) and `-q` (summary only).
+`status` adds `--live` to probe each machine over its origin and `--wide`
+for the extra columns of the machine table; `plan` accepts neither.
 
 ## Where the config lives
 
