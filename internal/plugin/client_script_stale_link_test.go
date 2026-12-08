@@ -230,3 +230,40 @@ func TestLinkFailsWhenTheStaleLinkCannotBeDropped(t *testing.T) {
 		}
 	}
 }
+
+// TestLinkClearsTheRecordWhenTheRelinkFails: the stale link was
+// dropped, so the record that described it is wrong now. If it stayed,
+// the kit would see a record whose hash still matches the config and
+// skip the next apply, reporting a link that does not exist.
+func TestLinkClearsTheRecordWhenTheRelinkFails(t *testing.T) {
+	f := newStaleLinkFixture(t, `[{"environmentId":"env-old","label":"dev-box","urls":["https://old.example"]}]`)
+	f.record(t, "dev-box", "env-old", "https://old.example")
+	recordPath := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	hashPath := filepath.Join(f.state, "client-links", "t3", "dev-box.hash")
+	if err := os.WriteFile(hashPath, []byte("hashvalue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The unlink half of the fake CLI works; the link half fails.
+	shim := filepath.Join(f.bin, "t3")
+	body := "#!/usr/bin/env bash\n" +
+		"echo \"$*\" >> \"" + f.calls + "\"\n" +
+		"case \"$1 $2\" in\n" +
+		"  \"environment unlink\") echo \"unlinked\"; exit 0 ;;\n" +
+		"  \"environment link\") echo \"pairing rejected\" >&2; exit 1 ;;\n" +
+		"esac\nexit 2\n"
+	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errb, code := f.run(t, "dev-box")
+	if code != 7 {
+		t.Fatalf("link.sh exited %d, want 7: %s", code, errb)
+	}
+	if _, err := os.Stat(recordPath); !os.IsNotExist(err) {
+		t.Fatalf("the stale record survived a dropped link: %v", err)
+	}
+	if _, err := os.Stat(hashPath); !os.IsNotExist(err) {
+		t.Fatalf("the hash sidecar survived a dropped link: %v", err)
+	}
+}

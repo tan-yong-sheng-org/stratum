@@ -115,6 +115,11 @@ new one is made:
 - When the stale link cannot be dropped, the script fails with exit 7
   and names the id to unlink by hand. It does not attempt the new link,
   because the address conflict is still there.
+- Dropping the stale link also clears its record and its hash sidecar,
+  because both described the link that was just dropped. They are
+  rewritten when the new link succeeds. Leaving them would make the
+  next apply skip the machine - the kit skips a link whose record and
+  hash match the config - and report a link that no longer exists.
 - A link made outside stratum stays the documented blind spot: without
   a record there is nothing that names the stale link.
 

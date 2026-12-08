@@ -174,6 +174,13 @@ except Exception:
 
   if OUT="$("$T3_BIN" environment unlink "$STALE_ID" 2>&1)"; then
     echo "    [note] dropped the stale link $STALE_ID at $SAVED_URL; re-linking at $PAIR_URL"
+    # The record and its hash sidecar described the link that was just
+    # dropped. Leaving them would make the next apply believe the
+    # machine is still linked: the kit skips a link whose record and
+    # hash match the config, so a failed re-link below would leave
+    # stratum reporting a link that no longer exists. The record is
+    # rewritten when the new link succeeds.
+    rm -f "$RECORDED" "$LINKS_DIR/$MACHINE.hash"
   else
     echo "LINK_FAIL: could not drop the stale link $STALE_ID at $SAVED_URL:" >&2
     printf '%s\n' "$OUT" | sed 's/^/  /' >&2
