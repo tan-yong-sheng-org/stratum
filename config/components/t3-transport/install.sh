@@ -292,15 +292,10 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                             body += buf[0][:size]
                             buf[0] = buf[0][size + 2:]
                         return bytes(body)
-                    # Close-delimited body: read until the backend closes.
-                    body = bytearray(buf[0])
-                    buf[0] = b""
-                    while True:
-                        chunk = backend.recv(65536)
-                        if not chunk:
-                            break
-                        body += chunk
-                    return bytes(body)
+                    # Close-delimited body: no length is known, so the
+                    # caller streams it instead of buffering. A response
+                    # that runs to gigabytes would otherwise sit in memory.
+                    return None
 
                 body = read_body()
                 out = [head_lines[0]]
@@ -309,6 +304,31 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                     if low in (b"content-length", b"transfer-encoding", b"connection"):
                         continue
                     out.append(line)
+                if body is None:
+                    # The head has no length and none can be added without
+                    # reading the body, so the response stays
+                    # close-delimited: the client reads until the connection
+                    # ends. Relay the bytes already buffered and then each
+                    # chunk as it arrives. The backend timeout is cleared
+                    # because a stream may legitimately pause (an SSE feed),
+                    # and after the head is on the wire a 502 would corrupt
+                    # it, so a broken socket only ends the stream.
+                    out.append(b"Connection: close")
+                    self.wfile.write(b"\r\n".join(out) + b"\r\n\r\n")
+                    pending, buf[0] = buf[0], b""
+                    backend.settimeout(None)
+                    while True:
+                        try:
+                            if pending:
+                                self.wfile.write(pending)
+                            pending = backend.recv(65536)
+                        except OSError:
+                            break
+                        if not pending:
+                            break
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 out.append(b"Content-Length: %d" % len(body))
                 out.append(b"Connection: close")
                 self.wfile.write(b"\r\n".join(out) + b"\r\n\r\n" + body)
