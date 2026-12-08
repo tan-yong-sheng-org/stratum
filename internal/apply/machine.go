@@ -148,10 +148,25 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
 			continue
 		}
+		// A component that invalidates another one has to say whether it
+		// actually changed anything. The marker is cleared before the
+		// component runs and written by the component itself when it
+		// changed something, so a no-op run invalidates nothing.
+		if len(c.Invalidates) > 0 {
+			if err := clearChangeMarker(mc, runDir, c.Name); err != nil {
+				return fmt.Errorf("component %s: %w", c.Name, err)
+			}
+		}
 		if err := applyComponent(mc, c, runDir, secretsDir); err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
 		recordApplied(mc, lock, c)
+		if len(c.Invalidates) > 0 {
+			changed := changedSinceLastApply(mc, runDir, c.Name)
+			if err := invalidate(mc, c, changed, runDir); err != nil {
+				return fmt.Errorf("component %s: %w", c.Name, err)
+			}
+		}
 	}
 	// The lockfile is written as soon as the components are done, before
 	// the clients run. A client link is a separate concern from what is on

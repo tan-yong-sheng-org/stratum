@@ -91,6 +91,12 @@ type Component struct {
 	Requires      []string `toml:"requires"`
 	Targets       string   `toml:"targets"`
 
+	// Invalidates names the components whose cached state this component
+	// invalidates when it changes something. It is a consequence edge, not
+	// a sequence edge: it does not order the components, it says that the
+	// invalidated component has to be restarted to read the new state.
+	Invalidates []string `toml:"invalidates"`
+
 	// install
 	Install        string `toml:"install"`
 	Uninstall      string `toml:"uninstall"`
@@ -98,6 +104,11 @@ type Component struct {
 
 	// update
 	Update string `toml:"update"`
+
+	// restart re-reads the component's state. It runs when another
+	// component invalidates this one, so a daemon that caches what it read
+	// at boot can pick up the new state.
+	Restart string `toml:"restart"`
 
 	// sync
 	Source      string `toml:"source"`

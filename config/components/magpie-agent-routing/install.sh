@@ -37,12 +37,21 @@ IFS=',' read -ra agent_list <<< "$agents"
 
 routed=0
 failed=0
+routing_changed=false
 for agent in "${agent_list[@]}"; do
   agent="$(printf '%s' "$agent" | sed 's/^ *//;s/ *$//')"
   [ -n "$agent" ] || continue
+  # What the agent is pointed at now, so the run can tell whether the
+  # routing actually changed anything. A no-op routing must not invalidate
+  # the components that cache the provider's state.
+  before="$(magpie "$agent" 2>/dev/null || true)"
   if out="$(magpie "$agent" "$group" 2>&1)"; then
     echo "    [OK] routed $agent -> $group"
     routed=$((routed + 1))
+    after="$(magpie "$agent" 2>/dev/null || true)"
+    if [ "$before" != "$after" ]; then
+      routing_changed=true
+    fi
   else
     # A missing CLI is not a failure of this service: the agent is
     # simply not installed on this machine.
@@ -119,22 +128,37 @@ PY
 if [ -z "$bridge_plan" ]; then
   echo "    [OK] MCP bridge already has the installed agents"
 else
-  changed=0
+  bridge_changed=0
   while IFS=$'\t' read -r bname bagents; do
     [ -n "$bname" ] || continue
     if magpie library mcp agents "$bname" "$bagents" >>/dev/null 2>&1; then
       echo "    [OK] MCP bridge '$bname' -> ${bagents//,/ }"
-      changed=$((changed + 1))
+      bridge_changed=$((bridge_changed + 1))
     else
       echo "    [warn] could not tick MCP bridge '$bname' (magpie library mcp agents failed)" >&2
     fi
   done <<< "$bridge_plan"
 
-  if [ "$changed" -gt 0 ]; then
+  if [ "$bridge_changed" -gt 0 ]; then
     if magpie library sync >>/dev/null 2>&1; then
       echo "    [OK] magpie library sync wrote agent MCP configs"
+      routing_changed=true
     else
       echo "    [warn] magpie library sync failed; agents may need a manual sync" >&2
     fi
+  fi
+fi
+
+# --- tell the kit whether anything changed ---------------------------------
+#
+# The kit uses this to decide whether to invalidate the components that
+# cache the provider's state (the T3 server caches what it read at boot).
+# A run that changed nothing must not bounce them.
+if [ -n "${STRATUM_CHANGE_MARKER:-}" ]; then
+  if [ "$routing_changed" = true ]; then
+    : > "$STRATUM_CHANGE_MARKER"
+    echo "    [OK] routing changed; marked for invalidation"
+  else
+    echo "    [OK] routing unchanged; nothing to invalidate"
   fi
 fi

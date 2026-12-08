@@ -29,6 +29,13 @@ after = ["magpie"]
 # editing this component.
 after_optional = ["pi"]
 
+# The T3 server probes each provider's status and model list when it
+# starts and caches the answer. Routing changes a provider's configuration
+# after that, so the server would keep serving the answer it cached before
+# the routing. This component invalidates t3 when the routing changed
+# something.
+invalidates = ["t3"]
+
 per_machine = ["agents", "group"]
 
 # The check is that the routing took effect, so the probe asks magpie.

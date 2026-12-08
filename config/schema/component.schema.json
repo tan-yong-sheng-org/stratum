@@ -50,6 +50,16 @@
       "default": [],
       "description": "Components that must be present for this one to do anything useful. Not ordered; a hard contract."
     },
+    "invalidates": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Components whose cached state this component invalidates when it changes something. Not ordered; a consequence edge. The kit restarts an invalidated component that has a restart script, and only when this component actually changed something."
+    },
+    "restart": {
+      "type": "string",
+      "description": "Script relative to the component directory that re-reads the component's state. Optional; absent means the component cannot be restarted, so an invalidation that names it is a no-op. The kit runs it when another component invalidates this one."
+    },
     "targets": {
       "type": "string",
       "description": "sync only. Name of an agent component whose directories this sync writes into, so paths are read from that agent's contract instead of hardcoded here. Use \"*\" for every agent-kind component installed on the machine."
@@ -190,7 +200,7 @@
         "properties": {
           "install_version": false, "daemon": false, "container": false,
           "runtime": false, "program": false, "agent": false,
-          "secret_bindings": false, "update": false
+          "secret_bindings": false, "update": false, "restart": false
         }
       }
     },
@@ -202,7 +212,7 @@
           "install_version": false, "daemon": false, "container": false,
           "runtime": false, "source": false, "destination": false,
           "mode": false, "receipt": false, "backup": false,
-          "targets": false, "agent": false, "update": false
+          "targets": false, "agent": false, "update": false, "restart": false
         }
       }
     },

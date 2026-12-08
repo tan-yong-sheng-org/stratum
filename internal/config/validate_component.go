@@ -40,6 +40,7 @@ func (d *Doc) componentRefs() []Problem {
 			{"after", c.After},
 			{"after_optional", c.AfterOptional},
 			{"requires", c.Requires},
+			{"invalidates", c.Invalidates},
 		} {
 			for _, ref := range edge.names {
 				if _, ok := d.Components[ref]; !ok {
