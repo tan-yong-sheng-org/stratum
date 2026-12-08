@@ -278,13 +278,12 @@ func (d *Doc) crossRefs() []Problem {
 				fmt.Sprintf("%s: machine name %q is not a plain file name; client link records are files named after machines", at, name)})
 		}
 
-		if lower := strings.ToLower(name); true {
-			if other, dup := seenMachines[lower]; dup {
-				problems = append(problems, Problem{"config.toml",
-					fmt.Sprintf("%s: machine name %q differs from %q only in case; client link records are files named after machines and would collide", at, name, other)})
-			} else {
-				seenMachines[lower] = name
-			}
+		lower := strings.ToLower(name)
+		if other, dup := seenMachines[lower]; dup {
+			problems = append(problems, Problem{"config.toml",
+				fmt.Sprintf("%s: machine name %q differs from %q only in case; client link records are files named after machines and would collide", at, name, other)})
+		} else {
+			seenMachines[lower] = name
 		}
 
 		switch {

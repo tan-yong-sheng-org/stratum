@@ -250,6 +250,32 @@ func TestUnlinkKeepsAnUnparseableRecord(t *testing.T) {
 	}
 }
 
+// TestUnlinkKeepsEveryCorruptRecord: a second unreadable record must not
+// overwrite the backup an earlier unlink preserved. Each corrupt record
+// gets its own .corrupt.N destination, so both stay available for
+// recovery.
+func TestUnlinkKeepsEveryCorruptRecord(t *testing.T) {
+	f := newUnlinkFixture(t)
+	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	older := rec + ".corrupt"
+	if err := os.WriteFile(older, []byte("older bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, exit := f.run(t, `[{"environmentId":"env-999","label":"dev-box","urls":["https://dev-box.example"]}]`, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q", exit, stdout)
+	}
+	if got, err := os.ReadFile(older); err != nil || string(got) != "older bytes" {
+		t.Fatalf("the earlier corrupt backup was overwritten: %q %v", got, err)
+	}
+	if got, err := os.ReadFile(older + ".1"); err != nil || string(got) != "{not json" {
+		t.Fatalf("the new corrupt record was not preserved beside the old one: %q %v", got, err)
+	}
+}
+
 // TestUnlinkKeepsANonObjectRecord: valid JSON that is not an object
 // (null, a list, a string) is not a link record either - the first
 // parser already treats it as PARSE_ERROR, so the NOT_LINKED path must

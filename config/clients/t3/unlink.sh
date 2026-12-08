@@ -355,9 +355,17 @@ except Exception:
     # the re-link on a host whose environment no longer exists. Move it
     # aside (the data survives for debugging) and drop the sidecars, so
     # the next apply links again.
-    if mv -f "$RECORDED" "$RECORDED.corrupt" 2>/dev/null; then
+    # Each corrupt record gets its own backup: a later unlink must not
+    # overwrite the recovery data an earlier one preserved.
+    DEST="$RECORDED.corrupt"
+    N=0
+    while [ -e "$DEST" ] || [ -L "$DEST" ]; do
+      N=$((N + 1))
+      DEST="$RECORDED.corrupt.$N"
+    done
+    if mv -f "$RECORDED" "$DEST" 2>/dev/null; then
       rm -f "$STATE_DIR/client-links/t3/$WANT.hash" "$STATE_DIR/client-links/t3/$WANT.prehash"
-      echo "    [note] record file $RECORDED was not readable JSON; moved to $RECORDED.corrupt" >&2
+      echo "    [note] record file $RECORDED was not readable JSON; moved to $DEST" >&2
     else
       echo "    [note] record file $RECORDED is not readable JSON and could not be moved aside; leaving it in place" >&2
     fi
