@@ -384,6 +384,13 @@ func Load(dir string) (*Doc, error) {
 	}
 	doc.Config = cfg
 
+	// A config with no [machines] section leaves the map nil, and a stack
+	// that creates a machine assigns into it. TOML leaves an absent table
+	// nil, so the map is allocated here rather than at every use.
+	if doc.Config.Machines == nil {
+		doc.Config.Machines = map[string]Machine{}
+	}
+
 	// Built-in plugins come from the kit directory, not the fleet config
 	// directory (ADR-002). The kit directory falls back to dir when no kit
 	// home is installed, so an unmigrated layout keeps working.

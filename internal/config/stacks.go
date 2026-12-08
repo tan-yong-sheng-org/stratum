@@ -176,6 +176,13 @@ func (d *Doc) applyStack(name string, st *Stack, created map[string]string) erro
 		m, exists := d.Config.Machines[member]
 		declared := d.Provenance.Declared[Ref{Kind: ProvMachine, Machine: member}]
 
+		// A member that names a profile inherits the profile's origin. A
+		// stack that sets a different one is a conflict, not a silent
+		// choice: the machine would land on the wrong provider.
+		if err := d.checkProfileOrigin(name, member, st, st.Machines[member], m, declared, exists); err != nil {
+			return err
+		}
+
 		switch {
 		case declared:
 			m.Components = union(m.Components, resolved.Components)
@@ -191,6 +198,13 @@ func (d *Doc) applyStack(name string, st *Stack, created map[string]string) erro
 			}
 			m.Components = union(m.Components, resolved.Components)
 			m.Clients = union(m.Clients, resolved.Clients)
+			// A stack that contributes to a machine also carries its
+			// profile reference. Without this the reference is dropped
+			// whole, and the machine loses the profile's components
+			// before the profile is ever expanded.
+			if resolved.Profile != "" {
+				m.Profile = resolved.Profile
+			}
 			d.Config.Machines[member] = m
 
 		default:
@@ -213,6 +227,58 @@ func (d *Doc) applyStack(name string, st *Stack, created map[string]string) erro
 		}
 	}
 	return nil
+}
+
+// checkProfileOrigin reports a conflict between a stack's origin and the
+// origin the member's profile names.
+//
+// The profile's origin fills in only when the machine names none of its own,
+// so a stack origin that differs from the profile's would silently win and
+// the machine would land on the wrong provider.
+//
+// The comparison is against the origin the MACHINE resolves to, not against
+// the stack's declared origin. A stack that contributes to a machine
+// declared in config.toml does not set that machine's origin at all - the
+// machine keeps the origin it was declared with, or the profile's - so a
+// stack origin that differs there is not a conflict and must not fail the
+// load.
+func (d *Doc) checkProfileOrigin(stack, member string, st *Stack, over Machine, m Machine, declared, exists bool) error {
+	if over.Profile == "" {
+		return nil
+	}
+	p, ok := d.Config.Profiles[over.Profile]
+	if !ok {
+		// The validator reports the unknown profile.
+		return nil
+	}
+	if p.Origin == "" {
+		return nil
+	}
+	// The origin the machine actually has after this stack's
+	// contribution. For a machine the stack creates, that is the stack's
+	// origin; for a machine declared in config.toml, it is the origin the
+	// machine was declared with, if any.
+	resolved := ""
+	switch {
+	case declared || exists:
+		resolved = originName(m)
+	default:
+		resolved = st.Origin
+	}
+	if resolved == "" {
+		return nil
+	}
+	// A machine that names an origin of its own keeps it. The profile only
+	// fills in a value the machine left empty, so the profile's origin and
+	// the machine's own are not in conflict.
+	if over.Origin != nil && *over.Origin != "" {
+		return nil
+	}
+	if resolved == p.Origin {
+		return nil
+	}
+	return fmt.Errorf("stack %q member %q: origin %q conflicts with %q, which profile %q sets",
+		stack, member, resolved, p.Origin, over.Profile)
 }
 
 // stackMachine resolves one member: the stack's defaults with the member's own
