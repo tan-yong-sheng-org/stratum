@@ -1,6 +1,7 @@
 package status
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -307,8 +308,18 @@ func TestStatusReportsRecordedT3EnvironmentPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := firstClientLink(t, r)
-	if link.State != ClientLinkPresent || link.EnvironmentID != "env-123" {
-		t.Fatalf("link = %+v, want env-123 present", link)
+	if link.State != ClientLinkPresent {
+		t.Fatalf("link = %+v, want present", link)
+	}
+	encoded, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "env-123") {
+		t.Fatalf("status JSON exposed the recorded environment id: %s", encoded)
+	}
+	if description := DescribeClientLink(link); strings.Contains(description, "env-123") {
+		t.Fatalf("status detail exposed the recorded environment id: %s", description)
 	}
 	if link.EnvironmentStatus != "" || link.LastError != "" {
 		t.Fatalf("plain status exposed live fields: %+v", link)

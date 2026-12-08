@@ -34,10 +34,9 @@ const (
 )
 
 // ClientLinkHealth is the safe, displayable health of one control-plane link.
-// It deliberately excludes pairing codes and the full client record.
+// It deliberately excludes pairing codes, environment IDs and the full client record.
 type ClientLinkHealth struct {
 	Client            string          `json:"client"`
-	EnvironmentID     string          `json:"environment_id,omitempty"`
 	State             ClientLinkState `json:"state"`
 	EnvironmentStatus string          `json:"environment_status,omitempty"`
 	LastError         string          `json:"last_error,omitempty"`

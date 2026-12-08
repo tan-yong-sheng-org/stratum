@@ -98,8 +98,8 @@ func inspectClientLinks(d *config.Doc, machines []string, includeLive bool) (map
 				byMachine[machine] = append(byMachine[machine], link)
 				continue
 			}
-			link.EnvironmentID = record.id()
-			if link.EnvironmentID == "" {
+			environmentID := record.id()
+			if environmentID == "" {
 				// link.sh can write an id-less record (no python3 on the
 				// control plane, or a link made before ids were recorded).
 				// It is still a recorded link; it just cannot be checked.
@@ -116,7 +116,7 @@ func inspectClientLinks(d *config.Doc, machines []string, includeLive bool) (map
 				bin = plugin.LocalBin
 			}
 			bins[bin] = true
-			refs = append(refs, clientLinkRef{machine: machine, index: index, bin: bin, id: link.EnvironmentID})
+			refs = append(refs, clientLinkRef{machine: machine, index: index, bin: bin, id: environmentID})
 		}
 	}
 
@@ -366,9 +366,9 @@ func DescribeClientLink(link ClientLinkHealth) string {
 	case ClientLinkNotLinked:
 		return link.Client + " is not linked"
 	case ClientLinkMissing:
-		return fmt.Sprintf("%s environment %s is missing from the T3 environment list", link.Client, link.EnvironmentID)
+		return fmt.Sprintf("%s environment is missing from the T3 environment list", link.Client)
 	case ClientLinkPresent:
-		text := fmt.Sprintf("%s environment %s is present", link.Client, link.EnvironmentID)
+		text := fmt.Sprintf("%s environment is present", link.Client)
 		if link.EnvironmentStatus != "" {
 			text += " (status " + link.EnvironmentStatus + ")"
 		}
