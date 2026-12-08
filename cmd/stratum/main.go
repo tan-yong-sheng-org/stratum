@@ -234,7 +234,7 @@ func runPlan(args []string) error {
 	problems := config.Validate(dir)
 	if len(problems) > 0 {
 		for _, p := range problems {
-			fmt.Println(p.String())
+			fmt.Fprintln(os.Stderr, p.String())
 		}
 		return fmt.Errorf("%d problem(s) in %s; fix them before planning", len(problems), dir)
 	}

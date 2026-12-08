@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
@@ -49,10 +50,16 @@ func Live(d *config.Doc, host string) (*Report, error) {
 			msg := name + ": " + err.Error()
 			r.Problems = append(r.Problems, msg)
 			r.Machines[idx].Notes = append(r.Machines[idx].Notes, "live: "+err.Error())
+			r.Machines[idx].State = StateFailed
 			r.Machines[idx].settle()
 			continue
 		}
 		r.Machines[idx].Probes = probes
+		for _, p := range probes {
+			if !p.OK {
+				r.Problems = append(r.Problems, name+": probe "+p.Component+" failed")
+			}
+		}
 		r.Machines[idx].settle()
 	}
 	r.Summary, r.Next = statusSummary(r.Machines)
@@ -144,7 +151,7 @@ func originForInstance(d *config.Doc, instance string, inst config.Origin, overr
 // envKey mirrors the apply package's secret-safe env encoding, so an
 // origin adapter reads the same variable name from status as from apply.
 func envKey(k string) string {
-	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(k))
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(k))
 }
 
 func runOrigin(script string, args []string, extraEnv map[string]string) (int, error) {
@@ -153,13 +160,27 @@ func runOrigin(script string, args []string, extraEnv map[string]string) (int, e
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	// The adapter runs with the origin's credentials in its environment and
+	// executes the probe on the remote host. Its output is swallowed: the
+	// report needs the exit status, and a diagnostic that echoes an
+	// authenticated request must not reach the terminal or a CI log.
+	// A probe must not hang forever on a wedged machine either.
+	if err := cmd.Start(); err != nil {
+		return -1, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			return 0, nil
+		}
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode(), nil
 		}
 		return -1, err
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill()
+		return -1, fmt.Errorf("timed out after 30s")
 	}
-	return 0, nil
 }

@@ -192,8 +192,10 @@ channel = "beta"
 		t.Fatal(err)
 	}
 	joined := strings.Join(r.Machines[0].Drift, "\n")
-	if !strings.Contains(joined, "drift") && !strings.Contains(joined, "magpie") {
-		t.Fatalf("status did not report magpie drift: %v", r.Machines[0].Drift)
+	// The row's Drift entries name the component and the change; the
+	// "drift" verdict itself is the row's State, asserted below.
+	if !strings.Contains(joined, "magpie") {
+		t.Fatalf("status did not name the drifted component: %v", r.Machines[0].Drift)
 	}
 	if r.Machines[0].State != StateDrift {
 		t.Fatalf("state = %q, want drift", r.Machines[0].State)

@@ -135,6 +135,7 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	if err != nil {
 		row.Components = len(m.Components)
 		row.Notes = append(row.Notes, "component order: "+err.Error())
+		row.State = StateBlocked
 		return row, nil
 	}
 	row.Components = len(ordered)
