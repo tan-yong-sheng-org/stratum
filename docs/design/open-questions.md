@@ -47,6 +47,21 @@ The plan asks for podman on a docker-only host and says nothing about
 the mismatch. **This is a defect in v1**, not just a missing feature: the
 precedence order is backwards for this field.
 
+**Status (2026-12-08): the silent half is fixed.** `config validate` now
+refuses a component that names a container engine the machine does not
+have, naming the machine, the component, the required engine and the
+declared one, so `plan` and `apply` stop before a step that cannot run:
+
+```
+config.toml: machines.dev-box.runtime = "docker" but component "t3" requires "podman"
+```
+
+The field is still overloaded: the check compares two values of the same
+field, so it can refuse a declared contradiction but cannot infer a
+requirement from a component that leaves `runtime` unset. The v2 split
+below is still the shape to build when a real component needs the
+requirement half.
+
 ### What v2 should do
 
 Split the overloaded field into requirement and capability.
