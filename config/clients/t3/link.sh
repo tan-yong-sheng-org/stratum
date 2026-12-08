@@ -106,7 +106,85 @@ else
   echo "    [note] no ~/.t3/userdata yet; skipping the Labs gate"
 fi
 
-# --- 4. link -----------------------------------------------------------------
+# --- 4. drop a stale link at another address ---------------------------------
+#
+# T3 refuses to move a link: `t3 environment link` answers "already linked
+# at another address" when the environment is linked to a different URL.
+# Verified in the upstream sources (apps/server/src/peer/PeerLinks.ts): the
+# rejection is the guard that keeps a link from being repointed by a
+# stranger, so it fires whenever the new address differs from the recorded
+# one.
+#
+# A machine that moved (a new Tailscale name, a published port) therefore
+# cannot be re-linked without dropping the old link first, which used to
+# be a manual fleet step. The link is dropped here, before the token is
+# spent: the pairing token is single-use and is only consumed by the
+# successful `environment link` below, so unlinking first cannot waste it.
+#
+# Only the RECORDED link is dropped, and only when its address differs
+# from the one being linked. A link that is already at this address is
+# left alone, and a link made outside stratum stays invisible here - that
+# is the documented blind spot.
+
+MACHINE="${4:-}"
+# The record path is built from the machine name, so the name must be a
+# plain name: a separator or a ".." component would read outside the
+# links dir. The kit validates config names, but this script is also
+# runnable standalone. A name that is not plain is not a record this
+# script may touch, so no stale link is dropped for it.
+case "$MACHINE" in
+  */*|*\\*|.|..)
+    echo "    [warn] machine name '$MACHINE' is not a plain name; no stale link is dropped"
+    MACHINE=""
+    ;;
+esac
+STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
+LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/t3}"
+RECORDED="$LINKS_DIR/$MACHINE.json"
+
+drop_stale_link() {
+  [ -n "$MACHINE" ] || return 0
+  [ -f "$RECORDED" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  # The recorded URL is the address the old link answers on. A record
+  # without a usable URL names no address, so nothing is dropped: the
+  # link stays where it is and the link below decides.
+  SAVED_URL="$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    u = r.get("url") if isinstance(r, dict) else None
+    print(u if isinstance(u, str) else "")
+except Exception:
+    print("")' "$RECORDED" 2>/dev/null)"
+  [ -n "$SAVED_URL" ] || return 0
+  # The same address: this is the link we are about to (re)confirm, not a
+  # stale one. Leaving it in place keeps the environment id the record
+  # names, so the link below can keep it.
+  [ "$SAVED_URL" != "$PAIR_URL" ] || return 0
+
+  STALE_ID="$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    i = r.get("environment_id") if isinstance(r, dict) else None
+    print(i if isinstance(i, str) else "")
+except Exception:
+    print("")' "$RECORDED" 2>/dev/null)"
+  [ -n "$STALE_ID" ] || return 0
+
+  if OUT="$("$T3_BIN" environment unlink "$STALE_ID" 2>&1)"; then
+    echo "    [note] dropped the stale link $STALE_ID at $SAVED_URL; re-linking at $PAIR_URL"
+  else
+    echo "LINK_FAIL: could not drop the stale link $STALE_ID at $SAVED_URL:" >&2
+    printf '%s\n' "$OUT" | sed 's/^/  /' >&2
+    echo "  Unlink it by hand, then link again: t3 environment unlink $STALE_ID" >&2
+    exit 7
+  fi
+}
+
+drop_stale_link
+
+# --- 5. link -----------------------------------------------------------------
 # The token is single-use and printed by neither side. It is still scrubbed
 # from the error path below, because the CLI echoes its arguments on failure.
 if ! OUT="$("$T3_BIN" environment link "$PAIR_URL" --pairing-code "$TOKEN" --access "$ACCESS" 2>&1)"; then
@@ -118,7 +196,7 @@ fi
 printf '%s\n' "$OUT"
 echo "LINKED: $LABEL -> $PAIR_URL"
 
-# --- 5. record the environment id --------------------------------------------
+# --- 6. record the environment id --------------------------------------------
 #
 # `t3 environment unlink` takes an environment id, not a URL. The id is only
 # knowable after the link registers, so it is looked up here and written to
@@ -128,19 +206,8 @@ echo "LINKED: $LABEL -> $PAIR_URL"
 #
 # A lookup failure is not a link failure: the environment IS linked, and
 # unlink can still find it by URL. The note says so rather than failing.
-MACHINE="${4:-}"
-# The record path is built from the machine name, so the name must be a
-# plain name: a separator or a ".." component would write outside the
-# links dir. The kit validates config names, but this script is also
-# runnable standalone.
-case "$MACHINE" in
-  */*|*\\*|.|..)
-    echo "    [warn] machine name '$MACHINE' is not a plain name; no link record written"
-    MACHINE=""
-    ;;
-esac
+# The machine name was validated above, before the record path was built.
 if [ -n "$MACHINE" ]; then
-  STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
   # The record directory is given by stratum when it runs this script: a
   # source-qualified client ("user/t3", "fleet/t3") keeps its records
   # apart from a same-named client from another source, and only
