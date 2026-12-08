@@ -90,3 +90,39 @@ Verified against a temporary fleet with a stub `t3`: present -> `linked`,
 empty list -> `missing` (drift, exit 1), unreachable + token-bearing
 `lastError` -> `fail` with the token redacted, no record -> `not linked`
 (exit 0), `t3` off PATH -> `unknown`.
+
+## Moving a link to a new address (2026-12-08)
+
+T3 refuses to move a link. `t3 environment link` answers "already linked
+at another address" when the environment is linked to a different URL
+(verified in the upstream sources, `apps/server/src/peer/PeerLinks.ts`:
+the rejection is the guard that keeps a link from being repointed). A
+machine whose address changed - a new Tailscale name, a published port -
+therefore could not be re-linked, and every address change was a manual
+fleet step: unlink by hand, then apply.
+
+`config/clients/t3/link.sh` now drops the stale link itself, before the
+new one is made:
+
+- The recorded link is the only thing it drops, and only when the
+  recorded address differs from the address being linked. A link that
+  already answers there is left alone.
+- The drop happens before the pairing token is spent. The token is
+  single-use and is only consumed by the successful `environment link`,
+  so unlinking first cannot waste it.
+- A record that names no environment id cannot be unlinked by id, so
+  nothing is dropped and the link attempt reports the conflict itself.
+- When the stale link cannot be dropped, the script fails with exit 7
+  and names the id to unlink by hand. It does not attempt the new link,
+  because the address conflict is still there.
+- Dropping the stale link also clears its record and its hash sidecar,
+  because both described the link that was just dropped. They are
+  rewritten when the new link succeeds. Leaving them would make the
+  next apply skip the machine - the kit skips a link whose record and
+  hash match the config - and report a link that no longer exists.
+- A link made outside stratum stays the documented blind spot: without
+  a record there is nothing that names the stale link.
+
+The unlink half of this lives in the client script rather than the kit
+because the pairing URL is minted on the target, so only the script
+knows both the address being linked and the recorded one.
