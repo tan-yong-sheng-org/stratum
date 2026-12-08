@@ -29,18 +29,25 @@ fi
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 RECORDED="$STATE_DIR/client-links/herdr-app/$MACHINE.json"
 
-# Resolve the label: recorded value first, then the plugin default.
+# Resolve the label: recorded value first. Without a record the label is
+# ambiguous: links made before link.sh recorded labels were added as
+# "stratum", newer links as the machine name. Prefer the machine name
+# when Herdr lists it, else the legacy "stratum" default.
 LABEL=""
 if [ -f "$RECORDED" ]; then
   LABEL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("label",""))' "$RECORDED" 2>/dev/null || true)"
 fi
-if [ -z "$LABEL" ]; then
-  LABEL="stratum"
-fi
-
 if ! command -v hc >/dev/null 2>&1; then
   echo "    [OK] hc is not installed; nothing to unlink"
   exit 0
+fi
+if [ -z "$LABEL" ]; then
+  LABEL="$MACHINE"
+  MACHINES="$(hc machine ls --json 2>/dev/null || true)"
+  if ! printf '%s' "$MACHINES" | grep -qF "\"name\":\"$MACHINE\"" \
+    && printf '%s' "$MACHINES" | grep -qF '"name":"stratum"'; then
+    LABEL="stratum"
+  fi
 fi
 
 # Remove the machine by name. hc machine rm forgets the machine; the

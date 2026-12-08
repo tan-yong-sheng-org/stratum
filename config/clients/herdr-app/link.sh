@@ -6,7 +6,7 @@
 #
 # The kit runs remote-link.sh on the target and pipes its output here:
 #
-#   remote-link.sh | link.sh [access] [label] [ssh_config]
+#   remote-link.sh | link.sh [access] [label] [ssh_config] [machine]
 #
 # $3 is the origin's ssh-config Host block (empty when the origin has no
 # ssh-config verb). When present, this script writes it to a temp file and
@@ -21,8 +21,22 @@
 set -uo pipefail
 
 ACCESS="${1:-full-access}"
-LABEL="${2:-stratum}"
 SSH_CONFIG="${3:-}"
+
+# The Herdr machine name must be unique per host. Herdr keeps one flat
+# namespace of machine names, and this script removes any machine already
+# holding the name before adding its own, so a shared name means every
+# link replaces the previous one and the fleet ends up with a single
+# entry. The kit passes the machine name as $4; a per-machine label
+# override wins, and the machine name is the fallback.
+MACHINE="${4:-}"
+LABEL="${2:-}"
+if [ -z "$LABEL" ]; then
+  LABEL="$MACHINE"
+fi
+if [ -z "$LABEL" ]; then
+  LABEL="stratum"
+fi
 
 export PATH="$HOME/.local/bin:$PATH"
 
