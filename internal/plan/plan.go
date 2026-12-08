@@ -29,7 +29,7 @@ type Step struct {
 	// Owners names where this step came from: config.toml for a hand-declared
 	// entry, plus any stacks that contribute it. Empty when no stack is
 	// enabled.
-	Owners []string
+	Owners []string `json:"owners,omitempty"`
 }
 
 // Options narrows a plan.
