@@ -146,15 +146,6 @@
      "type": "string",
      "description": "Origin INSTANCE name from [origins], used by a machine that does not name its own."
     },
-    "runtime": {
-     "type": "string",
-     "enum": [
-      "bare",
-      "podman",
-      "docker"
-     ],
-     "description": "Runtime for a machine that does not name its own."
-    },
     "components": {
      "type": "array",
      "items": {
@@ -171,25 +162,9 @@
      "default": [],
      "description": "Agent components every machine inheriting this profile gets. They are added to the profile's components."
     },
-    "clients": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/plugin_ref"
-     },
-     "default": [],
-     "description": "Client links every machine inheriting this profile creates."
-    },
     "default_agent": {
      "type": "string",
      "description": "Which coding agent a machine that does not name one uses."
-    },
-    "secrets": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     },
-     "default": [],
-     "description": "Secrets every machine inheriting this profile needs."
     }
    }
   },

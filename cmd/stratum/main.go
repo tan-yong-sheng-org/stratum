@@ -208,25 +208,6 @@ func show(dir string) error {
 		fmt.Println()
 	}
 
-	if len(cfg.Profiles) > 0 {
-		fmt.Println("\nprofiles")
-		for _, name := range sortedKeys(cfg.Profiles) {
-			p := cfg.Profiles[name]
-			members := doc.ProfileMachines(name)
-			fmt.Printf("  %-14s components %s", name, strings.Join(p.Components, ","))
-			if len(p.Agents) > 0 {
-				fmt.Printf(" agents %s", strings.Join(p.Agents, ","))
-			}
-			if len(p.Clients) > 0 {
-				fmt.Printf(" clients %s", strings.Join(p.Clients, ","))
-			}
-			if len(members) > 0 {
-				fmt.Printf(" inherited by %s", strings.Join(members, ","))
-			}
-			fmt.Println()
-		}
-	}
-
 	fmt.Println("\nsecrets")
 	for _, name := range sortedKeys(cfg.Secrets) {
 		s := cfg.Secrets[name]

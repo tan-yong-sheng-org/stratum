@@ -276,21 +276,20 @@ func mergeMachine(base, over Machine) Machine {
 	return out
 }
 
-// union appends the items of extra that base does not already have, preserving
-// order. It is how a stack contributes to a machine without duplicating what
-// config.toml or another stack already put there.
-func union(base, extra []string) []string {
-	if len(extra) == 0 {
-		return base
-	}
-	seen := make(map[string]bool, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
-	for _, s := range append(append([]string(nil), base...), extra...) {
-		if s == "" || seen[s] {
-			continue
+// union joins ordered lists, dropping empty and repeated names. It is how
+// stacks and profiles add components without duplicating what another list
+// already contributed.
+func union(lists ...[]string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, list := range lists {
+		for _, name := range list {
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
 		}
-		seen[s] = true
-		out = append(out, s)
 	}
 	return out
 }

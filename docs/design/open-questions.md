@@ -135,8 +135,8 @@ does, the shape above is the shape to build.
 ## 3. Fleet templating
 
 **Built (2026-12-09, issue #11).** `[profiles.<name>]` declares
-`origin`, `runtime`, `components`, `agents`, `clients`, `default_agent`
-and `secrets`; a machine names one with `profile = "<name>"` and adds
+`origin`, `components`, `agents` and `default_agent`; a machine
+names one with `profile = "<name>"` and adds
 only its own deltas. The profile's lists are added to the machine's
 (duplicates dropped); every other field is a default the machine's own
 value replaces. Profiles are a plain list, not a hierarchy, and expand

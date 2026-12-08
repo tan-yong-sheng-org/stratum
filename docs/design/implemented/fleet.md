@@ -265,15 +265,14 @@ writing it out N times means adding one component is N edits, and a
 machine that misses an edit silently diverges. A profile declares the
 common shape once.
 
-`[profiles.<name>]` holds `origin`, `runtime`, `components`, `agents`,
-`clients`, `default_agent` and `secrets`. A machine names one with
+`[profiles.<name>]` holds `origin`, `components`, `agents` and
+`default_agent`. A machine names one with
 `profile = "<name>"` and says only what is different:
 
 ```toml
 [profiles.agent-host]
 components = ["tailscale", "magpie"]
 agents = ["pi"]
-clients = ["t3"]
 default_agent = "pi"
 
 [machines.work1]
@@ -287,8 +286,9 @@ components = ["t3"]   # work2 gets t3; the profile does not
 ```
 
 The profile's lists are ADDED to the machine's: the machine's components
-are the profile's plus its own, with duplicates dropped. Every other
-field is a default the machine's own value replaces. A profile is a
+are the profile's plus its own, with duplicates dropped. The profile's
+origin and default agent fill in only when the machine does not name its
+own value. A profile is a
 plain list, not a hierarchy: it composes lists and does not inherit from
 another profile, so resolution is a single merge with no cycle to
 detect. Profiles expand at load time, before validation, so a plan, a
@@ -300,6 +300,6 @@ machines that inherit it, so the operator sees the blast radius rather
 than one machine at a time.
 
 Verified: `config validate` refuses an unknown profile and names the
-inheritors; `config show` prints the resolved components per machine and
-a profiles section listing each profile's members; unit tests cover the
-merge order, the dedup, the scalar-override rule and the error message.
+inheritors; `config show` and `plan` print the resolved components per
+machine; unit tests cover the merge order, dedup, scalar-override rule,
+stack-member profiles and the error message.

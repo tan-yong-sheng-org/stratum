@@ -11,9 +11,10 @@
 // merge with no cycle to detect.
 //
 // The machine's own fields win over the profile's. Lists are the
-// exception in one direction only: the profile's components, clients,
-// agents and secrets are ADDED to the machine's, because a machine that
-// names a profile means "these plus mine". Every other field replaces.
+// exception in one direction only: the profile's components and agents
+// are ADDED to the machine's, because a machine that names a profile
+// means "these plus mine". The profile's scalars are defaults: they fill
+// in only where the machine names nothing.
 
 package config
 
@@ -55,12 +56,7 @@ func (d *Doc) expandProfiles() {
 // The machine's scalar fields replace the profile's.
 func (p Profile) applyTo(m Machine) Machine {
 	out := m
-	out.Components = unionLists(p.Components, p.Agents, m.Components)
-	out.Clients = unionLists(p.Clients, nil, m.Clients)
-	out.Secrets = unionLists(p.Secrets, nil, m.Secrets)
-	if out.Runtime == "" {
-		out.Runtime = p.Runtime
-	}
+	out.Components = union(p.Components, p.Agents, m.Components)
 	if out.DefaultAgent == "" {
 		out.DefaultAgent = p.DefaultAgent
 	}
@@ -71,33 +67,12 @@ func (p Profile) applyTo(m Machine) Machine {
 	return out
 }
 
-// unionLists joins lists into one, dropping duplicates and keeping the
-// first occurrence of each name.
-//
-// The order is the order the names were declared in, so a plan that
-// prints the components reads in the operator's order rather than in a
-// sorted one: a component's position in the list is a choice.
-func unionLists(lists ...[]string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, list := range lists {
-		for _, name := range list {
-			if name == "" || seen[name] {
-				continue
-			}
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// ProfileMachines returns the machines that inherit the named profile,
+// profileMachines returns the machines that inherit the named profile,
 // sorted by name.
 //
 // It is how the validator says "these machines inherit it", so an unknown
 // profile name comes with the list of the machines that will not resolve.
-func (d *Doc) ProfileMachines(profile string) []string {
+func (d *Doc) profileMachines(profile string) []string {
 	var out []string
 	for name, m := range d.Config.Machines {
 		if m.Profile == profile {
@@ -115,23 +90,22 @@ func (d *Doc) ProfileMachines(profile string) []string {
 // operator expected. The message names the machines that inherit it, so
 // the operator sees the blast radius rather than one machine at a time.
 func (d *Doc) profileRefs() []Problem {
-	var problems []Problem
-	for _, name := range sortedKeys(d.Config.Machines) {
-		m := d.Config.Machines[name]
+	unknown := map[string]bool{}
+	for _, m := range d.Config.Machines {
 		if m.Profile == "" {
 			continue
 		}
-		if _, ok := d.Config.Profiles[m.Profile]; ok {
-			continue
+		if _, ok := d.Config.Profiles[m.Profile]; !ok {
+			unknown[m.Profile] = true
 		}
-		inheritors := d.ProfileMachines(m.Profile)
+	}
+
+	var problems []Problem
+	for _, profile := range sortedKeys(unknown) {
+		inheritors := d.profileMachines(profile)
 		problems = append(problems, Problem{"config.toml",
-			fmt.Sprintf("machines.%s.profile = %q, which is not a profile", name, m.Profile)})
-		if len(inheritors) > 1 {
-			problems = append(problems, Problem{"config.toml",
-				fmt.Sprintf("profile %q is inherited by %d machines: %s",
-					m.Profile, len(inheritors), strings.Join(inheritors, ", "))})
-		}
+			fmt.Sprintf("profile %q is not a profile; inherited by %s",
+				profile, strings.Join(inheritors, ", "))})
 	}
 	return problems
 }

@@ -32,7 +32,6 @@ default_runtime = "bare"
 [profiles.agent-host]
 components = ["tailscale", "magpie"]
 agents = ["pi"]
-clients = ["t3"]
 default_agent = "pi"
 
 [machines.box]
@@ -66,9 +65,6 @@ func TestAProfileAddsItsComponentsToTheMachine(t *testing.T) {
 	if strings.Join(box.Components, ",") != strings.Join(want, ",") {
 		t.Fatalf("box components = %v, want %v", box.Components, want)
 	}
-	if strings.Join(box.Clients, ",") != "t3" {
-		t.Fatalf("box clients = %v, want [t3]", box.Clients)
-	}
 	if box.DefaultAgent != "pi" {
 		t.Fatalf("box default_agent = %q, want pi", box.DefaultAgent)
 	}
@@ -97,27 +93,24 @@ func TestAProfileDoesNotDuplicateAComponentTheMachineAlreadyHas(t *testing.T) {
 	}
 }
 
-// TestAMachineOwnsFieldWinsOverTheProfile: a machine that names its own
-// runtime keeps it. The profile is the default, not the override.
-func TestAMachineOwnsFieldWinsOverTheProfile(t *testing.T) {
+// TestAMachineOwnsItsProfileDefaultAgent: a machine that names its own
+// default agent keeps it; the profile fills in only a missing value.
+func TestAMachineOwnsItsProfileDefaultAgent(t *testing.T) {
 	dir := profileFixture(t)
 	path := filepath.Join(dir, "config.toml")
 	data, _ := os.ReadFile(path)
-	data = []byte(strings.Replace(string(data), "[profiles.agent-host]", "[profiles.agent-host]\nruntime = \"podman\"", 1))
-	data = []byte(strings.Replace(string(data),
-		"[machines.box]\nprofile = \"agent-host\"", "[machines.box]\nprofile = \"agent-host\"\nruntime = \"docker\"", 1))
-	writeFile(t, path, string(data))
+	writeFile(t, path, strings.Replace(string(data),
+		"[machines.box]\nprofile = \"agent-host\"", "[machines.box]\nprofile = \"agent-host\"\ndefault_agent = \"codex\"", 1))
 
 	doc, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := doc.Config.Machines["box"].Runtime; got != "docker" {
-		t.Fatalf("box runtime = %q, want docker", got)
+	if got := doc.Config.Machines["box"].DefaultAgent; got != "codex" {
+		t.Fatalf("box default_agent = %q, want codex", got)
 	}
-	// The machine that names nothing keeps the profile's runtime.
-	if got := doc.Config.Machines["laptop"].Runtime; got != "podman" {
-		t.Fatalf("laptop runtime = %q, want podman", got)
+	if got := doc.Config.Machines["laptop"].DefaultAgent; got != "pi" {
+		t.Fatalf("laptop default_agent = %q, want pi", got)
 	}
 }
 
@@ -134,7 +127,8 @@ func TestAnUnknownProfileIsReportedWithItsMachines(t *testing.T) {
 	problems := Validate(dir)
 	found := false
 	for _, p := range problems {
-		if strings.Contains(p.Msg, `profile = "ghost"`) && strings.Contains(p.Msg, "not a profile") {
+		if strings.Contains(p.Msg, `profile "ghost" is not a profile`) &&
+			strings.Contains(p.Msg, "box, laptop") {
 			found = true
 		}
 	}
@@ -150,7 +144,7 @@ func TestProfileMachinesListsTheInheritors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := strings.Join(doc.ProfileMachines("agent-host"), ",")
+	got := strings.Join(doc.profileMachines("agent-host"), ",")
 	if got != "box,laptop" {
 		t.Fatalf("inheritors = %q, want box,laptop", got)
 	}
@@ -168,7 +162,6 @@ default_runtime = "bare"
 
 [profiles.agent-host]
 components = ["tailscale"]
-clients = ["t3"]
 
 [stacks]
 enabled = ["fleet"]
@@ -204,8 +197,5 @@ profile = "agent-host"
 	}
 	if strings.Join(m.Components, ",") != "tailscale" {
 		t.Fatalf("box-a.components = %v, want [tailscale]", m.Components)
-	}
-	if strings.Join(m.Clients, ",") != "t3" {
-		t.Fatalf("box-a.clients = %v, want [t3]", m.Clients)
 	}
 }

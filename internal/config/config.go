@@ -226,20 +226,13 @@ type Profile struct {
 	// Origin is the origin instance the machine uses, unless the machine
 	// names its own.
 	Origin string `toml:"origin"`
-	// Runtime is the runtime the machine uses, unless the machine names
-	// its own.
-	Runtime string `toml:"runtime"`
 	// Components are the components every inheriting machine gets.
 	Components []string `toml:"components"`
-	// Clients are the clients every inheriting machine links.
-	Clients []string `toml:"clients"`
 	// DefaultAgent is the default coding agent, unless the machine names
 	// its own.
 	DefaultAgent string `toml:"default_agent"`
 	// Agents are the agent-kind components every inheriting machine gets.
 	Agents []string `toml:"agents"`
-	// Secrets are the secrets every inheriting machine needs.
-	Secrets []string `toml:"secrets"`
 }
 
 // EnvPolicy filters the environment passed to a machine. Deny wins over allow.
