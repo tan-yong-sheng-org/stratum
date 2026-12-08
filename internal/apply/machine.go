@@ -148,8 +148,39 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
 			continue
 		}
+		// A component that invalidates another one has to say whether it
+		// actually changed anything. The marker is cleared before the
+		// component runs and written by the component itself when it
+		// changed something, so a no-op run invalidates nothing.
+		if len(c.Invalidates) > 0 {
+			if err := clearChangeMarker(mc, runDir, c.Name); err != nil {
+				return fmt.Errorf("component %s: %w", c.Name, err)
+			}
+		}
 		if err := applyComponent(mc, c, runDir, secretsDir); err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
+		}
+		// The component is recorded as applied only after the invalidation
+		// it caused has succeeded. A failed restart that had already been
+		// recorded would make the next apply skip this component and never
+		// retry the restart, leaving the daemon stale for good.
+		if len(c.Invalidates) > 0 {
+			changed := changedSinceLastApply(mc, runDir, c.Name)
+			if err := invalidate(mc, c, changed, runDir, lock); err != nil {
+				// The component's own change landed but the invalidation
+				// it caused did not. Leaving its old record in place
+				// would make the next apply skip it - the config hash
+				// would still match - and never retry the restart, so
+				// the daemon would stay stale for good.
+				//
+				// Drop its record and persist that, so the next apply
+				// re-runs the component and retries the invalidation.
+				lock.Remove(c.Name)
+				if err := lock.Save(mc.d.Dir); err != nil {
+					fmt.Printf("[warn] could not record the failed invalidation of %s: %v\n", c.Name, err)
+				}
+				return fmt.Errorf("component %s: %w", c.Name, err)
+			}
 		}
 		recordApplied(mc, lock, c)
 	}

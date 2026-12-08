@@ -227,3 +227,23 @@ verbs = ["exists", "snapshot"
 		t.Fatalf("origin step detail = %q, want it to say (no snapshots)", got)
 	}
 }
+
+// TestComponentDetailShowsTheInvalidationEdge: a configure component that
+// invalidates another one says so in the plan, so the dependency is
+// visible before apply and not only after it.
+func TestComponentDetailShowsTheInvalidationEdge(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"router": {Name: "router", Kind: config.KindConfigure, Program: "magpie",
+			Invalidates: []string{"t3"}},
+		"t3": {Name: "t3", Kind: config.KindInstall},
+	}}
+	got := componentDetail(d, d.Components["router"], config.Machine{}, "bare")
+	if !strings.Contains(got, "invalidates t3") {
+		t.Fatalf("detail = %q, want the invalidation edge", got)
+	}
+	// A component that invalidates nothing does not carry the words.
+	plain := componentDetail(d, d.Components["t3"], config.Machine{}, "bare")
+	if strings.Contains(plain, "invalidates") {
+		t.Fatalf("detail = %q, want no invalidation edge", plain)
+	}
+}

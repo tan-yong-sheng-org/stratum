@@ -191,3 +191,65 @@ settle after "would update" proves annoying in practice.
 `stratum update [dir] [--host NAME] [--component NAME] [--dry-run]` shares
 ordering, preflight, origin handling and secret staging with `apply`, but
 filters to components that declare `update`. 80 tests pass (5 new).
+
+## Invalidating a cached component (2026-10)
+
+A `configure` or `sync` component that changes a provider's configuration can
+leave a daemon that cached that configuration at boot serving the old answer.
+The T3 server is the case that forced this: it probes each provider's status
+and model list once, when it starts, and keeps the result. Routing an agent to
+a different magpie group after that leaves the server showing the provider it
+had before.
+
+A component that invalidates another declares the edge in its manifest:
+
+```toml
+invalidates = ["t3"]
+```
+
+This is a consequence edge, not a sequence edge. It does not join the Kahn
+sort, so the component that invalidates another does not have to run after it.
+
+The invalidated component declares how to be restarted:
+
+```toml
+restart = "restart.sh"
+```
+
+The script runs on the machine with no arguments and exits non-zero when the
+restart fails. The kit pushes it the same way it pushes `install.sh`.
+
+The kit restarts an invalidated component only when the component that names
+it changed something. A `configure` or `sync` component learns that through
+`STRATUM_CHANGE_MARKER`: the kit sets it to a path on the machine, and the
+script touches that path when it changed something. The kit removes the marker
+before the run and reads it afterwards. A no-op run does not bounce a healthy
+daemon, which is the whole point.
+
+`t3` ships `restart.sh`, which restarts the server's systemd user unit and
+says so when the unit is absent. `magpie-agent-routing` declares
+`invalidates = ["t3"]` and marks the run only when a routing actually changed.
+
+## T3 service unit is upstream-owned (2026-12)
+
+`config/components/t3/install.sh` used to write `~/.config/systemd/user/t3code.service`
+by hand. Upstream T3 owns that exact path: `t3 service install`, `t3 up` and
+`t3 update` all render and write the same unit from `apps/server/src/cloud/bootService.ts`.
+Two writers, two different templates, and `t3 service status` reported
+"needs an update or repair" forever because the on-disk unit never matched
+upstream's template.
+
+The component now lets upstream install the service. The bind address and
+port go in `~/.t3/userdata/service.env` (`T3CODE_HOST=127.0.0.1`,
+`T3CODE_PORT=3773`), which upstream's `readServiceEnvironment` reads. PATH
+cannot go there (it is a managed name upstream refuses), so provider CLI
+visibility comes from a systemd drop-in at
+`~/.config/systemd/user/t3code.service.d/stratum.conf`.
+
+The uninstall script removes the drop-in and the stratum keys from
+`service.env`. Which keys are stratum's is decided by an ownership list
+(`~/.rb-t3-service-env`), not by the value: install.sh appends a key to
+that list only when it wrote the key itself, so a host that already had
+`T3CODE_HOST=127.0.0.1` keeps it through the uninstall even though the
+value is identical to the one stratum would write. A key on the list is
+updated in place on a later deploy, and the list is removed with it.

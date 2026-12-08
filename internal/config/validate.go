@@ -259,6 +259,7 @@ func (d *Doc) crossRefs() []Problem {
 	problems = append(problems, d.clientRefs()...)
 	problems = append(problems, d.originRefs()...)
 	problems = append(problems, d.stackRefs()...)
+	problems = append(problems, d.profileRefs()...)
 
 	return problems
 }

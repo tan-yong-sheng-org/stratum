@@ -40,6 +40,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Create pacing | [create-pacing](implemented/create-pacing.md#create-pacing-2026-12-06) | only a create is vendor-visible, so only creates are paced |
 | Structured reports, inventory, start/stop | [fleet](implemented/fleet.md#structured-reports-status-inventory-doctor-startstop-2026-12-08) | one report, one renderer, `--json`; declared fleet vs provider account; power verbs |
 | Client link health in status | [client-links](implemented/client-links.md#client-link-health-in-status-2026-12-08) | `status` reads the link record back and reports a link that is gone |
+| Separate record directories per client source | [client-links](implemented/client-links.md#separate-record-directories-per-client-source-2026-12-08) | two same-named clients from different sources keep their own link records |
 | Snapshot verbs | [snapshots](implemented/snapshots.md#snapshot-verbs-reach-the-origin-2026-12-08) | `stratum snapshot save|list` reaches the origin's snapshot verb |
 | Kit status/sync, plugin eject/diff/reset | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | the kit can drift from its source, and a plugin can be ejected and edited |
 

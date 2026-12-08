@@ -117,7 +117,12 @@ fi
 # from config the unlink half cannot recompute.
 MACHINE="${4:-}"
 if [ -n "$MACHINE" ]; then
-  LINKS_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}/client-links/herdr-app"
+  # The record directory is given by stratum when it runs this script: a
+  # source-qualified client ("user/herdr-app") keeps its records apart
+  # from a same-named client from another source, and only stratum knows
+  # which one this is. The default is the unqualified client's directory,
+  # so a script run by hand still works.
+  LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-${STRATUM_STATE_DIR:-$HOME/.config/stratum}/client-links/herdr-app}"
   mkdir -p "$LINKS_DIR"
   RECORDED="$LINKS_DIR/$MACHINE.json"
   printf '{"label": "%s", "host": "%s", "linked_at": "%s"}\n' \
