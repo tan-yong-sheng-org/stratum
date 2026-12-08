@@ -280,6 +280,24 @@ func (d *Doc) crossRefs() []Problem {
 			}
 		}
 
+		// runtime is overloaded: a component names the engine it runs in,
+		// a machine names the engine the host has. When both name one and
+		// they differ, plan would print a step the host cannot run and
+		// apply would fail on it, so the mismatch is refused here instead.
+		// A component that runs bare is fine on any host, and an
+		// unspecified runtime on either side says nothing to compare.
+		for _, comp := range m.Components {
+			c, ok := d.Components[comp]
+			if !ok || m.Runtime == "" || c.Runtime == m.Runtime {
+				continue
+			}
+			if c.Runtime != "podman" && c.Runtime != "docker" {
+				continue
+			}
+			problems = append(problems, Problem{"config.toml", fmt.Sprintf(
+				"%s.runtime = %q but component %q requires %q", at, m.Runtime, comp, c.Runtime)})
+		}
+
 		for _, secret := range m.Secrets {
 			if !registered[secret] {
 				problems = append(problems, Problem{"config.toml",
