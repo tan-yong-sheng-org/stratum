@@ -72,11 +72,16 @@ re-link a machine whose real link state was unknown.
   skip re-linking until `--force` or the client's `unlink` verb runs.
   The record is stratum's source of truth; the client's `status` verb
   remains the way to see the real state.
-- Known limitation: the record directory is keyed by the plugin's own
-  name (the basename of its kit directory), and the client scripts
-  hardcode the same name. Two registrations of same-named clients from
-  different sources (for example the built-in `t3` and a user plugin
-  also named `t3`, enabled together) share one record directory, so
-  their records collide. The fix belongs in the script contract (pass
-  the record directory via env), not in this change; enabling two
-  same-named clients at once is a config smell either way.
+- Known limitation (resolved): the record directory used to be keyed by
+  the plugin's own name (the basename of its kit directory), and the
+  client scripts hardcoded the same name. Two registrations of
+  same-named clients from different sources (for example the built-in
+  `t3` and a user plugin also named `t3`, enabled together) shared one
+  record directory, so their records collided. The fix belongs in the
+  script contract (pass the record directory via env), and that is what
+  now happens: `apply` and `delete` pass `STRATUM_CLIENT_RECORD_DIR`,
+  and the kit's client scripts read it. A source-qualified client keeps
+  its records in `client-links/<source>-<client>`, so two of them no
+  longer collide. A client bundle ejected before this change hardcodes
+  the old path; it keeps the bare directory, and the config check reports
+  the collision so the operator can re-eject it.

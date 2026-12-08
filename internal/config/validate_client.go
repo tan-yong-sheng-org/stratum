@@ -29,14 +29,11 @@ func (d *Doc) clientRefs() []Problem {
 	for _, clientName := range sortedKeys(d.Clients) {
 		c := d.Clients[clientName]
 		at := "clients/" + clientName + "/client.toml"
-		// The record directory is named after the resolved plugin
-		// segment, not the raw key: a namespaced key like user/t3
-		// records under client-links/t3. Validate that segment, the
-		// same way the apply helpers do.
-		segment := filepath.Base(d.PluginDir("clients", clientName))
-		if segment == "." || segment == string(filepath.Separator) || segment == "" {
-			segment = clientName
-		}
+		// The record directory is named after the resolved record
+		// segment, not the raw key: a qualified key like user/t3
+		// records under client-links/user-t3. Validate that segment,
+		// the same way the apply helpers do.
+		segment := d.ClientRecordSegment(clientName)
 		if !plainKeyName(segment) {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("client name %q resolves to record segment %q, which is not a plain file name", clientName, segment)})
@@ -45,8 +42,16 @@ func (d *Doc) clientRefs() []Problem {
 			// built-in): no link record is ever written for it, so it
 			// cannot collide on disk.
 		} else if other, dup := seenSegments[strings.ToLower(segment)]; dup {
-			problems = append(problems, Problem{at,
-				fmt.Sprintf("client %q resolves to record segment %q, already used by %q; link records would collide", clientName, segment, other)})
+			problem := Problem{at,
+				fmt.Sprintf("client %q resolves to record segment %q, already used by %q; link records would collide", clientName, segment, other)}
+			// A qualified client whose scripts predate the record
+			// directory variable keeps the bare segment, because its
+			// record is written there. Say so, and say what fixes it:
+			// the operator has to re-eject the bundle.
+			if strings.Contains(clientName, "/") && !d.clientScriptsUseRecordDir(clientName) {
+				problem.Msg += fmt.Sprintf("; %q comes from a source and needs a record directory of its own, but its scripts do not read STRATUM_CLIENT_RECORD_DIR - re-eject the plugin to update them", clientName)
+			}
+			problems = append(problems, problem)
 		} else {
 			// The record directory is not case-sensitive on every
 			// platform (macOS APFS and HFS+ are by default), so the

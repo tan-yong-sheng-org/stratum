@@ -141,7 +141,12 @@ case "$MACHINE" in
 esac
 if [ -n "$MACHINE" ]; then
   STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
-  LINKS_DIR="$STATE_DIR/client-links/t3"
+  # The record directory is given by stratum when it runs this script: a
+  # source-qualified client ("user/t3", "fleet/t3") keeps its records
+  # apart from a same-named client from another source, and only
+  # stratum knows which one this is. The default is the unqualified
+  # client's directory, so a script run by hand still works.
+  LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/t3}"
   # The lookup is best effort: a failure to read the list is not a
   # failure to link. python3 is checked first, because a missing
   # interpreter looks exactly like an unreadable list.

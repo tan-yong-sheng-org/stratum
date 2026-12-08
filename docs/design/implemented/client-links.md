@@ -34,6 +34,39 @@ means.
 - `Doc.ClientRecordDir` resolves the record directory for apply and
   status alike, so a namespaced client key cannot make them disagree.
 
+## Separate record directories per client source (2026-12-08)
+
+The record directory was named after the plugin's own directory, so two
+clients with the same plugin name from different sources shared one
+directory: `user/t3` and `fleet/t3` both resolved to
+`client-links/t3`, and linking one overwrote the other's record.
+
+The directory now follows the client key:
+
+- `Doc.ClientRecordSegment` resolves the directory name under
+  `client-links/`. A source-qualified key gets a qualified name
+  (`user-t3`, `fleet-t3`); an unqualified key keeps the bare name, so an
+  installed fleet keeps its records where they already are.
+- The record is written by the client's own link script, so the script
+  has to know the directory. `apply` and `delete` pass it as
+  `STRATUM_CLIENT_RECORD_DIR`, and the kit's client scripts read it. The
+  scripts fall back to the old hardcoded path when the variable is
+  absent, so a script run by hand still works and an older script keeps
+  working.
+- A client bundle ejected before this change hardcodes the old path and
+  ignores the variable. Such a client keeps the bare directory, because
+  its record is written there and a different directory would make the
+  record unfindable and the link would be repeated on every apply. The
+  config check reports the collision and names the fix (re-eject the
+  plugin), rather than letting one link silently overwrite another.
+- The record, hash sidecar and sweep helpers all use the qualified
+  segment, so a qualified client's records survive the sweep that clears
+  a deleted machine's records.
+
+Verified with the real scripts and a stub `t3`: two source-qualified
+clients write their records into their own directories, and with no
+variable the scripts still write and remove `client-links/t3`.
+
 ## The doctor client links check (2026-12-08)
 
 `doctor` groups its findings into one check per subject, so the link
