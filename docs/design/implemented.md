@@ -13,6 +13,10 @@ responsibility so each part can grow on its own:
   pacing per provider type and provider cooldowns.
 - [`implemented/client-links.md`](implemented/client-links.md) - reading
   client link records back: link health in `status`.
+- [`implemented/snapshots.md`](implemented/snapshots.md) - the origin
+  snapshot verbs and how the origin's capabilities become visible.
+- [`implemented/kit-and-plugins.md`](implemented/kit-and-plugins.md) - kit
+  drift and sync, plugin eject/diff/reset, agent capabilities.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
@@ -31,11 +35,13 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Kit landings | [fleet](implemented/fleet.md#10-kit-landings-receipt-teardown-scratch-cleanup-implemented-2026-12-02) | receipt, teardown, scratch cleanup |
 | Overnight port | [fleet](implemented/fleet.md#12-overnight-port-read-only-verbs-sync-clients-containers-sources-implemented-2026-12-03) | read-only verbs, sync, clients, containers, sources |
 | Auto-tick MCP bridge | [fleet](implemented/fleet.md#13-auto-tick-mcp-bridge-agents-on-fresh-install-implemented-2026-12-03) | bridge agents tick on a fresh install |
-| kit status / kit sync, plugin verbs, capabilities | [fleet](implemented/fleet.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | kit drift, user plugin overrides, per-machine capabilities |
+| kit status / kit sync, plugin verbs, capabilities | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | kit drift, user plugin overrides, per-machine capabilities |
 | Skip unchanged components | [fleet](implemented/fleet.md#skip-unchanged-components-on-apply-2026-12-05) | `apply` stops reinstalling what is already there (ADR-010) |
 | Create pacing | [create-pacing](implemented/create-pacing.md#create-pacing-2026-12-06) | only a create is vendor-visible, so only creates are paced |
 | Structured reports, inventory, start/stop | [fleet](implemented/fleet.md#structured-reports-status-inventory-doctor-startstop-2026-12-08) | one report, one renderer, `--json`; declared fleet vs provider account; power verbs |
 | Client link health in status | [client-links](implemented/client-links.md#client-link-health-in-status-2026-12-08) | `status` reads the link record back and reports a link that is gone |
+| Snapshot verbs | [snapshots](implemented/snapshots.md#snapshot-verbs-reach-the-origin-2026-12-08) | `stratum snapshot save|list` reaches the origin's snapshot verb |
+| Kit status/sync, plugin eject/diff/reset | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | the kit can drift from its source, and a plugin can be ejected and edited |
 
 ## What ships now
 

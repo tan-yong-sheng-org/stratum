@@ -1,0 +1,252 @@
+package status
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The client link tests live in their own file: they cover one feature
+// (reading a recorded link back) and they are the part of the status
+// suite that grew the fastest.
+
+func TestStatusReportsT3MachineThatIsNotLinked(t *testing.T) {
+	d := load(t, fixture(t))
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkNotLinked || link.Client != "t3" {
+		t.Fatalf("link = %+v, want t3 not_linked", link)
+	}
+	if r.Failed() {
+		t.Fatalf("an unlinked client should be reported without failing status: %+v", r.Problems)
+	}
+}
+
+func TestStatusReportsRecordedT3EnvironmentPresence(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"reachable","lastError":null}]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkPresent {
+		t.Fatalf("link = %+v, want present", link)
+	}
+	encoded, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "env-123") {
+		t.Fatalf("status JSON exposed the recorded environment id: %s", encoded)
+	}
+	if description := DescribeClientLink(link); strings.Contains(description, "env-123") {
+		t.Fatalf("status detail exposed the recorded environment id: %s", description)
+	}
+	if link.EnvironmentStatus != "" || link.LastError != "" {
+		t.Fatalf("plain status exposed live fields: %+v", link)
+	}
+}
+
+// TestStatusKeepsAnUnreadableLinkRecordAsADetail pins the rule that an
+// unverifiable link is not a wrong link: a record file that cannot be
+// read stays a detail, so status does not exit nonzero over it.
+func TestStatusKeepsAnUnreadableLinkRecordAsADetail(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	// A directory where the record file should be: unreadable as a file.
+	record := filepath.Join(dir, "client-links", "t3", "box.json")
+	if err := os.MkdirAll(record, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkUnknown {
+		t.Fatalf("link = %+v, want unknown", link)
+	}
+	if r.Failed() {
+		t.Fatalf("an unreadable link record must not fail status: %+v", r.Problems)
+	}
+}
+
+// TestStatusKeepsAMissingLinkAsDrift pins that a missing environment
+// stays drift through every settle pass: the row must not settle back to
+// ok just because the lockfile had nothing to compare. The fixture has no
+// missing secrets, so nothing else claims the row.
+func TestStatusKeepsAMissingLinkAsDrift(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+
+[origins.work]
+type = "instabox"
+
+[machines.box]
+origin = "work"
+clients = ["t3"]
+`)
+	write(t, filepath.Join(dir, "origins", "instabox", "origin.toml"), `
+name = "instabox"
+version = "1.0.0"
+min_kit_version = 1
+cli = "instabox"
+verbs = ["exists"]
+`)
+	write(t, filepath.Join(dir, "clients", "t3", "client.toml"), `
+name = "t3"
+version = "1.0.0"
+min_kit_version = 1
+local_bin = "t3"
+verbs = ["link", "unlink", "status"]
+`)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Machines[0].State; got != StateDrift {
+		t.Fatalf("row state = %q, want %q", got, StateDrift)
+	}
+}
+
+// TestSettleKeepsLinkDrift pins the mechanism directly: a row that knows
+// a client link is missing settles to drift, not ok, whatever the
+// lockfile had to say.
+func TestSettleKeepsLinkDrift(t *testing.T) {
+	row := MachineRow{Name: "box", linkDrift: true}
+	row.settle()
+	if row.State != StateDrift {
+		t.Fatalf("row state = %q, want %q", row.State, StateDrift)
+	}
+	// Higher-priority findings established before settling still stand
+	// over link drift.
+	for _, state := range []State{StateFailed, StateBlocked, StateMissing} {
+		row = MachineRow{
+			Name:        "box",
+			State:       state,
+			ClientLinks: []ClientLinkHealth{{Client: "t3", State: ClientLinkMissing}},
+		}
+		row.settleLinks(false)
+		row.settle()
+		if row.State != state {
+			t.Errorf("row state = %q after missing link, want existing higher-priority state %q", row.State, state)
+		}
+	}
+}
+
+// TestRedactT3ErrorHidesAPairingCodeInAPath pins that a pairing code
+// travelling in a URL path is redacted: the documented "credential-shaped
+// text redacted" guarantee has to hold for the shape pairing links use.
+func TestRedactT3ErrorHidesAPairingCodeInAPath(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"visit https://host/pair/ABCD1234 to link", "visit https://host/pair/[redacted] to link"},
+		{"https://host/pairing/xYzQ9876543210AbCd", "https://host/pairing/[redacted]"},
+		{"https://host/code/1234", "https://host/code/[redacted]"},
+	}
+	for _, c := range cases {
+		if got := redactT3Error(c.in); got != c.want {
+			t.Errorf("redactT3Error(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestRedactT3ErrorKeepsOrdinaryURLParts pins the other half: a path that
+// holds ids and names is not redacted, or the operator loses the context.
+func TestRedactT3ErrorKeepsOrdinaryURLParts(t *testing.T) {
+	in := "https://host/api/v1/env/abc123"
+	if got := redactT3Error(in); got != in {
+		t.Errorf("redactT3Error(%q) = %q, want it unchanged", in, got)
+	}
+}
+
+func TestStatusReportsT3EnvironmentMissingFromList(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	machine := d.Config.Machines["box"]
+	machine.Components = nil
+	machine.SecretEnv = nil
+	d.Config.Machines["box"] = machine
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkMissing || !r.Failed() {
+		t.Fatalf("link=%+v problems=%v; want a missing link reported as a problem", link, r.Problems)
+	}
+	if got := r.Machines[0].State; got != StateDrift {
+		t.Fatalf("machine state = %q, want %q", got, StateDrift)
+	}
+}
+
+func TestLiveReportsT3StatusAndRedactsCredentialLikeErrors(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	machine := d.Config.Machines["box"]
+	machine.Origin = nil
+	d.Config.Machines["box"] = machine
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"unreachable","lastError":"Authorization: Bearer bearer-secret https://example.test/?token=pair-secret"}]`)
+
+	r, err := Live(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.EnvironmentStatus != "unreachable" || link.LastError == "" || !r.Failed() {
+		t.Fatalf("link=%+v problems=%v; want live failure details", link, r.Problems)
+	}
+	for _, secret := range []string{"bearer-secret", "pair-secret"} {
+		if strings.Contains(link.LastError, secret) {
+			t.Fatalf("lastError leaked %q: %q", secret, link.LastError)
+		}
+	}
+}
+
+// TestStatusKeepsUnverifiableClientLinkAsDetail: a client that cannot be
+// asked (CLI missing, slow or broken) leaves the link unverified, not
+// missing. status reports it but does not fail, because nothing is known
+// to be wrong.
+func TestStatusKeepsUnverifiableClientLinkAsDetail(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3FailingList(t)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkUnknown {
+		t.Fatalf("link = %+v, want unknown", link)
+	}
+	if link.Detail == "" {
+		t.Error("unknown link has no detail explaining why")
+	}
+	if r.Failed() {
+		t.Fatalf("an unverifiable link should not fail status: %+v", r.Problems)
+	}
+}
