@@ -19,24 +19,6 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-// clientRecordDir is the directory a client's link records live in.
-//
-// The directory is named after the client's plugin directory, not after
-// the key it is registered under in the kit. Those differ for a user
-// plugin or a client from another source: the key is namespaced
-// ("user/t3", "<source>/<name>") while the client's own script writes
-// its records under its own name ("client-links/t3"). Using the key
-// would look in a directory the script never creates, so the skip would
-// never engage; and clearing would remove a directory that was never
-// written while the real record survived.
-func clientRecordDir(d *config.Doc, client string) string {
-	segment := filepath.Base(d.PluginDir("clients", client))
-	if segment == "." || segment == string(filepath.Separator) || segment == "" {
-		segment = client
-	}
-	return filepath.Join(d.Dir, "client-links", segment)
-}
-
 // clientHashPath is the path of the sidecar that records which client
 // config produced the link record next to it.
 //
@@ -59,7 +41,7 @@ func clientRecordDir(d *config.Doc, client string) string {
 // access level, label or public URL. Without it the skip would be
 // existence-only and a changed pairing would never take effect.
 func clientHashPath(d *config.Doc, client, machine string) string {
-	return filepath.Join(clientRecordDir(d, client), machine+".hash")
+	return filepath.Join(d.ClientRecordDir(client), machine+".hash")
 }
 
 // clientLinkCurrent reports whether the recorded link still matches the
@@ -84,7 +66,7 @@ func clientHashPath(d *config.Doc, client, machine string) string {
 
 // clientRecordPath is the path of one client's link record for a machine.
 func clientRecordPath(d *config.Doc, client, machine string) string {
-	return filepath.Join(clientRecordDir(d, client), machine+".json")
+	return filepath.Join(d.ClientRecordDir(client), machine+".json")
 }
 
 // invalidateClientLinks drops the hash sidecars of a machine's link
@@ -136,7 +118,7 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 	if !clientLinked(d, client, machine) {
 		return false
 	}
-	dir := clientRecordDir(d, client)
+	dir := d.ClientRecordDir(client)
 	path := filepath.Join(dir, machine+".hash")
 	// The hash sidecar must be a regular file: a symlink there could
 	// make a stale record look current, and the skip signal has to
@@ -210,7 +192,7 @@ func recordClientLink(d *config.Doc, client, machine, configHash string) bool {
 	// The record directory is named after the resolved plugin segment,
 	// which is always a plain name; validate that segment, not the raw
 	// key, so namespaced clients like user/t3 are not rejected.
-	segment := filepath.Base(clientRecordDir(d, client))
+	segment := filepath.Base(d.ClientRecordDir(client))
 	if !recordSafeName(segment) || !recordSafeName(machine) {
 		fmt.Printf("[warn] client %q / machine %q does not resolve to a plain record name; link record not written\n", client, machine)
 		return false
@@ -279,14 +261,14 @@ func clientLinked(d *config.Doc, client, machine string) bool {
 	// (filepath.Base of the plugin dir), which is always a plain name;
 	// validate that segment, not the raw key, so namespaced clients
 	// like user/t3 are not rejected.
-	segment := filepath.Base(clientRecordDir(d, client))
+	segment := filepath.Base(d.ClientRecordDir(client))
 	if !recordSafeName(segment) || !recordSafeName(machine) {
 		return false
 	}
 	// The record directory itself must be a real directory: a symlink
 	// there would let anything outside the state dir decide whether
 	// apply skips a link, and the sweep refuses to delete through it.
-	if info, err := os.Lstat(clientRecordDir(d, client)); err != nil {
+	if info, err := os.Lstat(d.ClientRecordDir(client)); err != nil {
 		return false
 	} else if !info.IsDir() {
 		return false
