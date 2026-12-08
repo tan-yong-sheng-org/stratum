@@ -86,6 +86,10 @@ func countGraphNodes(rows []GraphRow) int {
 
 // Status returns a config-level health report for the selected machines.
 func Status(d *config.Doc, host string) (*Report, error) {
+	return statusReport(d, host, false)
+}
+
+func statusReport(d *config.Doc, host string, includeLiveLinks bool) (*Report, error) {
 	r := &Report{Verb: "status"}
 	machines, err := selectedMachines(d, host)
 	if err != nil {
@@ -118,9 +122,13 @@ func Status(d *config.Doc, host string) (*Report, error) {
 			}
 		}
 	}
+	links, problems, _ := inspectClientLinks(d, machines, includeLiveLinks)
 	for i := range rows {
+		rows[i].ClientLinks = links[rows[i].Name]
+		rows[i].settleLinks(includeLiveLinks)
 		rows[i].settle()
 	}
+	r.Problems = append(r.Problems, problems...)
 	r.Machines = rows
 	r.Summary, r.Next = statusSummary(rows)
 	return r, nil
@@ -150,8 +158,8 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	for _, c := range d.AgentCapabilities(m) {
 		row.Capabilities = append(row.Capabilities, c.Capability+":"+strings.Join(c.Providers, ","))
 	}
-	row.Env = sortedKeysAny(m.Env)
-	for _, k := range sortedKeysAny(m.SecretEnv) {
+	row.Env = sortedKeys(m.Env)
+	for _, k := range sortedKeys(m.SecretEnv) {
 		row.SecretEnv = append(row.SecretEnv, k+"->"+m.SecretEnv[k])
 	}
 
@@ -240,7 +248,9 @@ func Doctor(dir string, host string) (*Report, error) {
 	r.Checks = append(r.Checks, doctorTools(d, machines))
 	r.Checks = append(r.Checks, doctorSecrets(d, machines))
 	r.Checks = append(r.Checks, doctorMachines(d, machines))
-
+	if check, found := doctorClientLinkCheck(d, machines); found {
+		r.Checks = append(r.Checks, check)
+	}
 	ok := 0
 	for _, c := range r.Checks {
 		if c.State == StateOK {
@@ -547,8 +557,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	sort.Strings(out)
 	return out
 }
-
-func sortedKeysAny[V any](m map[string]V) []string { return sortedKeys(m) }
 
 func sortedKeysBool(m map[string]bool) []string {
 	out := make([]string, 0, len(m))

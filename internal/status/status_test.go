@@ -60,7 +60,11 @@ install = "install.sh"
 
 [agent]
 cli = "pi"
+config_dir = "~/.pi/agent"
 capabilities = ["route", "packages", "mcp"]
+package = "pi install {source}"
+route = "pi route {group}"
+dotfiles_dir = "~/.pi/agent"
 `)
 	write(t, filepath.Join(dir, "components", "magpie", "component.toml"), `
 name = "magpie"
@@ -277,4 +281,42 @@ func TestDoctorRejectsMissingConfig(t *testing.T) {
 	if len(r.Checks) == 0 || r.Checks[0].State != StateFailed {
 		t.Fatalf("checks = %+v, want a failed config check", r.Checks)
 	}
+}
+
+func writeT3List(t *testing.T, output string) {
+	t.Helper()
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s' '" + output + "'\n"
+	path := filepath.Join(binDir, "t3")
+	write(t, path, script)
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// writeT3FailingList puts a t3 on PATH that fails, the way a missing,
+// slow or broken client behaves: the recorded link cannot be checked.
+func writeT3FailingList(t *testing.T) {
+	t.Helper()
+	binDir := t.TempDir()
+	path := filepath.Join(binDir, "t3")
+	write(t, path, "#!/bin/sh\necho 'list failed' >&2\nexit 1\n")
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func writeT3LinkRecord(t *testing.T, dir, environmentID string) {
+	t.Helper()
+	write(t, filepath.Join(dir, "client-links", "t3", "box.json"), `{"environment_id":"`+environmentID+`"}`)
+}
+
+func firstClientLink(t *testing.T, r *Report) ClientLinkHealth {
+	t.Helper()
+	if len(r.Machines) != 1 || len(r.Machines[0].ClientLinks) != 1 {
+		t.Fatalf("client link rows = %+v", r.Machines)
+	}
+	return r.Machines[0].ClientLinks[0]
 }

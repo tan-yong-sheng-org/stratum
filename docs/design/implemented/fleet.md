@@ -171,62 +171,6 @@ Live-tested on build-runner: reset bridge to `agents=[]` (pi's
 `agents=['pi']`, pi's `mcp.json` fully restored. Re-run confirmed
 idempotent. 57 tests still green.
 
-## kit status / kit sync, plugin eject/diff/reset, capabilities in status (2026-12-05)
-
-Three additions landed in one session, all verified live:
-
-- **`stratum kit status` / `stratum kit sync`** (`internal/kit`). The kit
-  (built-in plugins + schemas) can drift from its source when a config dir
-  is edited in place. `status` compares the installed kit against its
-  source by SHA-256 content hash per plugin and reports same/added/changed/
-  removed; `sync` mirrors the source into the kit home (removing plugins
-  absent from the source). `schema/` travels with the kit but is not a
-  plugin axis. `[kit].kit_source` in config.toml names the source; the
-  resolver order is config -> `$STRATUM_KIT_SOURCE` -> a self-contained
-  config dir -> `~/.stratum/kit`. Self-sync is refused. Live config sets
-  `kit_source` to the repo `config/`; 17 plugins synced, drift none.
-
-- **`stratum plugin list|eject|diff|reset`** (`internal/plugin`, ADR-004
-  Accepted for these verbs). `eject <axis>/<name>` copies a built-in
-  plugin's whole bundle into the user plugin home as `user/<key>` so the
-  operator can edit it; `diff` compares an installed plugin against its
-  built-in source file by file (empty for a non-ejected plugin, not an
-  error); `reset` restores the built-in and removes the ejected copy,
-  pruning the axis dir when it empties. `list` shows built-in and ejected
-  plugins. Verified live with a marker-script proof: an ejected
-  `components/pi/install.sh` ran on `apply`, and `reset` restored the
-  built-in. `plugin new`/`validate`/`source` stay deferred (ADR-004).
-
-- **`stratum status` shows agent capabilities** (`cap:route,packages,mcp`
-  per machine, from `config.Doc.AgentCapabilities`). Resolves ADR-009's two
-  open questions: the status surface is yes, capability parameters are no.
-
-- **`default_agent` accepts an agent CLI name** (not only a component
-  key). An agent's identity is its executable name
-  (`AgentContract.EffectiveCLI`), so a namespaced `user/pi` plugin keeps
-  `default_agent = "pi"` valid. The CLI-name check runs first; the
-  component-key check is the fallback. Bug found by the eject work: a
-  machine installing `user/pi` failed validation on `default_agent = "pi"`.
-
-- **auth.json placeholder root cause**: the committed template was named
-  `config/auth.json` with `REPLACE_ME` placeholders, and a whole-directory
-  copy of `config/` into `~/.config/stratum/` (the documented path, and
-  what `/tmp/deploy-stratum-config.sh` did) overwrote live secrets. The Go
-  binary never writes auth.json. Fix: `git mv config/auth.json
-  config/auth.example.json`; the repo template is now an example, and
-  live `auth.json` lives only at `~/.config/stratum/auth.json` (mode 600).
-
-- **t3 client records the linked environment id**: the kit passes the
-  machine name as a 4th arg to client `link.sh`; t3's `link.sh` records
-  the environment id from `t3 environment list --json` in
-  `<state>/client-links/t3/<machine>.json`, and `unlink.sh` prefers that
-  id, falling back to matching the machine name. A stale record is dropped
-  after a successful unlink; a record for a still-linked id survives.
-  Closes the "record linked environment id for delete unlink" item from
-  headless-pairing.md. `--from` batch linking stays deferred (it does not
-  fit the per-machine pairing-token flow).
-
-202 tests pass in 8 packages; gofmt and go vet clean.
 
 ## Skip unchanged components on apply (2026-12-05)
 
@@ -302,39 +246,14 @@ inventory parsing/orphans and the start/stop guard rails.
 
 ## Refuse a runtime the host does not have (2026-12-08)
 
-`runtime` is overloaded - a component names the engine it runs in, a
-machine names the engine the host has - and the plan preferred the
-component's choice, so it could print a step the host cannot run.
-`config validate` now compares the two whenever both are set and refuses a
+`runtime` is overloaded: a component names the engine it runs in, a
+machine names the engine the host has, and the plan preferred the
+component's choice - so it could print a step the host cannot run.
+`config validate` now compares the two when both are set and refuses a
 container engine the machine does not declare, naming the machine, the
 component, the required engine and the declared one. `plan` and `apply`
-already validate first, so neither reaches the impossible step.
+validate first, so neither reaches the impossible step.
 
 Verified: a docker machine running a podman component is refused by both
-`stratum config validate` and `stratum plan`; the repo's own config (all
-components bare on a podman host) still validates clean.
-
-## Snapshot verbs reach the origin (2026-12-08)
-
-The origin plugins already implemented `snapshot`, and the schema already
-listed it, but nothing in the kit called it: the only way to get a
-snapshot id was to run the vendor CLI by hand and paste the id into
-`origin_settings.snapshot`.
-
-`stratum snapshot save|list --host NAME` now dispatches the origin's
-snapshot verb the way `start` and `stop` dispatch theirs, and prints the
-origin's answer as it wrote it - an id, or the account's snapshot list.
-`restore` is absent on purpose: creating a machine from a snapshot stays
-declarative through `origin_settings.snapshot`, so the kit keeps one way to
-create a machine.
-
-The origin's declared capabilities are now visible without running
-anything: the plan's origin step says whether the origin can snapshot
-(`origin fake (snapshots)`), and `status --wide` adds an `origin_caps`
-line, so a fleet mixing snapshot-capable and plain origins shows up in one
-report.
-
-Verified against a stub origin: `snapshot save` calls `snapshot save <name>`
-(and `snapshot save <name> <snap-name>` with a name), `snapshot list`
-calls `snapshot list`, an origin without the verb is refused before
-anything runs, and an unknown machine is named in the refusal.
+`stratum config validate` and `stratum plan`; the repo's own config still
+validates clean.

@@ -69,6 +69,17 @@ section 9.
 > under `--host`. Exit codes still follow the report: any failed probe,
 > missing machine or failed doctor check is nonzero.
 >
+> Client links are part of that report (2026-12-08). A machine that declares
+> a `t3` client gets a LINKS column (`linked`, `missing`, `not linked`,
+> `unknown`) and a detail line describing the link. Plain `status` asks
+> `t3 environment list --json` whether the environment still exists;
+> `--live` adds its `status` and `lastError` (credential-shaped text
+> redacted, including a pairing code that travels in a URL path). The
+> recorded environment id is read from the link record to match it against
+> that list, but it is kept out of the report: neither the table, the
+> detail line nor `--json` carries it. No verb links, unlinks or mints
+> anything.
+>
 > `snapshot` is new (2026-12-08): `save` captures a prepared machine
 > through the origin's snapshot verb and prints the origin's answer (the id
 > to put in `origin_settings.snapshot`), `list` lists the account's
@@ -88,9 +99,9 @@ time, each backed by the dry-run `plan` output:
 | `config validate` / `show` | loader + validator | no |
 | `plan [--host]` | `internal/plan` | no |
 | `apply [--host] [--component] [--force] [--dry-run]` | plan + origin/component executors; unchanged components are skipped (ADR-010) | yes |
-| `status [--host]` | origin `info`/`exec` probes | no |
+| `status [--host]` | origin `info`/`exec` probes, `t3 environment list --json` for recorded client links | no |
 | `uninstall --host <m> [--component]` | component `uninstall.sh` | yes |
-| `doctor` | validate + origin `exists`/`reach` + CLI presence | no |
+| `doctor` | validate + origin `exists`/`reach` + CLI presence + `t3 environment list --json` for recorded client links | no |
 
 Rules carried over from magpie's shape:
 
