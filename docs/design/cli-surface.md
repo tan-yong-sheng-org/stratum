@@ -71,12 +71,23 @@ section 9.
 >
 > Client links are part of that report (2026-12-08). A machine that declares
 > a `t3` client gets a LINKS column (`linked`, `missing`, `not linked`,
-> `unknown`) and a detail line with the recorded environment id. Plain
-> `status` asks `t3 environment list --json` whether the environment still
-> exists; `--live` adds its `status` and `lastError` (credential-shaped text
-> redacted, including a pairing code that travels in a URL path). Only the
-> environment id is read from the link record; no verb links, unlinks or
-> mints anything.
+> `unknown`) and a detail line describing the link. Plain `status` asks
+> `t3 environment list --json` whether the environment still exists;
+> `--live` adds its `status` and `lastError` (credential-shaped text
+> redacted, including a pairing code that travels in a URL path). The
+> recorded environment id is read from the link record to match it against
+> that list, but it is kept out of the report: neither the table, the
+> detail line nor `--json` carries it. No verb links, unlinks or mints
+> anything.
+>
+> `snapshot` is new (2026-12-08): `save` captures a prepared machine
+> through the origin's snapshot verb and prints the origin's answer (the id
+> to put in `origin_settings.snapshot`), `list` lists the account's
+> snapshots. `restore` is deliberately absent - creating a machine from a
+> snapshot stays declarative through `origin_settings.snapshot`, so the kit
+> grows no second way to create a machine. The origin's declared
+> capabilities are visible in `plan` (the origin step says whether it can
+> snapshot) and in `status --wide` (an `origin_caps` line).
 
 ### What v2 should do
 
