@@ -21,12 +21,17 @@
 # X-Forwarded-Host (which the edge proxy already provides), and requests
 # identity encoding because the publisher does not forward Content-Encoding.
 #
+# WebSocket upgrades are tunneled as raw bytes after the handshake, so a
+# client that reaches T3 Code over /ws keeps its connection open. The
+# access log never stores a query string: T3 WebSocket URLs carry
+# temporary connection credentials in their parameters.
+#
 # kind = "install".
 
 name = "t3-transport"
 description = "Host-preserving reverse proxy that makes a loopback-bound t3 serve reachable through a sandbox's published port."
 
-version = "1.0.0"
+version = "1.1.0"
 min_kit_version = 1
 kind = "install"
 
