@@ -82,6 +82,9 @@ fi
 # values.
 SERVICE_ENV_DIR="$HOME/.t3/userdata"
 SERVICE_ENV="$SERVICE_ENV_DIR/service.env"
+# The ownership list: the keys this kit wrote into service.env. A key the
+# operator already had is not on it, so the uninstall never removes it.
+SERVICE_ENV_KEYS="$HOME/.rb-t3-service-env"
 mkdir -p "$SERVICE_ENV_DIR"
 
 set_service_env() {

@@ -50,23 +50,28 @@ fi
 # with the same value is not on the list, so it survives the uninstall.
 SERVICE_ENV="$HOME/.t3/userdata/service.env"
 SERVICE_ENV_KEYS="$HOME/.rb-t3-service-env"
-if [ -f "$SERVICE_ENV" ] && [ -f "$SERVICE_ENV_KEYS" ]; then
+if [ -f "$SERVICE_ENV_KEYS" ]; then
   removed=0
-  while IFS= read -r key; do
-    [ -n "$key" ] || continue
-    if grep -q "^${key}=" "$SERVICE_ENV" 2>/dev/null; then
-      sed -i "/^${key}=/d" "$SERVICE_ENV"
-      removed=$((removed + 1))
-    fi
-  done < "$SERVICE_ENV_KEYS"
-  if [ "$removed" -gt 0 ]; then
-    # The file is upstream's, so it stays; only an empty one goes.
-    if ! grep -q '[^[:space:]]' "$SERVICE_ENV" 2>/dev/null; then
-      rm -f "$SERVICE_ENV"
-      echo "    [OK] removed service.env (only stratum's keys were present)"
-    else
-      echo "    [OK] removed stratum's keys from service.env"
+  if [ -f "$SERVICE_ENV" ]; then
+    while IFS= read -r key; do
+      [ -n "$key" ] || continue
+      if grep -q "^${key}=" "$SERVICE_ENV" 2>/dev/null; then
+        sed -i "/^${key}=/d" "$SERVICE_ENV"
+        removed=$((removed + 1))
+      fi
+    done < "$SERVICE_ENV_KEYS"
+    if [ "$removed" -gt 0 ]; then
+      # The file is upstream's, so it stays; only an empty one goes.
+      if ! grep -q '[^[:space:]]' "$SERVICE_ENV" 2>/dev/null; then
+        rm -f "$SERVICE_ENV"
+        echo "    [OK] removed service.env (only stratum's keys were present)"
+      else
+        echo "    [OK] removed stratum's keys from service.env"
+      fi
     fi
   fi
+  # The marker goes whether or not service.env survived: it is what says
+  # stratum owns those keys. Leaving it behind makes a later install
+  # overwrite operator values as if stratum still owned them.
   rm -f "$SERVICE_ENV_KEYS"
 fi
