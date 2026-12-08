@@ -302,48 +302,14 @@ inventory parsing/orphans and the start/stop guard rails.
 
 ## Refuse a runtime the host does not have (2026-12-08)
 
-`runtime` is overloaded - a component names the engine it runs in, a
-machine names the engine the host has - and the plan preferred the
-component's choice, so it could print a step the host cannot run.
-`config validate` now compares the two whenever both are set and refuses a
+`runtime` is overloaded: a component names the engine it runs in, a
+machine names the engine the host has, and the plan preferred the
+component's choice - so it could print a step the host cannot run.
+`config validate` now compares the two when both are set and refuses a
 container engine the machine does not declare, naming the machine, the
 component, the required engine and the declared one. `plan` and `apply`
-already validate first, so neither reaches the impossible step.
+validate first, so neither reaches the impossible step.
 
 Verified: a docker machine running a podman component is refused by both
-`stratum config validate` and `stratum plan`; the repo's own config (all
-components bare on a podman host) still validates clean.
-
-## Client link health in status (2026-12-08)
-
-`stratum apply` records a T3 link in `<state>/client-links/t3/<machine>.json`
-and nothing read it back, so a link unlinked by hand, a revoked credential
-or an offline peer left every verb green. `status` now reads that record
-(environment id only) and asks `t3 environment list --json` whether the
-environment still exists:
-
-- `internal/status/client_links.go`: `ClientLinkHealth` per declared t3
-  client with state `not_linked`, `present`, `missing` or `unknown`. The
-  environment list is parsed tolerantly (the CLI prints upgrade notices on
-  stdout) and bounded by a 30s timeout.
-- `MachineRow.ClientLinks` renders as a LINKS column plus a detail line.
-  A missing environment is drift; a live probe that cannot reach the peer
-  is a failure. `--live` adds `status` and `lastError`, with bearer tokens,
-  URL credentials and query values redacted.
-- Unreachable peers, unreadable records and failed environment-list
-  commands remain details because they are unverifiable, not known to be
-  wrong. A missing environment is reported as drift and causes status to
-  exit nonzero.
-- The report's colours follow the same severities as the row state: a
-  missing link is drift (yellow), a live peer that cannot be reached is a
-  failure (red), an unverifiable link is yellow. A missing link also
-  stays drift through every settle pass, so the row never settles back to
-  `ok`.
-- `Doc.ClientRecordDir` is the one place that resolves the record
-  directory, shared by apply and status, so a namespaced client key cannot
-  make the two disagree.
-
-Verified against a temporary fleet with a stub `t3`: present -> `linked`,
-empty list -> `missing` (drift, exit 1), unreachable + token-bearing
-`lastError` -> `fail` with the token redacted, no record -> `not linked`
-(exit 0), `t3` off PATH -> `unknown`.
+`stratum config validate` and `stratum plan`; the repo's own config still
+validates clean.
