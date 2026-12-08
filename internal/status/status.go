@@ -25,7 +25,7 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 	}
 	for _, name := range machines {
 		m := d.Config.Machines[name]
-		row := GraphRow{Machine: name}
+		row := GraphRow{Machine: name, Origin: originKey(d, m)}
 		ordered, err := plan.OrderComponents(d, m.Components)
 		if err != nil {
 			return nil, fmt.Errorf("machine %s: %w", name, err)

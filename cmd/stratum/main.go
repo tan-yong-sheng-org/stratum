@@ -247,7 +247,7 @@ func runPlan(args []string) error {
 	if err != nil {
 		return err
 	}
-	if render.Quiet {
+	if render.Quiet && !render.JSON {
 		fmt.Printf("%d step(s)\n", len(steps))
 		return nil
 	}

@@ -119,6 +119,20 @@ func TestGraphOrdersComponentsAndShowsEdges(t *testing.T) {
 	for _, s := range steps {
 		byName[s.Name] = s
 	}
+	// The graph is the ordered apply sequence: components in topological
+	// order (magpie, pi, routing here), then the machine's clients appended.
+	// Assert the sequence itself, not just the edges, so a reorder or a
+	// duplicated/misplaced client fails.
+	wantNames := []string{"magpie", "pi", "routing", "t3"}
+	if len(steps) != len(wantNames) {
+		t.Fatalf("graph steps = %d, want %d: %v", len(steps), len(wantNames), steps)
+	}
+	for i, want := range wantNames {
+		if steps[i].Name != want || steps[i].Index != i+1 {
+			t.Errorf("step %d = {Name: %q, Index: %d}, want {Name: %q, Index: %d}",
+				i, steps[i].Name, steps[i].Index, want, i+1)
+		}
+	}
 	if got := byName["magpie"].Edges; len(got) != 1 || got[0] != "after=tailscale" {
 		t.Errorf("magpie edges = %v, want after=tailscale", got)
 	}

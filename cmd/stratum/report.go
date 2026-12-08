@@ -308,7 +308,11 @@ func printMachineDetails(w io.Writer, rows []status.MachineRow, opts renderOptio
 }
 
 func printGraph(w io.Writer, row status.GraphRow) {
-	fmt.Fprintln(w, row.Machine)
+	if row.Origin != "" {
+		fmt.Fprintf(w, "%s  (origin: %s)\n", row.Machine, row.Origin)
+	} else {
+		fmt.Fprintln(w, row.Machine)
+	}
 	nameWidth, detailWidth := 0, 0
 	for _, s := range row.Steps {
 		if len(s.Name) > nameWidth {
@@ -398,7 +402,13 @@ func pad(s string, width int) string {
 // scannable columns; the detail is the reason.
 func renderPlan(w io.Writer, steps []plan.Step, opts renderOptions) {
 	if opts.JSON {
-		b, err := json.MarshalIndent(steps, "", "  ")
+		// Same envelope as the other read-only verbs: verb, payload, summary.
+		r := status.Report{
+			Verb:    "plan",
+			Steps:   steps,
+			Summary: fmt.Sprintf("%d step(s)", len(steps)),
+		}
+		b, err := json.MarshalIndent(r, "", "  ")
 		if err != nil {
 			return
 		}

@@ -1,5 +1,7 @@
 package status
 
+import "github.com/tan-yong-sheng/stratum/internal/plan"
+
 // State is the verdict for one row. The CLI colours it, counts it, and the
 // exit code follows the report's Problems, not the state word.
 type State string
@@ -58,7 +60,10 @@ type GraphStep struct {
 // GraphRow is the graph for one machine.
 type GraphRow struct {
 	Machine string      `json:"machine"`
-	Steps   []GraphStep `json:"steps"`
+	// Origin reads the same way as MachineRow.Origin (type/instance, or the
+	// address) so `graph` and `status` name a machine's origin identically.
+	Origin string      `json:"origin,omitempty"`
+	Steps  []GraphStep `json:"steps"`
 }
 
 // Check is one doctor subject: config, tools, secrets or machines.
@@ -76,6 +81,9 @@ type Report struct {
 	Machines []MachineRow `json:"machines,omitempty"`
 	Graph    []GraphRow   `json:"graph,omitempty"`
 	Checks   []Check      `json:"checks,omitempty"`
+	// Steps carries the ordered plan for `plan`, so its JSON is the same
+	// envelope as every other read-only verb instead of a bare array.
+	Steps    []plan.Step  `json:"steps,omitempty"`
 	Summary  string       `json:"summary"`
 	Next     string       `json:"next,omitempty"`
 	Problems []string     `json:"problems,omitempty"`
