@@ -445,10 +445,26 @@ func (d *Doc) syncArchiveFiles(c *Component) ([]codeFile, bool) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		var data []byte
+		entryType := "file"
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			entryType = "symlink"
+			var target string
+			target, err = os.Readlink(path)
+			data = []byte(target)
+		case info.Mode().IsRegular():
+			data, err = os.ReadFile(path)
+		default:
+			return fmt.Errorf("unsupported archive entry type: %s", path)
+		}
 		if err != nil {
 			return err
 		}
@@ -456,9 +472,10 @@ func (d *Doc) syncArchiveFiles(c *Component) ([]codeFile, bool) {
 		if err != nil {
 			return err
 		}
+		metadata := fmt.Sprintf("%s\x00%o\x00%s", entryType, info.Mode().Perm(), data)
 		out = append(out, codeFile{
 			name: filepath.ToSlash(rel),
-			hash: hashBytes(data),
+			hash: hashBytes([]byte(metadata)),
 		})
 		return nil
 	})

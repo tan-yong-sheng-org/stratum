@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -140,6 +141,48 @@ func TestASyncComponentWithNoInstallScriptStillHasADigest(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "archives", "tree", "a.txt"), "b\n")
 	if before == digestOf(t, dir, "pi", true) {
 		t.Fatal("install digest did not change when the sync tree changed")
+	}
+}
+
+// TestTheSyncArchiveHashCoversEntryMetadata: the sync tar writer preserves
+// symlink targets and permissions, so the digest must distinguish trees
+// that differ only in those properties.
+func TestTheSyncArchiveHashCoversEntryMetadata(t *testing.T) {
+	dir := codeFixture(t)
+	manifest := filepath.Join(dir, "components", "pi", "component.toml")
+	body := readFile(t, manifest)
+	writeFile(t, manifest, replaceOnce(body, `kind = "agent"`, "kind = \"sync\"\nsource = \"archive:tree\"\ndestination = \"dest\"\nmode = \"mirror\""))
+	archive := filepath.Join(dir, "archives", "tree")
+	writeFile(t, filepath.Join(archive, "a.txt"), "same\n")
+	if err := os.Chmod(filepath.Join(archive, "a.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	before := digestOf(t, dir, "pi", true)
+
+	// Changing only the executable bit changes the shipped tree.
+	if err := os.Chmod(filepath.Join(archive, "a.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if after := digestOf(t, dir, "pi", true); before == after {
+		t.Fatal("install digest did not change when an archive entry's permissions changed")
+	}
+
+	// A symlink's target is part of the shipped tree, even when its
+	// contents match a regular file's contents.
+	link := filepath.Join(archive, "link")
+	if err := os.Symlink("a.txt", link); err != nil {
+		t.Fatal(err)
+	}
+	linked := digestOf(t, dir, "pi", true)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other.txt", link); err != nil {
+		t.Fatal(err)
+	}
+	if after := digestOf(t, dir, "pi", true); linked == after {
+		t.Fatal("install digest did not change when an archive symlink target changed")
 	}
 }
 
