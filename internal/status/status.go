@@ -158,8 +158,8 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	for _, c := range d.AgentCapabilities(m) {
 		row.Capabilities = append(row.Capabilities, c.Capability+":"+strings.Join(c.Providers, ","))
 	}
-	row.Env = sortedKeysAny(m.Env)
-	for _, k := range sortedKeysAny(m.SecretEnv) {
+	row.Env = sortedKeys(m.Env)
+	for _, k := range sortedKeys(m.SecretEnv) {
 		row.SecretEnv = append(row.SecretEnv, k+"->"+m.SecretEnv[k])
 	}
 
@@ -557,8 +557,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	sort.Strings(out)
 	return out
 }
-
-func sortedKeysAny[V any](m map[string]V) []string { return sortedKeys(m) }
 
 func sortedKeysBool(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
