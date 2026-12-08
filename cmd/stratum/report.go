@@ -1,17 +1,31 @@
 package main
 
+// Rendering for the read-only verbs. The status package produces data; this
+// file is the only place that turns it into text, so the table, the JSON and
+// the quiet summary always describe the same facts.
+
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 	"github.com/tan-yong-sheng/stratum/internal/status"
 )
 
+type renderOptions struct {
+	JSON  bool
+	Quiet bool
+	Wide  bool
+	Color bool
+}
+
 func runGraph(args []string) error {
 	dirArg, rest := splitDir(args)
-	host, err := hostFlag(rest)
+	host, opts, err := readOnlyFlags(rest)
 	if err != nil {
 		return err
 	}
@@ -23,13 +37,12 @@ func runGraph(args []string) error {
 	if err != nil {
 		return err
 	}
-	printReport(r)
-	return nil
+	return printReport(os.Stdout, r, opts)
 }
 
 func runStatus(args []string) error {
 	dirArg, rest := splitDir(args)
-	host, live, err := statusFlags(rest)
+	host, live, opts, err := statusFlags(rest)
 	if err != nil {
 		return err
 	}
@@ -37,47 +50,26 @@ func runStatus(args []string) error {
 	if err != nil {
 		return err
 	}
+	report := status.Status
 	if live {
-		r, err := status.Live(d, host)
-		if err != nil {
-			return err
-		}
-		printReport(r)
-		if len(r.Problems) > 0 {
-			return fmt.Errorf("status --live found %d problem(s)", len(r.Problems))
-		}
-		return nil
+		report = status.Live
 	}
-	r, err := status.Status(d, host)
+	r, err := report(d, host)
 	if err != nil {
 		return err
 	}
-	printReport(r)
-	return nil
-}
-
-// statusFlags reads --host and --live. --live opts into remote probes; the
-// default stays config-only so status never makes a network call by accident.
-func statusFlags(args []string) (host string, live bool, err error) {
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--host" && i+1 < len(args):
-			host = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--host="):
-			host = strings.TrimPrefix(args[i], "--host=")
-		case args[i] == "--live":
-			live = true
-		default:
-			return "", false, fmt.Errorf("unexpected argument %q", args[i])
-		}
+	if err := printReport(os.Stdout, r, opts); err != nil {
+		return err
 	}
-	return host, live, nil
+	if r.Failed() {
+		return fmt.Errorf("status found %d problem(s)", len(r.Problems))
+	}
+	return nil
 }
 
 func runDoctor(args []string) error {
 	dirArg, rest := splitDir(args)
-	host, err := hostFlag(rest)
+	host, opts, err := readOnlyFlags(rest)
 	if err != nil {
 		return err
 	}
@@ -85,15 +77,32 @@ func runDoctor(args []string) error {
 	if err != nil {
 		return err
 	}
-	printReport(r)
-	if len(r.Problems) > 0 {
-		return fmt.Errorf("doctor found %d problem(s)", len(r.Problems))
+	if err := printReport(os.Stdout, r, opts); err != nil {
+		return err
+	}
+	if r.Failed() {
+		return fmt.Errorf("doctor found %d failed check(s)", failedChecks(r))
 	}
 	return nil
 }
 
-func hostFlag(args []string) (string, error) {
+func failedChecks(r *status.Report) int {
+	if len(r.Checks) == 0 {
+		return len(r.Problems)
+	}
+	n := 0
+	for _, c := range r.Checks {
+		if c.State == status.StateFailed {
+			n++
+		}
+	}
+	return n
+}
+
+// readOnlyFlags parses the flags every read-only verb shares.
+func readOnlyFlags(args []string) (string, renderOptions, error) {
 	host := ""
+	opts := renderOptions{Color: colorEnabled()}
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--host" && i+1 < len(args):
@@ -101,18 +110,353 @@ func hostFlag(args []string) (string, error) {
 			i++
 		case strings.HasPrefix(args[i], "--host="):
 			host = strings.TrimPrefix(args[i], "--host=")
+		case args[i] == "--json":
+			opts.JSON = true
+		case args[i] == "-q", args[i] == "--quiet":
+			opts.Quiet = true
+		case args[i] == "--wide", args[i] == "-v":
+			opts.Wide = true
 		default:
-			return "", fmt.Errorf("unexpected argument %q", args[i])
+			return "", opts, fmt.Errorf("unexpected argument %q", args[i])
 		}
 	}
-	return host, nil
+	return host, opts, nil
 }
 
-func printReport(r *status.Report) {
-	for _, line := range r.Lines {
-		fmt.Println(line)
+// statusFlags adds --live to the shared set. --live opts into remote probes;
+// the default stays config-only so status never makes a network call by
+// accident.
+func statusFlags(args []string) (string, bool, renderOptions, error) {
+	live := false
+	rest := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "--live" {
+			live = true
+			continue
+		}
+		rest = append(rest, a)
 	}
-	for _, problem := range r.Problems {
-		fmt.Fprintln(os.Stderr, "problem: "+problem)
+	host, opts, err := readOnlyFlags(rest)
+	return host, live, opts, err
+}
+
+func printReport(w io.Writer, r *status.Report, opts renderOptions) error {
+	if opts.JSON {
+		b, err := json.MarshalIndent(r, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(w, string(b))
+		return nil
 	}
+	if opts.Quiet {
+		fmt.Fprintln(w, r.Summary)
+		return nil
+	}
+	if len(r.Machines) > 0 {
+		printMachineTable(w, r.Machines, opts)
+	}
+	printMachineDetails(w, r.Machines, opts)
+	for _, row := range r.Graph {
+		printGraph(w, row)
+	}
+	if len(r.Checks) > 0 {
+		printChecks(w, r.Checks, opts)
+	}
+	if len(r.Problems) > 0 {
+		fmt.Fprintln(w, "problems")
+		for _, p := range r.Problems {
+			fmt.Fprintln(w, "  "+p)
+		}
+		fmt.Fprintln(w)
+	}
+	if r.Summary != "" {
+		fmt.Fprintln(w, r.Summary)
+	}
+	if r.Next != "" {
+		fmt.Fprintln(w, "next: "+r.Next)
+	}
+	return nil
+}
+
+func printMachineTable(w io.Writer, rows []status.MachineRow, opts renderOptions) {
+	withRemote := false
+	for _, m := range rows {
+		if m.Remote != "" {
+			withRemote = true
+			break
+		}
+	}
+	headers := []string{"MACHINE", "ORIGIN", "RUNTIME", "COMP", "STATE"}
+	if withRemote {
+		headers = append(headers, "REMOTE")
+	}
+	cells := make([][]string, 0, len(rows))
+	for _, m := range rows {
+		cell := []string{m.Name, m.Origin, m.Runtime, fmt.Sprint(m.Components), string(m.State)}
+		if withRemote {
+			cell = append(cell, m.Remote)
+		}
+		cells = append(cells, cell)
+	}
+	widths := make([]int, len(headers))
+	for i, h := range headers {
+		widths[i] = len(h)
+	}
+	for _, row := range cells {
+		for i, c := range row {
+			if len(c) > widths[i] {
+				widths[i] = len(c)
+			}
+		}
+	}
+	for i, h := range headers {
+		if i == len(headers)-1 {
+			fmt.Fprint(w, h)
+		} else {
+			fmt.Fprint(w, pad(h, widths[i])+"  ")
+		}
+	}
+	fmt.Fprintln(w)
+	for _, row := range cells {
+		for i, c := range row {
+			text := c
+			if i < len(row)-1 {
+				text = pad(c, widths[i])
+			}
+			if headers[i] == "STATE" {
+				text = paint(text, stateColor(status.State(c)), opts.Color)
+			}
+			if i < len(row)-1 {
+				fmt.Fprint(w, text+"  ")
+			} else {
+				fmt.Fprint(w, text)
+			}
+		}
+		fmt.Fprintln(w)
+	}
+	fmt.Fprintln(w)
+}
+
+type fact struct {
+	label string
+	text  string
+}
+
+func machineFacts(m status.MachineRow, wide bool) []fact {
+	var out []fact
+	if len(m.Missing) > 0 {
+		out = append(out, fact{"blocked", fmt.Sprintf("missing %d secret(s): %s", len(m.Missing), strings.Join(m.Missing, ", "))})
+	}
+	for _, d := range m.Drift {
+		out = append(out, fact{"drift", d})
+	}
+	for _, d := range m.Unapplied {
+		out = append(out, fact{"unapplied", d})
+	}
+	for _, p := range m.Probes {
+		if p.OK && !wide {
+			continue
+		}
+		verdict := "ok"
+		label := "probe-ok"
+		if !p.OK {
+			verdict = "FAILED"
+			label = "probe"
+		}
+		out = append(out, fact{label, p.Component + " " + verdict + " (" + p.Command + ")"})
+	}
+	for _, n := range m.Notes {
+		out = append(out, fact{"note", n})
+	}
+	if wide {
+		if len(m.Clients) > 0 {
+			out = append(out, fact{"clients", strings.Join(m.Clients, ", ")})
+		}
+		if len(m.Capabilities) > 0 {
+			out = append(out, fact{"capabilities", strings.Join(m.Capabilities, " ")})
+		}
+		if len(m.Env) > 0 {
+			out = append(out, fact{"env", strings.Join(m.Env, ", ")})
+		}
+		if len(m.SecretEnv) > 0 {
+			out = append(out, fact{"secret_env", strings.Join(m.SecretEnv, ", ")})
+		}
+	}
+	return out
+}
+
+func printMachineDetails(w io.Writer, rows []status.MachineRow, opts renderOptions) {
+	for _, m := range rows {
+		facts := machineFacts(m, opts.Wide)
+		if len(facts) == 0 {
+			continue
+		}
+		fmt.Fprintln(w, m.Name)
+		labelWidth := 0
+		for _, f := range facts {
+			if len(f.label) > labelWidth {
+				labelWidth = len(f.label)
+			}
+		}
+		for _, f := range facts {
+			label := paint(pad(f.label, labelWidth), factColor(f.label), opts.Color)
+			fmt.Fprintf(w, "  %s  %s\n", label, f.text)
+		}
+		fmt.Fprintln(w)
+	}
+}
+
+func printGraph(w io.Writer, row status.GraphRow) {
+	fmt.Fprintln(w, row.Machine)
+	nameWidth, detailWidth := 0, 0
+	for _, s := range row.Steps {
+		if len(s.Name) > nameWidth {
+			nameWidth = len(s.Name)
+		}
+		if len(s.Detail) > detailWidth {
+			detailWidth = len(s.Detail)
+		}
+	}
+	for _, s := range row.Steps {
+		fmt.Fprintf(w, "  %2d  %-*s  %-*s  %s\n", s.Index, nameWidth, s.Name, detailWidth, s.Detail, strings.Join(s.Edges, " "))
+	}
+	fmt.Fprintln(w)
+}
+
+func printChecks(w io.Writer, checks []status.Check, opts renderOptions) {
+	subjectWidth, stateWidth := len("CHECK"), len("STATE")
+	for _, c := range checks {
+		if len(c.Subject) > subjectWidth {
+			subjectWidth = len(c.Subject)
+		}
+		if len(c.State) > stateWidth {
+			stateWidth = len(c.State)
+		}
+	}
+	fmt.Fprintf(w, "%s  %s  %s\n", pad("CHECK", subjectWidth), pad("STATE", stateWidth), "SUMMARY")
+	for _, c := range checks {
+		state := paint(pad(string(c.State), stateWidth), stateColor(c.State), opts.Color)
+		fmt.Fprintf(w, "%s  %s  %s\n", pad(c.Subject, subjectWidth), state, c.Summary)
+		for _, d := range c.Details {
+			fmt.Fprintf(w, "%s  %s  %s\n", pad("", subjectWidth), pad("", stateWidth), d)
+		}
+	}
+	fmt.Fprintln(w)
+}
+
+// colorEnabled is the usual contract: only a terminal gets colour, and
+// NO_COLOR always wins.
+func colorEnabled() bool {
+	if os.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+func stateColor(s status.State) string {
+	switch s {
+	case status.StateOK:
+		return "green"
+	case status.StateDrift:
+		return "yellow"
+	case status.StateBlocked, status.StateMissing, status.StateFailed:
+		return "red"
+	}
+	return ""
+}
+
+func factColor(label string) string {
+	switch label {
+	case "blocked", "probe":
+		return "red"
+	case "drift", "note", "unapplied":
+		return "yellow"
+	}
+	return ""
+}
+
+func paint(s, color string, on bool) string {
+	if !on || color == "" {
+		return s
+	}
+	code := map[string]string{"green": "32", "yellow": "33", "red": "31"}[color]
+	return "\x1b[" + code + "m" + s + "\x1b[0m"
+}
+
+// pad is padding on the visible text. Callers colour after padding so the
+// escape sequence never counts toward the column width.
+func pad(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-len(s))
+}
+
+// renderPlan prints the dry run. The step's machine, kind and target are the
+// scannable columns; the detail is the reason.
+func renderPlan(w io.Writer, steps []plan.Step, opts renderOptions) {
+	if opts.JSON {
+		b, err := json.MarshalIndent(steps, "", "  ")
+		if err != nil {
+			return
+		}
+		fmt.Fprintln(w, string(b))
+		return
+	}
+	origins, clients := 0, 0
+	for _, s := range steps {
+		switch s.Kind {
+		case plan.KindOrigin:
+			origins++
+		case plan.KindClient:
+			clients++
+		}
+	}
+
+	last := ""
+	n := 0
+	kindWidth, targetWidth := 0, 0
+	for _, s := range steps {
+		if len(string(s.Kind)) > kindWidth {
+			kindWidth = len(string(s.Kind))
+		}
+		if len(s.Target) > targetWidth {
+			targetWidth = len(s.Target)
+		}
+	}
+	for _, s := range steps {
+		if s.Machine != last {
+			if last != "" {
+				fmt.Fprintln(w)
+			}
+			last = s.Machine
+			n = 0
+			fmt.Fprintln(w, s.Machine)
+		}
+		n++
+		fmt.Fprintf(w, "  %2d  %-*s  %-*s  %s%s\n", n, kindWidth, s.Kind, targetWidth, s.Target, compactDetail(s.Detail), ownerSuffix(s.Owners))
+	}
+	if len(steps) == 0 {
+		fmt.Fprintln(w, "nothing to do")
+		return
+	}
+	fmt.Fprintf(w, "\n%d machine(s), %d step(s). %d origin(s), %d client(s).\n", countPlanMachines(steps), len(steps), origins, clients)
+}
+
+func countPlanMachines(steps []plan.Step) int {
+	seen := map[string]bool{}
+	for _, s := range steps {
+		seen[s.Machine] = true
+	}
+	return len(seen)
+}
+
+// compactDetail drops the default runtime and version words so the repeated
+// tail of every install step stops crowding out the component name.
+func compactDetail(detail string) string {
+	detail = strings.TrimPrefix(detail, "runtime bare, ")
+	detail = strings.TrimPrefix(detail, "version ")
+	return detail
 }

@@ -21,11 +21,11 @@ const (
 
 // Step is one action a deploy would take.
 type Step struct {
-	Machine string
-	Kind    Kind
-	Target  string
-	Action  string
-	Detail  string
+	Machine string `json:"machine"`
+	Kind    Kind   `json:"kind"`
+	Target  string `json:"target"`
+	Action  string `json:"action"`
+	Detail  string `json:"detail,omitempty"`
 	// Owners names where this step came from: config.toml for a hand-declared
 	// entry, plus any stacks that contribute it. Empty when no stack is
 	// enabled.

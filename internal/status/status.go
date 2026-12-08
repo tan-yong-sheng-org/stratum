@@ -1,6 +1,6 @@
 // Package status implements stratum's read-only reporting verbs: graph,
-// status and doctor. It never runs installers, never prints secret values,
-// and never mutates a machine.
+// status, doctor and inventory. It never runs installers, never prints
+// secret values, and never mutates a machine.
 package status
 
 import (
@@ -16,36 +16,16 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
-// Report is the result of a read-only verb.
-type Report struct {
-	Lines    []string
-	Problems []string
-}
-
 // Graph returns the ordered component graph for the selected machines.
 func Graph(d *config.Doc, host string) (*Report, error) {
-	r := &Report{}
+	r := &Report{Verb: "graph"}
 	machines, err := selectedMachines(d, host)
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range machines {
 		m := d.Config.Machines[name]
-		r.Lines = append(r.Lines, "machine "+name)
-		if m.Origin != nil {
-			inst := d.Config.Origins[*m.Origin]
-			plugin := d.Origins[inst.Type]
-			cli := ""
-			if plugin != nil {
-				cli = plugin.CLI
-			}
-			r.Lines = append(r.Lines, fmt.Sprintf("  origin %s (%s, plugin %s%s)", *m.Origin, inst.Type, inst.Type, cliSuffix(cli)))
-		} else if m.Address != "" {
-			r.Lines = append(r.Lines, "  origin address "+m.Address)
-		} else {
-			r.Lines = append(r.Lines, "  origin none")
-		}
-
+		row := GraphRow{Machine: name}
 		ordered, err := plan.OrderComponents(d, m.Components)
 		if err != nil {
 			return nil, fmt.Errorf("machine %s: %w", name, err)
@@ -53,7 +33,7 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 		for i, compName := range ordered {
 			c := d.Components[compName]
 			if c == nil {
-				r.Lines = append(r.Lines, fmt.Sprintf("  component %02d %-18s <missing manifest>", i+1, compName))
+				row.Steps = append(row.Steps, GraphStep{Index: i + 1, Name: compName, Detail: "missing manifest"})
 				continue
 			}
 			edges := []string{}
@@ -84,73 +64,40 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 			if c.Daemon {
 				detail += "/daemon"
 			}
-			r.Lines = append(r.Lines, fmt.Sprintf("  component %02d %-18s %-24s %s", i+1, compName, detail, strings.Join(edges, " ")))
+			row.Steps = append(row.Steps, GraphStep{Index: i + 1, Name: compName, Detail: detail, Edges: edges})
 		}
 		for _, clientName := range m.Clients {
-			r.Lines = append(r.Lines, "  client    "+clientName)
+			row.Steps = append(row.Steps, GraphStep{Index: len(row.Steps) + 1, Name: clientName, Detail: "client"})
 		}
+		r.Graph = append(r.Graph, row)
 	}
+	r.Summary = fmt.Sprintf("%d machine(s), %d node(s).", len(r.Graph), countGraphNodes(r.Graph))
+	r.Next = "stratum plan"
 	return r, nil
+}
+
+func countGraphNodes(rows []GraphRow) int {
+	n := 0
+	for _, row := range rows {
+		n += len(row.Steps)
+	}
+	return n
 }
 
 // Status returns a config-level health report for the selected machines.
 func Status(d *config.Doc, host string) (*Report, error) {
-	r := &Report{}
+	r := &Report{Verb: "status"}
 	machines, err := selectedMachines(d, host)
 	if err != nil {
 		return nil, err
 	}
+	rows := make([]MachineRow, 0, len(machines))
 	for _, name := range machines {
-		m := d.Config.Machines[name]
-		r.Lines = append(r.Lines, "machine "+name)
-		r.Lines = append(r.Lines, "  origin   "+originSummary(d, m))
-		r.Lines = append(r.Lines, "  runtime  "+runtimeOf(d, m))
-		ordered, err := plan.OrderComponents(d, m.Components)
+		row, err := statusRow(d, name)
 		if err != nil {
-			r.Problems = append(r.Problems, name+": "+err.Error())
-		} else {
-			r.Lines = append(r.Lines, fmt.Sprintf("  components %d ordered: %s", len(ordered), strings.Join(ordered, ", ")))
+			return nil, err
 		}
-		if len(m.Clients) > 0 {
-			r.Lines = append(r.Lines, "  clients  "+strings.Join(m.Clients, ", "))
-		}
-		// Capabilities: what the machine's agents can be asked to do, and
-		// which agent provides each. ADR-009 keeps the set open, so this
-		// reports whatever the manifests declare.
-		if caps := d.AgentCapabilities(m); len(caps) > 0 {
-			parts := make([]string, 0, len(caps))
-			for _, c := range caps {
-				parts = append(parts, c.Capability+":"+strings.Join(c.Providers, ","))
-			}
-			r.Lines = append(r.Lines, "  capabilities "+strings.Join(parts, " "))
-		}
-		if len(m.Env) > 0 {
-			keys := sortedKeysAny(m.Env)
-			r.Lines = append(r.Lines, "  env      "+strings.Join(keys, ", "))
-		}
-		if len(m.SecretEnv) > 0 {
-			pairs := make([]string, 0, len(m.SecretEnv))
-			for _, k := range sortedKeysAny(m.SecretEnv) {
-				pairs = append(pairs, k+"->"+m.SecretEnv[k])
-			}
-			r.Lines = append(r.Lines, "  secret_env "+strings.Join(pairs, ", "))
-		}
-
-		secrets := requiredSecrets(d, m, ordered)
-		states := secretStates(d, secrets)
-		missing := []string{}
-		for _, s := range secrets {
-			state := states[s]
-			if state == "missing" {
-				missing = append(missing, s)
-			}
-		}
-		if len(secrets) > 0 {
-			r.Lines = append(r.Lines, "  secrets  "+strings.Join(secrets, ", ")+" (values not shown)")
-		}
-		if len(missing) > 0 {
-			r.Problems = append(r.Problems, name+": missing required secret(s): "+strings.Join(missing, ", "))
-		}
+		rows = append(rows, row)
 	}
 
 	// Drift: what the config says against what the lockfile says was
@@ -160,35 +107,111 @@ func Status(d *config.Doc, host string) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range machines {
-		var mine []string
+	for i := range rows {
 		for _, f := range drift.Findings {
-			if f.Machine == name {
-				mine = append(mine, fmt.Sprintf("  %-22s %-10s %s", f.Component, f.Kind, f.Detail))
+			if f.Machine == rows[i].Name {
+				if f.Kind == DriftUnrecorded {
+					rows[i].Unapplied = append(rows[i].Unapplied, driftLine(f))
+				} else {
+					rows[i].Drift = append(rows[i].Drift, driftLine(f))
+				}
 			}
 		}
-		if len(mine) == 0 {
-			r.Lines = append(r.Lines, "machine "+name+"  drift: none")
-			continue
-		}
-		r.Lines = append(r.Lines, "machine "+name+"  drift:")
-		r.Lines = append(r.Lines, mine...)
 	}
+	for i := range rows {
+		rows[i].settle()
+	}
+	r.Machines = rows
+	r.Summary, r.Next = statusSummary(rows)
 	return r, nil
 }
 
-// Doctor checks config validity, plugin prerequisites and secret availability.
-func Doctor(dir string, host string) (*Report, error) {
-	r := &Report{}
-	problems := config.Validate(dir)
-	for _, p := range problems {
-		r.Problems = append(r.Problems, p.String())
+// statusRow collects the config-side facts about one machine.
+func statusRow(d *config.Doc, name string) (MachineRow, error) {
+	m := d.Config.Machines[name]
+	row := MachineRow{Name: name, Origin: originKey(d, m), Runtime: runtimeOf(d, m)}
+
+	ordered, err := plan.OrderComponents(d, m.Components)
+	if err != nil {
+		row.Components = len(m.Components)
+		row.Notes = append(row.Notes, "component order: "+err.Error())
+		return row, nil
 	}
-	if len(problems) > 0 {
-		r.Lines = append(r.Lines, fmt.Sprintf("config validation: %d problem(s)", len(problems)))
+	row.Components = len(ordered)
+
+	row.Clients = append(row.Clients, m.Clients...)
+	for _, c := range d.AgentCapabilities(m) {
+		row.Capabilities = append(row.Capabilities, c.Capability+":"+strings.Join(c.Providers, ","))
+	}
+	row.Env = sortedKeysAny(m.Env)
+	for _, k := range sortedKeysAny(m.SecretEnv) {
+		row.SecretEnv = append(row.SecretEnv, k+"->"+m.SecretEnv[k])
+	}
+
+	secrets := requiredSecrets(d, m, ordered)
+	states := secretStates(d, secrets)
+	for _, s := range secrets {
+		if states[s] != "set" {
+			row.Missing = append(row.Missing, s)
+		}
+	}
+	return row, nil
+}
+
+// statusSummary is the one-line verdict and the one command to run next.
+func statusSummary(rows []MachineRow) (summary, next string) {
+	counts := countStates(rows)
+	unapplied := 0
+	for _, m := range rows {
+		if len(m.Unapplied) > 0 {
+			unapplied++
+		}
+	}
+	parts := []string{fmt.Sprintf("%d machine(s)", len(rows))}
+	for _, state := range []State{StateOK, StateDrift, StateBlocked, StateMissing} {
+		if counts[state] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[state], state))
+		}
+	}
+	if unapplied > 0 {
+		parts = append(parts, fmt.Sprintf("%d unapplied", unapplied))
+	}
+	summary = strings.Join(parts, ", ") + "."
+
+	switch {
+	case counts[StateMissing] > 0:
+		next = "stratum apply (the config declares machines the provider does not have)"
+	case counts[StateBlocked] > 0:
+		next = "stratum doctor (fix what blocks the deploy)"
+	case unapplied > 0:
+		next = "stratum plan (review the drift, then apply)"
+	default:
+		next = ""
+	}
+	return summary, next
+}
+
+// Doctor checks config validity, plugin prerequisites, secrets and machine
+// readiness. Each is one Check, so a failure is one fact, not one line per
+// machine that inherits it.
+func Doctor(dir string, host string) (*Report, error) {
+	r := &Report{Verb: "doctor"}
+	if problems := config.Validate(dir); len(problems) > 0 {
+		details := make([]string, 0, len(problems))
+		for _, p := range problems {
+			details = append(details, p.String())
+			r.Problems = append(r.Problems, p.String())
+		}
+		r.Checks = append(r.Checks, Check{
+			Subject: "config",
+			State:   StateFailed,
+			Summary: fmt.Sprintf("%d problem(s)", len(problems)),
+			Details: details,
+		})
+		r.Summary = "1 check, 1 failed. Fix the config before anything else can run."
+		r.Next = "stratum config validate"
 		return r, nil
 	}
-	r.Lines = append(r.Lines, "config validation: ok")
 
 	d, err := config.Load(dir)
 	if err != nil {
@@ -199,6 +222,33 @@ func Doctor(dir string, host string) (*Report, error) {
 		return nil, err
 	}
 
+	r.Checks = append(r.Checks, Check{
+		Subject: "config",
+		State:   StateOK,
+		Summary: fmt.Sprintf("%d origin(s), %d machine(s), %d secret(s)",
+			len(d.Config.Origins), len(machines), len(d.Config.Secrets)),
+	})
+	r.Checks = append(r.Checks, doctorTools(d, machines))
+	r.Checks = append(r.Checks, doctorSecrets(d, machines))
+	r.Checks = append(r.Checks, doctorMachines(d, machines))
+
+	ok := 0
+	for _, c := range r.Checks {
+		if c.State == StateOK {
+			ok++
+		}
+	}
+	if r.Failed() {
+		r.Summary = fmt.Sprintf("%d checks, %d failed.", len(r.Checks), len(r.Checks)-ok)
+		r.Next = "fix the failed checks above, then run stratum doctor again"
+	} else {
+		r.Summary = fmt.Sprintf("%d checks, all ok.", len(r.Checks))
+		r.Next = "stratum plan"
+	}
+	return r, nil
+}
+
+func doctorTools(d *config.Doc, machines []string) Check {
 	usedOrigins := map[string]bool{}
 	usedRuntimes := map[string]bool{}
 	usedClients := map[string]bool{}
@@ -213,74 +263,136 @@ func Doctor(dir string, host string) (*Report, error) {
 		}
 	}
 
+	c := Check{Subject: "tools", State: StateOK}
+	found := []string{}
+	failed := 0
+	fail := func(format string, args ...any) {
+		c.State = StateFailed
+		c.Details = append(c.Details, fmt.Sprintf(format, args...))
+		failed++
+	}
+
 	for _, typ := range sortedKeysBool(usedOrigins) {
 		p := d.Origins[typ]
 		if p == nil {
-			r.Problems = append(r.Problems, "origin plugin "+typ+" manifest missing")
+			fail("origin %s: manifest missing", typ)
 			continue
 		}
 		if p.CLI == "" || p.CLI == "none" {
-			r.Lines = append(r.Lines, "origin "+typ+": self-contained (cli none)")
+			c.Details = append(c.Details, "origin "+typ+": self-contained")
+			found = append(found, typ)
 			continue
 		}
 		if path, err := exec.LookPath(p.CLI); err == nil {
-			r.Lines = append(r.Lines, "origin "+typ+": cli "+p.CLI+" at "+path)
+			c.Details = append(c.Details, "origin "+typ+": "+path)
+			found = append(found, p.CLI)
 		} else {
-			r.Problems = append(r.Problems, "origin "+typ+": cli "+p.CLI+" not on PATH")
+			fail("origin %s: cli %s not on PATH", typ, p.CLI)
 		}
 	}
-
 	for _, rt := range sortedKeysBool(usedRuntimes) {
 		switch rt {
 		case "", "bare":
 			continue
 		case "podman", "docker":
 			if path, err := exec.LookPath(rt); err == nil {
-				r.Lines = append(r.Lines, "runtime "+rt+": "+path)
+				c.Details = append(c.Details, "runtime "+rt+": "+path)
+				found = append(found, rt)
 			} else {
-				r.Problems = append(r.Problems, "runtime "+rt+" not on PATH")
+				fail("runtime %s: not on PATH", rt)
 			}
 		default:
-			r.Problems = append(r.Problems, "unknown runtime "+rt)
+			fail("runtime %s: unknown", rt)
 		}
 	}
-
-	for _, clientName := range sortedKeysBool(usedClients) {
-		c := d.Clients[clientName]
-		if c == nil {
-			r.Problems = append(r.Problems, "client "+clientName+" manifest missing")
+	for _, name := range sortedKeysBool(usedClients) {
+		cl := d.Clients[name]
+		if cl == nil {
+			fail("client %s: manifest missing", name)
 			continue
 		}
-		if c.LocalBin == "" {
-			r.Lines = append(r.Lines, "client "+clientName+": no local binary declared")
+		if cl.LocalBin == "" {
+			c.Details = append(c.Details, "client "+name+": no local binary declared")
 			continue
 		}
-		if path, err := exec.LookPath(c.LocalBin); err == nil {
-			r.Lines = append(r.Lines, "client "+clientName+": "+c.LocalBin+" at "+path)
+		if path, err := exec.LookPath(cl.LocalBin); err == nil {
+			c.Details = append(c.Details, "client "+name+": "+path)
+			found = append(found, cl.LocalBin)
 		} else {
-			r.Problems = append(r.Problems, "client "+clientName+": "+c.LocalBin+" not on PATH")
+			fail("client %s: %s not on PATH", name, cl.LocalBin)
 		}
 	}
 
+	if failed > 0 {
+		c.Summary = fmt.Sprintf("%d of %d missing", failed, failed+len(found))
+	} else {
+		c.Summary = strings.Join(found, ", ")
+	}
+	return c
+}
+
+func doctorSecrets(d *config.Doc, machines []string) Check {
+	required := map[string]bool{}
 	for _, name := range machines {
 		m := d.Config.Machines[name]
 		ordered, err := plan.OrderComponents(d, m.Components)
 		if err != nil {
-			r.Problems = append(r.Problems, name+": "+err.Error())
 			continue
 		}
-		secrets := requiredSecrets(d, m, ordered)
-		states := secretStates(d, secrets)
-		for _, s := range secrets {
-			if states[s] == "missing" {
-				r.Problems = append(r.Problems, name+": secret "+s+" is not resolvable")
-			}
+		for _, s := range requiredSecrets(d, m, ordered) {
+			required[s] = true
 		}
 	}
-	if len(r.Problems) == 0 {
-		r.Lines = append(r.Lines, "doctor: ok")
+
+	c := Check{Subject: "secrets", State: StateOK}
+	names := sortedKeysBool(required)
+	states := secretStates(d, names)
+	missing := []string{}
+	for _, s := range names {
+		if states[s] != "set" {
+			missing = append(missing, s)
+		}
 	}
-	return r, nil
+	c.Summary = fmt.Sprintf("%d of %d resolvable", len(names)-len(missing), len(names))
+	if len(missing) > 0 {
+		c.State = StateFailed
+		c.Details = append(c.Details, "missing: "+strings.Join(missing, ", "))
+		c.Details = append(c.Details, "add the values to auth.json (secrets.<name>) or the secret's source")
+	}
+	return c
+}
+
+func doctorMachines(d *config.Doc, machines []string) Check {
+	c := Check{Subject: "machines", State: StateOK}
+	blocked := 0
+	for _, name := range machines {
+		m := d.Config.Machines[name]
+		ordered, err := plan.OrderComponents(d, m.Components)
+		if err != nil {
+			c.State = StateFailed
+			blocked++
+			c.Details = append(c.Details, name+": "+err.Error())
+			continue
+		}
+		states := secretStates(d, requiredSecrets(d, m, ordered))
+		missing := []string{}
+		for _, s := range sortedKeys(states) {
+			if states[s] != "set" {
+				missing = append(missing, s)
+			}
+		}
+		if len(missing) > 0 {
+			c.State = StateFailed
+			blocked++
+			c.Details = append(c.Details, fmt.Sprintf("%s  needs %s", name, strings.Join(missing, ", ")))
+		}
+	}
+	if blocked > 0 {
+		c.Summary = fmt.Sprintf("%d of %d blocked", blocked, len(machines))
+	} else {
+		c.Summary = fmt.Sprintf("%d ready", len(machines))
+	}
+	return c
 }
 
 func selectedMachines(d *config.Doc, host string) ([]string, error) {
@@ -293,23 +405,41 @@ func selectedMachines(d *config.Doc, host string) ([]string, error) {
 	return sortedKeys(d.Config.Machines), nil
 }
 
-func originSummary(d *config.Doc, m config.Machine) string {
+// originKey is how a machine's origin reads in the table: type/instance,
+// so two instabox accounts are distinguishable at a glance.
+func originKey(d *config.Doc, m config.Machine) string {
 	if m.Origin == nil {
-		return "address " + m.Address
+		if m.Address != "" {
+			return m.Address
+		}
+		return "none"
 	}
 	inst := d.Config.Origins[*m.Origin]
-	summary := *m.Origin + " (" + inst.Type + ")"
+	key := inst.Type + "/" + *m.Origin
 	if inst.IsAdopted() {
-		summary += ", adopted"
+		key += " (adopted)"
 	}
-	return summary
+	return key
 }
 
 func runtimeOf(d *config.Doc, m config.Machine) string {
 	if m.Runtime != "" {
 		return m.Runtime
 	}
-	return d.Config.Kit.DefaultRuntime
+	if d.Config.Kit.DefaultRuntime != "" {
+		return d.Config.Kit.DefaultRuntime
+	}
+	return "bare"
+}
+
+func driftLine(f Drift) string {
+	if f.Component == "(all)" {
+		if f.Kind == DriftUnrecorded {
+			return "never applied (no lockfile)"
+		}
+		return f.Detail
+	}
+	return f.Component + ": " + f.Detail
 }
 
 func requiredSecrets(d *config.Doc, m config.Machine, ordered []string) []string {
@@ -398,13 +528,6 @@ func loadAuth(dir string) (*authFile, error) {
 		return nil, err
 	}
 	return &a, nil
-}
-
-func cliSuffix(cli string) string {
-	if cli == "" {
-		return ""
-	}
-	return " cli=" + cli
 }
 
 func sortedKeys[V any](m map[string]V) []string {

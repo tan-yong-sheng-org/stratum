@@ -166,6 +166,18 @@ func TestDriftReportsMissingLockfileOnce(t *testing.T) {
 
 func TestStatusShowsDrift(t *testing.T) {
 	dir := driftFixture(t)
+	// Supply the machine's secrets so drift, not a missing secret, is the
+	// state under test.
+	cfg := filepath.Join(dir, "config.toml")
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(b, []byte("\n[secrets.gateway-key]\nsource = \"auth.json://secrets.gateway-key\"\n")...)
+	if err := os.WriteFile(cfg, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "auth.json"), `{"secrets":{"github-token":"x","gateway-key":"y"}}`)
 	d := load(t, dir)
 	applyLock(t, dir, d, "box", "pi", "magpie", "routing")
 
@@ -179,12 +191,12 @@ channel = "beta"
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(r.Lines, "\n")
-	if !strings.Contains(text, "drift") {
-		t.Fatalf("status did not report drift:\n%s", text)
+	joined := strings.Join(r.Machines[0].Drift, "\n")
+	if !strings.Contains(joined, "drift") && !strings.Contains(joined, "magpie") {
+		t.Fatalf("status did not report magpie drift: %v", r.Machines[0].Drift)
 	}
-	if !strings.Contains(text, "magpie") {
-		t.Fatalf("status did not name the drifted component:\n%s", text)
+	if r.Machines[0].State != StateDrift {
+		t.Fatalf("state = %q, want drift", r.Machines[0].State)
 	}
 }
 

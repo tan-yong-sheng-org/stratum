@@ -14,13 +14,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
-// Live returns Status's config-level lines, then probes each selected
+// Live returns Status's config-level rows, then probes each selected
 // machine's components over its origin.
 //
 // A machine that cannot be reached is a Problem, not a fatal error: one dead
@@ -36,38 +35,60 @@ func Live(d *config.Doc, host string) (*Report, error) {
 		return nil, err
 	}
 	for _, name := range machines {
-		m := d.Config.Machines[name]
-		if m.Origin == nil {
-			r.Lines = append(r.Lines, "  live    skipped (no origin; ssh machines are not probed)")
+		idx := rowIndex(r.Machines, name)
+		if idx < 0 {
 			continue
 		}
-		if err := probeMachine(d, name, m, r); err != nil {
-			r.Problems = append(r.Problems, name+": "+err.Error())
+		m := d.Config.Machines[name]
+		if m.Origin == nil {
+			r.Machines[idx].Notes = append(r.Machines[idx].Notes, "live skipped: no origin (ssh machines are not probed)")
+			continue
 		}
+		probes, err := probeMachine(d, name, m)
+		if err != nil {
+			msg := name + ": " + err.Error()
+			r.Problems = append(r.Problems, msg)
+			r.Machines[idx].Notes = append(r.Machines[idx].Notes, "live: "+err.Error())
+			r.Machines[idx].settle()
+			continue
+		}
+		r.Machines[idx].Probes = probes
+		r.Machines[idx].settle()
 	}
+	r.Summary, r.Next = statusSummary(r.Machines)
 	return r, nil
 }
 
+func rowIndex(rows []MachineRow, name string) int {
+	for i, row := range rows {
+		if row.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
 // probeMachine runs each component's probe on one machine.
-func probeMachine(d *config.Doc, name string, m config.Machine, r *Report) error {
+func probeMachine(d *config.Doc, name string, m config.Machine) ([]Probe, error) {
 	ordered, err := plan.OrderComponents(d, m.Components)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	script, env, err := originFor(d, m)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// One reachability check first: if the machine is down, every probe would
 	// fail the same way and say nothing useful.
 	if code, err := runOrigin(script, []string{"exec", name, "--", "true"}, env); err != nil {
-		return fmt.Errorf("unreachable: %w", err)
+		return nil, fmt.Errorf("unreachable: %w", err)
 	} else if code != 0 {
-		return fmt.Errorf("unreachable: origin exec exited %d", code)
+		return nil, fmt.Errorf("unreachable: origin exec exited %d", code)
 	}
 
+	var out []Probe
 	for _, compName := range ordered {
 		c := d.Components[compName]
 		if c == nil || c.Probe == "" {
@@ -75,16 +96,12 @@ func probeMachine(d *config.Doc, name string, m config.Machine, r *Report) error
 		}
 		code, err := runOrigin(script, []string{"exec", name, "--", "bash", "-lc", c.Probe}, env)
 		if err != nil {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s/%s: probe error: %v", name, compName, err))
+			out = append(out, Probe{Component: compName, OK: false, Command: c.Probe + " (" + err.Error() + ")"})
 			continue
 		}
-		if code == 0 {
-			r.Lines = append(r.Lines, fmt.Sprintf("  probe   %s: ok (%s)", compName, c.Probe))
-		} else {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s/%s: probe failed (%s) exit %d", name, compName, c.Probe, code))
-		}
+		out = append(out, Probe{Component: compName, OK: code == 0, Command: c.Probe})
 	}
-	return nil
+	return out, nil
 }
 
 // originFor resolves the origin adapter script and its environment for a
@@ -94,6 +111,13 @@ func originFor(d *config.Doc, m config.Machine) (string, map[string]string, erro
 	if !ok {
 		return "", nil, fmt.Errorf("origin %q is not declared", *m.Origin)
 	}
+	return originForInstance(d, *m.Origin, inst, m.OriginSettings)
+}
+
+// originForInstance resolves an origin adapter and env from the instance
+// alone, so a verb that acts on the account rather than one machine (list)
+// can use the same auth path.
+func originForInstance(d *config.Doc, instance string, inst config.Origin, overrides map[string]any) (string, map[string]string, error) {
 	script := filepath.Join(d.PluginDir("origins", inst.Type), "origin.sh")
 	if _, err := os.Stat(script); err != nil {
 		return "", nil, fmt.Errorf("origin %s adapter missing: %w", inst.Type, err)
@@ -104,57 +128,38 @@ func originFor(d *config.Doc, m config.Machine) (string, map[string]string, erro
 	if err != nil {
 		return "", nil, err
 	}
-	if instAuth, ok := auth.Origins[*m.Origin]; ok {
+	if instAuth, ok := auth.Origins[instance]; ok {
 		for k, v := range instAuth {
 			if s, ok := v.(string); ok && s != "" {
 				env[strings.ToUpper(inst.Type)+"_"+envKey(k)] = s
 			}
 		}
 	}
-	for k, v := range config.MergeOriginSettings(inst, m.OriginSettings) {
+	for k, v := range config.MergeOriginSettings(inst, overrides) {
 		env["STRATUM_ORIGIN_"+envKey(k)] = v
 	}
 	return script, env, nil
 }
 
-// envKey mirrors the apply package's secret-safe env naming.
-func envKey(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r == '-' || r == '.' || r == ' ':
-			b.WriteByte('_')
-		case r >= 'a' && r <= 'z':
-			b.WriteByte(byte(r - 'a' + 'A'))
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+// envKey mirrors the apply package's secret-safe env encoding, so an
+// origin adapter reads the same variable name from status as from apply.
+func envKey(k string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(k))
 }
 
-// runOrigin runs an origin verb and returns its exit code.
-func runOrigin(script string, args []string, env map[string]string) (int, error) {
+func runOrigin(script string, args []string, extraEnv map[string]string) (int, error) {
 	cmd := exec.Command("bash", append([]string{script}, args...)...)
 	cmd.Env = os.Environ()
-	for k, v := range env {
+	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	// A probe must not hang forever on a wedged machine.
-	_ = cmd.Start()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		if err == nil {
-			return 0, nil
-		}
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode(), nil
 		}
 		return -1, err
-	case <-time.After(30 * time.Second):
-		_ = cmd.Process.Kill()
-		return -1, fmt.Errorf("timed out after 30s")
 	}
+	return 0, nil
 }

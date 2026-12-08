@@ -261,3 +261,26 @@ Verified live, not only in tests:
   duplicates.
 
 Decision recorded in `docs/design/adr/ADR-010-skip-unchanged-components.md`.
+
+## Structured reports: status, doctor, graph (2026-12-08)
+
+The read-only verbs used to build finished strings (`Report{Lines,
+Problems}`), which meant one renderer per verb, no `--json`, and tables the
+caller could not align. The report is now data:
+
+- `internal/status/report.go`: `Report` with `Machines`, `Graph`, `Checks`,
+  `Summary`, `Next`, `Problems`; `MachineRow` carries the state, missing
+  secrets, drift, unapplied config, probes and wide-only facts.
+- `cmd/stratum/report.go`: the only renderer. It prints a machine table with
+  a computed STATE column, then per-machine details, graph steps and doctor
+  checks. `--json` marshals the same report, `-q` prints only the summary,
+  `--wide` adds clients/capabilities/env, colour is gated on a TTY and
+  `NO_COLOR`.
+- State settles in one order: missing secrets, then a failed probe, then
+  drift, then ok. "Never applied" (no lockfile) is its own field, so it
+  reads differently from "applied, then config changed".
+
+Verified with the local config (3 machines): `status` shows one drift and
+two blocked machines with the missing secret names, `doctor` groups four
+checks (config, tools, secrets, machines) and exits nonzero on the two
+failures, and `plan`/`graph` render from the same structures.

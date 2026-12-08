@@ -1,0 +1,134 @@
+package status
+
+// State is the verdict for one row. The CLI colours it, counts it, and the
+// exit code follows the report's Problems, not the state word.
+type State string
+
+const (
+	StateOK      State = "ok"
+	StateDrift   State = "drift"
+	StateBlocked State = "blocked"
+	StateMissing State = "missing"
+	StateSkipped State = "skipped"
+	StateFailed  State = "fail"
+)
+
+// Probe is one component health check run on the machine.
+type Probe struct {
+	Component string `json:"component"`
+	OK        bool   `json:"ok"`
+	Command   string `json:"command,omitempty"`
+}
+
+// MachineRow is one machine in the summary table. The cheap columns answer
+// "which machine, what state"; Notes, Drift, Missing and Probes answer
+// "why" and stay out of the default table.
+type MachineRow struct {
+	Name       string   `json:"name"`
+	Origin     string   `json:"origin"`
+	Runtime    string   `json:"runtime"`
+	Components int      `json:"components"`
+	State      State    `json:"state"`
+	Remote     string   `json:"remote,omitempty"`
+	Missing    []string `json:"missing_secrets,omitempty"`
+	Drift      []string `json:"drift,omitempty"`
+	// Unapplied is config that was never applied: no lockfile, or a
+	// component missing from it. Kept apart from Drift so "never ran"
+	// and "ran, then config changed" read differently.
+	Unapplied []string `json:"unapplied,omitempty"`
+	Probes    []Probe  `json:"probes,omitempty"`
+	Notes     []string `json:"notes,omitempty"`
+
+	// Wide-only fields. They are collected once and rendered only on
+	// --wide so the default table stays scannable.
+	Clients      []string `json:"clients,omitempty"`
+	Env          []string `json:"env,omitempty"`
+	SecretEnv    []string `json:"secret_env,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+// GraphStep is one node of the ordered component graph.
+type GraphStep struct {
+	Index  int      `json:"index"`
+	Name   string   `json:"name"`
+	Detail string   `json:"detail,omitempty"`
+	Edges  []string `json:"edges,omitempty"`
+}
+
+// GraphRow is the graph for one machine.
+type GraphRow struct {
+	Machine string      `json:"machine"`
+	Steps   []GraphStep `json:"steps"`
+}
+
+// Check is one doctor subject: config, tools, secrets or machines.
+type Check struct {
+	Subject string   `json:"subject"`
+	State   State    `json:"state"`
+	Summary string   `json:"summary"`
+	Details []string `json:"details,omitempty"`
+}
+
+// Report is the result of a read-only verb. It is data, not text: the CLI
+// renders it once, as a table, as JSON, or as a one-line summary.
+type Report struct {
+	Verb     string       `json:"verb"`
+	Machines []MachineRow `json:"machines,omitempty"`
+	Graph    []GraphRow   `json:"graph,omitempty"`
+	Checks   []Check      `json:"checks,omitempty"`
+	Summary  string       `json:"summary"`
+	Next     string       `json:"next,omitempty"`
+	Problems []string     `json:"problems,omitempty"`
+}
+
+// Failed reports whether the verb found a problem. A machine-scoped failure
+// is a Problem; doctor's failures are failing checks. The CLI turns either
+// into a nonzero exit.
+func (r *Report) Failed() bool {
+	if len(r.Problems) > 0 {
+		return true
+	}
+	for _, c := range r.Checks {
+		if c.State == StateFailed {
+			return true
+		}
+	}
+	return false
+}
+
+// settle computes the row's state from the facts collected about it, in
+// order of what blocks a deploy soonest: absent, then unapplied input, then
+// drift.
+func (m *MachineRow) settle() {
+	switch {
+	case m.Remote == "missing":
+		m.State = StateMissing
+	case len(m.Missing) > 0:
+		m.State = StateBlocked
+	case hasFailedProbe(m.Probes):
+		m.State = StateBlocked
+	case len(m.Drift) > 0 || len(m.Unapplied) > 0:
+		m.State = StateDrift
+	case m.State == "":
+		m.State = StateOK
+	}
+}
+
+func hasFailedProbe(probes []Probe) bool {
+	for _, p := range probes {
+		if !p.OK {
+			return true
+		}
+	}
+	return false
+}
+
+// countStates returns the count of machines per state, and the number with
+// unapplied config drift.
+func countStates(machines []MachineRow) map[State]int {
+	out := map[State]int{}
+	for _, m := range machines {
+		out[m.State]++
+	}
+	return out
+}
