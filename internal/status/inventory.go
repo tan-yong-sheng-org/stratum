@@ -46,6 +46,21 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 		groups[*m.Origin] = append(groups[*m.Origin], name)
 	}
 
+	// Orphan detection compares the account against EVERY declared
+	// machine on that origin, not just the --host selection: filtering
+	// the table must not turn the rest of the fleet into orphans.
+	declaredAll := map[string]map[string]bool{}
+	for name, m := range d.Config.Machines {
+		if m.Origin == nil {
+			continue
+		}
+		inst := *m.Origin
+		if declaredAll[inst] == nil {
+			declaredAll[inst] = map[string]bool{}
+		}
+		declaredAll[inst][name] = true
+	}
+
 	remoteByInstance := map[string]map[string]remoteMachine{}
 	for _, instance := range order {
 		inst, ok := d.Config.Origins[instance]
@@ -130,9 +145,9 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 		if !ok {
 			continue
 		}
-		declared := map[string]bool{}
-		for _, name := range groups[instance] {
-			declared[name] = true
+		declared := declaredAll[instance]
+		if declared == nil {
+			declared = map[string]bool{}
 		}
 		for _, rm := range byName {
 			if declared[rm.Name] {

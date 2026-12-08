@@ -70,6 +70,28 @@ func TestInventoryMatchesRemoteAndFindsOrphans(t *testing.T) {
 	}
 }
 
+// TestInventoryHostFilterDoesNotInventOrphans proves --host narrows the
+// table only: the account is still compared against every declared machine
+// on that origin, so the sibling "ghost" is missing, not an orphan.
+func TestInventoryHostFilterDoesNotInventOrphans(t *testing.T) {
+	d := invFixture(t)
+	r, err := Inventory(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Machines) != 1 || r.Machines[0].Name != "box" {
+		t.Fatalf("machines = %+v, want only box", r.Machines)
+	}
+	for _, o := range r.Orphans {
+		if o.Name == "ghost" {
+			t.Fatalf("ghost reported as orphan under --host box: %+v", r.Orphans)
+		}
+	}
+	if len(r.Orphans) != 1 || r.Orphans[0].Name != "stray" {
+		t.Fatalf("orphans = %+v, want only stray", r.Orphans)
+	}
+}
+
 func TestInventoryUnknownWhenOriginCannotList(t *testing.T) {
 	d := invFixture(t)
 	d.Origins["cloud"].Verbs = []string{"exists"}
