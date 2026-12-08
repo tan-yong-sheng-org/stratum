@@ -270,7 +270,7 @@ func TestSweepClientRecordsMarksPendingOnFailure(t *testing.T) {
 	if err := sweepClientRecords(d, "../escape"); err == nil {
 		t.Fatal("sweepClientRecords accepted an unsafe machine name")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "escape.sweep-pending")); !os.IsNotExist(err) {
+	if _, err := os.Stat(sweepPendingPath(d, "../escape")); !os.IsNotExist(err) {
 		t.Fatal("an unsafe sweep wrote a sentinel outside client-links/")
 	}
 

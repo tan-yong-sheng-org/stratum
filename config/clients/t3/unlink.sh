@@ -83,11 +83,12 @@ def valid(d, allow_empty):
         return False
     if not d:
         return allow_empty
-    # Entries without an id are real - link.sh handles them - so the
-    # shape that says "this is the fleet" is a list of objects with at
-    # least one usable id, not an id on every entry.
+    # Match the link script shape check: IDs are optional, but at least one
+    # object must carry an environment field so a diagnostic array of
+    # dictionaries is not mistaken for the fleet.
     return all(isinstance(e, dict) for e in d) and any(
-        isinstance(e.get("environmentId"), str) and e["environmentId"] for e in d
+        "environmentId" in e or "environment_id" in e or "urls" in e
+        for e in d
     )
 try:
     cand = json.loads(raw)
@@ -144,11 +145,40 @@ if os.environ["MODE"] == "recorded":
 else:
     saved_url = os.environ.get("RECORD_URL", "")
     saved_label = os.environ.get("RECORD_LABEL", "")
-    # A name match is a substring test, so it can hit a different
-    # environment that merely shares the machine name (dev-box vs
-    # dev-box-staging). Once an id-less entry matched by name, only an
-    # entry the saved URL or label identifies exactly may still be the
-    # link this record names.
+    # Resolve an exact record match across the full list before the
+    # machine-name substring fallback; list order must not let a
+    # lookalike environment win.
+    record_id = ""
+    matched_idless_record = False
+    for e in envs:
+        if not isinstance(e, dict):
+            continue
+        label = e.get("label")
+        if not isinstance(label, str):
+            label = ""
+        urls = e.get("urls")
+        if not isinstance(urls, list):
+            urls = []
+        urls = [u for u in urls if isinstance(u, str)]
+        by_record = (bool(saved_url) and (saved_url in urls or saved_url == label)
+                     or bool(saved_label) and saved_label == label)
+        if not by_record:
+            continue
+        eid = e.get("environmentId")
+        if isinstance(eid, str) and eid:
+            record_id = eid
+            break
+        matched_idless_record = True
+    if record_id:
+        print(record_id)
+        print("1")
+        sys.exit(0)
+    if matched_idless_record:
+        print("")
+        print("1")
+        print("NO_ID")
+        sys.exit(0)
+
     matched_idless = False
     for e in envs:
         if not isinstance(e, dict):
@@ -161,28 +191,18 @@ else:
             urls = []
         urls = [u for u in urls if isinstance(u, str)]
         by_name = want in label or any(want in u for u in urls)
-        # The saved URL and label identify the link exactly, so they
-        # match even when the machine name is not in them.
-        by_record = bool(saved_url) and (saved_url in urls or saved_url == label) \
-            or bool(saved_label) and saved_label == label
-        if matched_idless and not by_record:
+        if matched_idless:
             continue
-        if by_name or by_record:
+        if by_name:
             eid = e.get("environmentId")
             if isinstance(eid, str) and eid:
                 print(eid)
-                # A second line says whether the saved URL or label
-                # found this entry. The caller needs it: a match by
-                # name may be a different environment than the one the
-                # record describes. The record match wins even when the
-                # name also matches: the saved URL or label is what
-                # identifies the entry exactly, and the record describes
-                # exactly that link.
-                print("1" if by_record else "0")
+                # This is the name fallback; exact record matches were
+                # already checked across the full list.
+                print("0")
                 break
-            # An entry without a usable id cannot be unlinked by id.
-            # Keep looking, but only for an entry the saved URL or
-            # label names exactly: another name match is a lookalike.
+            # An ID-less name match is ambiguous; do not choose a later
+            # environment based on the same substring.
             matched_idless = True
             continue
 ' 2>/dev/null
@@ -204,6 +224,7 @@ else
 fi
 
 ENV_ID=""
+IDLESS_MATCH=""
 
 # --- 1. prefer the recorded environment id -----------------------------------
 if [ -f "$RECORDED" ]; then
@@ -258,6 +279,13 @@ except Exception:
   # 1 when the record's saved URL or label found the entry, 0 when the
   # machine name did. Empty when nothing was found.
   RECORD_MATCH="$(printf '%s\n' "$FALLBACK_OUT" | sed -n '2p')"
+  IDLESS_MATCH="$(printf '%s\n' "$FALLBACK_OUT" | sed -n '3p')"
+fi
+
+if [ -z "$ENV_ID" ] && [ "$IDLESS_MATCH" = "NO_ID" ]; then
+  echo "UNLINK_FAIL: the matching environment has no ID; t3 environment unlink requires an ID" >&2
+  echo "  The link record was kept at $RECORDED for manual recovery" >&2
+  exit 7
 fi
 
 if [ -z "$ENV_ID" ]; then

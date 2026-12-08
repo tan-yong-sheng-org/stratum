@@ -335,6 +335,49 @@ func TestUnlinkKeepsScanningPastAnIdlessMatch(t *testing.T) {
 // environment_id keeps the link's URL and label. When the machine name
 // is not in the entry (a custom label), the name match alone cannot
 // find it, so the saved URL must be used.
+func TestUnlinkPrefersSavedRecordMatchOverEarlierNameMatch(t *testing.T) {
+	f := newUnlinkFixture(t)
+	recordPath := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	record := `{"environment_id":"old-env","url":"https://dev-box.example","label":"dev-box"}` + "\n"
+	if err := os.WriteFile(recordPath, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	list := `[{"environmentId":"lookalike","label":"dev-box-staging","urls":[]},` +
+		`{"environmentId":"saved-link","label":"custom-label","urls":["https://dev-box.example"]}]`
+	stdout, stderr, exit := f.run(t, list, false)
+	if exit != 0 {
+		t.Fatalf("unlink exited %d; stdout %q; stderr %q", exit, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "unlinked saved-link") {
+		t.Fatalf("unlink did not choose the saved record match: stdout %q; stderr %q", stdout, stderr)
+	}
+	if strings.Contains(stdout, "unlinked lookalike") {
+		t.Fatalf("unlink chose the earlier name lookalike: %q", stdout)
+	}
+}
+
+func TestUnlinkRecognizesAnIdlessEnvironmentAndKeepsItsRecord(t *testing.T) {
+	f := newUnlinkFixture(t)
+	recordPath := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	record := `{"environment_id":"","url":"https://dev-box.example","label":"dev-box"}` + "\n"
+	if err := os.WriteFile(recordPath, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	list := `[{"label":"dev-box","urls":["https://dev-box.example"]}]`
+	stdout, stderr, exit := f.run(t, list, false)
+	if exit != 7 {
+		t.Fatalf("unlink exited %d, want 7; stdout %q; stderr %q", exit, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "matching environment has no ID") {
+		t.Fatalf("unlink did not report the known ID-less match: %q", stderr)
+	}
+	if !f.recordLeft(t) {
+		t.Fatal("the record for a known ID-less environment was removed")
+	}
+}
+
 func TestUnlinkFindsALinkByTheSavedURL(t *testing.T) {
 	f := newUnlinkFixture(t)
 	rec := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
