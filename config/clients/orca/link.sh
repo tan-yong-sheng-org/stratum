@@ -141,11 +141,34 @@ if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
   echo "LINK_FAIL: cannot create the link record directory $LINKS_DIR" >&2
   exit 6
 fi
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+
+# The owner pid is written inside the lock, so a run that died without
+# running its EXIT trap (SIGKILL, OOM kill, power loss) does not block
+# every later link for this machine: a lock whose owner is gone is
+# stale and is taken over.
+lock_acquire() {
+  local pid
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    return 0
+  fi
+  pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    return 1
+  fi
+  rm -rf "$LOCK_DIR" 2>/dev/null
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    return 0
+  fi
+  return 1
+}
+
+if ! lock_acquire; then
   echo "LINK_FAIL: another link for '$LOCK_KEY' is already running; wait for it to finish" >&2
   exit 6
 fi
-trap 'rmdir "$LOCK_DIR" 2>/dev/null' EXIT
+trap 'rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
 
 RECORDED_ID=""
 RECORDED_NAME=""
