@@ -430,9 +430,7 @@ func doctorTools(d *config.Doc, machines []string) Check {
 		}
 		if cl.LocalBin == "" {
 			c.Details = append(c.Details, "client "+name+": no local binary declared")
-			continue
-		}
-		if path, err := exec.LookPath(cl.LocalBin); err == nil {
+		} else if path, err := exec.LookPath(cl.LocalBin); err == nil {
 			c.Details = append(c.Details, "client "+name+": "+path)
 			found = append(found, cl.LocalBin)
 		} else {
@@ -441,6 +439,10 @@ func doctorTools(d *config.Doc, machines []string) Check {
 		// The client's declared checks are the same ones apply runs, so
 		// doctor reports what a link would refuse on. A warning is
 		// reported but does not count as missing.
+		//
+		// These run for a client that declares no local binary too: a
+		// client may declare only preflight checks, and skipping them
+		// would make doctor pass what apply refuses.
 		for _, f := range clientcheck.Check(cl) {
 			if f.OK {
 				c.Details = append(c.Details, "client "+name+" preflight "+f.ID+": "+f.Detail)

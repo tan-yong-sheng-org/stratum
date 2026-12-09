@@ -127,3 +127,33 @@ severity = "warning"
 		t.Errorf("expected exactly one hard failure (local_bin), got details %q", joined)
 	}
 }
+
+// A client may declare only preflight checks, with no local binary. The
+// existing local_bin branch skips the rest of the loop body, so the
+// checks have to be run outside it: otherwise doctor passes a client
+// that apply refuses.
+func TestDoctorRunsPreflightForAClientWithNoLocalBin(t *testing.T) {
+	dir := doctorClientFixture(t, `
+name = "fake"
+version = "1.0.0"
+min_kit_version = 1
+verbs = ["link", "unlink"]
+
+[scripts]
+link = "link.sh"
+unlink = "unlink.sh"
+
+[[preflight]]
+id = "cli"
+kind = "binary"
+bin = "definitely-not-a-real-binary-xyz"
+`)
+	c := doctorToolsCheck(t, dir)
+	if c.State != StateFailed {
+		t.Fatalf("tools check = %+v, want failed", c)
+	}
+	joined := strings.Join(c.Details, "\n")
+	if !strings.Contains(joined, "preflight cli") {
+		t.Errorf("details = %q, want the failing preflight check reported for a client with no local_bin", joined)
+	}
+}
