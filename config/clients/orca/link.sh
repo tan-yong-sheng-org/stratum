@@ -163,21 +163,31 @@ if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
   exit 6
 fi
 
-busy() {
-  echo "LINK_FAIL: another link for '$LOCK_KEY' is already running; wait for it to finish" >&2
-  exit 6
-}
+# One lock per key. The primitive is flock where it exists; elsewhere a
+# lock directory stands in. Both are keyed by name, so a second key means
+# a second lock file and a second lock directory.
+#
+# flock needs a file descriptor, and bash only has 0-9 (and `exec {var}>>`
+# would need bash 4.1, which the bash 3.2 that macOS ships does not have),
+# so at most one lock can be an flock. The machine lock takes it when it
+# is available; the label lock always uses a lock directory, which needs
+# no descriptor and can be held alongside.
+LOCK_DIRS=()
 
-if command -v flock >/dev/null 2>&1; then
-  LOCK_FILE="$LINKS_DIR/.$LOCK_KEY.flock"
-  { exec 9>>"$LOCK_FILE"; } 2>/dev/null || {
-    echo "LINK_FAIL: cannot open the link lock $LOCK_FILE" >&2
-    exit 6
-  }
-  flock -n 9 || busy
-  # The kernel drops the lock when the process exits, so no trap is
-  # needed here.
-else
+lock_one() {  # $1 = key, $2 = "flock" or "dir"
+  local key="$1" mode="$2"
+  if [ "$mode" = "flock" ] && command -v flock >/dev/null 2>&1; then
+    local lf="$LINKS_DIR/.$key.flock"
+    { exec 9>>"$lf"; } 2>/dev/null || {
+      echo "LINK_FAIL: cannot open the link lock $lf" >&2
+      exit 6
+    }
+    flock -n 9 || {
+      echo "LINK_FAIL: another link for '$key' is already running; wait for it to finish" >&2
+      exit 6
+    }
+    return 0
+  fi
   # Fallback: a lock directory. mkdir is atomic, so exactly one run
   # takes it. The owner pid is written inside, so a run that died
   # without cleaning up (SIGKILL, OOM kill, power loss) does not block
@@ -189,14 +199,14 @@ else
   # alone: the pid is written immediately after mkdir, so a missing pid
   # means either a run that is mid-acquire or a lock from an older
   # version, and neither is proof that the owner is gone.
-  LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
+  local ld="$LINKS_DIR/.$key.lock"
   lock_acquire() {
     local pid moved moved_pid
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    if mkdir "$ld" 2>/dev/null; then
+      echo $$ >"$ld/pid" 2>/dev/null
       return 0
     fi
-    pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+    pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
     kill -0 "$pid" 2>/dev/null && return 1
     # Two runs can judge the same dead pid stale at the same time. Rename is
@@ -205,20 +215,51 @@ else
     # that fresh lock away. Re-read the pid inside the moved directory: if it
     # is not the dead pid we judged, the lock is someone else's fresh one and
     # goes straight back.
-    moved="$LOCK_DIR.stale.$$"
-    mv "$LOCK_DIR" "$moved" 2>/dev/null || return 1
+    moved="$ld.stale.$$"
+    mv "$ld" "$moved" 2>/dev/null || return 1
     moved_pid="$(cat "$moved/pid" 2>/dev/null)"
     if [ "$moved_pid" != "$pid" ]; then
-      mv "$moved" "$LOCK_DIR" 2>/dev/null || true
+      mv "$moved" "$ld" 2>/dev/null || true
       return 1
     fi
     rm -rf "$moved" 2>/dev/null
-    mkdir "$LOCK_DIR" 2>/dev/null || return 1
-    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    mkdir "$ld" 2>/dev/null || return 1
+    echo $$ >"$ld/pid" 2>/dev/null
     return 0
   }
-  lock_acquire || busy
-  trap 'rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
+  lock_acquire || {
+    echo "LINK_FAIL: another link for '$key' is already running; wait for it to finish" >&2
+    exit 6
+  }
+  LOCK_DIRS+=("$ld")
+  return 0
+}
+
+lock_one "$LOCK_KEY" flock
+
+# A second lock, keyed by the label. The machine lock does not cover the
+# case where two machines carry the same label: they take different locks,
+# both see the label free, and both call `environment add`. The second one
+# is refused by Orca only after its pairing code has been spent. Taking
+# the label lock as well makes the two runs exclude each other.
+#
+# The order is always machine then label, so two runs never hold one lock
+# while waiting for the other. When the two keys are the same, one lock
+# is enough: taking it twice would deadlock against itself.
+if [ "$LOCK_KEY" != "$LABEL" ]; then
+  case "$LABEL" in
+    */*|*\\*|.|..|"")
+      echo "LINK_FAIL: cannot use '$LABEL' as a link lock name" >&2
+      exit 6
+      ;;
+  esac
+  lock_one "$LABEL" dir
+fi
+
+# The lock directories are removed on exit. The flock locks are released
+# by the kernel when the process exits, so they need no trap.
+if [ "${#LOCK_DIRS[@]}" -gt 0 ]; then
+  trap 'for d in "${LOCK_DIRS[@]}"; do rm -rf "$d" 2>/dev/null; done' EXIT
 fi
 
 RECORDED_ID=""
@@ -267,22 +308,35 @@ if d.get("ok") is not True or not isinstance((d.get("result") or {}).get("enviro
   exit 6
 fi
 
+# The list is passed to python as a FILE, not on stdin and not through the
+# environment. A heredoc would replace stdin, so the python would read the
+# script instead of the list; and an environment variable has a size limit
+# that a long environment list could exceed. A file has neither problem.
+LIST_FILE="$LINKS_DIR/.list.$$"
+LIST_OK=0
+if printf '%s' "$LIST_JSON" > "$LIST_FILE" 2>/dev/null; then
+  LIST_OK=1
+  trap 'rm -f "$LIST_FILE" 2>/dev/null; for d in "${LOCK_DIRS[@]}"; do rm -rf "$d" 2>/dev/null; done' EXIT
+fi
+
 # Decide, in one place, what the environment list says. Print:
 #   <action> <existing-id> <existing-name>
 # where action is one of:
 #   add       - no matching saved environment; register the offer
 #   already   - this host is already linked; keep it and ask for an explicit unlink
 #   conflict  - the requested label belongs to another host; change nothing
-DECISION="$(LABEL="$LABEL" RECORDED_ID="$RECORDED_ID" \
-            RECORDED_NAME="$RECORDED_NAME" LIST_JSON="$LIST_JSON" python3 - <<'PY'
-import json, os
+DECISION=""
+if [ "$LIST_OK" -eq 1 ]; then
+  DECISION="$(LABEL="$LABEL" RECORDED_ID="$RECORDED_ID" \
+              RECORDED_NAME="$RECORDED_NAME" python3 -c '
+import json, os, sys
 
 label = os.environ["LABEL"]
 recorded_id = os.environ["RECORDED_ID"]
 recorded_name = os.environ["RECORDED_NAME"]
 
 try:
-    doc = json.loads(os.environ["LIST_JSON"])
+    doc = json.load(open(sys.argv[1]))
 except Exception:
     doc = {}
 envs = [e for e in ((doc.get("result") or {}).get("environments") or []) if isinstance(e, dict)]
@@ -320,8 +374,10 @@ elif holder is not None:
     print("conflict-self\t%s\t%s" % (holder.get("id") or "", holder.get("name") or ""))
 else:
     print("add\t\t")
-PY
+' "$LIST_FILE"
 )"
+fi
+rm -f "$LIST_FILE" 2>/dev/null
 
 IFS="$(printf '\t')" read -r ACTION EXISTING_ID EXISTING_NAME <<EOF
 $DECISION

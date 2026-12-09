@@ -84,22 +84,36 @@ PAIR_RC=$?
 # Orca prints its envelope as JSON on stdout, with ok:false and an error
 # object on failure, so the reason is read from the JSON rather than from
 # the exit code alone.
-json_get() {  # $1 = python expression over `d`
-  printf '%s' "$PAIR_JSON" | python3 -c '
-import json, sys
+#
+# Each field is read by key path, never by a python expression passed in
+# as an argument: an interpolated expression is code, and a future edit
+# could turn it into an injection point. The paths are literals here.
+json_field() {  # $1 = envelope, $2 = dotted key path, e.g. error.code
+  printf '%s' "$1" | KEY_PATH="$2" python3 -c '
+import json, os, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
     print(""); raise SystemExit
-result = d.get("result") or {}
-error = d.get("error") or {}
-'"$1"'
+cur = d
+for part in os.environ["KEY_PATH"].split("."):
+    if not isinstance(cur, dict):
+        print(""); raise SystemExit
+    cur = cur.get(part)
+    if cur is None:
+        print(""); raise SystemExit
+if isinstance(cur, bool):
+    print("yes" if cur else "no")
+elif isinstance(cur, (str, int, float)):
+    print(cur)
+else:
+    print("")
 ' 2>/dev/null
 }
 
 if [ "$PAIR_RC" -ne 0 ]; then
-  CODE="$(json_get 'print(error.get("code") or "")')"
-  MSG="$(json_get 'print(error.get("message") or "")')"
+  CODE="$(json_field "$PAIR_JSON" "error.code")"
+  MSG="$(json_field "$PAIR_JSON" "error.message")"
   if [ "$CODE" = "runtime_unavailable" ]; then
     echo "SERVE_STATE: INACTIVE"
     echo "PAIR_FAIL: the Orca runtime is not running on this host; start it with 'orca-ide serve' or install its service" >&2
@@ -110,12 +124,12 @@ if [ "$PAIR_RC" -ne 0 ]; then
   exit 4
 fi
 
-AVAILABLE="$(json_get 'print("yes" if result.get("available") else "no")')"
-PAIR_URL="$(json_get 'print(result.get("pairingUrl") or "")')"
-ENDPOINT="$(json_get 'print(result.get("endpoint") or "")')"
+AVAILABLE="$(json_field "$PAIR_JSON" "result.available")"
+PAIR_URL="$(json_field "$PAIR_JSON" "result.pairingUrl")"
+ENDPOINT="$(json_field "$PAIR_JSON" "result.endpoint")"
 
 if [ "$AVAILABLE" != "yes" ] || [ -z "$PAIR_URL" ]; then
-  REASON="$(json_get 'print(result.get("reason") or "")')"
+  REASON="$(json_field "$PAIR_JSON" "result.reason")"
   echo "SERVE_STATE: ACTIVE"
   echo "PAIR_FAIL: ${REASON:-the Orca runtime offered no pairing code}" >&2
   exit 4
