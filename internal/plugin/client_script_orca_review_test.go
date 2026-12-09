@@ -215,6 +215,11 @@ func TestOrcaUnlinkRefusesWhenSeveralEnvironmentsCarryTheName(t *testing.T) {
 	if !strings.Contains(errb, "carry the name") {
 		t.Fatalf("the ambiguous name was not reported: %q", errb)
 	}
+	// The branch runs only without a record, so the message must say so:
+	// otherwise the operator looks for a record that is not there.
+	if !strings.Contains(errb, "no link record") {
+		t.Fatalf("the message did not say the record is missing: %q", errb)
+	}
 	for _, call := range f.callsMade(t) {
 		if strings.Contains(call, "environment rm") {
 			t.Fatalf("unlink.sh removed an environment it could not identify: %q", call)
