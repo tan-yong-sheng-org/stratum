@@ -163,6 +163,26 @@ applied_at = "2026-01-01T00:00:00Z"
 	}
 }
 
+// A lockfile that cannot even be decoded is also unknown. The uninstall
+// already happened, so the file is removed rather than failing the run.
+func TestClearLockfileRemovesAnUndecodableLockfile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(lockfile.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := lockfile.Path(dir, "box")
+	if err := os.WriteFile(path, []byte("version = ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origin := "work"
+	if err := clearLockfile(dir, "box", config.Machine{Origin: &origin}); err != nil {
+		t.Fatalf("clearLockfile failed on an undecodable lockfile: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the undecodable lockfile was left behind: %v", err)
+	}
+}
+
 // A lockfile in the current format is emptied, not removed. The file
 // stays, because the machine still exists.
 func TestClearLockfileEmptiesACurrentLockfile(t *testing.T) {

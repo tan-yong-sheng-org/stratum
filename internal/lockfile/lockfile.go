@@ -32,14 +32,14 @@ import (
 // recognise it treats the lockfile as unknown rather than as a match.
 const LockVersion = 1
 
-// UnknownVersionError says a lockfile was written by a newer kit than this
-// one understands.
+// UnknownVersionError says a lockfile declares a format version this kit
+// does not recognise.
 //
 // The lockfile records what the kit applied. A kit that cannot read the
 // format cannot know what the records mean, so treating such a file as
 // ordinary records would let the kit claim a fleet is up to date when it
-// has no idea what the fleet runs. The file is left alone: a newer kit
-// can still read it.
+// has no idea what the fleet runs. The file is left alone: a kit that
+// understands the version can still read it.
 type UnknownVersionError struct {
 	// Path is the lockfile that could not be read.
 	Path string
@@ -50,9 +50,28 @@ type UnknownVersionError struct {
 }
 
 func (e *UnknownVersionError) Error() string {
-	return fmt.Sprintf("%s: lockfile version %d is newer than this kit understands (%d)",
+	return fmt.Sprintf("%s: lockfile version %d is not one this kit understands (%d)",
 		e.Path, e.Version, e.Known)
 }
+
+// UnknownFormatError says a lockfile could not be decoded as this kit's
+// lockfile format.
+//
+// The version check runs only after the TOML decodes, so a file whose
+// shape changed under a compatible-looking version still has to be
+// treated as unknown rather than as ordinary records.
+type UnknownFormatError struct {
+	// Path is the lockfile that could not be read.
+	Path string
+	// Err is the decode failure.
+	Err error
+}
+
+func (e *UnknownFormatError) Error() string {
+	return fmt.Sprintf("%s: lockfile could not be decoded: %v", e.Path, e.Err)
+}
+
+func (e *UnknownFormatError) Unwrap() error { return e.Err }
 
 // Record is one applied component.
 type Record struct {
@@ -155,7 +174,10 @@ func Load(configDir, machine string) (*Lock, error) {
 	}
 	var l Lock
 	if err := toml.Unmarshal(data, &l); err != nil {
-		return nil, fmt.Errorf("%s: %w", Path(configDir, machine), err)
+		return nil, &UnknownFormatError{
+			Path: Path(configDir, machine),
+			Err:  err,
+		}
 	}
 	if l.Version != LockVersion {
 		return nil, &UnknownVersionError{

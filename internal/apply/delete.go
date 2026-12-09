@@ -209,8 +209,7 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 func clearLockfile(configDir, machine string, m config.Machine) error {
 	lock, err := lockfile.Load(configDir, machine)
 	if err != nil {
-		var unknown *lockfile.UnknownVersionError
-		if errors.As(err, &unknown) {
+		if unknownLockfileFormat(err) {
 			return removeLockfile(configDir, machine)
 		}
 		return err
@@ -220,6 +219,15 @@ func clearLockfile(configDir, machine string, m config.Machine) error {
 	}
 	lock.Components = map[string]lockfile.Record{}
 	return lock.Save(configDir)
+}
+
+// unknownLockfileFormat reports whether a lockfile load failed because
+// the file is not a format this kit understands, as opposed to a missing
+// file or a filesystem error.
+func unknownLockfileFormat(err error) bool {
+	var version *lockfile.UnknownVersionError
+	var format *lockfile.UnknownFormatError
+	return errors.As(err, &version) || errors.As(err, &format)
 }
 
 // removeLockfile deletes a machine's lockfile. A missing lockfile is not an

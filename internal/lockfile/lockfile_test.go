@@ -181,6 +181,38 @@ applied_at = "2026-01-01T00:00:00Z"
 	}
 }
 
+// A file that does not decode as this kit's lockfile is unknown too. The
+// version check cannot run until the TOML decodes, so decode failures need
+// their own classified error for callers that fail closed.
+func TestLoadWrapsDecodeErrorsAsUnknownFormat(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `
+version = 1
+machine = "m"
+
+[components.pi]
+component = "pi"
+config_hash = 1
+`
+	if err := os.WriteFile(Path(dir, "m"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(dir, "m")
+	if err == nil {
+		t.Fatal("an undecodable lockfile was read as ordinary records")
+	}
+	var format *UnknownFormatError
+	if !errors.As(err, &format) {
+		t.Fatalf("error %v is not an UnknownFormatError", err)
+	}
+	if format.Err == nil {
+		t.Fatal("UnknownFormatError lost the decode error")
+	}
+}
+
 // A lockfile in the current format is read normally. The version guard
 // must not turn every lockfile into an error.
 func TestLoadReadsALockfileInTheCurrentFormat(t *testing.T) {
