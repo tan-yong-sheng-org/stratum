@@ -145,7 +145,11 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 
 	for _, c := range comps {
-		if skipped(mc, lock, c, opts) {
+		// The code digests are captured BEFORE the component runs, so the
+		// lockfile records the code this run selected, not whatever the
+		// kit happens to hold when the record is written.
+		codeHashes := mc.d.ComponentCodeHashes(c)
+		if skipped(mc, lock, c, opts, codeHashes) {
 			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
 			continue
 		}
@@ -186,7 +190,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
-		recordApplied(mc, lock, c)
+		recordApplied(mc, lock, c, codeHashes)
 	}
 	// The lockfile is written as soon as the components are done, before
 	// the clients run. A client link is a separate concern from what is on
@@ -217,7 +221,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 // run, so `apply --component pi` always installs pi even when the lockfile
 // says it is unchanged. That is the partial-operation semantic operators
 // expect from the flag.
-func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bool {
+func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options, codeHashes config.CodeHashes) bool {
 	merged, err := componentConfig(mc.d, mc.m, c)
 	if err != nil {
 		// Without a merged config there is no hash, and "no hash" is
@@ -229,7 +233,7 @@ func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bo
 		prev = &rec
 	}
 	return shouldSkip(c, prev, lockfile.ConfigHash(merged),
-		mc.d.ComponentCodeHashes(c).Install, opts.Component != "", opts.Force)
+		codeHashes.Install, opts.Component != "", opts.Force)
 }
 
 // recordApplied writes one component's applied state into the lockfile.
@@ -247,14 +251,17 @@ func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bo
 // update digest is carried over instead, and it is `stratum update` that
 // replaces it - when the update actually succeeds.
 //
+// The hashes are the ones captured before the component ran, so a kit that
+// changes while a component runs does not get recorded as code the host
+// received.
+//
 // That difference matters when both scripts change. The drift check
 // reports the install side first and asks for `stratum apply`; apply runs
 // the install and would then have recorded the NEW update digest too, so
 // the update that still has to run would look done. Carrying the old
 // digest over keeps the update owed.
-func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
+func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component, hashes config.CodeHashes) {
 	merged, err := componentConfig(mc.d, mc.m, c)
-	hashes := mc.d.ComponentCodeHashes(c)
 	// The update digest the host last actually ran.
 	//
 	// A component that was never applied has none, and apply installs it

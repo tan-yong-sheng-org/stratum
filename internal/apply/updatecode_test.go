@@ -77,8 +77,7 @@ func TestRecordUpdatedRecordsTheUpdateCode(t *testing.T) {
 			UpdateCodeHash:  "an-older-update-digest",
 		},
 	}}
-	mc := &ctx{d: d, name: "box"}
-	recordUpdated(mc, lock, c)
+	recordUpdated(lock, c, hashes.Update)
 
 	rec, ok := lock.Components["pi"]
 	if !ok {
@@ -104,8 +103,7 @@ func TestRecordUpdatedIgnoresAComponentWithNoRecord(t *testing.T) {
 	}
 	c := d.Components["pi"]
 	lock := &lockfile.Lock{Machine: "box", Components: map[string]lockfile.Record{}}
-	mc := &ctx{d: d, name: "box"}
-	recordUpdated(mc, lock, c)
+	recordUpdated(lock, c, d.ComponentCodeHashes(c).Update)
 	if len(lock.Components) != 0 {
 		t.Fatalf("components = %+v, want no record invented", lock.Components)
 	}
@@ -128,8 +126,7 @@ func TestRecordUpdatedKeepsTheAppliedAt(t *testing.T) {
 			AppliedAt: "2026-01-01T00:00:00Z",
 		},
 	}}
-	mc := &ctx{d: d, name: "box"}
-	recordUpdated(mc, lock, c)
+	recordUpdated(lock, c, d.ComponentCodeHashes(c).Update)
 
 	rec := lock.Components["pi"]
 	if rec.AppliedAt != "2026-01-01T00:00:00Z" {
@@ -163,7 +160,7 @@ func TestRecordAppliedKeepsThePriorUpdateDigest(t *testing.T) {
 		},
 	}}
 	mc := &ctx{d: d, name: "box"}
-	recordApplied(mc, lock, c)
+	recordApplied(mc, lock, c, hashes)
 
 	rec := lock.Components["pi"]
 	if rec.UpdateCodeHash != "old-update" {
@@ -189,7 +186,7 @@ func TestRecordAppliedRecordsTheCurrentUpdateDigestOnAFirstApply(t *testing.T) {
 
 	lock := &lockfile.Lock{Machine: "box", Components: map[string]lockfile.Record{}}
 	mc := &ctx{d: d, name: "box"}
-	recordApplied(mc, lock, c)
+	recordApplied(mc, lock, c, hashes)
 
 	rec := lock.Components["pi"]
 	if rec.UpdateCodeHash != hashes.Update {

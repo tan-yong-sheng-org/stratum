@@ -184,6 +184,10 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 func updateComponents(mc *ctx, comps []*config.Component, lock *lockfile.Lock, runDir, secretsDir string,
 	run func(*ctx, *config.Component, string, string) (bool, error)) error {
 	for _, c := range comps {
+		// The update digest is captured BEFORE the update script runs, so
+		// the lockfile records the code this run selected, not whatever the
+		// kit happens to hold when the record is written.
+		updateHash := mc.d.ComponentCodeHashes(c).Update
 		ran, err := run(mc, c, runDir, secretsDir)
 		if err != nil {
 			// The updates that already succeeded are recorded before the
@@ -203,7 +207,7 @@ func updateComponents(mc *ctx, comps []*config.Component, lock *lockfile.Lock, r
 		// actually lands - and so is a component the probe gate skipped,
 		// where no update code ran at all.
 		if ran {
-			recordUpdated(mc, lock, c)
+			recordUpdated(lock, c, updateHash)
 		}
 	}
 	return nil
@@ -220,12 +224,12 @@ func updateComponents(mc *ctx, comps []*config.Component, lock *lockfile.Lock, r
 // A component that is not in the lockfile gets no record: it was never
 // applied, so there is nothing to update. The update script's own probe
 // gate is what proves it is installed.
-func recordUpdated(mc *ctx, lock *lockfile.Lock, c *config.Component) {
+func recordUpdated(lock *lockfile.Lock, c *config.Component, updateHash string) {
 	rec, ok := lock.Components[c.Name]
 	if !ok {
 		return
 	}
-	rec.UpdateCodeHash = mc.d.ComponentCodeHashes(c).Update
+	rec.UpdateCodeHash = updateHash
 	// The record is written directly rather than through Set: Set stamps a
 	// fresh applied_at, and that would claim the component was installed
 	// just now when it was only updated. applied_at says when the install
