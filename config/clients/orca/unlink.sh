@@ -140,7 +140,7 @@ if [ -z "$SELECTOR" ]; then
 fi
 
 # Find the environment in the list, by id first and then by name.
-LIST_JSON="$("$ORCA_BIN" environment list --json 2>/dev/null)"
+LIST_JSON="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null)"
 LIST_RC=$?
 if [ "$LIST_RC" -ne 0 ] || ! printf '%s' "$LIST_JSON" | python3 -c '
 import json, sys
@@ -180,7 +180,7 @@ print("")
 if [ -z "$TARGET" ]; then
   echo "    [OK] no Orca environment for $MACHINE"
 else
-  RM_OUT="$("$ORCA_BIN" environment rm --environment "$TARGET" --json 2>&1)"
+  RM_OUT="$("$ORCA_BIN" 9>&- environment rm --environment "$TARGET" --json 2>&1)"
   RM_RC=$?
   RM_OK="$(printf '%s' "$RM_OUT" | python3 -c '
 import json, sys

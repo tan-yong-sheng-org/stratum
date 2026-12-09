@@ -293,7 +293,7 @@ print(d.get("name") or "")
 ' "$LINKS_DIR/$MACHINE.json" "$MACHINE" 2>/dev/null)"
 fi
 
-LIST_JSON="$("$ORCA_BIN" environment list --json 2>/dev/null)"
+LIST_JSON="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null)"
 LIST_RC=$?
 if [ "$LIST_RC" -ne 0 ] || ! printf '%s' "$LIST_JSON" | python3 -c '
 import json, sys
@@ -465,7 +465,7 @@ print(((d.get("error") or {}).get("message")) or "")
 ' 2>/dev/null
 }
 
-ADD_OUT="$("$ORCA_BIN" environment add --name "$LABEL" --pairing-code "$PAIR_URL" --json 2>/dev/null)"
+ADD_OUT="$("$ORCA_BIN" 9>&- environment add --name "$LABEL" --pairing-code "$PAIR_URL" --json 2>/dev/null)"
 ADD_RC=$?
 ADD_OK="$(env_ok "$ADD_OUT")"
 
@@ -486,7 +486,7 @@ if [ "$ADD_RC" -ne 0 ] || [ "$ADD_OK" != "yes" ]; then
     # safely, exactly as the record-write path does below.
     ENV_ID="$(env_id "$ADD_OUT")"
     if [ -n "$ENV_ID" ]; then
-      if "$ORCA_BIN" environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
+      if "$ORCA_BIN" 9>&- environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
         echo "    [warn] the add reported success but exited $ADD_RC; removed the Orca environment $ENV_ID it registered" >&2
       else
         echo "    [warn] the add reported success but exited $ADD_RC; remove the Orca environment $ENV_ID by hand" >&2
@@ -502,7 +502,7 @@ if [ "$ADD_RC" -ne 0 ] || [ "$ADD_OK" != "yes" ]; then
     # here: an id found by a name lookup cannot be proven to be this run's,
     # and removing another writer's environment would break a link the
     # operator did not ask to break.
-    SUSPECT="$("$ORCA_BIN" environment list --json 2>/dev/null | python3 -c '
+    SUSPECT="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -531,7 +531,7 @@ if [ -z "$ENV_ID" ]; then
   # The add succeeded but the envelope carried no id. The environment
   # exists in Orca, so it has to be found there: an entry that was not
   # registered would leave an Orca entry that no later unlink can target.
-  ENV_ID="$("$ORCA_BIN" environment list --json 2>/dev/null | python3 -c '
+  ENV_ID="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -605,7 +605,7 @@ PY
     # another writer created, and removing that would break a link the
     # operator did not ask to break.
     if [ "$ENV_ID_FROM_ENVELOPE" -eq 1 ]; then
-      if ! "$ORCA_BIN" environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
+      if ! "$ORCA_BIN" 9>&- environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
         echo "    [warn] could not remove the Orca environment $ENV_ID; remove it by hand" >&2
       fi
     else
