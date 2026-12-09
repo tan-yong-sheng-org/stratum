@@ -122,9 +122,8 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
 
 lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 
-# Resolve the selector: the recorded id first, then the recorded name,
-# then the machine name.
-SELECTOR=""
+# Read the record: its environment id is what selects the environment
+# to remove, and its name is the label the record was written under.
 NAME=""
 RECORDED_ID=""
 HAVE_RECORD=0
@@ -162,14 +161,10 @@ fi
 if [ -z "$NAME" ]; then
   NAME="$MACHINE"
 fi
-# Only a recorded id selects by id. The name never goes in SELECTOR: it
-# is compared against environment ids there, so a name that happened to
-# equal one would win the id match and skip the uniqueness rule below.
-if [ -n "$RECORDED_ID" ]; then
-  SELECTOR="$RECORDED_ID"
-else
-  SELECTOR=""
-fi
+# Only a recorded id selects by id, and the name never goes in SELECTOR:
+# it is compared against environment ids there, so a name that happened
+# to equal one would win the id match and skip the uniqueness rule.
+SELECTOR="${RECORDED_ID:-}"
 
 # Take the label lock as well, now that the record has told us the label
 # the environment was registered under. link.sh takes the machine lock
