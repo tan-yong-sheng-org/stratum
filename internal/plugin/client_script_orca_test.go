@@ -382,26 +382,8 @@ func TestOrcaLinkRefusesWhileTheMachineLockDirectoryIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The script only falls back to the lock directory when flock is
-	// not on PATH, so a PATH is built without it. Every other tool the
-	// script uses is symlinked into a directory of its own, because the
-	// directory that holds flock usually holds those tools too.
-	shim := filepath.Join(f.dir, "shimbin")
-	if err := os.MkdirAll(shim, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range []string{"cat", "chmod", "cksum", "cut", "mkdir", "mv", "ps", "python3", "rm"} {
-		found, err := exec.LookPath(tool)
-		if err != nil {
-			t.Skipf("%s is not installed", tool)
-		}
-		if err := os.Symlink(found, filepath.Join(shim, tool)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// The fake CLI is on PATH too, or the script cannot run at all.
-	if err := os.Symlink(filepath.Join(f.bin, "orca-ide"), filepath.Join(shim, "orca-ide")); err != nil {
-		t.Fatal(err)
-	}
+	// not on PATH, so a PATH is built without it.
+	shim := f.pathWithoutFlock(t)
 	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", shim)
 	if code != 6 {
 		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
