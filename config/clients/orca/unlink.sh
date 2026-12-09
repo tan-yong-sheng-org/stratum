@@ -253,10 +253,20 @@ if have_record:
 # unambiguous, because with several environments carrying the name one
 # of them may belong to another writer.
 by_name = [e for e in envs if isinstance(e, dict) and name and e.get("name") == name]
-if len(by_name) == 1:
-    say("found", eid(by_name[0]) or name)
-elif len(by_name) > 1:
+if len(by_name) > 1:
     say("ambiguous", str(len(by_name)))
+elif len(by_name) == 1:
+    # The environment must be removable BY ID. `environment rm --environment`
+    # accepts a name too, and the CLI resolves a name against its own list,
+    # where the name may not be unique. Passing the name would then remove
+    # whichever environment the CLI picked, which is not provably the one
+    # this host registered. An environment with no id cannot be targeted
+    # safely.
+    fid = eid(by_name[0])
+    if fid:
+        say("found", fid)
+    else:
+        say("noid")
 else:
     say("absent")
 ' 2>/dev/null)"
@@ -288,6 +298,15 @@ case "$RESOLVE_STATUS" in
   unidentified)
     echo "UNLINK_FAIL: the link record for $MACHINE names no Orca environment id, so this host cannot prove which environment is its own; nothing was removed" >&2
     echo "    Remove the Orca environment '$NAME' by hand if it is this host's, then delete $RECORDED." >&2
+    exit 6
+    ;;
+  noid)
+    # The one environment carrying the name reports no id, so it cannot be
+    # named to `environment rm` without handing over a name the CLI would
+    # resolve on its own. There is no record to delete, so the operator is
+    # not told to delete one.
+    echo "UNLINK_FAIL: the Orca environment '$NAME' reports no id, so this host cannot prove it is its own; nothing was removed" >&2
+    echo "    Remove it by hand if it is this host's." >&2
     exit 6
     ;;
   *)

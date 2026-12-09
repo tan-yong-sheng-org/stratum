@@ -312,3 +312,25 @@ func TestOrcaUnlinkTreatsANullEnvironmentIDAsNoEnvironmentID(t *testing.T) {
 		}
 	}
 }
+
+func TestOrcaUnlinkRefusesAnEnvironmentThatHasNoID(t *testing.T) {
+	// `orca-ide environment rm --environment` accepts a name as well as
+	// an id, and the CLI resolves a name against its own list, where the
+	// name may not be unique. So passing the name of an environment that
+	// carries no id would remove whichever environment the CLI picked.
+	// This host cannot prove which one is its own, so the unlink refuses.
+	// With no record the name is the machine name.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"name":"m1"}]}}`)
+	_, errb, code := f.runUnlink(t, "m1")
+	if code != 6 {
+		t.Fatalf("unlink.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "reports no id") {
+		t.Fatalf("the environment with no id was not refused: %q", errb)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment rm") {
+			t.Fatalf("unlink.sh removed an environment it could not target by id: %q", call)
+		}
+	}
+}
