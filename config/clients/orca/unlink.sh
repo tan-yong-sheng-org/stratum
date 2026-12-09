@@ -6,14 +6,13 @@
 # Usage: unlink.sh <machine-name>
 #
 # The kit passes the machine name. link.sh records the environment it
-# registered in <state>/client-links/orca/<machine>.json; this script
+# registered in $STRATUM_CLIENT_RECORD_DIR/<machine>.json; this script
 # reads that first, because `environment rm` needs a selector and the name
 # alone is ambiguous when the environment was registered under a custom
 # label. Without a record the machine name is used, which is the name
 # link.sh registers by default.
 #
-# Exit 0 when the environment is gone, including when it was never
-# linked.
+# Exit 0 when the environment is gone, including when it was never linked.
 set -uo pipefail
 
 MACHINE="${1:-}"
@@ -28,6 +27,16 @@ fi
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
 RECORDED="$LINKS_DIR/$MACHINE.json"
+
+ORCA_BIN="$(command -v orca-ide 2>/dev/null || true)"
+if [ -z "$ORCA_BIN" ] && [ -x "$HOME/.local/bin/orca-ide" ]; then
+  ORCA_BIN="$HOME/.local/bin/orca-ide"
+fi
+
+if [ -z "$ORCA_BIN" ]; then
+  echo "    [OK] orca-ide is not installed; nothing to unlink"
+  exit 0
+fi
 
 # Resolve the selector: the recorded id first, then the recorded name,
 # then the machine name.
@@ -47,43 +56,61 @@ try:
 except Exception:
     print("")' "$RECORDED" 2>/dev/null)"
 fi
-if [ -z "$SELECTOR" ] && [ -z "$NAME" ]; then
+if [ -z "$NAME" ]; then
   NAME="$MACHINE"
 fi
-
-if ! command -v orca-ide >/dev/null 2>&1; then
-  echo "    [OK] orca-ide is not installed; nothing to unlink"
-  exit 0
+if [ -z "$SELECTOR" ]; then
+  SELECTOR="$NAME"
 fi
 
-# Remove the environment. The selector is the id when the record has one,
-# and the name otherwise: `environment rm --environment` accepts either.
-if [ -n "$SELECTOR" ]; then
-  TARGET="$SELECTOR"
-  DESC="environment $SELECTOR"
-else
-  TARGET="$NAME"
-  DESC="environment $NAME"
-fi
+# Find the environment in the list, by id first and then by name, so a
+# record that names a label rather than the machine still resolves.
+LIST_JSON="$("$ORCA_BIN" environment list --json 2>/dev/null)"
+TARGET="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" python3 -c '
+import json, os, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit
+envs = (d.get("result") or {}).get("environments") or []
+sel = os.environ.get("SELECTOR") or ""
+name = os.environ.get("NAME") or ""
+
+def eid(e):
+    return e.get("id") or ""
+
+for e in envs:
+    if isinstance(e, dict) and sel and eid(e) == sel:
+        print(eid(e)); raise SystemExit
+for e in envs:
+    if isinstance(e, dict) and name and e.get("name") == name:
+        print(eid(e) or name); raise SystemExit
+print("")
+' 2>/dev/null)"
 
 if [ -z "$TARGET" ]; then
-  echo "    [OK] nothing to unlink"
+  echo "    [OK] no Orca environment for $MACHINE"
 else
-  RM_OUT="$(orca-ide environment rm --environment "$TARGET" --json 2>&1)"
-  RM_CODE=$?
-  if [ "$RM_CODE" -eq 0 ]; then
-    echo "    [OK] orca $DESC unlinked"
+  RM_OUT="$("$ORCA_BIN" environment rm --environment "$TARGET" --json 2>&1)"
+  RM_RC=$?
+  if [ "$RM_RC" -eq 0 ]; then
+    echo "    [OK] orca environment $TARGET unlinked"
   else
-    # It may already be gone. Check before failing: an unlink that finds
-    # nothing to remove has succeeded.
-    if orca-ide environment list --json 2>/dev/null | grep -qF "\"name\":\"$NAME\"" \
-      || orca-ide environment list --json 2>/dev/null | grep -qF "\"id\":\"$SELECTOR\""; then
-      REASON="$(printf '%s' "$RM_OUT" | grep -o '"message":"[^"]*"' | head -1 | cut -d'"' -f4)"
-      echo "    [FAIL] could not remove the orca $DESC${REASON:+: $REASON}" >&2
-      exit 1
-    else
-      echo "    [OK] orca $DESC is not linked"
-    fi
+    ERR="$(printf '%s' "$RM_OUT" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit
+print(((d.get("error") or {}).get("message")) or "")
+' 2>/dev/null)"
+    case "$ERR" in
+      *"Unknown environment"*)
+        echo "    [OK] orca environment $TARGET is not linked" ;;
+      *)
+        echo "    [FAIL] could not remove the orca environment $TARGET: ${ERR:-environment rm failed}" >&2
+        exit 1 ;;
+    esac
   fi
 fi
 

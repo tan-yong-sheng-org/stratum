@@ -2,44 +2,48 @@
 # remote-unlink.sh - tear down this host's Orca pairing surface.
 #
 # Run on the TARGET by the kit, through the transport. This is the target
-# half of unlinking; the control half (dropping the paired runtime with
-# `orca-ide environment rm`) lives in unlink.sh and runs on the operator's
-# machine.
+# half of unlinking; the control half (dropping the paired environment
+# with `orca-ide environment rm`) lives in unlink.sh and runs on the
+# operator's machine.
 #
-# What it does here:
-#   1. stops any Orca runtime this host is serving on the pairing port
+# Orca's pairing is one-directional: the operator's Orca connects TO this
+# host's runtime, and the pairing is recorded on the operator's machine,
+# not here. The runtime keeps no per-client entry this script could
+# remove, and Orca exposes no CLI to revoke one. Stopping the runtime
+# itself is the Orca server component's job, not the client plugin's: it
+# is shared infrastructure that other paired clients may be using.
 #
-# The pairing offer minted by remote-link.sh is not a durable server: the
-# runtime was stopped again as soon as the offer was read. There is
-# therefore usually nothing to tear down here, and the script says so
-# rather than failing.
-#
-# The step is best-effort: a host half-torn-down must not fail the whole
-# uninstall, and a host where nothing was installed must succeed too.
+# So there is nothing to tear down here. The script reports the state and
+# succeeds, so a host where nothing was installed does not fail the whole
+# uninstall.
 #
 # Usage: remote-unlink.sh
 set -uo pipefail
 
 export PATH="$HOME/.local/bin:$PATH"
 
-# --- 1. stop an Orca runtime serving on this host ----------------------------
-#
-# The runtime is stopped by the port it was serving on: `serve` writes its
-# own process, and a host may be serving for reasons of its own. Only a
-# runtime on the pairing port is stopped, which is the one this link
-# started.
-PORT="${ORCA_PAIRING_PORT:-7412}"
-
 if ! command -v orca-ide >/dev/null 2>&1; then
   echo "  orca-ide is not installed on this host"
   exit 0
 fi
 
-if pgrep -f "orca-ide serve.*--port $PORT" >/dev/null 2>&1; then
-  pkill -f "orca-ide serve.*--port $PORT" 2>/dev/null || true
-  echo "  stopped the Orca runtime serving on port $PORT"
-else
-  echo "  no Orca runtime serving on port $PORT on this host"
-fi
+STATE="$(orca-ide status --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("unknown"); raise SystemExit
+r = (d.get("result") or {}).get("runtime") or {}
+print(r.get("state") or "unknown")
+' 2>/dev/null)"
+
+case "$STATE" in
+  ready)
+    echo "  the Orca runtime is running; the pairing lives on the operator's machine, nothing to remove here"
+    ;;
+  *)
+    echo "  the Orca runtime is not running; nothing to remove here"
+    ;;
+esac
 
 exit 0
