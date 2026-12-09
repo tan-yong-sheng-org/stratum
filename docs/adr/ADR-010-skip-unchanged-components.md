@@ -34,10 +34,17 @@ narrow - skip only when ALL of these hold:
 - the record's `install_code_hash` is non-empty and equals the digest of
   the kit's install code for the component as it is **now** (its declared
   version, its install version, the declared install script and the
-  helper files beside it). The config hash says what the component was
+  helper files beside it, and - for a component that runs as a container
+  - the container recipe: the image, the command, the volumes, the ports
+  and the environment). The config hash says what the component was
   told to do; the code hash says what the kit does. A kit release that
   fixes a component's install script changes no config, so without the
-  code hash the fix would never reach the hosts.
+  code hash the fix would never reach the hosts. The same holds for a
+  container component whose only change is the recipe: the image, the
+  command, the volumes, the ports and the environment are all outside the
+  merged config, so hashing only the image would let a changed command
+  or a changed mount read as unchanged and the new recipe would never
+  reach the host.
 
 The rule covers the INSTALL step only. A component's update code has its
 own digest (`update_code_hash`), tracked separately, and a change to it
