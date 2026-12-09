@@ -246,6 +246,8 @@ if recorded_id:
 # removing it would unlink a host that never asked. link.sh always
 # writes an id, so this is a legacy or hand-edited record; it is left
 # alone and the operator is told which one it is.
+if have_record:
+    say("unidentified")
 
 # No record at all, so the name is all there is. It still has to be
 # unambiguous, because with several environments carrying the name one
