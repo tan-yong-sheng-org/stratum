@@ -83,7 +83,47 @@ func (r *DriftReport) Lines() []string {
 // A machine with no lockfile has never been applied, so every component it
 // asks for is unrecorded. That is reported once, not once per component,
 // because "this machine has no lockfile" is the actionable fact.
+// codeHashCache memoises the kit's component code digests.
+//
+// The digests depend only on the kit's component code, not on the machine
+// that is being checked, so a fleet status must not re-read and re-hash
+// every component's scripts once per machine. For a sync component with a
+// local archive that means walking the whole tree, twice per component,
+// once per machine.
+//
+// The counts are kept so a test can assert the digests are computed once
+// per component rather than once per machine.
+type codeHashCache struct {
+	doc      *config.Doc
+	hashes   map[string]config.CodeHashes
+	computed map[string]int
+}
+
+func newCodeHashCache(d *config.Doc) *codeHashCache {
+	return &codeHashCache{
+		doc:      d,
+		hashes:   map[string]config.CodeHashes{},
+		computed: map[string]int{},
+	}
+}
+
+// get returns the digests for a component, computing them the first time
+// the component is asked for.
+func (c *codeHashCache) get(compName string, comp *config.Component) config.CodeHashes {
+	if h, ok := c.hashes[compName]; ok {
+		return h
+	}
+	h := c.doc.ComponentCodeHashes(comp)
+	c.hashes[compName] = h
+	c.computed[compName]++
+	return h
+}
+
 func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
+	return checkDrift(d, host, newCodeHashCache(d))
+}
+
+func checkDrift(d *config.Doc, host string, cache *codeHashCache) (*DriftReport, error) {
 	rep := &DriftReport{}
 	machines, err := selectedMachines(d, host)
 	if err != nil {
@@ -172,13 +212,21 @@ func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
 					Detail: fmt.Sprintf("config changed (lockfile %s, config %s)",
 						shortHash(rec.ConfigHash), shortHash(hash)),
 				})
+				// The config changed, but the code may have changed
+				// too. Recording only the config change would hide the
+				// other one, and the operator would apply the config
+				// and still be running old code. So the behind finding
+				// is recorded as well, and only then does the check move
+				// on to the next component.
+				if behind := behindFinding(name, c, rec, cache.get(compName, c)); behind != nil {
+					rep.Findings = append(rep.Findings, *behind)
+				}
 				continue
 			}
 			// The config is unchanged, so the only thing left that can
 			// differ is the code: the host may be running an older
 			// install script than the kit ships.
-			hashes := d.ComponentCodeHashes(c)
-			if behind := behindFinding(name, c, rec, hashes); behind != nil {
+			if behind := behindFinding(name, c, rec, cache.get(compName, c)); behind != nil {
 				rep.Findings = append(rep.Findings, *behind)
 			}
 		}
