@@ -111,9 +111,8 @@ func updateDigestInvalidationOrigin(t *testing.T) (*config.Doc, config.Machine, 
 	t.Helper()
 	d, m, calls := failingRestartOrigin(t)
 
-	// The router gets a version (the digest needs one), an update script,
-	// and the update script is what the drift check compares.
-	d.Components["router"].Version = "1.0.0"
+	// The router gets an update script, so the lockfile records an
+	// update digest for it.
 	d.Components["router"].Update = "update.sh"
 	dir := filepath.Join(d.Dir, "components", "router")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -133,5 +132,17 @@ func setRouterUpdateBody(t *testing.T, d *config.Doc, body string) {
 	path := filepath.Join(d.PluginDir("components", "router"), "update.sh")
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestMarkInvalidationOwedWithoutARecord: a component that has no record
+// has nothing to keep. The failed invalidation must not invent one: an
+// empty record would read as "applied" to a reader that only checks for
+// presence.
+func TestMarkInvalidationOwedWithoutARecord(t *testing.T) {
+	lock := &lockfile.Lock{Machine: "box", Components: map[string]lockfile.Record{}}
+	markInvalidationOwed(lock, "ghost")
+	if _, ok := lock.Components["ghost"]; ok {
+		t.Fatal("markInvalidationOwed created a record for a component that has none")
 	}
 }

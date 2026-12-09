@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -304,5 +305,89 @@ func TestAFailedUpdateKeepsTheDigestsOfTheUpdatesThatSucceeded(t *testing.T) {
 	}
 	if rec.UpdateCodeHash != hashes.Update {
 		t.Fatalf("update digest = %q, want %q: the update really ran", rec.UpdateCodeHash, hashes.Update)
+	}
+}
+
+// An update whose script ran but whose post-update probe failed must not
+// advance the digest. The script really ran, but the component is not
+// healthy, and the error is what the operator acts on; recording the
+// digest would claim the host is up to date while the probe says it is
+// not. The next update retries the script.
+func TestUpdateThatFailsItsPostProbeDoesNotAdvanceTheDigest(t *testing.T) {
+	dir := updateCodeFixture(t)
+
+	// The probe passes on the first call (the pre-update gate) and fails
+	// on the second (the post-update check), so the update script runs
+	// and then the component is reported unhealthy.
+	probeCount := filepath.Join(t.TempDir(), "probe-count")
+	probe := "#!/usr/bin/env bash\n" +
+		"n=$(cat \"$PROBE_COUNT\" 2>/dev/null || echo 0)\n" +
+		"n=$((n+1))\n" +
+		"echo \"$n\" > \"$PROBE_COUNT\"\n" +
+		"if [ \"$n\" -ge 2 ]; then exit 1; fi\n" +
+		"exit 0\n"
+	probePath := filepath.Join(dir, "components", "pi", "probe.sh")
+	if err := os.WriteFile(probePath, []byte(probe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// update.sh records that it ran, so the test can prove the script
+	// executed even though the digest must not move.
+	ranMarker := filepath.Join(t.TempDir(), "ran")
+	updatePath := filepath.Join(dir, "components", "pi", "update.sh")
+	if err := os.WriteFile(updatePath,
+		[]byte("#!/usr/bin/env bash\necho ran >> \"$UPDATE_RAN\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := d.Components["pi"]
+	c.Probe = "bash " + probePath
+
+	script := filepath.Join(t.TempDir(), "origin.sh")
+	origin := `#!/usr/bin/env bash
+case "$1" in
+  exists) exit 0 ;;
+  exec)
+    shift 5
+    bash -c "$1"
+    exit $?
+    ;;
+  push)
+    cp "$3" "$4" 2>/dev/null || true
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(script, []byte(origin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mc := &ctx{d: d, name: "box", script: script, env: map[string]string{
+		"PROBE_COUNT": probeCount,
+		"UPDATE_RAN":  ranMarker,
+	}}
+	lock := &lockfile.Lock{Machine: "box", Components: map[string]lockfile.Record{
+		"pi": {Component: "pi", Kind: c.Kind, UpdateCodeHash: "prior-update-digest"},
+	}}
+
+	err = updateComponents(mc, []*config.Component{c}, lock,
+		t.TempDir(), t.TempDir(), updateComponent)
+	if err == nil {
+		t.Fatal("updateComponents succeeded; want the post-update probe failure")
+	}
+	if !strings.Contains(err.Error(), "post-update probe") {
+		t.Fatalf("error = %v, want the post-update probe failure", err)
+	}
+
+	ran, rerr := os.ReadFile(ranMarker)
+	if rerr != nil || string(ran) != "ran\n" {
+		t.Fatalf("update.sh did not run (marker = %q, err = %v)", ran, rerr)
+	}
+	if got := lock.Components["pi"].UpdateCodeHash; got != "prior-update-digest" {
+		t.Fatalf("update digest = %q, want the prior %q: the probe failed after the script ran",
+			got, "prior-update-digest")
 	}
 }

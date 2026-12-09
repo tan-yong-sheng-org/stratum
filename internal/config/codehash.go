@@ -68,18 +68,19 @@ func recipeKind(kind string) bool {
 // ComponentCodeHashes returns the digests of a component's code, one per
 // command that runs it.
 //
-// It returns empty digests when the component's version is unknown or its
-// script directory cannot be read. Empty means "unknown", and unknown is
-// never "unchanged": a caller that compares an empty digest against an
-// empty one must not conclude that nothing changed.
+// It returns empty digests when the script directory cannot be read. Empty
+// means "unknown", and unknown is never "unchanged": a caller that compares
+// an empty digest against an empty one must not conclude that nothing
+// changed.
+//
+// The declared version is an INPUT to the digest, not a precondition for
+// having one. A component with no version still has scripts, and those
+// scripts decide what the host runs. Refusing a digest there would leave
+// the component permanently "unknown", and the skip rule reads unknown as
+// "never unchanged" - so an ordinary user plugin that omits version would
+// re-run its install script on every apply.
 func (d *Doc) ComponentCodeHashes(c *Component) CodeHashes {
 	if c == nil {
-		return CodeHashes{}
-	}
-	// The declared version matters: a kit release bumps it when it ships a
-	// change, and a component with no version says nothing about which
-	// version it is.
-	if c.Version == "" {
 		return CodeHashes{}
 	}
 	dir := d.PluginDir("components", c.Key())
