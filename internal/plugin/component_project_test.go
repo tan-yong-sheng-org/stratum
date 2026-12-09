@@ -356,3 +356,47 @@ func TestProjectScriptMatchesAResolvedPath(t *testing.T) {
 		t.Fatalf("stdout = %q, want the already-registered note", stdout)
 	}
 }
+
+// The path is resolved the way upstream resolves it: symlinks followed,
+// trailing slashes gone. The fixture's workspace is a plain directory,
+// so the symlink is what makes the two forms differ.
+func TestProjectScriptResolvesASymlinkedRoot(t *testing.T) {
+	f := newProjectFixture(t)
+	// A link that points at the workspace.
+	link := filepath.Join(f.dir, "ws-link")
+	if err := os.Symlink(f.ws, link); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": link,
+		"FAKE_ADD_RC":                    "1",
+		// Upstream echoes the RESOLVED root, not the path that was
+		// declared.
+		"FAKE_ADD_OUT": "An active project already exists for '" + f.ws + "'.",
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q stderr = %q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "project already registered") {
+		t.Fatalf("stdout = %q, want the already-registered note", stdout)
+	}
+}
+
+// A path that does not exist yet still resolves through its parent, so
+// the first add of a new project is not refused by the resolution.
+func TestProjectScriptResolvesAPathThatDoesNotExistYet(t *testing.T) {
+	f := newProjectFixture(t)
+	// A directory under the workspace that is not there yet.
+	child := filepath.Join(f.ws, "new-project")
+	// The script must still report the missing directory the way the
+	// operator expects: by name, and as a failure.
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": child,
+	})
+	if code == 0 {
+		t.Fatalf("exit = 0, want a failure; stdout = %q stderr = %q", stdout, stderr)
+	}
+	if !strings.Contains(stderr, child) {
+		t.Fatalf("stderr = %q, want the missing path %q", stderr, child)
+	}
+}

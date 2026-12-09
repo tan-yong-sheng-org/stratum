@@ -293,7 +293,11 @@ Two limits of that idempotency are handled rather than hidden:
   success for a declaration that did not take effect. The comparison is
   against the RESOLVED path, because upstream reports the resolved
   root - a declaration with a trailing slash, or a $HOME that is a
-  symlink, would otherwise miss and fail a converged host.
+  symlink, would otherwise miss and fail a converged host. The
+  resolution is portable: `realpath -m` is a GNU flag that BSD realpath
+  (macOS) does not have, so the directory is resolved through its
+  parent when it does not exist yet, and the missing tail is carried
+  along unchanged.
 - Upstream does not apply a new `project_title` or a new `project_track`
   to a project that is already registered. The script cannot make that
   happen, so it warns that the declaration was not applied instead of

@@ -33,6 +33,28 @@ set -euo pipefail
 
 fail() { echo "    [FAIL] $*" >&2; exit 1; }
 
+# resolve_project_path prints the canonical form of a path: symlinks
+# resolved, trailing slashes gone, "." and ".." folded.
+#
+# The directory is resolved through its parent when it does not exist
+# yet, and the missing tail is appended unchanged. GNU realpath's -m does
+# this in one step; BSD realpath has no such flag, so the parent is
+# resolved and the tail carried along.
+resolve_project_path() {
+  local p="$1" dir base
+  if [ -d "$p" ]; then
+    realpath "$p" 2>/dev/null && return 0
+  fi
+  dir="$(dirname -- "$p")"
+  base="$(basename -- "$p")"
+  # The parent is resolved when it exists; a parent that does not exist
+  # either is left as it is, so the path still names what was declared.
+  if [ -d "$dir" ]; then
+    dir="$(realpath "$dir" 2>/dev/null || echo "$dir")"
+  fi
+  echo "$dir/$base"
+}
+
 project_path="${STRATUM_COMPONENT_PROJECT_PATH:-}"
 if [ -z "$project_path" ]; then
   echo "    [..] no project_path declared; the server keeps its existing projects"
@@ -53,7 +75,14 @@ esac
 # different string than upstream echoes - and the already-exists match
 # would miss, failing the install on a host that already serves exactly
 # the declared project.
-project_path="$(realpath -m -- "$project_path")"
+#
+# `realpath -m` is GNU-only; BSD realpath (macOS) has no such flag and
+# fails on a path that does not exist. The path exists by the time this
+# runs - the existence check follows - but it may not exist yet on the
+# first add of a new project, so both forms are handled: the directory
+# form resolves through its parent, and the non-existent tail is
+# appended as it was declared.
+project_path="$(resolve_project_path "$project_path")"
 [ -d "$project_path" ] || fail "project path $project_path does not exist on this machine; create it or drop the project_path declaration"
 
 add_args=(project add "$project_path")
