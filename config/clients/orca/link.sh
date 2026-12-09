@@ -238,8 +238,10 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
 }
 
 # The machine lock. A link without a machine name has no record to
-# guard, so the label lock below is what serializes it; unlink.sh
-# requires a machine name and keys on it, so the two never disagree.
+# guard, so the label lock below is what serializes it. An unlink of
+# that label takes the same label lock only when the operator passes
+# the label as the machine name; there is no record to race over
+# otherwise.
 if [ -n "$LOCK_KEY" ]; then
   lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 fi

@@ -124,6 +124,36 @@ func (f *orcaFixture) run(t *testing.T, machine, label, code string) (string, st
 	return out.String(), errb.String(), exit
 }
 
+// runWithPath executes link.sh with the given PATH, so a test can
+// exercise a path the script takes only when a tool is absent.
+func (f *orcaFixture) runWithPath(t *testing.T, machine, label, code, path string) (string, string, int) {
+	t.Helper()
+	script, err := filepath.Abs("../../config/clients/orca/link.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", script, "full-access", label, "", machine)
+	cmd.Env = append(os.Environ(),
+		"PATH="+path,
+		"HOME="+f.home,
+		"STRATUM_STATE_DIR="+f.state,
+	)
+	cmd.Stdin = strings.NewReader("orca://pair?code=" + code + "\tws://host:1\n")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	exit := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			exit = ee.ExitCode()
+		} else {
+			t.Fatalf("running link.sh: %v", err)
+		}
+	}
+	return out.String(), errb.String(), exit
+}
+
 // runUnlink executes unlink.sh for the given machine.
 func (f *orcaFixture) runUnlink(t *testing.T, machine string) (string, string, int) {
 	t.Helper()
@@ -374,10 +404,9 @@ func TestOrcaLinkRefusesWhenMachineNameEqualsLabel(t *testing.T) {
 }
 
 // TestOrcaLinkWithoutMachineNameTakesTheLabelLock: the record is keyed
-// by machine, so a link without a machine name writes none. It must
-// still serialize against unlink.sh, which requires a machine name and
-// therefore always keys the machine lock: the label lock is what the
-// two have in common, so a label-only link has to take it.
+// by machine, so a link without a machine name writes none and has no
+// record for an unlink to race over. It still takes the label lock,
+// which serializes it against another link using the same label.
 func TestOrcaLinkWithoutMachineNameTakesTheLabelLock(t *testing.T) {
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
 	dir := filepath.Join(f.state, "client-links", "orca")
@@ -463,5 +492,49 @@ func TestOrcaUnlinkDoesNotRefuseAnUnplainRecordedName(t *testing.T) {
 	}
 	if !strings.Contains(out, "unlinked") {
 		t.Fatalf("the environment was not unlinked: %q", out)
+	}
+}
+
+// TestOrcaLinkRefusesWhileTheMachineLockDirectoryIsHeld: where flock is
+// not installed, the script falls back to a lock directory. Nothing
+// else exercises that path, and it is where the machine lock and the
+// label lock used to collide.
+func TestOrcaLinkRefusesWhileTheMachineLockDirectoryIsHeld(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".machine-m1.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The script only falls back to the lock directory when flock is
+	// not on PATH, so a PATH is built without it. Every other tool the
+	// script uses is symlinked into a directory of its own, because the
+	// directory that holds flock usually holds those tools too.
+	shim := filepath.Join(f.dir, "shimbin")
+	if err := os.MkdirAll(shim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"cat", "chmod", "cksum", "cut", "mkdir", "mv", "python3", "rm"} {
+		found, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+		if err := os.Symlink(found, filepath.Join(shim, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The fake CLI is on PATH too, or the script cannot run at all.
+	if err := os.Symlink(filepath.Join(f.bin, "orca-ide"), filepath.Join(shim, "orca-ide")); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", shim)
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "already running") {
+		t.Fatalf("the held lock was not reported: %q", errb)
 	}
 }
