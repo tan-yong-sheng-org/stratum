@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // The scripts the kit runs on the machine: the install step, the
@@ -450,4 +452,77 @@ func TestTeardownReloadsTheManagerAfterRemovingFiles(t *testing.T) {
 		t.Errorf("the teardown restarts a unit:\n%s", script)
 	}
 	assertShellSyntax(t, script)
+}
+
+// A teardown deletes the env file, and a drop-in that points at it
+// fails the unit on its next start. So the teardown must remove the
+// drop-in of a unit the kit wired before and the config no longer
+// names - not only the units the config names now.
+//
+// The teardown reads the kit's record of what it wired, so the test
+// drives the real teardown against a fake origin that answers the state
+// read with a record naming a unit the config does not.
+func TestTeardownRemovesTheDropinOfAUnitTheConfigNoLongerNames(t *testing.T) {
+	d, m, calls := systemdStateOrigin(t, `{"units":["old.service"]}`)
+	mc, err := newCtx(d, "box", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teardownSystemdEnvByName(mc, []string{"new.service"}); err != nil {
+		t.Fatal(err)
+	}
+	got := callsFile(t, calls)
+	if !strings.Contains(got, systemdDropinPath("old.service")) {
+		t.Errorf("the drop-in of the unit the config no longer names was not removed:\n%s", got)
+	}
+}
+
+// systemdStateOrigin wires a Doc to a fake origin that answers the kit's
+// state read with the given record, and records every command it is
+// asked to run.
+func systemdStateOrigin(t *testing.T, record string) (*config.Doc, config.Machine, string) {
+	t.Helper()
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "origins", "fake")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(dir, "calls")
+	script := `#!/usr/bin/env bash
+case "$1" in
+  exists) exit 0 ;;
+  exec)
+    echo "$*" >> "$CALLS"
+    # The kit reads its record of what it wired with a cat; that read is
+    # answered with the record the test wants.
+    case "$*" in
+      *systemd-state.json*) printf '%s\n' "$STATE" ;;
+    esac
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CALLS", calls)
+	t.Setenv("STATE", record)
+
+	instance := "work1"
+	d := &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins:  map[string]config.Origin{instance: {Type: "fake"}},
+			Machines: map[string]config.Machine{"box": {Origin: &instance}},
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"fake": {Name: "fake", Verbs: []string{"exists", "exec", "push"}},
+		},
+		Components: map[string]*config.Component{},
+	}
+	m := config.Machine{Origin: &instance}
+	return d, m, calls
 }

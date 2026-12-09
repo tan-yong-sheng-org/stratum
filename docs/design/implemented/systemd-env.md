@@ -36,7 +36,10 @@ services stratum runs as units.
   no file and no drop-in. A machine whose selection comes out empty has
   its earlier drop-ins removed, so a stale drop-in cannot fail a unit on
   its next start. `delete --uninstall` removes the drop-ins and the env
-  file with the other kit landings.
+  file with the other kit landings. Every teardown removes the drop-in
+  of every unit the kit wired, the ones the config names now and the
+  ones it no longer names: the teardown deletes the env file, and a
+  drop-in that points at it fails its unit on the next start.
 - The kit records which units it wired in
   `~/.config/stratum/systemd-state.json` (mode 0600, names only - never
   values). Without it a unit dropped from the config keeps its drop-in

@@ -27,13 +27,14 @@ func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 		// No unit to wire. But an earlier apply may have wired one that
 		// the config no longer names, and its drop-in would point at an
 		// env file this apply does not write - which fails the unit on
-		// its next start. So the earlier wiring is torn down, using the
-		// units the kit remembers rather than the ones the config names.
+		// its next start. So the earlier wiring is torn down. The teardown
+		// reads the kit's record itself, so the units the kit remembers
+		// are the ones it removes.
 		prior := readSystemdState(mc)
 		if len(prior.Units) == 0 {
 			return nil
 		}
-		return teardownSystemdEnvByName(mc, prior.Units)
+		return teardownSystemdEnvByName(mc, nil)
 	}
 	for _, u := range units {
 		if !config.ValidSystemdUnitName(u.name) {
@@ -49,7 +50,12 @@ func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 		// the kit writes no env file. Any drop-in from an earlier apply is
 		// removed, because a drop-in pointing at a file that no longer
 		// exists would fail the unit on its next start.
-		return teardownSystemdEnv(mc, units)
+		//
+		// The units the kit remembers are the ones to remove, not only
+		// the ones the config names now: a unit that was wired before
+		// and dropped from the config keeps a drop-in, and the env file
+		// this apply is about to delete is the file it points at.
+		return teardownSystemdEnvByName(mc, systemdUnitNames(units))
 	}
 
 	content := systemdEnvFile(values, names)
@@ -98,7 +104,8 @@ func systemdApplyScript(prior systemdState, units []systemdUnit, remoteTmp strin
 		systemdStateWriteScript(units)
 }
 
-// teardownSystemdEnv removes the kit's drop-ins and the systemd env file.
+// teardownSystemdEnvByName removes the drop-ins for the named units, the
+// env file, and the kit's record of what it wired.
 //
 // It runs when there is nothing to wire: a machine that no longer names
 // a unit, or that no longer opts a variable in, must not keep a drop-in
@@ -107,16 +114,6 @@ func systemdApplyScript(prior systemdState, units []systemdUnit, remoteTmp strin
 // The env file goes too, even when there is no unit to remove. The file
 // holds secret values, and a file the kit no longer maintains is a file
 // nothing ever removes.
-func teardownSystemdEnv(mc *ctx, units []systemdUnit) error {
-	names := make([]string, 0, len(units))
-	for _, u := range units {
-		names = append(names, u.name)
-	}
-	return teardownSystemdEnvByName(mc, names)
-}
-
-// teardownSystemdEnvByName removes the drop-ins for the named units, the
-// env file, and the kit's record of what it wired.
 //
 // A name that is not a plain unit name is SKIPPED, not fatal. These
 // names come from the state file on the machine, which a local user can
@@ -124,8 +121,14 @@ func teardownSystemdEnv(mc *ctx, units []systemdUnit) error {
 // teardown - so refusing to run would leave one bad name in a
 // well-formed record failing every later apply, with no way out but
 // hand-editing the machine.
+//
+// The units the kit wired BEFORE are added to the list, so a unit the
+// config no longer names still has its drop-in removed. The teardown
+// deletes the env file, and that drop-in points at it - the unit would
+// fail on its next start.
 func teardownSystemdEnvByName(mc *ctx, unitNames []string) error {
-	script := systemdTeardownAllScript(unitNames)
+	prior := readSystemdState(mc)
+	script := systemdTeardownAllScript(systemdUnitsToRemove(prior.Units, unitNames))
 	if err := mc.exec(script, nil); err != nil {
 		return fmt.Errorf("remove systemd environment: %w", err)
 	}
@@ -215,6 +218,49 @@ func unitsNotIn(all []string, keep []systemdUnit) []string {
 		if !kept[name] {
 			out = append(out, name)
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// systemdUnitNames names the units a list of wired units carries.
+func systemdUnitNames(units []systemdUnit) []string {
+	names := make([]string, 0, len(units))
+	for _, u := range units {
+		names = append(names, u.name)
+	}
+	return names
+}
+
+// systemdUnitsToRemove names the units whose drop-ins a teardown must
+// remove: the ones the kit wired before that the config no longer names,
+// and the ones the config names now.
+//
+// Both lists matter. A unit that was wired before and dropped from the
+// config keeps a drop-in, and the env file the teardown is about to
+// delete is the file that drop-in points at - so the unit would fail on
+// its next start. A unit the config names now is removed too, because
+// the teardown deletes the env file as well.
+func systemdUnitsToRemove(prior []string, current []string) []string {
+	keep := map[string]bool{}
+	for _, name := range current {
+		keep[name] = true
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, name := range prior {
+		if keep[name] || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	for _, name := range current {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
 	}
 	sort.Strings(out)
 	return out

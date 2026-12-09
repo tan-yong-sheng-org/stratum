@@ -197,3 +197,31 @@ func TestUnitsNotIn(t *testing.T) {
 // prepareSystemdMachine writes the state a settled machine has: the env
 // file and the drop-in on disk, both identical to what the kit writes
 // now, so an apply of the same values is a no-op.
+
+// A teardown has to remove the drop-in of a unit the kit wired before
+// but the config no longer names: the teardown deletes the env file
+// too, and that drop-in points at it - so the unit would fail on its
+// next start. The units the config names now go as well.
+func TestSystemdUnitsToRemoveCoversStaleAndCurrentUnits(t *testing.T) {
+	units := []systemdUnit{{name: "b.service"}, {name: "c.service"}}
+	got := systemdUnitsToRemove([]string{"a.service", "b.service"}, systemdUnitNames(units))
+	want := []string{"a.service", "b.service", "c.service"}
+	if len(got) != len(want) {
+		t.Fatalf("systemdUnitsToRemove = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("systemdUnitsToRemove = %v, want %v", got, want)
+			break
+		}
+	}
+}
+
+// A unit in both lists is removed once, not twice.
+func TestSystemdUnitsToRemoveNamesAUnitOnce(t *testing.T) {
+	units := []systemdUnit{{name: "a.service"}}
+	got := systemdUnitsToRemove([]string{"a.service"}, systemdUnitNames(units))
+	if len(got) != 1 || got[0] != "a.service" {
+		t.Errorf("systemdUnitsToRemove = %v, want [a.service]", got)
+	}
+}
