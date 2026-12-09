@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // The origin's file API uploads content but not mode, so a pushed script
@@ -135,5 +137,46 @@ func TestCollectFilesRejectsASymlinkToANonFile(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "setup.sh") {
 		t.Errorf("error %q does not name the offending file", err)
+	}
+	// The error has to name the TARGET, not the link again. An operator
+	// reading "setup.sh points at setup.sh" cannot tell what is wrong.
+	if !strings.Contains(err.Error(), sub) {
+		t.Errorf("error %q does not name the symlink target %q", err, sub)
+	}
+}
+
+// A component directory can hold a name with an apostrophe in it. The
+// remote commands are built by string concatenation, so the path has to be
+// quoted properly or the apostrophe ends the quote and the rest of the name
+// runs as shell.
+func TestChmodExecutablesCommandQuotesApostrophesInPaths(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "it's/install.sh")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#!/usr/bin/env bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := chmodExecutablesCommand("/tmp/run/it's/components/pi", []string{p}, dir)
+	if !strings.Contains(cmd, `'\''`) {
+		t.Errorf("command does not escape the apostrophe: %q", cmd)
+	}
+}
+
+// The same path reaches the remote script and the mkdir that creates the
+// nested directory.
+func TestRemoteScriptQuotesApostrophesInPaths(t *testing.T) {
+	c := &config.Component{Install: "scripts/install.sh"}
+	sb := buildRemoteScript("/tmp/stratum-1/components/it's", c, "/tmp/stratum-1/secrets")
+	if !strings.Contains(sb, `'\''`) {
+		t.Errorf("remote script does not escape the apostrophe: %q", sb)
+	}
+}
+
+func TestMkdirCommandQuotesApostrophesInPaths(t *testing.T) {
+	cmd := mkdirCommand([]string{"/tmp/stratum-1/components/it's/scripts"})
+	if !strings.Contains(cmd, `'\''`) {
+		t.Errorf("mkdir command does not escape the apostrophe: %q", cmd)
 	}
 }

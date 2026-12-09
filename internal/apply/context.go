@@ -41,11 +41,26 @@ func newCtx(d *config.Doc, name string, m config.Machine) (*ctx, error) {
 }
 
 func (c *ctx) mkdir(dirs []string) error {
-	var quoted []string
-	for _, dir := range dirs {
-		quoted = append(quoted, "'"+dir+"'")
+	cmd := mkdirCommand(dirs)
+	if cmd == "" {
+		return nil
 	}
-	return c.exec("mkdir -p "+strings.Join(quoted, " "), nil)
+	return c.exec(cmd, nil)
+}
+
+// mkdirCommand builds the mkdir command for the given directories.
+//
+// The paths are shell-quoted: a directory name with an apostrophe in it
+// would otherwise close the quote and run the rest of the name as shell.
+func mkdirCommand(dirs []string) string {
+	if len(dirs) == 0 {
+		return ""
+	}
+	quoted := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		quoted = append(quoted, shellQuote(dir))
+	}
+	return "mkdir -p " + strings.Join(quoted, " ")
 }
 
 func (c *ctx) push(local, remote string) error {

@@ -200,11 +200,11 @@ func buildRemoteScript(compDir string, c *config.Component, secretsDir string) s
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
 	sb.WriteString("export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n")
-	sb.WriteString("cd '" + compDir + "'\n")
-	sb.WriteString("if [ -f '" + secretsDir + "/exec.env' ]; then . '" + secretsDir + "/exec.env'; fi\n")
-	sb.WriteString("bash '" + c.Install + "'")
+	sb.WriteString("cd " + shellQuote(compDir) + "\n")
+	sb.WriteString("if [ -f " + shellQuote(secretsDir+"/exec.env") + " ]; then . " + shellQuote(secretsDir+"/exec.env") + "; fi\n")
+	sb.WriteString("bash " + shellQuote(c.Install))
 	if c.InstallVersion != "" {
-		sb.WriteString(" '" + c.InstallVersion + "'")
+		sb.WriteString(" " + shellQuote(c.InstallVersion))
 	}
 	sb.WriteString("\n")
 	return sb.String()
@@ -288,8 +288,15 @@ func collectFiles(dir string) ([]string, error) {
 			return fmt.Errorf("component symlink %s cannot be read: %w", path, err)
 		}
 		if !target.Mode().IsRegular() {
+			// Name the link's TARGET, not the link. `target` comes from
+			// os.Stat, so target.Name() is the link's own name again and
+			// the error read as if the link pointed at itself.
+			link, lerr := os.Readlink(path)
+			if lerr != nil {
+				link = "(unreadable)"
+			}
 			return fmt.Errorf("component symlink %s points at %s, which is not a regular file",
-				path, target.Name())
+				path, link)
 		}
 		out = append(out, path)
 		return nil
@@ -334,7 +341,7 @@ func chmodExecutablesCommand(remoteDir string, files []string, localDir string) 
 	}
 	args := make([]string, 0, len(names))
 	for _, n := range names {
-		args = append(args, "'"+remoteDir+"/"+n+"'")
+		args = append(args, shellQuote(remoteDir+"/"+n))
 	}
 	return "chmod +x " + strings.Join(args, " ")
 }
