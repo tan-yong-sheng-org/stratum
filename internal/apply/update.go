@@ -166,9 +166,35 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 		return err
 	}
 
+	if err := updateComponents(mc, comps, lock, runDir, secretsDir, updateComponent); err != nil {
+		return err
+	}
+	if err := lock.Save(mc.d.Dir); err != nil {
+		return fmt.Errorf("record the update in the lockfile: %w", err)
+	}
+	return nil
+}
+
+// updateComponents updates each component in turn and records the update
+// digest of the ones whose update script actually ran.
+//
+// The runner is a parameter so the recording can be tested without a
+// remote machine: it is called with the component and reports whether the
+// update script ran.
+func updateComponents(mc *ctx, comps []*config.Component, lock *lockfile.Lock, runDir, secretsDir string,
+	run func(*ctx, *config.Component, string, string) (bool, error)) error {
 	for _, c := range comps {
-		ran, err := updateComponent(mc, c, runDir, secretsDir)
+		ran, err := run(mc, c, runDir, secretsDir)
 		if err != nil {
+			// The updates that already succeeded are recorded before the
+			// failure is reported. Their digests describe code that really
+			// ran on the host, and throwing them away would make the next
+			// run update those components a second time - and the host
+			// would be reported as behind the kit for code it already
+			// runs.
+			if err := lock.Save(mc.d.Dir); err != nil {
+				fmt.Printf("[warn] could not record the updates that succeeded: %v\n", err)
+			}
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
 		// The update digest is recorded only after the update script
@@ -179,9 +205,6 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 		if ran {
 			recordUpdated(mc, lock, c)
 		}
-	}
-	if err := lock.Save(mc.d.Dir); err != nil {
-		return fmt.Errorf("record the update in the lockfile: %w", err)
 	}
 	return nil
 }

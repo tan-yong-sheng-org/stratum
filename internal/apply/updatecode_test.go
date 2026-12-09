@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -228,5 +229,66 @@ exit 0
 	}
 	if ran {
 		t.Fatal("update reported that it ran, but the probe gate skipped it")
+	}
+}
+
+// A component whose update failed must not take the digests of the
+// components that already updated with it. Those updates really ran on the
+// host, so throwing their digests away would make the next run update them
+// a second time - and would report the host as behind the kit for code it
+// already runs.
+func TestAFailedUpdateKeepsTheDigestsOfTheUpdatesThatSucceeded(t *testing.T) {
+	dir := updateCodeFixture(t)
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := d.Components["pi"]
+	hashes := d.ComponentCodeHashes(c)
+
+	lock := &lockfile.Lock{Machine: "box", Components: map[string]lockfile.Record{
+		"pi": {
+			Component:       "pi",
+			Kind:            c.Kind,
+			InstallCodeHash: hashes.Install,
+			UpdateCodeHash:  "an-older-update-digest",
+		},
+	}}
+	mc := &ctx{d: d, name: "box"}
+
+	// The first component updates and succeeds; the second fails.
+	ran := false
+	runner := func(_ *ctx, c *config.Component, _, _ string) (bool, error) {
+		if c.Name == "pi" {
+			ran = true
+			return true, nil
+		}
+		return false, errors.New("update script failed")
+	}
+
+	comps := []*config.Component{c, {Name: "other", Kind: config.KindAgent}}
+	err = updateComponents(mc, comps, lock, t.TempDir(), t.TempDir(), runner)
+	if err == nil {
+		t.Fatal("updateComponents succeeded; want the failure to be reported")
+	}
+	if !ran {
+		t.Fatal("the first component did not update")
+	}
+
+	// The successful update is recorded on disk, even though the run
+	// failed afterwards.
+	written, err := lockfile.Load(dir, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written == nil {
+		t.Fatal("the lockfile was not written")
+	}
+	rec, ok := written.Components["pi"]
+	if !ok {
+		t.Fatalf("the lockfile has no record for pi; have %v", written.Components)
+	}
+	if rec.UpdateCodeHash != hashes.Update {
+		t.Fatalf("update digest = %q, want %q: the update really ran", rec.UpdateCodeHash, hashes.Update)
 	}
 }
