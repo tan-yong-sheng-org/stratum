@@ -407,6 +407,28 @@ services stratum runs as units.
   its earlier drop-ins removed, so a stale drop-in cannot fail a unit on
   its next start. `delete --uninstall` removes the drop-ins and the env
   file with the other kit landings.
+- The kit records which units it wired in
+  `~/.config/stratum/systemd-state.json` (mode 0600, names only - never
+  values). Without it a unit dropped from the config keeps its drop-in
+  forever, because the kit no longer knows the unit exists; with it, the
+  next apply removes the drop-in of every unit it wired that the config
+  no longer names, and a machine that ends up with no units runs the
+  teardown so the env file does not outlive its last reader.
+- A restart follows a change, not an apply. The env file and each
+  drop-in are compared with what is on disk (`cmp -s`) and an owned unit
+  is restarted only when one of them differs, so an unchanged apply does
+  not interrupt a live session. A rotated value counts as a change even
+  when the drop-in is unchanged. The teardown reloads the manager after
+  the files are gone: a unit still carrying the deleted
+  `EnvironmentFile=` in the manager's memory would otherwise fail its
+  next start.
+- A policy that strips every opted-in name is an error, not a silent
+  "nothing to hand over": the two declarations contradict each other,
+  and treating it as empty would quietly tear the drop-in down and leave
+  the service without the variables the operator asked for.
+- Unit names reach shell commands. The install path validates them, and
+  so does the removal path - a name read back from the state file on the
+  machine is dropped rather than spliced into the command.
 - Hosts with no usable `systemctl --user` (no user D-Bus) skip the whole
   step quietly, the same guard `t3-transport/install.sh` already uses.
 

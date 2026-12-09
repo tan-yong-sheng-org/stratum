@@ -135,6 +135,16 @@
             "deny": { "type": "array", "items": { "type": "string" } }
           }
         },
+        "systemd_env": {
+          "type": "array",
+          "description": "Environment variables that may reach a systemd-managed service on this member.",
+          "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+        },
+        "service_units": {
+          "type": "array",
+          "description": "systemd user units this member runs that stratum does not own.",
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$" }
+        },
         "overrides": {
           "type": "object",
           "description": "Per-machine component settings, keyed by component name.",

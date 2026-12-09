@@ -1,8 +1,10 @@
 package apply
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -13,7 +15,8 @@ import (
 // that run on it.
 //
 // It writes the systemd-format copy of the environment, installs the
-// drop-in for each unit, and restarts the units the kit owns.
+// drop-in for each unit, and restarts the units the kit owns - but only
+// when something actually changed.
 //
 // It is a no-op when the machine has no units to wire, or when it has no
 // variables to hand over. A machine that asks for neither gets no
@@ -21,7 +24,16 @@ import (
 func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 	units := systemdUnitsForMachine(comps, mc.m)
 	if len(units) == 0 {
-		return nil
+		// No unit to wire. But an earlier apply may have wired one that
+		// the config no longer names, and its drop-in would point at an
+		// env file this apply does not write - which fails the unit on
+		// its next start. So the earlier wiring is torn down, using the
+		// units the kit remembers rather than the ones the config names.
+		prior := readSystemdState(mc)
+		if len(prior.Units) == 0 {
+			return nil
+		}
+		return teardownSystemdEnvByName(mc, prior.Units)
 	}
 	for _, u := range units {
 		if !config.ValidSystemdUnitName(u.name) {
@@ -51,7 +63,13 @@ func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 	if err := mc.push(tmp, remoteTmp); err != nil {
 		return fmt.Errorf("push %s: %w", kitSystemdEnvFile, err)
 	}
-	script := systemdEnvInstallScript(remoteTmp) + systemdInstallScript(units)
+
+	// Units the kit wired before that the config no longer names. Their
+	// drop-ins go, or they would point at an env file this apply does
+	// not write.
+	prior := readSystemdState(mc)
+
+	script := systemdApplyScript(prior, units, remoteTmp)
 	if err := mc.exec(script, nil); err != nil {
 		return fmt.Errorf("install systemd environment: %w", err)
 	}
@@ -59,22 +77,131 @@ func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 	return nil
 }
 
+// systemdApplyScript renders the whole systemd step: install the env
+// file, install the drop-ins, remove the drop-ins of units the config no
+// longer names, and record what the kit wired. The prior state is what
+// the kit wired last time; the units it names but this apply does not
+// are the stale ones.
+func systemdApplyScript(prior systemdState, units []systemdUnit, remoteTmp string) string {
+	return systemdEnvInstallScript(remoteTmp) +
+		systemdInstallScript(units) +
+		systemdRemoveDropinsScript(unitsNotIn(prior.Units, units)) +
+		systemdStateWriteScript(units)
+}
+
 // teardownSystemdEnv removes the kit's drop-ins and the systemd env file.
 //
 // It runs when there is nothing to wire: a machine that no longer names
 // a unit, or that no longer opts a variable in, must not keep a drop-in
 // pointing at an env file the kit no longer writes.
+//
+// The env file goes too, even when there is no unit to remove. The file
+// holds secret values, and a file the kit no longer maintains is a file
+// nothing ever removes.
 func teardownSystemdEnv(mc *ctx, units []systemdUnit) error {
-	if len(units) == 0 {
-		return nil
+	names := make([]string, 0, len(units))
+	for _, u := range units {
+		names = append(names, u.name)
 	}
-	script := systemdTeardownScript(units) +
-		"rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdEnvFile + "\"\n"
+	return teardownSystemdEnvByName(mc, names)
+}
+
+// teardownSystemdEnvByName removes the drop-ins for the named units, the
+// env file, and the kit's record of what it wired.
+func teardownSystemdEnvByName(mc *ctx, unitNames []string) error {
+	for _, name := range unitNames {
+		if !config.ValidSystemdUnitName(name) {
+			return fmt.Errorf("unit %q is not a plain systemd unit name", name)
+		}
+	}
+	script := systemdTeardownAllScript(unitNames)
 	if err := mc.exec(script, nil); err != nil {
 		return fmt.Errorf("remove systemd environment: %w", err)
 	}
 	fmt.Printf("[ok] systemd environment removed from %s\n", mc.name)
 	return nil
+}
+
+// systemdTeardownAllScript removes everything the systemd step wrote: the
+// drop-ins for the given units, the env file that held the values, and
+// the record of what the kit wired. A teardown with no units still
+// removes the env file and the record - a file nothing maintains is a
+// file nothing removes, and the env file holds secrets.
+//
+// The manager reload comes last, after the files are gone. A unit whose
+// drop-in has just been deleted still carries the old EnvironmentFile=
+// in the manager's memory, and would fail its next start when systemd
+// goes looking for a file that is no longer there.
+func systemdTeardownAllScript(unitNames []string) string {
+	return systemdTeardownScript(unitNames) +
+		"rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdEnvFile + "\"\n" +
+		"rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\"\n" +
+		"if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then\n" +
+		"  systemctl --user daemon-reload || true\n" +
+		"fi\n"
+}
+
+// readSystemdState reads the kit's record of what it wired on the
+// machine.
+//
+// A machine with no record has nothing installed. A record that cannot
+// be read is treated as no record: the kit cannot know which units it
+// wired, and guessing would remove drop-ins it did not write.
+func readSystemdState(mc *ctx) systemdState {
+	out, err := mc.capture("cat \"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\" 2>/dev/null || true")
+	if err != nil {
+		return systemdState{}
+	}
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return systemdState{}
+	}
+	var st systemdState
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		return systemdState{}
+	}
+	return st
+}
+
+// systemdStateWriteScript renders the script that records what the kit
+// wired.
+//
+// The record holds no values - only the names of the units that carry a
+// drop-in - so it is safe to write inline.
+func systemdStateWriteScript(units []systemdUnit) string {
+	names := make([]string, 0, len(units))
+	for _, u := range units {
+		names = append(names, u.name)
+	}
+	sort.Strings(names)
+	st := systemdState{Units: names}
+	data, err := json.Marshal(st)
+	if err != nil {
+		// The struct cannot fail to marshal. If it somehow did, the
+		// state file is simply not written, and the next apply treats
+		// the machine as having nothing installed.
+		return ""
+	}
+	return "mkdir -p \"$HOME/" + kitLandingDir + "\"\n" +
+		"cat > \"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\" <<'STRATUM_EOF'\n" +
+		string(data) + "\nSTRATUM_EOF\n" +
+		"chmod 600 \"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\"\n"
+}
+
+// unitsNotIn returns the units in all that are not in keep.
+func unitsNotIn(all []string, keep []systemdUnit) []string {
+	kept := map[string]bool{}
+	for _, u := range keep {
+		kept[u.name] = true
+	}
+	var out []string
+	for _, name := range all {
+		if !kept[name] {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // systemdEnvInstallScript renders the script that installs the env file.
@@ -85,12 +212,22 @@ func teardownSystemdEnv(mc *ctx, units []systemdUnit) error {
 //
 // The staged copy is chmodded too, because the scratch directory is
 // shared with the secret staging and the file travels through it.
+//
+// The file is replaced only when its content differs from the one
+// already on the machine. An apply that re-writes the same values must
+// not count as a change: the units are running with these values, and
+// restarting them would interrupt a session for nothing.
 func systemdEnvInstallScript(remoteTmp string) string {
 	return "set -e\n" +
 		"dir=\"$HOME/" + kitLandingDir + "\"\n" +
 		"mkdir -p \"$dir\"\n" +
-		"install -m 600 '" + remoteTmp + "' \"$dir/" + kitSystemdEnvFile + "\"\n" +
-		"chmod 600 '" + remoteTmp + "'\n"
+		"chmod 600 '" + remoteTmp + "'\n" +
+		"if [ -f \"$dir/" + kitSystemdEnvFile + "\" ] && cmp -s '" + remoteTmp + "' \"$dir/" + kitSystemdEnvFile + "\"; then\n" +
+		"  changed=0\n" +
+		"else\n" +
+		"  install -m 600 '" + remoteTmp + "' \"$dir/" + kitSystemdEnvFile + "\"\n" +
+		"  changed=1\n" +
+		"fi\n"
 }
 
 // systemdEnvNames lists the variables the machine hands to systemd, for

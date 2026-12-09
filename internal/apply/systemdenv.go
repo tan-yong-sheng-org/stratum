@@ -42,6 +42,25 @@ const kitSystemdEnvFile = "systemd.env"
 // files are recognisable and a teardown can find them.
 const kitSystemdDropin = "stratum-env.conf"
 
+// kitSystemdStateFile is the name of the file the kit writes on the
+// machine to remember which units it installed a drop-in for.
+//
+// Without it, a unit that is removed from the config keeps its drop-in
+// forever: the kit no longer knows the unit exists, so nothing removes
+// the file, and the drop-in points at an env file the kit no longer
+// writes - which fails the unit on its next start.
+const kitSystemdStateFile = "systemd-state.json"
+
+// systemdState is what the kit remembers about the systemd wiring it
+// installed on a machine.
+//
+// It holds no values - only which units were wired, and what the env
+// file looked like, so the kit can tell a change from a no-op.
+type systemdState struct {
+	// Units are the units the kit wrote a drop-in for.
+	Units []string `json:"units"`
+}
+
 // systemdEnvSelection picks the variables that may reach a systemd
 // service.
 //
@@ -58,11 +77,20 @@ const kitSystemdDropin = "stratum-env.conf"
 // A name that is opted in but has no value is an error, not a silent
 // skip: the operator asked for the variable, and a service that quietly
 // runs without it is worse than a failed apply.
+//
+// A name that the policy strips is reported too, but differently. A
+// policy that strips every opted-in name means the two declarations
+// contradict each other, and treating it as "nothing to hand over"
+// would quietly tear the drop-in down and leave the service without the
+// variable the operator asked for. The apply fails instead, naming the
+// conflict.
 func systemdEnvSelection(d *config.Doc, m config.Machine) ([]string, map[string]string, error) {
 	var names []string
 	values := map[string]string{}
+	var stripped []string
 	for _, name := range m.SystemdEnv {
 		if !envAllowedByPolicy(name, m.EnvPolicy) {
+			stripped = append(stripped, name)
 			continue
 		}
 		if _, ok := m.SecretEnv[name]; !ok {
@@ -74,6 +102,10 @@ func systemdEnvSelection(d *config.Doc, m config.Machine) ([]string, map[string]
 		}
 		names = append(names, name)
 		values[name] = value
+	}
+	if len(names) == 0 && len(stripped) > 0 {
+		return nil, nil, fmt.Errorf("env_policy strips every variable in systemd_env (%s); the opt-in and the policy contradict each other",
+			strings.Join(stripped, ", "))
 	}
 	sort.Strings(names)
 	return names, values, nil
@@ -174,8 +206,20 @@ func systemdEnvFile(values map[string]string, names []string) string {
 //
 // The value is wrapped in double quotes, and the characters systemd
 // treats specially inside them are escaped: a backslash, a double quote
-// and a dollar sign. A newline is escaped as a line continuation, which
-// systemd joins back into one value.
+// and a dollar sign.
+//
+// A newline is written LITERALLY, inside the quotes. Two other forms
+// would lose it, and both were tried against real systemd 255:
+//
+//   - A backslash before the newline ("a\<newline>b") is a LINE
+//     CONTINUATION: systemd discards the newline and joins the halves,
+//     so the value arrives run together.
+//   - A single-quoted value may span lines too, but systemd recognizes
+//     no escape sequence inside single quotes, so an embedded single
+//     quote cannot be written at all.
+//
+// A literal newline inside the double quotes survives: systemd reads
+// "a<newline>b" as a two-line value.
 func systemdQuote(value string) string {
 	var sb strings.Builder
 	sb.WriteByte('"')
@@ -187,8 +231,6 @@ func systemdQuote(value string) string {
 			sb.WriteString(`\"`)
 		case '$':
 			sb.WriteString(`\$`)
-		case '\n':
-			sb.WriteString(`\` + "\n")
 		default:
 			sb.WriteRune(r)
 		}
@@ -221,11 +263,16 @@ func systemdDropinPath(unit string) string {
 // systemdInstallScript renders the script that installs the drop-ins.
 //
 // It writes the drop-in for each unit, reloads the manager, and restarts
-// the units the kit owns.
+// the units the kit owns - but only when something changed.
 //
 // The restart is what makes the values reach a running service. Without
 // it the drop-in is written and the unit keeps the environment it was
 // started with.
+//
+// A restart happens only when the env file or a drop-in actually
+// changed. An apply that re-writes the same values must not interrupt a
+// running session or start a unit the operator stopped: the drop-in is
+// already in place and the unit already has these values.
 //
 // A unit the kit does not own is NOT restarted. Restarting a service
 // stratum did not start is a heavier action than dropping an environment
@@ -239,6 +286,10 @@ func systemdDropinPath(unit string) string {
 func systemdInstallScript(units []systemdUnit) string {
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
+	// Keep a change the env-file step already saw: this runs right after
+	// it, and a reset here would hide a rotated secret and skip the
+	// restart the new value needs.
+	sb.WriteString("changed=\"${changed:-0}\"\n")
 	sb.WriteString("dir=\"$HOME/.config/systemd/user\"\n")
 	sb.WriteString("have_manager=0\n")
 	sb.WriteString("if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then\n")
@@ -249,21 +300,32 @@ func systemdInstallScript(units []systemdUnit) string {
 	for _, u := range units {
 		sb.WriteString("dropin=\"$HOME/" + systemdDropinPath(u.name) + "\"\n")
 		sb.WriteString("mkdir -p \"$(dirname \"$dropin\")\"\n")
-		sb.WriteString("cat > \"$dropin\" <<'STRATUM_EOF'\n")
+		// The drop-in is written only when its content differs, so an
+		// unchanged apply leaves the file - and its mtime - alone.
+		sb.WriteString("new=\"$(mktemp)\"\n")
+		sb.WriteString("cat > \"$new\" <<'STRATUM_EOF'\n")
 		sb.WriteString(systemdDropin())
 		sb.WriteString("STRATUM_EOF\n")
-		sb.WriteString("chmod 600 \"$dropin\"\n")
+		sb.WriteString("chmod 600 \"$new\"\n")
+		sb.WriteString("if [ ! -f \"$dropin\" ] || ! cmp -s \"$new\" \"$dropin\"; then\n")
+		sb.WriteString("  mv \"$new\" \"$dropin\"\n")
+		sb.WriteString("  changed=1\n")
+		sb.WriteString("else\n")
+		sb.WriteString("  rm -f \"$new\"\n")
+		sb.WriteString("fi\n")
 		sb.WriteString("echo \"[ok] environment drop-in for " + u.name + "\"\n")
 	}
 	if len(units) > 0 {
 		sb.WriteString("if [ \"$have_manager\" = 1 ]; then\n")
 		sb.WriteString("  systemctl --user daemon-reload\n")
+		sb.WriteString("  if [ \"$changed\" = 1 ]; then\n")
 		for _, u := range units {
 			if !u.restart {
 				continue
 			}
-			sb.WriteString("  systemctl --user restart " + u.name + " >/dev/null 2>&1 || true\n")
+			sb.WriteString("    systemctl --user restart " + u.name + " >/dev/null 2>&1 || true\n")
 		}
+		sb.WriteString("  fi\n")
 		sb.WriteString("fi\n")
 	}
 	return sb.String()
@@ -285,17 +347,43 @@ type systemdUnit struct {
 // It does not restart anything: a removed drop-in does not take effect
 // until the unit is next started, and restarting a unit on the way out
 // would be a change the teardown was not asked for.
-func systemdTeardownScript(units []systemdUnit) string {
+//
+// The unit names are validated before this script is rendered (see
+// ValidSystemdUnitName), so they hold only letters, digits, and the
+// separators systemd allows - no character that could end the quoting
+// or start a substitution. The paths are still written inside double
+// quotes, so a path with a space would still be one word.
+func systemdTeardownScript(unitNames []string) string {
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
-	for _, u := range units {
-		sb.WriteString("rm -f \"$HOME/" + systemdDropinPath(u.name) + "\"\n")
-		sb.WriteString("rmdir \"$HOME/.config/systemd/user/" + u.name + ".d\" 2>/dev/null || true\n")
+	for _, name := range unitNames {
+		sb.WriteString("rm -f \"$HOME/" + systemdDropinPath(name) + "\"\n")
+		sb.WriteString("rmdir \"$HOME/.config/systemd/user/" + name + ".d\" 2>/dev/null || true\n")
 	}
-	if len(units) > 0 {
-		sb.WriteString("if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then\n")
-		sb.WriteString("  systemctl --user daemon-reload || true\n")
-		sb.WriteString("fi\n")
+	return sb.String()
+}
+
+// systemdRemoveDropinsScript renders the script that removes the
+// drop-ins of units the config no longer names.
+//
+// The units are removed one by one, without a manager reload: the
+// install script that runs alongside this one reloads the manager
+// afterwards.
+func systemdRemoveDropinsScript(unitNames []string) string {
+	if len(unitNames) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for _, name := range unitNames {
+		// The names come from the state file on the machine, which a
+		// local user can edit. A name that is not a plain unit name
+		// would be spliced into the shell command, so it is dropped
+		// rather than run: the kit only wrote drop-ins for plain names.
+		if !config.ValidSystemdUnitName(name) {
+			continue
+		}
+		sb.WriteString("rm -f \"$HOME/" + systemdDropinPath(name) + "\"\n")
+		sb.WriteString("rmdir \"$HOME/.config/systemd/user/" + name + ".d\" 2>/dev/null || true\n")
 	}
 	return sb.String()
 }
