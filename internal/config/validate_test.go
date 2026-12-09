@@ -139,6 +139,35 @@ func TestValidateCleanFixture(t *testing.T) {
 	}
 }
 
+// A client may declare the checks it needs before it is linked. The
+// fixture's t3 client gets one of each kind, and the real schema must
+// accept them.
+func TestValidateAcceptsClientPreflight(t *testing.T) {
+	dir := fixture(t)
+	path := filepath.Join(dir, "clients", "t3", "client.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, string(data)+`
+[[preflight]]
+id = "t3-cli"
+kind = "binary"
+bin = "t3"
+
+[[preflight]]
+id = "t3-version"
+kind = "min_version"
+bin = "t3"
+min_version = "0.1.0"
+severity = "warning"
+reason = "0.1.1 regressed t3 service status"
+`)
+	if problems := Validate(dir); len(problems) != 0 {
+		t.Fatalf("expected no problems, got %d: %v", len(problems), problems)
+	}
+}
+
 func TestValidateCatches(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -495,6 +524,49 @@ install = "install.sh"
 `)
 			},
 			wantSub: "install_version",
+		},
+		{
+			name: "preflight check with an unknown kind",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "service"
+bin = "t3"
+`)
+			},
+			wantSub: "not binary or min_version",
+		},
+		{
+			name: "min_version check with no min_version",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "min_version"
+bin = "t3"
+`)
+			},
+			wantSub: "no min_version",
+		},
+		{
+			name: "preflight check with a bad severity",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "binary"
+bin = "t3"
+severity = "fatal"
+`)
+			},
+			wantSub: "not blocking or warning",
 		},
 	}
 

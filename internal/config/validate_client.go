@@ -67,6 +67,29 @@ func (d *Doc) clientRefs() []Problem {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("min_kit_version = %d is newer than this kit (%d)", c.MinKitVersion, KitVersion)})
 		}
+		for _, p := range c.Preflight {
+			where := fmt.Sprintf("preflight %q", p.ID)
+			switch p.Kind {
+			case "binary":
+			case "min_version":
+				if p.MinVersion == "" {
+					problems = append(problems, Problem{at, where + " is a min_version check with no min_version"})
+				}
+			default:
+				problems = append(problems, Problem{at, fmt.Sprintf("%s has kind = %q, which is not binary or min_version", where, p.Kind)})
+			}
+			if p.ID == "" {
+				problems = append(problems, Problem{at, "a preflight check has no id"})
+			}
+			if p.Bin == "" {
+				problems = append(problems, Problem{at, where + " names no bin"})
+			}
+			switch p.Severity {
+			case "", "blocking", "warning":
+			default:
+				problems = append(problems, Problem{at, fmt.Sprintf("%s has severity = %q, which is not blocking or warning", where, p.Severity)})
+			}
+		}
 		for _, ref := range c.Requires {
 			if _, ok := d.Components[ref]; !ok {
 				problems = append(problems, Problem{at,
