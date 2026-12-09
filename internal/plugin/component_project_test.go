@@ -237,3 +237,100 @@ func TestProjectScriptExpandsTildeInPath(t *testing.T) {
 		t.Fatalf("t3 args = %q, want the expanded path %q", got, f.ws)
 	}
 }
+
+// An "already exists" that names a DIFFERENT path means the server still
+// serves the old project. Reporting success there would hide a
+// declaration that did not take effect, so the message has to name the
+// declared path.
+func TestProjectScriptFailsWhenAlreadyExistsNamesAnotherPath(t *testing.T) {
+	f := newProjectFixture(t)
+	other := filepath.Join(f.dir, "other-workspace")
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": f.ws,
+		"FAKE_ADD_RC":                    "1",
+		"FAKE_ADD_OUT":                   "An active project already exists for '" + other + "'.",
+	})
+	if code == 0 {
+		t.Fatalf("exit = 0, want a failure; stdout = %q", stdout)
+	}
+	if !strings.Contains(stderr, "t3 project add failed") {
+		t.Fatalf("stderr = %q, want the add failure", stderr)
+	}
+	if strings.Contains(stdout, "already registered") {
+		t.Fatalf("stdout = %q, want no success note", stdout)
+	}
+}
+
+// An "already exists" that names the declared path IS the desired end
+// state, so it succeeds.
+func TestProjectScriptAcceptsAlreadyExistsForTheDeclaredPath(t *testing.T) {
+	f := newProjectFixture(t)
+	stdout, _, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": f.ws,
+		"FAKE_ADD_RC":                    "1",
+		"FAKE_ADD_OUT":                   "An active project already exists for '" + f.ws + "'.",
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q", code, stdout)
+	}
+	if !strings.Contains(stdout, "project already registered: "+f.ws) {
+		t.Fatalf("stdout = %q, want the already-registered note", stdout)
+	}
+}
+
+// Upstream does not apply a new title or a new track to a project that
+// is already registered. The script cannot make that happen, so it has
+// to say that the declarations were not applied instead of letting the
+// operator believe they are.
+func TestProjectScriptWarnsThatTracksWereNotApplied(t *testing.T) {
+	f := newProjectFixture(t)
+	track := filepath.Join(f.dir, "shared")
+	if err := os.MkdirAll(track, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH":   f.ws,
+		"STRATUM_COMPONENT_PROJECT_TRACKS": track,
+		"FAKE_ADD_RC":                      "1",
+		"FAKE_ADD_OUT":                     "An active project already exists for '" + f.ws + "'.",
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q", code, stdout)
+	}
+	if !strings.Contains(stderr, "NOT applied") {
+		t.Fatalf("stderr = %q, want the warning that the tracks were not applied", stderr)
+	}
+}
+
+// A bare ~ is the home directory. Upstream expands it, so the existence
+// check has to as well or a valid declaration is rejected.
+func TestProjectScriptExpandsABareTilde(t *testing.T) {
+	f := newProjectFixture(t)
+	stdout, _, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": "~",
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q", code, stdout)
+	}
+	if got := f.addedArgs(t); got != "project add "+f.dir {
+		t.Fatalf("t3 args = %q, want %q", got, "project add "+f.dir)
+	}
+}
+
+// A space after the comma belongs to the separator, not to the path.
+// Without a trim the tilde is no longer at the start of the value, so
+// the expansion is skipped and a path that exists is rejected.
+func TestProjectScriptTrimsSpaceAfterTheComma(t *testing.T) {
+	f := newProjectFixture(t)
+	track := filepath.Join(f.dir, "shared")
+	if err := os.MkdirAll(track, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH":   f.ws,
+		"STRATUM_COMPONENT_PROJECT_TRACKS": track + ", " + track,
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q stderr = %q", code, stdout, stderr)
+	}
+}

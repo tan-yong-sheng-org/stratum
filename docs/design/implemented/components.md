@@ -285,6 +285,17 @@ and any other failure is fatal. An archived project at the same path is
 restored by the same command. A changed declaration re-runs install.sh
 because the merged config feeds the component's config hash.
 
+Two limits of that idempotency are handled rather than hidden:
+
+- The already-exists failure has to name the DECLARED path. An
+  "already exists" that names a different path means the server still
+  serves the old project, so the script fails instead of reporting
+  success for a declaration that did not take effect.
+- Upstream does not apply a new `project_title` or a new `project_track`
+  to a project that is already registered. The script cannot make that
+  happen, so it warns that the declaration was not applied instead of
+  letting the operator believe it was.
+
 No restart is needed: `t3 project add` goes through
 `RunningServer.changeState`, which prefers the live server (the mutation
 is applied and visible to clients immediately) and only writes the
@@ -295,3 +306,10 @@ Removing the declaration does not remove the project: the server's
 project list is upstream state, and `t3 project remove` stays a manual
 action. `project_title` applies at creation; renaming an existing
 project is `t3 project rename` by hand.
+
+The override table for "t3" feeds both the t3 component and the t3
+client, because a name can be both. Both sides therefore declare the
+same key set: the component's `per_machine` list carries the three
+project keys, and the client's list carries them too, or the client
+linker would reject a table that config.toml accepts. The client
+ignores them - the project is the component's business.

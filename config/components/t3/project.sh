@@ -41,8 +41,9 @@ fi
 
 # `~` is expanded by t3 itself, but the existence check below needs it
 # expanded here, and one canonical path keeps the already-exists match
-# exact.
+# exact. A bare `~` is the home directory itself.
 case "$project_path" in
+  "~") project_path="$HOME" ;;
   "~/"*) project_path="$HOME/${project_path#"~/"}" ;;
 esac
 [ -d "$project_path" ] || fail "project path $project_path does not exist on this machine; create it or drop the project_path declaration"
@@ -58,8 +59,14 @@ fi
 tracks="${STRATUM_COMPONENT_PROJECT_TRACKS:-}"
 if [ -n "$tracks" ]; then
   while IFS= read -r track; do
+    # A space after the comma belongs to the separator, not to the path.
+    # Without the trim, "~/" is not at the start of the value any more,
+    # so the expansion is skipped and the existence check fails on a
+    # path that does exist.
+    track="$(printf '%s' "$track" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
     [ -n "$track" ] || continue
     case "$track" in
+      "~") track="$HOME" ;;
       "~/"*) track="$HOME/${track#"~/"}" ;;
     esac
     [ -d "$track" ] || fail "project track $track does not exist on this machine; create it or drop it from project_tracks"
@@ -69,8 +76,19 @@ fi
 
 if add_out="$(t3 "${add_args[@]}" 2>&1)"; then
   echo "    [OK] project registered: $project_path"
-elif printf '%s' "$add_out" | grep -qi "already exists"; then
+elif printf '%s' "$add_out" | grep -qF "already exists for '$project_path'"; then
+  # The project is already registered at exactly this path, which is the
+  # state this script wants. The message has to name this path: an
+  # "already exists" that names a DIFFERENT path means the server still
+  # serves the old project, and reporting success there would hide a
+  # declaration that did not take effect.
   echo "    [OK] project already registered: $project_path"
+  if [ -n "${STRATUM_COMPONENT_PROJECT_TITLE:-}" ] || [ -n "$tracks" ]; then
+    # Upstream `t3 project add` on an existing project does not apply a
+    # new title or a new track. The declarations are then not in effect,
+    # so say so instead of letting the operator believe they are.
+    echo "    [warn] the project was already registered; a changed project_title or project_tracks is NOT applied to it" >&2
+  fi
 else
   printf '%s\n' "$add_out" >&2
   fail "t3 project add failed for $project_path"
