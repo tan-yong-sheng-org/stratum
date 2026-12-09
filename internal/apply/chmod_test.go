@@ -149,28 +149,58 @@ func TestCollectFilesRejectsASymlinkToANonFile(t *testing.T) {
 // remote commands are built by string concatenation, so the path has to be
 // quoted properly or the apostrophe ends the quote and the rest of the name
 // runs as shell.
+//
+// The command is checked against the EXACT string, and the two halves are
+// checked separately. A test that only looks for an escaped apostrophe
+// anywhere in the command passes for an implementation that escapes the
+// directory and leaves the file name bare - which is the half that is
+// actually the file name the chmod runs on.
 func TestChmodExecutablesCommandQuotesApostrophesInPaths(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "it's/install.sh")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	// The directory carries the apostrophe, the file name does not.
+	dirNamed := filepath.Join(dir, "it's", "install.sh")
+	if err := os.MkdirAll(filepath.Dir(dirNamed), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("#!/usr/bin/env bash\n"), 0o644); err != nil {
+	if err := os.WriteFile(dirNamed, []byte("#!/usr/bin/env bash\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := chmodExecutablesCommand("/tmp/run/it's/components/pi", []string{p}, dir)
-	if !strings.Contains(cmd, `'\''`) {
-		t.Errorf("command does not escape the apostrophe: %q", cmd)
+	cmd := chmodExecutablesCommand("/tmp/run/it's/components/pi", []string{dirNamed}, dir)
+	want := "chmod +x '/tmp/run/it'\\''s/components/pi/it'\\''s/install.sh'"
+	if cmd != want {
+		t.Errorf("command = %q, want %q", cmd, want)
+	}
+
+	// The file name carries the apostrophe, the directory does not.
+	named := filepath.Join(dir, "it's-install.sh")
+	if err := os.WriteFile(named, []byte("#!/usr/bin/env bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd = chmodExecutablesCommand("/tmp/run/components/pi", []string{named}, dir)
+	want = "chmod +x '/tmp/run/components/pi/it'\\''s-install.sh'"
+	if cmd != want {
+		t.Errorf("command = %q, want %q", cmd, want)
 	}
 }
 
 // The same path reaches the remote script and the mkdir that creates the
 // nested directory.
+//
+// Each generated line is checked separately. A test that only looks for an
+// escaped apostrophe anywhere in the script passes for a buildRemoteScript
+// that quotes the component path and leaves the install path and the
+// secrets path bare.
 func TestRemoteScriptQuotesApostrophesInPaths(t *testing.T) {
-	c := &config.Component{Install: "scripts/install.sh"}
-	sb := buildRemoteScript("/tmp/stratum-1/components/it's", c, "/tmp/stratum-1/secrets")
-	if !strings.Contains(sb, `'\''`) {
-		t.Errorf("remote script does not escape the apostrophe: %q", sb)
+	c := &config.Component{Install: "scripts/it's/install.sh"}
+	sb := buildRemoteScript("/tmp/stratum-1/components/it's", c, "/tmp/stratum-1/it's/secrets")
+	for _, want := range []string{
+		`/tmp/stratum-1/components/it'\''s`,
+		`scripts/it'\''s/install.sh`,
+		`/tmp/stratum-1/it'\''s/secrets`,
+	} {
+		if !strings.Contains(sb, want) {
+			t.Errorf("remote script does not escape the apostrophe in %q: %q", want, sb)
+		}
 	}
 }
 
