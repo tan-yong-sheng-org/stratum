@@ -1,0 +1,54 @@
+# client.toml - manifest for the orca client.
+#
+# A client links a deployed host into an app on the OPERATOR's machine.
+# It is the third plugin axis:
+#
+#   origins/<name>/  how to get a machine      (control plane -> cloud API)
+#   services/<name>/   what to put on it         (runs on the target)
+#   clients/<name>/    how to link it to a local app  (control plane -> local app)
+#
+# Orca's model is token-based, like t3: the remote half runs on the TARGET
+# and asks that host's Orca runtime for a pairing offer, and the control
+# half registers that offer with the operator's local Orca.
+#
+# The kit resolves the address the operator's Orca should dial and hands it
+# to the remote script as the third argument (public_url), the same way it
+# does for every client. Orca wants a bare host or IP for that address, so
+# the script strips any scheme the origin's url verb printed.
+
+name = "orca"
+description = "Links a deployed host into the Orca app on the operator's machine."
+
+version = "1.0.0"
+min_kit_version = 1
+
+# The operator-side CLI this plugin drives. It is orca-ide, not orca: a
+# headless Orca runtime installs a bare `orca` dispatcher that shadows the
+# GNOME screen reader of the same name on PATH.
+local_bin = "orca-ide"
+
+verbs = ["link", "unlink", "status"]
+
+# [config] keys a machine may override via
+# [machines.<name>.overrides.orca]. Anything else is a config error.
+per_machine = ["label", "public_url", "port"]
+
+[scripts]
+link = "link.sh"
+unlink = "unlink.sh"
+remote_link = "remote-link.sh"
+remote_unlink = "remote-unlink.sh"
+
+[config]
+# Name shown for the linked environment in Orca. Empty means "name it after
+# the stratum machine". Orca keeps a flat namespace of environment names
+# and link.sh removes any environment already holding the name before
+# adding its own, so a shared label would make every link replace the
+# previous one.
+label = ""
+# Explicit public URL override; wins over `port` when both are set. This
+# is the address the operator's Orca dials to reach the host.
+public_url = ""
+# Port published through the origin (instabox `url` verb) whose public URL
+# the pairing advertises. Empty = discover on the target.
+port = ""
