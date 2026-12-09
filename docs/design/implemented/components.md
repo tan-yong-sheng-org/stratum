@@ -327,3 +327,30 @@ The client then drops them again, in its `ignored_overrides` list. The
 link hash is made of the merged config, so a component-only change - a
 new project_path - would otherwise move the hash and force the
 environment to pair again for a value the client never reads.
+
+## T3 browser host setup (2026-12)
+
+The server's built-in browser downloads a headless Chromium on first use,
+and Chrome's sandbox needs the host to allow it. On Ubuntu 23.10+ and
+minimal containers the kernel restricts unprivileged user namespaces, so
+the browser cannot start until an AppArmor profile is installed. Upstream
+provides `sudo t3 browser setup` for exactly this; it is a one-time,
+passwordless-sudo host step that stratum's model must run for the operator.
+
+`config/components/t3/install.sh` runs `sudo -n env "PATH=$PATH" t3 browser
+setup` right after `t3 service install`. It is best-effort: a host without
+passwordless sudo still gets a working T3 server, just without the browser,
+and the script says so with a `[WARN]` rather than failing the apply. The
+`env "PATH=$PATH"` prefix keeps the user's PATH so the setup finds the t3
+the kit installed rather than a different one in root's PATH.
+
+`stratum status --live` reports the state per machine. The component's own
+probe covers `t3 --version`; a second probe, `t3 browser sandbox`, mirrors
+upstream's detection - blocked only when the kernel restricts unprivileged
+user namespaces AND `/etc/apparmor.d/t3-chrome-headless-shell` is missing -
+and passes when the operator has opted out with
+`T3CODE_SERVER_BROWSER_SANDBOX=0` in `~/.t3/userdata/service.env`. A blocked
+sandbox fails the probe and names the remedy, so the gap is visible before
+a user opens a browser tab. `stratum doctor` stays config-level and does not
+reach the host; the kit-version check already flags a host applied before
+this step existed as behind.

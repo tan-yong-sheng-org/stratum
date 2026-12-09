@@ -148,6 +148,36 @@ else
   fail "t3 service install failed; the t3code service is not running"
 fi
 
+# --- browser host setup ------------------------------------------------------
+#
+# The server's built-in browser downloads a headless Chromium on first
+# use, and Chrome's sandbox needs the host to allow it. On Ubuntu 23.10+
+# and minimal containers the host blocks unprivileged user namespaces,
+# so the browser cannot start until an AppArmor profile is installed -
+# upstream's `sudo t3 browser setup` does that and installs the
+# libraries and fonts the browser needs.
+#
+# Without this the failure is lazy: the apply succeeds, the environment
+# reports reachable, and the breakage only shows the first time someone
+# opens a browser tab.
+#
+# This is best-effort, like the linger and operator grants below: a host
+# without passwordless sudo still gets a working T3 server, just without
+# the browser. The warning is loud because the failure is invisible
+# otherwise.
+if command -v t3 >/dev/null 2>&1; then
+  # `sudo env "PATH=$PATH"` keeps the user's PATH, so the setup finds the
+  # t3 the kit installed rather than a different one in root's PATH.
+  # This is what upstream itself prints when the CLI is not in a root
+  # directory.
+  if browser_out="$(sudo -n env "PATH=$PATH" t3 browser setup 2>&1)"; then
+    echo "    [OK] browser host setup done"
+  else
+    echo "    [WARN] could not run 'sudo t3 browser setup' on this host: $browser_out" >&2
+    echo "    [WARN] the server's built-in browser will fail to start until it is run" >&2
+  fi
+fi
+
 # Lingering lets user services run without a login session. The marker
 # records that the deploy is what turned it on, so uninstall can put it
 # back; a host that already lingered keeps lingering.

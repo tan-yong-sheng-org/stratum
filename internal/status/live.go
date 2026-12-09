@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,6 +108,16 @@ func probeMachine(d *config.Doc, name string, m config.Machine) ([]Probe, error)
 			continue
 		}
 		out = append(out, Probe{Component: compName, OK: code == 0, Command: c.Probe})
+	}
+	// The t3 component's built-in browser needs a one-time host setup that
+	// its own probe does not cover: on hosts that restrict unprivileged user
+	// namespaces, Chrome's sandbox cannot start until `sudo t3 browser setup`
+	// installs the AppArmor profile. The install script runs it best-effort,
+	// but a host without passwordless sudo - or one applied before that step
+	// existed - still has the gap, and the gap is invisible until a user
+	// opens a browser tab. Report it so status --live names it.
+	if slices.Contains(ordered, "t3") {
+		out = append(out, t3BrowserSandboxProbe(script, name, env))
 	}
 	return out, nil
 }
