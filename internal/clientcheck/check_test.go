@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -108,5 +109,37 @@ func TestCheckWarningDoesNotBlock(t *testing.T) {
 func TestCheckNoPreflightReturnsNil(t *testing.T) {
 	if got := Check(&config.ClientPlugin{}); got != nil {
 		t.Errorf("Check = %+v, want nil for a client that declares nothing", got)
+	}
+}
+
+// A CLI that never answers must fail the check, not hold the link or
+// the doctor open forever.
+func TestCheckMinVersionFailsWhenTheBinaryNeverAnswers(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nsleep 30\n"
+	if err := os.WriteFile(filepath.Join(dir, "fakebin-hang"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Getenv("PATH")
+	os.Setenv("PATH", dir+string(os.PathListSeparator)+old)
+	t.Cleanup(func() { os.Setenv("PATH", old) })
+
+	// Shorten the bound so the test does not wait for the real one.
+	prev := versionTimeout
+	versionTimeout = 2 * time.Second
+	t.Cleanup(func() { versionTimeout = prev })
+
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "ver", Kind: "min_version", Bin: "fakebin-hang", MinVersion: "1.0.0"},
+	}}
+	got := Check(c)
+	if len(got) != 1 {
+		t.Fatalf("Check = %+v, want one finding", got)
+	}
+	if got[0].OK {
+		t.Error("a binary that never answers must fail the check")
+	}
+	if !strings.Contains(got[0].Detail, "did not answer") {
+		t.Errorf("detail = %q, want it to say the binary did not answer", got[0].Detail)
 	}
 }

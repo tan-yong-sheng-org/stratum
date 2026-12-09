@@ -1,45 +1,66 @@
 package clientcheck
 
-import "testing"
+import (
+	"strings"
+	"testing"
 
-func TestCompareVersions(t *testing.T) {
-	cases := []struct {
-		a, b string
-		want int
-	}{
-		{"1.4.277", "0.2.0", 1},
-		{"1.4.277", "1.4.277", 0},
-		{"1.4.277", "1.4.278", -1},
-		{"0.1.16-nightly.20261209.5954", "0.1.16", -1},
-		{"0.1.16-nightly.20261209.5954", "0.1.15", 1},
-		{"0.1.16-nightly.1", "0.1.16-nightly.2", -1},
-		{"0.1.16-alpha", "0.1.16-beta", -1},
-		{"0.1.16-1", "0.1.16-alpha", -1}, // numeric sorts before alphanumeric
-		{"2.0.0", "10.0.0", -1},          // numeric, not lexicographic
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// The version grammar and its ordering live in the version package and
+// are tested there. What matters here is that the check reads a
+// version off a binary and compares it the way the grammar says.
+
+// A prerelease must not pass a check that requires the release. A
+// nightly of 0.1.16 is not 0.1.16, and the binary's own output is the
+// only source of the version.
+func TestCheckMinVersionRefusesAPrerelease(t *testing.T) {
+	binDir(t, "fakebin-nightly", "fakebin-nightly v0.1.16-nightly.20261209.5954")
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "ver", Kind: "min_version", Bin: "fakebin-nightly", MinVersion: "0.1.16"},
+	}}
+	got := Check(c)
+	if len(got) != 1 {
+		t.Fatalf("Check = %+v, want one finding", got)
 	}
-	for _, c := range cases {
-		got, err := compareVersions(c.a, c.b)
-		if err != nil {
-			t.Fatalf("compareVersions(%q, %q): %v", c.a, c.b, err)
-		}
-		if got != c.want {
-			t.Errorf("compareVersions(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
-		}
+	if got[0].OK {
+		t.Error("a prerelease must not pass a check that requires the release")
 	}
 }
 
-func TestParseVersionIgnoresSurroundingWords(t *testing.T) {
-	for _, in := range []string{
-		"orca-ide 1.4.277",
-		"t3 v0.1.16-nightly.20261209.5954",
-		"hc 0.1.23",
-		"version 2.3.4 (build 99)",
-	} {
-		if _, err := parseVersion(in); err != nil {
-			t.Errorf("parseVersion(%q): %v", in, err)
-		}
+// A version with more parts than X.Y.Z is not a version this kit can
+// read. The check must fail rather than compare its first three parts,
+// which would promote it to a release.
+func TestCheckMinVersionRefusesAVersionWithExtraParts(t *testing.T) {
+	binDir(t, "fakebin-fourpart", "fakebin-fourpart 1.2.3.4")
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "ver", Kind: "min_version", Bin: "fakebin-fourpart", MinVersion: "1.0.0"},
+	}}
+	got := Check(c)
+	if len(got) != 1 {
+		t.Fatalf("Check = %+v, want one finding", got)
 	}
-	if _, err := parseVersion("no version here"); err == nil {
-		t.Error("parseVersion accepted a string with no version")
+	if got[0].OK {
+		t.Error("a version with extra parts must fail, not be read as 1.2.3")
+	}
+	if !strings.Contains(got[0].Detail, "could not read the version") {
+		t.Errorf("detail = %q, want it to say the version could not be read", got[0].Detail)
+	}
+}
+
+// A min_version the grammar cannot read must fail the check, not
+// compare as if it were a version. The config validator refuses such a
+// min_version, but a plugin built by hand can still name one.
+func TestCheckMinVersionRefusesAnUnreadableRequiredVersion(t *testing.T) {
+	binDir(t, "fakebin-shortreq", "fakebin-shortreq 1.4.277")
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "ver", Kind: "min_version", Bin: "fakebin-shortreq", MinVersion: "1.4"},
+	}}
+	got := Check(c)
+	if len(got) != 1 {
+		t.Fatalf("Check = %+v, want one finding", got)
+	}
+	if got[0].OK {
+		t.Error("an unreadable min_version must fail the check")
 	}
 }

@@ -4,13 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
-)
 
-// versionPattern is the version shape the preflight comparison reads:
-// X.Y.Z, optionally with a prerelease suffix.
-var versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
+	"github.com/tan-yong-sheng/stratum/internal/version"
+)
 
 // clientRefs checks the clients in the fleet against each other.
 //
@@ -79,7 +76,7 @@ func (d *Doc) clientRefs() []Problem {
 			case "min_version":
 				if p.MinVersion == "" {
 					problems = append(problems, Problem{at, where + " is a min_version check with no min_version"})
-				} else if !versionPattern.MatchString(p.MinVersion) {
+				} else if !version.Valid(p.MinVersion) {
 					// A version the comparison cannot read would fail
 					// every link at run time with "could not
 					// compare". It is a config error, so it is
