@@ -163,8 +163,14 @@ lock_acquire() {
     return 0
   fi
   pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    return 1
+  if [ -n "$pid" ]; then
+    # A live owner holds the lock; a dead one left it behind.
+    kill -0 "$pid" 2>/dev/null && return 1
+  else
+    # No pid yet: either a run that has just taken the lock and not
+    # written it, or a lock from an older version. Only an old one is
+    # stale, so a fresh lock is left alone.
+    [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin -1 2>/dev/null)" ] && return 1
   fi
   rm -rf "$LOCK_DIR" 2>/dev/null
   if mkdir "$LOCK_DIR" 2>/dev/null; then
