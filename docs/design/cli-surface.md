@@ -101,7 +101,7 @@ time, each backed by the dry-run `plan` output:
 | `apply [--host] [--component] [--force] [--dry-run]` | plan + origin/component executors; unchanged components are skipped (ADR-010) | yes |
 | `status [--host]` | origin `info`/`exec` probes, `t3 environment list --json` for recorded client links | no |
 | `uninstall --host <m> [--component]` | component `uninstall.sh` | yes |
-| `doctor` | validate + origin `exists`/`reach` + CLI presence + `t3 environment list --json` for recorded client links | no |
+| `doctor` | validate + origin `exists`/`reach` + CLI presence + `t3 environment list --json` for recorded client links + agent-home isolation gaps | no |
 
 Rules carried over from magpie's shape:
 

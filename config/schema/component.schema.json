@@ -133,6 +133,10 @@
           "items": { "type": "string" },
           "default": [],
           "description": "What this agent can be asked to do, so a component can ask for a capability instead of naming agents. The kit defines no closed set; unknown names are carried through. The names this repo uses: route, packages, extensions, dotfiles, skills, mcp, hooks."
+        },
+        "client_home": {
+          "type": "string",
+          "description": "The fully resolved absolute path to this agent's home when a client such as T3 launches it with an isolated home. Empty means the agent reads the user's real home. The kit reports when the agent is enabled by the client while stratum configures its user-home paths."
         }
       }
     },

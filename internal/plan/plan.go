@@ -58,12 +58,18 @@ func Build(d *config.Doc, opts Options) ([]Step, error) {
 		}
 		for _, compName := range ordered {
 			c := d.Components[compName]
+			detail := componentDetail(d, c, m, d.Config.Kit.DefaultRuntime)
+			if compName == "t3" {
+				if note := agentHomeNote(d, m, compName); note != "" {
+					detail += "; " + note
+				}
+			}
 			steps = append(steps, Step{
 				Machine: name,
 				Kind:    KindComponent,
 				Target:  compName,
 				Action:  actionFor(c.Kind),
-				Detail:  componentDetail(d, c, m, d.Config.Kit.DefaultRuntime),
+				Detail:  detail,
 				Owners:  owners(d, config.ProvComponent, name, compName),
 			})
 		}
@@ -208,6 +214,22 @@ func orderComponents(d *config.Doc, names []string) ([]string, error) {
 		return nil, fmt.Errorf("component `after` dependencies form a cycle")
 	}
 	return ordered, nil
+}
+
+// agentHomeNote names the agents T3 runs from a private home while stratum
+// configures their user-home paths. It appears on T3's component step in
+// the plan.
+func agentHomeNote(d *config.Doc, m config.Machine, clientName string) string {
+	var homes []string
+	for _, gap := range d.AgentHomeGaps(m) {
+		if gap.Client == clientName {
+			homes = append(homes, gap.Agent+" ("+gap.Written+" -> "+gap.Isolated+")")
+		}
+	}
+	if len(homes) == 0 {
+		return ""
+	}
+	return "isolated agent home: " + strings.Join(homes, ", ")
 }
 
 // componentDetail describes one component step in the kind's own terms.

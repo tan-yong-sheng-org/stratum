@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -103,6 +104,26 @@ type AgentContract struct {
 	// asks for a capability; the kit resolves it to the agents that have
 	// it. Unknown names are carried through, so a plugin can add its own.
 	Capabilities []string `toml:"capabilities"`
+
+	// ClientHome is the absolute path where this agent's home lives when
+	// the client launches it with an isolated home.
+	//
+	// It is empty when the agent reads the user's real home. A client that
+	// isolates the agent's home sets this to the resolved home path, so the
+	// kit can report that stratum's user-home configuration is invisible to
+	// the agent.
+	//
+	// The value is the agent's home, not one file inside it: isolation
+	// covers the whole tree (skills, rules, MCP config), so pointing at one
+	// file would understate the gap.
+	ClientHome string `toml:"client_home"`
+}
+
+// IsolatesHome reports whether the agent contract declares a separate
+// client home. Such an agent does not read the user's home directory, so
+// configuration stratum writes there is invisible to it.
+func (a *AgentContract) IsolatesHome() bool {
+	return a != nil && strings.TrimSpace(a.ClientHome) != ""
 }
 
 // HasCapability reports whether the agent declares the given capability.
@@ -220,6 +241,12 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 				problems = append(problems, Problem{at,
 					fmt.Sprintf("agent declares the %q capability but has no dotfiles_dir", CapabilityDotfiles)})
 			}
+		}
+	}
+	if home := c.Agent.ClientHome; home != "" {
+		if !filepath.IsAbs(home) {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("agent client_home = %q must be an absolute path", home)})
 		}
 	}
 	return problems
