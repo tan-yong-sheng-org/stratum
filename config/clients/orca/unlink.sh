@@ -263,8 +263,13 @@ case "$RESOLVE_STATUS" in
   gone)
     # The record names an environment that is not in the list any more.
     echo "    [OK] the Orca environment $SELECTOR that this host was linked to is already gone"
-    if [ "${RESOLVE_DETAIL:-0}" -gt 0 ] 2>/dev/null; then
+    # The count is what the resolver measured, so the sentence uses it:
+    # "another environment" would send the operator looking for one when
+    # several carry the name.
+    if [ "${RESOLVE_DETAIL:-0}" -eq 1 ] 2>/dev/null; then
       echo "    [warn] the name '$NAME' is now used by another environment, which was left alone"
+    elif [ "${RESOLVE_DETAIL:-0}" -gt 1 ] 2>/dev/null; then
+      echo "    [warn] the name '$NAME' is now used by $RESOLVE_DETAIL environments, which were left alone"
     fi
     ;;
   ambiguous)

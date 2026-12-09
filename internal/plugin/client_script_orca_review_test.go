@@ -246,3 +246,33 @@ func TestOrcaUnlinkDoesNotClaimTheNameIsUsedWhenNothingCarriesIt(t *testing.T) {
 		t.Fatalf("the gone environment was not reported: %q", out)
 	}
 }
+
+func TestOrcaUnlinkNamesTheNumberOfEnvironmentsThatTookTheName(t *testing.T) {
+	// The resolver counts the environments that carry the name, so the
+	// warning says how many. "another environment" would send the
+	// operator looking for one when two are there.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"box"},{"id":"env-C","name":"box"}]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"environment_id":"env-A","name":"box","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, code := f.runUnlink(t, "m1")
+	if code != 0 {
+		t.Fatalf("unlink.sh exited %d, want 0: %q", code, errb)
+	}
+	if !strings.Contains(out, "used by 2 environments") {
+		t.Fatalf("the warning did not name the count: %q", out)
+	}
+	if strings.Contains(out, "another environment") {
+		t.Fatalf("the warning named one environment when two carry the name: %q", out)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment rm") {
+			t.Fatalf("unlink.sh removed an environment it never identified: %q", call)
+		}
+	}
+}
