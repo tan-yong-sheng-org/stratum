@@ -2,6 +2,7 @@ package status
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/lockfile"
@@ -100,5 +101,55 @@ func TestTheInvalidationMarkerSurvivesTheLockfile(t *testing.T) {
 	}
 	if _, err := os.Stat(lockfile.Path(dir, "box")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An owed invalidation and a changed config are two findings, not one. The
+// component must be reported for both: the retry it owes AND the fact that
+// a re-apply would change the host.
+func TestDriftReportsAnOwedInvalidationAndAChangedConfig(t *testing.T) {
+	dir := driftFixture(t)
+	d := load(t, dir)
+	applyLock(t, dir, d, "box", "pi", "magpie", "routing")
+
+	// Change magpie's overlay AFTER the apply, so the merged config no
+	// longer matches the recorded hash, and owe an invalidation on top.
+	write(t, filepath.Join(dir, "components", "magpie", "config.toml"), `
+[config]
+channel = "beta"
+`)
+
+	lock, err := lockfile.Load(dir, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := lock.Components["magpie"]
+	rec.InvalidationOwed = true
+	lock.Components["magpie"] = rec
+	if err := lock.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := CheckDrift(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owed, configDrift bool
+	for _, f := range rep.Findings {
+		if f.Component != "magpie" {
+			continue
+		}
+		if f.Kind == DriftInvalidationOwed {
+			owed = true
+		}
+		if f.Kind == DriftConfig {
+			configDrift = true
+		}
+	}
+	if !owed {
+		t.Fatal("the owed invalidation is not reported")
+	}
+	if !configDrift {
+		t.Fatal("the config change on top of the owed invalidation is not reported")
 	}
 }

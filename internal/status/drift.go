@@ -131,13 +131,17 @@ func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
 				// matches, so without this marker the machine reads
 				// as clean while the dependent service still runs the
 				// old code.
+				//
+				// The finding is appended and the check falls through:
+				// a config change on top of the owed invalidation is
+				// still a config change, and dropping it would make
+				// the report claim the re-apply changes nothing.
 				rep.Findings = append(rep.Findings, Drift{
 					Machine:   name,
 					Component: compName,
 					Kind:      DriftInvalidationOwed,
 					Detail:    "invalidation failed; run `stratum apply` to retry it",
 				})
-				continue
 			}
 			merged, err := d.ComponentConfig(m, c)
 			if err != nil {
