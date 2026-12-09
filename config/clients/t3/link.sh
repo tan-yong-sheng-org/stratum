@@ -316,6 +316,7 @@ for e in ordered:
         "url": url,
         "label": e.get("label") or "",
         "linked_at": e.get("linkedAt"),
+        "expires_at": e.get("expiresAt"),
     }))
     break
 else:
@@ -328,6 +329,7 @@ else:
             "url": url,
             "label": idless.get("label") or "",
             "linked_at": idless.get("linkedAt"),
+            "expires_at": idless.get("expiresAt"),
         }))
     else:
         # The list was read but no entry matched this link at all:

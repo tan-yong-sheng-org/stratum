@@ -200,3 +200,42 @@ func TestLinkRejectsAnUnsafeMachineName(t *testing.T) {
 		t.Fatal("a record was written for an unsafe machine name")
 	}
 }
+
+// TestLinkRecordsTheDeadlineTheCLIReported pins that link.sh keeps the
+// expiry the environment list carries. It is the only deadline stratum
+// has: the CLI renews it when the link is used, so an age computed from
+// linked_at would call a live link dead. Without the field recorded,
+// apply cannot tell an expired link from a live one and skips both.
+func TestLinkRecordsTheDeadlineTheCLIReported(t *testing.T) {
+	f := newLinkFixture(t, `[{"environmentId":"env-9","label":"dev-box","urls":["https://pair.example"],"linkedAt":"2026-01-01T00:00:00Z","expiresAt":"2026-02-01T00:00:00Z"}]`)
+	if _, _, code := f.run(t, "dev-box"); code != 0 {
+		t.Fatalf("link.sh exited %d", code)
+	}
+	got := f.record(t)
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(got), &rec); err != nil {
+		t.Fatalf("the record is not JSON: %q", got)
+	}
+	if rec["expires_at"] != "2026-02-01T00:00:00Z" {
+		t.Fatalf("the record does not carry the deadline: %q", got)
+	}
+}
+
+// TestLinkRecordsNoDeadlineWhenTheCLIReportsNone pins that a list entry
+// without an expiry writes no deadline, rather than an empty or invented
+// one. A record with no deadline is not expired, which is the safe
+// reading: the CLI did not say the link had a deadline.
+func TestLinkRecordsNoDeadlineWhenTheCLIReportsNone(t *testing.T) {
+	f := newLinkFixture(t, `[{"environmentId":"env-9","label":"dev-box","urls":["https://pair.example"]}]`)
+	if _, _, code := f.run(t, "dev-box"); code != 0 {
+		t.Fatalf("link.sh exited %d", code)
+	}
+	got := f.record(t)
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(got), &rec); err != nil {
+		t.Fatalf("the record is not JSON: %q", got)
+	}
+	if v, ok := rec["expires_at"]; ok && v != nil && v != "" {
+		t.Fatalf("the record invented a deadline: %q", got)
+	}
+}
