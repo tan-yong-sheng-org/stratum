@@ -136,6 +136,16 @@ LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
 # directory: mkdir is atomic on every filesystem the kit runs on, and
 # flock is not available everywhere.
 LOCK_KEY="${MACHINE:-$LABEL}"
+# The lock key becomes a directory name and is removed with rm -rf, so it
+# must be a plain name: a label is operator config and is not validated
+# anywhere else, and a separator or a dot segment would put the lock
+# outside the record directory.
+case "$LOCK_KEY" in
+  */*|*\\*|.|..|"")
+    echo "LINK_FAIL: cannot use '$LOCK_KEY' as a link lock name" >&2
+    exit 6
+    ;;
+esac
 LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
 if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
   echo "LINK_FAIL: cannot create the link record directory $LINKS_DIR" >&2

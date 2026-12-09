@@ -60,9 +60,18 @@ fi
 # part is used, because `pair` appends the port itself.
 ADDRESS=""
 if [ -n "$PUBLIC_URL" ]; then
-  # Strip the scheme, then keep a bracketed IPv6 literal intact (an
-  # IPv6 URL is http://[2001:db8::1]:7412) and drop the port and path.
-  ADDRESS="$(printf '%s' "$PUBLIC_URL" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#^\[([^]]*)\].*$#\1#; s#[:/].*$##')"
+  # Strip the scheme first. A bracketed IPv6 literal then keeps its
+  # colons: the bracket rule consumes the port too, so the plain host
+  # rule (which cuts at the first colon) must not run on it.
+  NO_SCHEME="$(printf '%s' "$PUBLIC_URL" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##')"
+  case "$NO_SCHEME" in
+    \[*\]*)
+      ADDRESS="$(printf '%s' "$NO_SCHEME" | sed -E 's#^\[([^]]*)\].*$#\1#')"
+      ;;
+    *)
+      ADDRESS="$(printf '%s' "$NO_SCHEME" | sed -E 's#[:/].*$##')"
+      ;;
+  esac
 fi
 
 if [ -n "$ADDRESS" ]; then
