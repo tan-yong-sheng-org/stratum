@@ -20,6 +20,8 @@ package apply
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
@@ -59,13 +61,53 @@ func Run(d *config.Doc, opts Options) error {
 		byMachine[s.Machine] = append(byMachine[s.Machine], s)
 	}
 
+	return applyMachines(d, machines, byMachine, opts)
+}
+
+// applyMachines applies the selected machines in order.
+//
+// A machine whose origin is in a provider cooldown is DEFERRED: the
+// machine is skipped, the rest of the fleet still runs, and the run
+// reports what was deferred and when it may be retried. The run still
+// fails, because a machine that was not applied is not a machine that was
+// applied.
+//
+// Any other failure stops the run. That is the old behaviour and it
+// stays: a config error on one machine is a fact about the whole fleet,
+// and the operator needs to see it before the rest of the fleet runs.
+func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan.Step, opts Options) error {
+	var deferred []string
 	for _, name := range machines {
 		m := d.Config.Machines[name]
-		if err := applyMachine(d, name, m, byMachine[name], opts); err != nil {
-			return fmt.Errorf("machine %s: %w", name, err)
+		err := applyMachine(d, name, m, byMachine[name], opts)
+		if err == nil {
+			continue
 		}
+		if at, reason, ok := asCooldown(err, time.Now()); ok {
+			// The record is machine-scoped: an idle sandbox is one
+			// machine sleeping, not an account the provider locked.
+			if rerr := recordMachineCooldown(d, name, reason, at); rerr != nil {
+				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
+			}
+			deferMachine(name, originInstance(d, m), at, reason)
+			deferred = append(deferred, name)
+			continue
+		}
+		return fmt.Errorf("machine %s: %w", name, err)
+	}
+	if len(deferred) > 0 {
+		return fmt.Errorf("%d machine(s) deferred: %s", len(deferred), strings.Join(deferred, ", "))
 	}
 	return nil
+}
+
+// originInstance is the origin instance a machine uses, or "" when it has
+// none.
+func originInstance(d *config.Doc, m config.Machine) string {
+	if m.Origin == nil {
+		return ""
+	}
+	return *m.Origin
 }
 
 func printSteps(steps []plan.Step) {

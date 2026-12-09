@@ -73,3 +73,28 @@ real config mistake is never hidden behind a timer.
 
 The local record can outlive the provider's lock (the vendor may lift it
 early), which is why the message names the file: deleting it is the escape.
+
+## Cooldowns on push and exec (2026-12-09)
+
+The create cooldown above covers the account being locked. A different
+cooldown exists too: an idle sandbox answers a push or exec with HTTP 409
+`machine_cooldown` ("this sandbox has been idle"), while the account is
+fine. Before this change, one such machine aborted the whole fleet apply
+with the raw JSON body.
+
+Now the origin plugin reports the cooldown on a dedicated marker line
+(`STRATUM_COOLDOWN <retryAfterSeconds>\t<wake time>`) and exits 3; the kit
+reads the marker and defers the machine instead of failing the run:
+
+- the fleet continues to the next machine;
+- the run still exits non-zero and names the deferred machines, because a
+  machine that was not applied was not applied;
+- the cooldown is recorded at MACHINE scope,
+  `locks/cooldowns/.machines/<machine>.toml`, so the report says "machine
+  cold sleeps until T" instead of implying the whole account is locked.
+  The two scopes are separate on purpose: an idle sandbox must not make
+  the operator think the account is locked.
+
+`stratum doctor` reports active machine and instance cooldowns as DRIFT
+(not a failure), with the wake time, so the operator learns when to come
+back before running apply.
