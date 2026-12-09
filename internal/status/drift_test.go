@@ -283,6 +283,23 @@ func TestDriftReadsALockfileInTheCurrentFormat(t *testing.T) {
 	if lock == nil {
 		t.Fatal("a current lockfile was not read")
 	}
+
+	// The point of the test is what DRIFT makes of a current-format
+	// lockfile, so the report has to be asked. A current lockfile is not
+	// an unknown one: it must not be reported as such, and the component
+	// it records must be reflected rather than reported as unapplied.
+	rep, err := CheckDrift(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rep.Findings {
+		if f.Kind == DriftUnknownLockfile {
+			t.Errorf("a current-format lockfile was reported as unknown: %+v", f)
+		}
+		if f.Kind == DriftUnrecorded && f.Component == "pi" {
+			t.Errorf("the applied component pi was reported as unapplied: %+v", f)
+		}
+	}
 }
 
 // TestDriftDetectsAHostBehindTheKit: a kit change to a component's
