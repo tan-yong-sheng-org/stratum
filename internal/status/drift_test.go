@@ -1,7 +1,6 @@
 package status
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,9 +223,13 @@ func TestDriftSummaryCountsByKind(t *testing.T) {
 
 // A lockfile written by a newer kit must not read as a match, and must not
 // read as a set of ordinary records either. The version says what the
-// records MEAN, so a kit that cannot read the version has to say so
-// instead of reporting the fleet as it finds it.
-func TestDriftTreatsUnknownLockVersionAsUnrecorded(t *testing.T) {
+// records MEAN, so a kit that cannot read the version has to say so.
+//
+// It is also not a reason to abandon the whole fleet. One machine with a
+// newer kit's lockfile must not make the report say nothing about every
+// other machine: that machine's state is UNKNOWN, and the rest of the
+// fleet is still reportable.
+func TestDriftTreatsUnknownLockVersionAsUnknownForThatMachine(t *testing.T) {
 	dir := driftFixture(t)
 	d := load(t, dir)
 	if err := os.MkdirAll(lockfile.Dir(dir), 0o755); err != nil {
@@ -249,16 +252,21 @@ applied_at = "2026-01-01T00:00:00Z"
 	if err := os.WriteFile(lockfile.Path(dir, "box"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := CheckDrift(d, "box")
-	if err == nil {
-		t.Fatal("a lockfile in an unknown format was read as ordinary records")
+	rep, err := CheckDrift(d, "box")
+	if err != nil {
+		t.Fatalf("one unreadable lockfile aborted the whole report: %v", err)
 	}
-	var unknown *lockfile.UnknownVersionError
-	if !errors.As(err, &unknown) {
-		t.Fatalf("error %v does not say the lockfile format is unknown", err)
+	found := false
+	for _, f := range rep.Findings {
+		if f.Machine == "box" && f.Kind == DriftUnknownLockfile {
+			found = true
+			if !strings.Contains(f.Detail, "999") {
+				t.Errorf("finding does not name the version it found: %q", f.Detail)
+			}
+		}
 	}
-	if unknown.Version != 999 {
-		t.Errorf("error reports version %d, want 999", unknown.Version)
+	if !found {
+		t.Fatalf("the unreadable lockfile is not reported: %+v", rep.Findings)
 	}
 }
 
@@ -464,5 +472,79 @@ func TestDriftCountsTheBehindKindInItsSummary(t *testing.T) {
 	}
 	if !strings.Contains(rep.DriftSummary(), "behind") {
 		t.Fatalf("summary = %q, want it to count the behind finding", rep.DriftSummary())
+	}
+}
+
+// One machine with an unreadable lockfile must not silence the report
+// about every OTHER machine. The unreadable machine's state is unknown;
+// the rest of the fleet is still reportable, and saying so is the point of
+// a fleet-wide check.
+func TestDriftStillReportsTheRestOfTheFleetWhenOneLockfileIsUnreadable(t *testing.T) {
+	dir := driftFixture(t)
+	d := load(t, dir)
+
+	// A second machine, with a readable lockfile that does NOT match the
+	// current config, so it has a finding of its own.
+	m := d.Config.Machines["box"]
+	other := m
+	other.Components = []string{"pi"}
+	d.Config.Machines["other"] = other
+
+	// The other machine's lockfile records a config hash that no longer
+	// matches, so it has a finding of its own.
+	if err := os.MkdirAll(lockfile.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	otherBody := `
+version = 1
+machine = "other"
+origin = "work"
+kit_version = 1
+updated_at = "2026-01-01T00:00:00Z"
+
+[components.pi]
+component = "pi"
+kind = "agent"
+axis = "components"
+config_hash = "an-older-hash"
+applied_at = "2026-01-01T00:00:00Z"
+`
+	if err := os.WriteFile(lockfile.Path(dir, "other"), []byte(otherBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first machine's lockfile is in a format this kit cannot read.
+	if err := os.MkdirAll(lockfile.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `
+version = 999
+machine = "box"
+origin = "work"
+kit_version = 1
+updated_at = "2026-01-01T00:00:00Z"
+`
+	if err := os.WriteFile(lockfile.Path(dir, "box"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := CheckDrift(d, "")
+	if err != nil {
+		t.Fatalf("one unreadable lockfile aborted the whole report: %v", err)
+	}
+	var unknown, otherReported bool
+	for _, f := range rep.Findings {
+		if f.Machine == "box" && f.Kind == DriftUnknownLockfile {
+			unknown = true
+		}
+		if f.Machine == "other" {
+			otherReported = true
+		}
+	}
+	if !unknown {
+		t.Fatal("the unreadable lockfile is not reported")
+	}
+	if !otherReported {
+		t.Fatalf("the other machine is not reported: %+v", rep.Findings)
 	}
 }
