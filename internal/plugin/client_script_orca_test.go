@@ -1,7 +1,6 @@
 package plugin
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -10,203 +9,6 @@ import (
 	"syscall"
 	"testing"
 )
-
-// orcaFixture runs the real orca link.sh against a fake orca-ide CLI.
-//
-// The orca plugin drives a third-party CLI whose JSON envelopes carry
-// the environment list, so the fixture emits those envelopes and records
-// what the script asked the CLI to do. That is what makes the tests
-// below real: the script under test is the shipped shell script, not a
-// reimplementation of it.
-type orcaFixture struct {
-	dir   string
-	home  string
-	state string
-	bin   string
-	// calls records every orca-ide invocation, one per line.
-	calls string
-	// addHasNoID makes the add envelope carry no environment id, so
-	// the script has to look the environment up by name.
-	addHasNoID bool
-	// laterListJSON is the environment list the fake CLI answers with
-	// from the second list call on. The first call is the decision
-	// step's, so this makes the list change under the script.
-	laterListJSON string
-}
-
-// orcaFixtureOpts changes what the fake orca-ide answers.
-type orcaFixtureOpts struct {
-	// addHasNoID makes the add envelope carry no environment id.
-	addHasNoID bool
-	// laterListJSON is the list the CLI answers with from the second
-	// list call on.
-	laterListJSON string
-}
-
-// newOrcaFixture builds a fixture whose fake orca-ide answers with the
-// given environment list envelope and accepts an add.
-func newOrcaFixture(t *testing.T, listJSON string) *orcaFixture {
-	t.Helper()
-	return newOrcaFixtureOpts(t, listJSON, orcaFixtureOpts{})
-}
-
-// newOrcaFixtureOpts builds a fixture with the given options. The
-// options change what the fake CLI answers, so the shim is written after
-// they are known.
-func newOrcaFixtureOpts(t *testing.T, listJSON string, opts orcaFixtureOpts) *orcaFixture {
-	t.Helper()
-	f := &orcaFixture{dir: t.TempDir(), addHasNoID: opts.addHasNoID, laterListJSON: opts.laterListJSON}
-	f.home = filepath.Join(f.dir, "home")
-	f.state = filepath.Join(f.dir, "state")
-	f.calls = filepath.Join(f.dir, "calls")
-	if err := os.MkdirAll(f.home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(f.dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	shim := filepath.Join(bin, "orca-ide")
-	addEnv := `{"ok":true,"result":{"environment":{"id":"env-new","name":"box"}}}`
-	if f.addHasNoID {
-		addEnv = `{"ok":true,"result":{"environment":{"name":"box"}}}`
-	}
-	listBody := "  \"environment list\") printf '%s\\n' '" + listJSON + "'; exit 0 ;;\n"
-	if f.laterListJSON != "" {
-		// The list changes between the decision step and the lookup.
-		listBody = "  \"environment list\") " +
-			"n=$(cat " + f.calls + ".lists 2>/dev/null | wc -l); " +
-			"echo x >> " + f.calls + ".lists; " +
-			"if [ \"$n\" -ge 1 ]; then printf '%s\\n' '" + f.laterListJSON + "'; " +
-			"else printf '%s\\n' '" + listJSON + "'; fi; exit 0 ;;\n"
-	}
-	body := "#!/usr/bin/env bash\n" +
-		"echo \"$*\" >> " + f.calls + "\n" +
-		"case \"$1 $2\" in\n" +
-		listBody +
-		"  \"environment add\") printf '%s\\n' '" + addEnv + "'; exit 0 ;;\n" +
-		"  \"environment rm\") printf '%s\\n' '{\"ok\":true,\"result\":{}}'; exit 0 ;;\n" +
-		"esac\n" +
-		"exit 2\n"
-	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	f.bin = bin
-	return f
-}
-
-// run executes link.sh with a pairing line on stdin.
-func (f *orcaFixture) run(t *testing.T, machine, label, code string) (string, string, int) {
-	t.Helper()
-	script, err := filepath.Abs("../../config/clients/orca/link.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("bash", script, "full-access", label, "", machine)
-	cmd.Env = append(os.Environ(),
-		"PATH="+f.bin+":"+os.Getenv("PATH"),
-		"HOME="+f.home,
-		"STRATUM_STATE_DIR="+f.state,
-	)
-	cmd.Stdin = strings.NewReader("orca://pair?code=" + code + "\tws://host:1\n")
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	err = cmd.Run()
-	exit := 0
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			exit = ee.ExitCode()
-		} else {
-			t.Fatalf("running link.sh: %v", err)
-		}
-	}
-	return out.String(), errb.String(), exit
-}
-
-// runWithPath executes link.sh with the given PATH, so a test can
-// exercise a path the script takes only when a tool is absent.
-func (f *orcaFixture) runWithPath(t *testing.T, machine, label, code, path string) (string, string, int) {
-	t.Helper()
-	script, err := filepath.Abs("../../config/clients/orca/link.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("bash", script, "full-access", label, "", machine)
-	cmd.Env = append(os.Environ(),
-		"PATH="+path,
-		"HOME="+f.home,
-		"STRATUM_STATE_DIR="+f.state,
-	)
-	cmd.Stdin = strings.NewReader("orca://pair?code=" + code + "\tws://host:1\n")
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	err = cmd.Run()
-	exit := 0
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			exit = ee.ExitCode()
-		} else {
-			t.Fatalf("running link.sh: %v", err)
-		}
-	}
-	return out.String(), errb.String(), exit
-}
-
-// runUnlink executes unlink.sh for the given machine.
-func (f *orcaFixture) runUnlink(t *testing.T, machine string) (string, string, int) {
-	t.Helper()
-	script, err := filepath.Abs("../../config/clients/orca/unlink.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("bash", script, machine)
-	cmd.Env = append(os.Environ(),
-		"PATH="+f.bin+":"+os.Getenv("PATH"),
-		"HOME="+f.home,
-		"STRATUM_STATE_DIR="+f.state,
-	)
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	err = cmd.Run()
-	exit := 0
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			exit = ee.ExitCode()
-		} else {
-			t.Fatalf("running unlink.sh: %v", err)
-		}
-	}
-	return out.String(), errb.String(), exit
-}
-
-// callsMade returns the orca-ide invocations the script made.
-func (f *orcaFixture) callsMade(t *testing.T) []string {
-	t.Helper()
-	data, err := os.ReadFile(f.calls)
-	if err != nil {
-		return nil
-	}
-	var lines []string
-	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		if l != "" {
-			lines = append(lines, l)
-		}
-	}
-	return lines
-}
-
-// record returns the link record for a machine, or "".
-func (f *orcaFixture) record(t *testing.T, machine string) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.state, "client-links", "orca", machine+".json"))
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
 
 // TestOrcaLinkRefusesARelinkWithoutSpendingTheCode: the pairing code is
 // single use, and `environment add` spends it even when the host
@@ -238,11 +40,29 @@ func TestOrcaLinkRefusesARelinkWithoutSpendingTheCode(t *testing.T) {
 // TestOrcaLinkKeepsThePairingCodeOutOfTheError: the kit copies this
 // script's stderr into the apply log, so the rejected code must not
 // appear there.
+//
+// The CLI refuses the code and QUOTES it in the reason, which is the
+// case that has to be handled: the list is valid and empty, so the
+// script gets as far as the add, and the add is what refuses.
 func TestOrcaLinkKeepsThePairingCodeOutOfTheError(t *testing.T) {
-	f := newOrcaFixture(t, `{"ok":false,"error":{"message":"invalid pairing code SUPERSECRETCODE"}}`)
+	f := newOrcaFixtureOpts(t, `{"ok":true,"result":{"environments":[]}}`, orcaFixtureOpts{
+		addErrorMessage: "invalid pairing code SUPERSECRETCODE",
+	})
 	_, errb, code := f.run(t, "m1", "box", "SUPERSECRETCODE")
 	if code != 6 {
 		t.Fatalf("link.sh exited %d, want 6", code)
+	}
+	// The add must actually have run, or this test proves nothing: an
+	// earlier failure before the add would satisfy the assertion below
+	// without ever exercising the redaction.
+	spent := false
+	for _, c := range f.callsMade(t) {
+		if strings.Contains(c, "environment add") {
+			spent = true
+		}
+	}
+	if !spent {
+		t.Fatalf("the pairing code was never offered to the CLI: %q", f.callsMade(t))
 	}
 	if strings.Contains(errb, "SUPERSECRETCODE") {
 		t.Fatalf("the pairing code reached the error output: %q", errb)
@@ -431,6 +251,13 @@ func TestOrcaLinkWithoutMachineNameTakesTheLabelLock(t *testing.T) {
 // looks like a label lock key cannot collide with it. Without the
 // prefixes a machine named "label-web" took the very lock directory the
 // label "web" takes, and refused itself.
+//
+// This has to run WITHOUT flock. The machine lock uses a .flock file
+// when flock is available and only falls back to a .lock directory
+// when it is not, while the label lock is always a directory. So with
+// flock present the machine lock is .machine-label-web.flock and can
+// never collide with .label-web.lock, and the test would pass even
+// with the namespace prefixes removed.
 func TestOrcaLinkRefusesAMachineNamedLikeALabelLock(t *testing.T) {
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
 	// The label lock for the label "web" is held by another run.
@@ -444,7 +271,7 @@ func TestOrcaLinkRefusesAMachineNamedLikeALabelLock(t *testing.T) {
 	}
 	// The machine is named like that label lock key, but it is a
 	// different lock, so the link is not refused by its own name.
-	_, _, code := f.run(t, "label-web", "other", "ABC")
+	_, _, code := f.runWithPath(t, "label-web", "other", "ABC", f.pathWithoutFlock(t))
 	if code != 0 {
 		t.Fatalf("link.sh exited %d, want 0: the machine lock collided with the label lock", code)
 	}
@@ -460,7 +287,7 @@ func TestOrcaLinkRefusesAnAmbiguousNameLookup(t *testing.T) {
 	// name, and by then two environments carry that name: one of them
 	// may be another writer's, and the record must not point at it.
 	f := newOrcaFixtureOpts(t, `{"ok":true,"result":{"environments":[]}}`, orcaFixtureOpts{
-		addHasNoID:   true,
+		addHasNoID:    true,
 		laterListJSON: `{"ok":true,"result":{"environments":[{"id":"env-a","name":"box"},{"id":"env-b","name":"box"}]}}`,
 	})
 	_, errb, code := f.run(t, "m1", "box", "ABC")
