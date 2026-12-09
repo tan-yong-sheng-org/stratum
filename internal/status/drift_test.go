@@ -1,6 +1,7 @@
 package status
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,7 +222,10 @@ func TestDriftSummaryCountsByKind(t *testing.T) {
 	}
 }
 
-// A lockfile written by a newer kit must not read as a match.
+// A lockfile written by a newer kit must not read as a match, and must not
+// read as a set of ordinary records either. The version says what the
+// records MEAN, so a kit that cannot read the version has to say so
+// instead of reporting the fleet as it finds it.
 func TestDriftTreatsUnknownLockVersionAsUnrecorded(t *testing.T) {
 	dir := driftFixture(t)
 	d := load(t, dir)
@@ -245,14 +249,31 @@ applied_at = "2026-01-01T00:00:00Z"
 	if err := os.WriteFile(lockfile.Path(dir, "box"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := CheckDrift(d, "box")
-	if err != nil {
-		t.Fatal(err)
+	_, err := CheckDrift(d, "box")
+	if err == nil {
+		t.Fatal("a lockfile in an unknown format was read as ordinary records")
 	}
-	// The hash does not match the config, so it shows as drift rather than
-	// silently claiming everything is applied.
-	if !rep.Has() {
-		t.Fatal("expected drift with a mismatched lockfile hash")
+	var unknown *lockfile.UnknownVersionError
+	if !errors.As(err, &unknown) {
+		t.Fatalf("error %v does not say the lockfile format is unknown", err)
+	}
+	if unknown.Version != 999 {
+		t.Errorf("error reports version %d, want 999", unknown.Version)
+	}
+}
+
+// A lockfile in the current format is read normally. The version guard
+// must not turn every lockfile into an error.
+func TestDriftReadsALockfileInTheCurrentFormat(t *testing.T) {
+	dir := driftFixture(t)
+	d := load(t, dir)
+	applyLock(t, dir, d, "box", "pi")
+	lock, err := lockfile.Load(dir, "box")
+	if err != nil {
+		t.Fatalf("a current lockfile was rejected: %v", err)
+	}
+	if lock == nil {
+		t.Fatal("a current lockfile was not read")
 	}
 }
 

@@ -137,6 +137,15 @@ leave a half-written lockfile that reads as "something was applied".
 `delete --uninstall-only` empties the lockfile but keeps the file (the
 machine still exists). `delete` removes it (the machine does not).
 
+A lockfile carries a format version. A reader that does not recognise the
+version cannot know what the records MEAN, so it does not read them as
+ordinary records: `load` returns an `UnknownVersionError` and the caller
+fails closed rather than reporting a fleet as up to date when it has no
+idea what the fleet runs. The file is left alone, so a newer kit can still
+read it. The one exception is `delete --uninstall-only`: the components
+are already uninstalled there, so the records are stale either way, and
+the file is removed instead of failing a run whose work succeeded.
+
 To keep one implementation of the merge, `componentConfig` moved to the
 config package as `Doc.ComponentConfig`. The installer, the plan and the
 drift check all need the same merged result, and only one implementation

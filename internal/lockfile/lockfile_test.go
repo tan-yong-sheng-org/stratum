@@ -1,6 +1,7 @@
 package lockfile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -138,5 +139,62 @@ func TestSortedIsOrderedByName(t *testing.T) {
 		if r.Component != want[i] {
 			t.Fatalf("sorted[%d] = %s, want %s", i, r.Component, want[i])
 		}
+	}
+}
+
+// A lockfile written by a newer kit must not read as ordinary records. The
+// version says what the records MEAN, so a kit that cannot read it has to
+// say so instead of guessing.
+func TestLoadRejectsAnUnknownLockVersion(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `
+version = 999
+machine = "m"
+origin = "work"
+kit_version = 1
+updated_at = "2026-01-01T00:00:00Z"
+
+[components.pi]
+component = "pi"
+kind = "agent"
+axis = "components"
+config_hash = "abc"
+applied_at = "2026-01-01T00:00:00Z"
+`
+	if err := os.WriteFile(Path(dir, "m"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(dir, "m")
+	if err == nil {
+		t.Fatal("an unknown lockfile version was read as ordinary records")
+	}
+	var unknown *UnknownVersionError
+	if !errors.As(err, &unknown) {
+		t.Fatalf("error %v is not an UnknownVersionError", err)
+	}
+	if unknown.Version != 999 || unknown.Known != LockVersion {
+		t.Errorf("error reports version %d / known %d, want 999 / %d",
+			unknown.Version, unknown.Known, LockVersion)
+	}
+}
+
+// A lockfile in the current format is read normally. The version guard
+// must not turn every lockfile into an error.
+func TestLoadReadsALockfileInTheCurrentFormat(t *testing.T) {
+	dir := t.TempDir()
+	lock := &Lock{Machine: "m"}
+	lock.Set(Record{Component: "pi"})
+	if err := lock.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir, "m")
+	if err != nil {
+		t.Fatalf("a current lockfile was rejected: %v", err)
+	}
+	if got == nil || !got.Has("pi") {
+		t.Fatalf("a current lockfile was not read: %+v", got)
 	}
 }
