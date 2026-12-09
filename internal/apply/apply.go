@@ -96,8 +96,12 @@ func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan
 			// fleet does not hammer a sleeping sandbox on every run. A
 			// machine with nothing to apply is not deferred: there is no
 			// work for the provider to refuse.
+			//
+			// The instance is empty in the machine-scope case: only one
+			// sandbox is asleep, so the message must not tell the
+			// operator the account is locked.
 			if rec, at, ok := cooldownstate.ActiveMachine(d.Dir, name, time.Now()); ok {
-				deferMachine(name, originInstance(d, m), at, rec.Reason)
+				deferMachine(name, "", at, rec.Reason)
 				deferred = append(deferred, name)
 				continue
 			}
@@ -140,10 +144,14 @@ func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan
 					fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 				}
 				locked[originInstance(d, m)] = at
-			} else if rerr := recordMachineCooldown(d, name, reason, at); rerr != nil {
-				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
+				deferMachine(name, originInstance(d, m), at, reason)
+			} else {
+				if rerr := recordMachineCooldown(d, name, reason, at); rerr != nil {
+					fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
+				}
+				// Machine scope: the account is fine.
+				deferMachine(name, "", at, reason)
 			}
-			deferMachine(name, originInstance(d, m), at, reason)
 			deferred = append(deferred, name)
 			continue
 		}

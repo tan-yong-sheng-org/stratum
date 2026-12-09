@@ -181,6 +181,16 @@ exit 0
 func TestAnAccountLockDefersEveryMachineOnTheInstance(t *testing.T) {
 	d, calls := fleetCooldownFixture(t)
 	pluginDir := filepath.Join(d.Dir, "origins", "fake")
+	// The instance record cannot be written: the cooldown directory is
+	// a file. That is the only way to tell the run's short-circuit
+	// apart from the record path, because both defer the second
+	// machine. With no record, only the short-circuit can defer it.
+	if err := os.MkdirAll(filepath.Join(d.Dir, "locks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.Dir, "locks", "cooldowns"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	script := `#!/usr/bin/env bash
 case "$1" in
   exists) echo "$2" >> "$CALLS"; exit 0 ;;
@@ -211,6 +221,12 @@ exit 0
 	}
 	if !strings.Contains(err.Error(), "warm") {
 		t.Errorf("the failure does not name the second deferred machine: %v", err)
+	}
+	// The instance record could not be written, so the second machine
+	// was deferred by the run's short-circuit alone. Without it, the
+	// second machine would have reached the provider.
+	if _, _, ok := activeCooldown(d, "work", time.Now()); ok {
+		t.Error("the instance cooldown was written although the write should have failed")
 	}
 }
 

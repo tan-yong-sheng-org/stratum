@@ -50,8 +50,16 @@ func (e *cooldownErr) Error() string {
 	if what == "" {
 		what = "work"
 	}
-	msg := fmt.Sprintf("machine %s: %s deferred, origin %s is cooling down until %s",
-		e.Machine, what, e.Instance, e.RetryAt.UTC().Format(time.RFC3339))
+	var msg string
+	if e.Scope == "machine" {
+		// One sandbox is asleep. The account is fine, so the message
+		// must not name the account.
+		msg = fmt.Sprintf("machine %s: %s deferred, machine is cooling down until %s",
+			e.Machine, what, e.RetryAt.UTC().Format(time.RFC3339))
+	} else {
+		msg = fmt.Sprintf("machine %s: %s deferred, origin %s is cooling down until %s",
+			e.Machine, what, e.Instance, e.RetryAt.UTC().Format(time.RFC3339))
+	}
 	if e.Reason != "" {
 		msg += ": " + e.Reason
 	}
@@ -59,9 +67,19 @@ func (e *cooldownErr) Error() string {
 }
 
 // deferMachine reports a deferred machine to the operator.
+//
+// An empty instance means the cooldown is one machine's: the message
+// names the machine and stays silent about the account, because the
+// account is not locked.
 func deferMachine(machine, instance string, at time.Time, reason string) {
-	line := fmt.Sprintf("[deferred] machine %s: origin %s is cooling down until %s",
-		machine, instance, at.UTC().Format(time.RFC3339))
+	var line string
+	if instance == "" {
+		line = fmt.Sprintf("[deferred] machine %s: cooling down until %s",
+			machine, at.UTC().Format(time.RFC3339))
+	} else {
+		line = fmt.Sprintf("[deferred] machine %s: origin %s is cooling down until %s",
+			machine, instance, at.UTC().Format(time.RFC3339))
+	}
 	if reason != "" {
 		line += ": " + reason
 	}

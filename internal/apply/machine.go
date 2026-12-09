@@ -298,6 +298,11 @@ func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*l
 // ensureOrigin makes sure the machine exists on its origin. It reports
 // whether this call created the machine, which is the signal that the host
 // is new and any previous apply record no longer describes it.
+//
+// A create that the provider refused because of a cooldown returns a
+// *cooldownErr, not a plain error: the apply loop must be able to tell a
+// deferral from a hard failure without reading the message text, or one
+// cooling-down sandbox aborts the whole fleet.
 func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (bool, error) {
 	if m.Origin == nil {
 		return false, nil // ssh/address machines are assumed reachable
@@ -430,10 +435,17 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 			if rerr != nil {
 				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 			}
-			if scope == "machine" {
-				return false, errors.New(machineCooldownMessage(d, name, at, reason))
+			// A typed error, so the apply loop defers this machine
+			// instead of aborting the fleet. The message is the one
+			// the operator reads; the fields are what the loop needs.
+			return false, &cooldownErr{
+				Machine:  name,
+				Instance: *m.Origin,
+				Scope:    scope,
+				What:     "create",
+				RetryAt:  at,
+				Reason:   reason,
 			}
-			return false, errors.New(cooldownMessage(d, *m.Origin, at, reason))
 		}
 		if detail != "" {
 			return false, fmt.Errorf("origin create exited %d: %s", code, detail)
