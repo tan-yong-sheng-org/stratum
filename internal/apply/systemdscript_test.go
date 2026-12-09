@@ -1,0 +1,402 @@
+package apply
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The scripts the kit runs on the machine: the install step, the
+// teardown, and the apply that combines them, including the state the
+// kit keeps between runs.
+
+func TestSystemdInstallScriptRestartsOnlyOwnedUnits(t *testing.T) {
+	units := []systemdUnit{
+		{name: "owned.service", restart: true},
+		{name: "foreign.service", restart: false},
+	}
+	script := systemdInstallScript(units)
+	if !strings.Contains(script, "systemctl --user restart owned.service") {
+		t.Errorf("the script does not restart the owned unit:\n%s", script)
+	}
+	if strings.Contains(script, "restart foreign.service") {
+		t.Errorf("the script restarts a unit the kit does not own:\n%s", script)
+	}
+	if !strings.Contains(script, "systemctl --user daemon-reload") {
+		t.Errorf("the script does not reload the manager:\n%s", script)
+	}
+	// The drop-in is written for every unit.
+	for _, u := range units {
+		if !strings.Contains(script, systemdDropinPath(u.name)) {
+			t.Errorf("the script writes no drop-in for %s:\n%s", u.name, script)
+		}
+	}
+	assertShellSyntax(t, script)
+}
+
+func TestSystemdInstallScriptSurvivesNoSystemd(t *testing.T) {
+	// A host with no user D-Bus has no manager to reload and no unit to
+	// restart. The script says so and succeeds: the drop-in is still on
+	// disk and takes effect at the next start.
+	script := systemdInstallScript([]systemdUnit{{name: "a.service", restart: true}})
+	if !strings.Contains(script, "show-environment") {
+		t.Errorf("the script does not check for a usable manager:\n%s", script)
+	}
+	if !strings.Contains(script, "no usable systemd user session") {
+		t.Errorf("the script does not report a missing manager:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+func TestSystemdTeardownScriptRemovesTheDropins(t *testing.T) {
+	units := []string{"a.service", "b.service"}
+	script := systemdTeardownScript(units)
+	for _, u := range units {
+		if !strings.Contains(script, "rm -f \"$HOME/"+systemdDropinPath(u)+"\"") {
+			t.Errorf("the script does not remove the drop-in for %s:\n%s", u, script)
+		}
+	}
+	// A teardown does not restart anything: that would be a change the
+	// teardown was not asked for.
+	if strings.Contains(script, "restart") {
+		t.Errorf("the teardown script restarts a unit:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+func TestSystemdEnvInstallScriptSetsAMode(t *testing.T) {
+	script := systemdEnvInstallScript("/tmp/stratum-x/secrets/systemd.env")
+	if !strings.Contains(script, "install -m 600") {
+		t.Errorf("the env file is not installed with mode 0600:\n%s", script)
+	}
+	if !strings.Contains(script, kitSystemdEnvFile) {
+		t.Errorf("the script does not install the systemd env file:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// A unit the kit wired before but the config no longer names keeps a
+// drop-in pointing at an env file the kit no longer writes. That
+// drop-in fails the unit on its next start, so the kit removes the
+// drop-ins of units it no longer wires.
+func TestSystemdRemoveDropinsScriptRemovesStaleUnits(t *testing.T) {
+	script := systemdRemoveDropinsScript([]string{"old.service"})
+	if !strings.Contains(script, systemdDropinPath("old.service")) {
+		t.Errorf("the script does not remove the stale drop-in:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+func TestSystemdRemoveDropinsScriptIsEmptyForNoStaleUnits(t *testing.T) {
+	if script := systemdRemoveDropinsScript(nil); script != "" {
+		t.Errorf("script = %q, want empty when every unit is still wired", script)
+	}
+}
+
+// The units the kit wired are remembered on the machine, so a later
+// apply knows which drop-ins it owns even after the config stops naming
+// those units.
+func TestSystemdStateWriteScriptRecordsTheUnits(t *testing.T) {
+	script := systemdStateWriteScript([]systemdUnit{{name: "b.service"}, {name: "a.service"}})
+	if !strings.Contains(script, kitSystemdStateFile) {
+		t.Errorf("the script does not write the state file:\n%s", script)
+	}
+	if !strings.Contains(script, `"units":["a.service","b.service"]`) {
+		t.Errorf("the script does not record the units:\n%s", script)
+	}
+	// The record holds no values - only names.
+	if strings.Contains(script, "s3cret") {
+		t.Errorf("the state file holds a value:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// A unit name reaches a shell command in the teardown script. A name
+// carrying a quote or a backtick would otherwise be executed rather
+// than used as a path, so the teardown drops it - exactly as the
+// removal path does.
+//
+// It drops it rather than refusing to run: the names come from the
+// state file on the machine, which a local user can edit, and the only
+// thing that deletes the state file is this same teardown. Refusing
+// would leave one bad name in a well-formed record failing every later
+// apply, with no way out but hand-editing the machine.
+func TestTeardownDropsAnUnsafeUnitName(t *testing.T) {
+	script := systemdTeardownAllScript([]string{"ok.service", "a.service; touch /tmp/pwned2"})
+	if strings.Contains(script, "touch /tmp/pwned2") {
+		t.Errorf("an unsafe unit name reached the shell:\n%s", script)
+	}
+	if !strings.Contains(script, systemdDropinPath("ok.service")) {
+		t.Errorf("the safe unit's drop-in was not removed:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// An unchanged apply must not restart a unit: the drop-in and the env
+// file are the same, so the running service already has these values.
+// A restart would interrupt a live session for nothing.
+func TestSystemdInstallScriptRestartsOnlyWhenTheDropinChanged(t *testing.T) {
+	script := systemdInstallScript([]systemdUnit{{name: "a.service", restart: true}})
+	// The change is detected by comparing the new drop-in with the one
+	// on disk.
+	if !strings.Contains(script, "cmp -s") {
+		t.Errorf("the script does not compare the drop-in with the one on disk:\n%s", script)
+	}
+	if !strings.Contains(script, "changed=1") {
+		t.Errorf("the script does not record that something changed:\n%s", script)
+	}
+	// The restart is inside the change guard.
+	restart := strings.Index(script, "systemctl --user restart")
+	guard := strings.Index(script, `if [ "$changed" = 1 ]`)
+	if restart < 0 || guard < 0 || guard > restart {
+		t.Errorf("the restart is not guarded by the change check:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// A restart that failed has to be tried again by the next apply. The
+// restart only runs when a file changed, so a failure swallowed here
+// would never be retried: the service would keep its old environment
+// while every later apply reported success.
+func TestFailedRestartIsRecordedForTheNextApply(t *testing.T) {
+	script := systemdInstallScript([]systemdUnit{{name: "a.service", restart: true}})
+	if !strings.Contains(script, kitSystemdRestartPending) {
+		t.Errorf("the script does not record a failed restart:\n%s", script)
+	}
+	// The failure is detected, not swallowed.
+	if !strings.Contains(script, "systemctl --user restart a.service >/dev/null 2>&1; then") {
+		t.Errorf("the restart failure is not tested:\n%s", script)
+	}
+	// The next apply retries: the restart also runs when the pending
+	// file is there, even though nothing changed.
+	if !strings.Contains(script, `-f "$HOME/`+kitLandingDir+`/`+kitSystemdRestartPending+`" ]`) {
+		t.Errorf("a pending restart does not force the restart:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// The env file holds secret values. Its mode has to be 0600 on every
+// apply, not only when the content changed: a file that was copied or
+// chmodded wider would otherwise stay world-readable.
+func TestSystemdEnvInstallScriptRestoresTheModeWhenUnchanged(t *testing.T) {
+	script := systemdEnvInstallScript("/tmp/stratum-x/secrets/systemd.env")
+	// The chmod has to sit in the unchanged branch, next to changed=0.
+	unchanged := strings.Index(script, "changed=0")
+	chmod := strings.Index(script, `chmod 600 "$dir/`)
+	install := strings.Index(script, "install -m 600")
+	if unchanged < 0 || chmod < 0 || install < 0 {
+		t.Fatalf("the script does not have the expected shape:\n%s", script)
+	}
+	if chmod < unchanged || chmod > install {
+		t.Errorf("the mode is not restored in the unchanged branch:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// The env file is only replaced when its content differs. An apply that
+// re-writes the same values must not count as a change.
+func TestSystemdEnvInstallScriptOnlyReplacesAChangedFile(t *testing.T) {
+	script := systemdEnvInstallScript("/tmp/stratum-x/secrets/systemd.env")
+	if !strings.Contains(script, "cmp -s") {
+		t.Errorf("the script does not compare the env file with the one on disk:\n%s", script)
+	}
+	if !strings.Contains(script, "changed=1") {
+		t.Errorf("the script does not record that the env file changed:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// The env file holds secret values. When the kit stops wiring systemd,
+// the file must go with it - a file nothing maintains is a file nothing
+// removes. This holds even when no units remain at all.
+func TestTeardownRemovesTheEnvFileEvenWithNoUnits(t *testing.T) {
+	script := systemdTeardownAllScript(nil)
+	if !strings.Contains(script, kitSystemdEnvFile) {
+		t.Errorf("the teardown does not remove the env file:\n%s", script)
+	}
+	if !strings.Contains(script, kitSystemdStateFile) {
+		t.Errorf("the teardown does not remove the state file:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// A teardown with units removes their drop-ins as well as the files.
+func TestTeardownRemovesDropinsAndFiles(t *testing.T) {
+	script := systemdTeardownAllScript([]string{"a.service"})
+	for _, want := range []string{systemdDropinPath("a.service"), kitSystemdEnvFile, kitSystemdStateFile} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the teardown script does not remove %q:\n%s", want, script)
+		}
+	}
+	assertShellSyntax(t, script)
+}
+
+// A unit the kit wired before but the config no longer names keeps a
+// drop-in pointing at an env file the kit no longer writes. That
+// drop-in fails the unit on its next start, so the apply removes it.
+func TestSystemdApplyScriptRemovesStaleUnits(t *testing.T) {
+	script := systemdApplyScript(
+		systemdState{Units: []string{"kept.service", "gone.service"}},
+		[]systemdUnit{{name: "kept.service", restart: true}},
+		"/tmp/stratum-x/secrets/systemd.env")
+	if !strings.Contains(script, systemdDropinPath("gone.service")) {
+		t.Errorf("the script does not remove the stale drop-in:\n%s", script)
+	}
+	// The unit that is still wired keeps its drop-in.
+	if !strings.Contains(script, systemdDropinPath("kept.service")) {
+		t.Errorf("the script does not install the drop-in for the wired unit:\n%s", script)
+	}
+	// The state records the units that are now wired.
+	if !strings.Contains(script, `"units":["kept.service"]`) {
+		t.Errorf("the script does not record the wired units:\n%s", script)
+	}
+	// The stale drop-in has to go BEFORE the manager reload, which
+	// lives in the install script. A drop-in removed after the reload
+	// stays in the manager's memory: the unit keeps its old
+	// EnvironmentFile= and, on its next start, reads the env file this
+	// same apply just wrote with fresh secret values.
+	removal := strings.Index(script, systemdDropinPath("gone.service"))
+	reload := strings.Index(script, "daemon-reload")
+	if removal < 0 || reload < 0 || removal > reload {
+		t.Errorf("the stale drop-in is not removed before the manager reload:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// unitsNotIn returns the units that are no longer wired.
+func prepareSystemdMachine(t *testing.T, home, envContent string, units []systemdUnit) {
+	t.Helper()
+	envPath := filepath.Join(home, kitLandingDir, kitSystemdEnvFile)
+	if err := os.MkdirAll(filepath.Dir(envPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envPath, []byte(envContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range units {
+		p := filepath.Join(home, systemdDropinPath(u.name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(systemdDropin()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A rotated secret that changes only the env file must still restart the
+// unit: the service reads the file at start, so it keeps the old value
+// until it restarts. The step that writes the drop-in runs after the
+// step that writes the env file, and must not reset its change flag.
+func TestEnvFileOnlyChangeStillRestarts(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	// The machine already has the NEW drop-in, so only the env file
+	// differs.
+	prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+	tmp := filepath.Join(t.TempDir(), "systemd.env")
+	if err := os.WriteFile(tmp, []byte(systemdEnvFile(map[string]string{"TOKEN": "new"}, []string{"TOKEN"})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := systemdEnvInstallScript(tmp) + systemdInstallScript(units)
+
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("script failed: %v:\n%s", err, out)
+	}
+	b, _ := os.ReadFile(logPath)
+	if !strings.Contains(string(b), "restart a.service") {
+		t.Errorf("a rotated value did not restart the unit; systemctl log:\n%s", b)
+	}
+}
+
+// An apply of the same values changes no file, so the unit is not
+// restarted: a restart interrupts a live session for nothing.
+func TestUnchangedApplyDoesNotRestart(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	values := map[string]string{"TOKEN": "same"}
+	prepareSystemdMachine(t, home, systemdEnvFile(values, []string{"TOKEN"}), units)
+
+	tmp := filepath.Join(t.TempDir(), "systemd.env")
+	if err := os.WriteFile(tmp, []byte(systemdEnvFile(values, []string{"TOKEN"})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := systemdEnvInstallScript(tmp) + systemdInstallScript(units)
+
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("script failed: %v:\n%s", err, out)
+	}
+	b, _ := os.ReadFile(logPath)
+	if strings.Contains(string(b), "restart") {
+		t.Errorf("an unchanged apply restarted a unit; systemctl log:\n%s", b)
+	}
+	if !strings.Contains(string(b), "daemon-reload") {
+		t.Errorf("an unchanged apply skipped daemon-reload; systemctl log:\n%s", b)
+	}
+}
+
+// A stale unit name is read from the state file on the machine, which a
+// local user can edit. A name carrying shell syntax would be spliced
+// into the removal command, so a name that is not a plain unit name is
+// dropped.
+func TestRemoveDropinsScriptDropsAnUnsafeName(t *testing.T) {
+	script := systemdRemoveDropinsScript([]string{
+		"ok.service",
+		"bad; touch /tmp/pwned",
+		"also$(whoami)",
+	})
+	if strings.Contains(script, "touch /tmp/pwned") || strings.Contains(script, "whoami") {
+		t.Errorf("an unsafe unit name reached the shell:\n%s", script)
+	}
+	if !strings.Contains(script, systemdDropinPath("ok.service")) {
+		t.Errorf("the safe unit's drop-in was not removed:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// A teardown deletes the env file, but the manager still remembers the
+// EnvironmentFile= from the drop-in it loaded. Without a reload the unit
+// fails its next start on a file that is gone, so the reload comes after
+// the files are removed.
+func TestTeardownReloadsTheManagerAfterRemovingFiles(t *testing.T) {
+	script := systemdTeardownAllScript([]string{"a.service"})
+	reload := strings.Index(script, "daemon-reload")
+	envGone := strings.Index(script, kitSystemdEnvFile)
+	if reload < 0 {
+		t.Fatalf("the teardown does not reload the manager:\n%s", script)
+	}
+	if envGone < 0 || envGone > reload {
+		t.Errorf("the reload runs before the env file is removed:\n%s", script)
+	}
+	// A teardown must not restart the unit: the caller decides whether
+	// the unit keeps running.
+	if strings.Contains(script, "restart") {
+		t.Errorf("the teardown restarts a unit:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}

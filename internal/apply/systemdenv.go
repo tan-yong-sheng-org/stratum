@@ -51,6 +51,16 @@ const kitSystemdDropin = "stratum-env.conf"
 // writes - which fails the unit on its next start.
 const kitSystemdStateFile = "systemd-state.json"
 
+// kitSystemdRestartPending is the name of the file the kit writes when a
+// restart failed.
+//
+// The restart only runs when a file changed, so a failed restart would
+// never be retried: the next apply sees the same files, decides nothing
+// changed, and skips the restart - leaving the service running with its
+// old environment and the apply reporting success. This file is the
+// record that the restart still has to happen.
+const kitSystemdRestartPending = "systemd-restart-pending"
+
 // systemdState is what the kit remembers about the systemd wiring it
 // installed on a machine.
 //
@@ -318,12 +328,21 @@ func systemdInstallScript(units []systemdUnit) string {
 	if len(units) > 0 {
 		sb.WriteString("if [ \"$have_manager\" = 1 ]; then\n")
 		sb.WriteString("  systemctl --user daemon-reload\n")
-		sb.WriteString("  if [ \"$changed\" = 1 ]; then\n")
+		// A restart that failed is recorded, so the next apply tries
+		// again. Without it the restart only ever ran on a change, and
+		// a failure would be swallowed for good: the service would keep
+		// its old environment while the apply reported success.
+		sb.WriteString("  if [ \"$changed\" = 1 ] || [ -f \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\" ]; then\n")
 		for _, u := range units {
 			if !u.restart {
 				continue
 			}
-			sb.WriteString("    systemctl --user restart " + u.name + " >/dev/null 2>&1 || true\n")
+			sb.WriteString("    if systemctl --user restart " + u.name + " >/dev/null 2>&1; then\n")
+			sb.WriteString("      rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n")
+			sb.WriteString("    else\n")
+			sb.WriteString("      touch \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n")
+			sb.WriteString("      echo \"[warn] restart of " + u.name + " failed; the next apply retries it\" >&2\n")
+			sb.WriteString("    fi\n")
 		}
 		sb.WriteString("  fi\n")
 		sb.WriteString("fi\n")
@@ -357,6 +376,13 @@ func systemdTeardownScript(unitNames []string) string {
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
 	for _, name := range unitNames {
+		// The names come from the state file on the machine, which a
+		// local user can edit. A name that is not a plain unit name
+		// would be spliced into the shell command, so it is dropped
+		// rather than run: the kit only wrote drop-ins for plain names.
+		if !config.ValidSystemdUnitName(name) {
+			continue
+		}
 		sb.WriteString("rm -f \"$HOME/" + systemdDropinPath(name) + "\"\n")
 		sb.WriteString("rmdir \"$HOME/.config/systemd/user/" + name + ".d\" 2>/dev/null || true\n")
 	}

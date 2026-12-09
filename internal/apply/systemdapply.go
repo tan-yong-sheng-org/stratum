@@ -78,14 +78,23 @@ func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 }
 
 // systemdApplyScript renders the whole systemd step: install the env
-// file, install the drop-ins, remove the drop-ins of units the config no
-// longer names, and record what the kit wired. The prior state is what
-// the kit wired last time; the units it names but this apply does not
-// are the stale ones.
+// file, remove the drop-ins of units the config no longer names,
+// install the drop-ins of the units it does, and record what the kit
+// wired.
+//
+// The stale drop-ins go BEFORE the install script, because the install
+// script holds the run's only manager reload. A drop-in removed after
+// that reload stays in the manager's memory: the unit keeps its old
+// EnvironmentFile= and, on its next start, reads the env file this
+// same apply just wrote with fresh secret values - which is exactly
+// what dropping the unit was meant to stop.
+//
+// The prior state is what the kit wired last time; the units it names
+// but this apply does not are the stale ones.
 func systemdApplyScript(prior systemdState, units []systemdUnit, remoteTmp string) string {
 	return systemdEnvInstallScript(remoteTmp) +
-		systemdInstallScript(units) +
 		systemdRemoveDropinsScript(unitsNotIn(prior.Units, units)) +
+		systemdInstallScript(units) +
 		systemdStateWriteScript(units)
 }
 
@@ -108,12 +117,14 @@ func teardownSystemdEnv(mc *ctx, units []systemdUnit) error {
 
 // teardownSystemdEnvByName removes the drop-ins for the named units, the
 // env file, and the kit's record of what it wired.
+//
+// A name that is not a plain unit name is SKIPPED, not fatal. These
+// names come from the state file on the machine, which a local user can
+// edit, and the only thing that deletes the state file is this same
+// teardown - so refusing to run would leave one bad name in a
+// well-formed record failing every later apply, with no way out but
+// hand-editing the machine.
 func teardownSystemdEnvByName(mc *ctx, unitNames []string) error {
-	for _, name := range unitNames {
-		if !config.ValidSystemdUnitName(name) {
-			return fmt.Errorf("unit %q is not a plain systemd unit name", name)
-		}
-	}
 	script := systemdTeardownAllScript(unitNames)
 	if err := mc.exec(script, nil); err != nil {
 		return fmt.Errorf("remove systemd environment: %w", err)
@@ -224,6 +235,10 @@ func systemdEnvInstallScript(remoteTmp string) string {
 		"chmod 600 '" + remoteTmp + "'\n" +
 		"if [ -f \"$dir/" + kitSystemdEnvFile + "\" ] && cmp -s '" + remoteTmp + "' \"$dir/" + kitSystemdEnvFile + "\"; then\n" +
 		"  changed=0\n" +
+		// The content is the same, but the mode may not be. A file that
+		// was copied or chmodded wider still holds the secret values,
+		// so the mode is restored on every apply, changed or not.
+		"  chmod 600 \"$dir/" + kitSystemdEnvFile + "\"\n" +
 		"else\n" +
 		"  install -m 600 '" + remoteTmp + "' \"$dir/" + kitSystemdEnvFile + "\"\n" +
 		"  changed=1\n" +
