@@ -72,9 +72,14 @@ func shouldSkip(c *config.Component, rec *lockfile.Record, hash, installCodeHash
 	if rec.ConfigHash != hash {
 		return false
 	}
-	// The same rule for the install code digest: a record written before
-	// this field existed, or one written when the digest could not be
-	// computed, must not read as "the host is up to date".
+	// The install code digest is compared only when there is a digest to
+	// compare. Every kind that reaches this point installs code of its
+	// own - an install script, a recipe, or a container image - so an
+	// empty digest here means the code could not be read, which is
+	// unknown, and unknown never reads as "the host is up to date". A
+	// component with no install code of its own is either a kind that
+	// always runs (configure) or one whose apply fails before a record
+	// exists, so it never reaches this comparison.
 	if rec.InstallCodeHash == "" || installCodeHash == "" {
 		return false
 	}

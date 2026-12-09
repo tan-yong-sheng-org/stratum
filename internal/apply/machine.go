@@ -307,10 +307,14 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component, hashes con
 // markInvalidationOwed records that a component's invalidation failed and
 // has to be retried by the next apply.
 //
-// The record is kept and only the install code digest is cleared. The
-// install digest is what the skip rule reads to decide "unchanged", and an
-// empty digest is "unknown", and unknown never reads as unchanged - so the
-// next apply re-runs the component and retries the invalidation.
+// The record is kept and the install code digest is cleared. The install
+// digest is what the skip rule reads to decide "unchanged", and an empty
+// digest is "unknown", and unknown never reads as unchanged - so the next
+// apply re-runs the component and retries the invalidation.
+//
+// The invalidation marker is set as well, so the drift report can say the
+// host still needs the retry. The record alone cannot say so: its config
+// hash still matches, so without the marker the machine reads as clean.
 //
 // The update digest is deliberately left alone. The component's own change
 // landed, but the invalidation it caused did not, and the update digest
@@ -326,6 +330,7 @@ func markInvalidationOwed(lock *lockfile.Lock, component string) {
 		return
 	}
 	rec.InstallCodeHash = ""
+	rec.InvalidationOwed = true
 	// The record is written directly rather than through Set: Set stamps
 	// a fresh applied_at, and that would claim the component was
 	// installed just now when it was not.

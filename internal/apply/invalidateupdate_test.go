@@ -78,6 +78,9 @@ func TestAFailedInvalidationKeepsTheUpdateDigestOwed(t *testing.T) {
 		t.Fatalf("update digest = %q, want the prior %q: apply did not run the update script, so the host still runs the old one",
 			rec.UpdateCodeHash, oldDigest)
 	}
+	if !rec.InvalidationOwed {
+		t.Fatal("the failed invalidation left no marker: the drift report would read the machine as clean")
+	}
 
 	// The retry must carry the prior digest forward, not seed the current
 	// one. The update code changed, so seeding the current digest would
@@ -100,6 +103,9 @@ func TestAFailedInvalidationKeepsTheUpdateDigestOwed(t *testing.T) {
 	}
 	if rec.InstallCodeHash == "" {
 		t.Fatal("the retry apply left the install digest empty")
+	}
+	if rec.InvalidationOwed {
+		t.Fatal("the successful retry left the invalidation marker set")
 	}
 	_ = calls
 }

@@ -60,6 +60,17 @@ type Record struct {
 	// It is empty when the component's code could not be read. Empty means
 	// "unknown", and unknown is never "unchanged".
 	InstallCodeHash string `toml:"install_code_hash"`
+	// InvalidationOwed says this component's invalidation failed and has
+	// to be retried by the next apply.
+	//
+	// The component's own change landed, but the restart it caused did
+	// not, so the dependent service is still running the old code. The
+	// record is kept - the update digest the host last ran is worth
+	// keeping - and this marker says the next apply has to re-run the
+	// component and retry the restart.
+	//
+	// It is cleared by the apply that succeeds.
+	InvalidationOwed bool `toml:"invalidation_owed,omitempty"`
 	// UpdateCodeHash is the digest of the code `stratum update` runs for
 	// this component.
 	//
