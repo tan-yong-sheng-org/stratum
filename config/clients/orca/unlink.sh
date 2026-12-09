@@ -87,7 +87,9 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     fi
     pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
-    kill -0 "$pid" 2>/dev/null && return 1
+    # kill -0 fails with EPERM for a live process owned by another user,
+    # so ask the process table, which answers for any owner.
+    ps -p "$pid" >/dev/null 2>&1 && return 1
     moved="$ld.stale.$$"
     mv "$ld" "$moved" 2>/dev/null || return 1
     moved_pid="$(cat "$moved/pid" 2>/dev/null)"
@@ -117,6 +119,7 @@ lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 # then the machine name.
 SELECTOR=""
 NAME=""
+HAVE_RECORD=0
 if [ -f "$RECORDED" ]; then
   if ! SELECTOR="$(python3 -c 'import json,sys
 try:
@@ -146,6 +149,7 @@ print(r.get("name", ""))' "$RECORDED" "$MACHINE" 2>/dev/null)"; then
     echo "UNLINK_FAIL: could not read the link record; it was kept at $RECORDED" >&2
     exit 6
   fi
+  HAVE_RECORD=1
 fi
 if [ -z "$NAME" ]; then
   NAME="$MACHINE"
@@ -190,7 +194,7 @@ if d.get("ok") is not True or not isinstance((d.get("result") or {}).get("enviro
   exit 6
 fi
 
-TARGET="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" python3 -c '
+TARGET="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" HAVE_RECORD="$HAVE_RECORD" python3 -c '
 import json, os, sys
 try:
     d = json.load(sys.stdin)
@@ -199,6 +203,7 @@ except Exception:
 envs = (d.get("result") or {}).get("environments") or []
 sel = os.environ.get("SELECTOR") or ""
 name = os.environ.get("NAME") or ""
+have_record = os.environ.get("HAVE_RECORD") == "1"
 
 def eid(e):
     return e.get("id") or ""
@@ -206,14 +211,34 @@ def eid(e):
 for e in envs:
     if isinstance(e, dict) and sel and eid(e) == sel:
         print(eid(e)); raise SystemExit
-for e in envs:
-    if isinstance(e, dict) and name and e.get("name") == name:
-        print(eid(e) or name); raise SystemExit
-print("")
-' 2>/dev/null)"
 
+# The recorded id was not in the list. A record that names an id means
+# THIS host linked a specific environment; that environment is gone, and
+# the host has to be linked again. Any environment that now carries the
+# name belongs to whoever registered it last - another host, the Orca
+# app, or the operator by hand. Removing it would unlink a host that
+# never asked to be unlinked, so the name is not used as a fallback
+# here. The record is kept, and the operator is told what happened.
+if have_record and sel:
+    print(""); raise SystemExit
+
+# No record, so no id to match: the name is all there is. It still has
+# to be unambiguous, because with several environments carrying the
+# name one of them may be another writer and the remove matches by id.
+by_name = [e for e in envs if isinstance(e, dict) and name and e.get("name") == name]
+if len(by_name) == 1:
+    print(eid(by_name[0]) or name)
+else:
+    print("")
+' 2>/dev/null)"
 if [ -z "$TARGET" ]; then
-  echo "    [OK] no Orca environment for $MACHINE"
+  if [ "$HAVE_RECORD" = "1" ] && [ -n "$SELECTOR" ]; then
+    # The record names an environment that is not in the list any more.
+    echo "    [OK] the Orca environment $SELECTOR that this host was linked to is already gone"
+    echo "    [warn] the name '$NAME' is now used by another environment, which was left alone"
+  else
+    echo "    [OK] no Orca environment for $MACHINE"
+  fi
 else
   RM_OUT="$("$ORCA_BIN" 9>&- environment rm --environment "$TARGET" --json 2>&1)"
   RM_RC=$?
@@ -246,10 +271,18 @@ print(((d.get("error") or {}).get("message")) or "")
   fi
 fi
 
-# Drop the record so a later unlink does not act on a stale id.
+# Drop the record so a later unlink does not act on a stale id. It is
+# dropped only when the environment this host was linked to is gone: if
+# another environment still carries the name, the record is what says
+# which one was ours, and throwing it away would let a later unlink
+# remove that other environment.
 if [ -f "$RECORDED" ]; then
-  rm -f "$RECORDED"
-  echo "    [note] removed the link record for $MACHINE"
+  if [ "$HAVE_RECORD" = "1" ] && [ -n "$SELECTOR" ] && [ -z "$TARGET" ]; then
+    echo "    [note] kept the link record for $MACHINE; it still names environment $SELECTOR"
+  else
+    rm -f "$RECORDED"
+    echo "    [note] removed the link record for $MACHINE"
+  fi
 fi
 
 exit 0

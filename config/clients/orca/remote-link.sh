@@ -74,13 +74,22 @@ if [ -n "$PUBLIC_URL" ]; then
   esac
 fi
 
+# The offer is read with python3, so a host without python3 cannot
+# report what the runtime said. Say that plainly: without the check the
+# runtime IS offering a code and the script claims there is none, which
+# sends the operator looking in the wrong place.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "SERVE_STATE: UNKNOWN"
+  echo "PAIR_FAIL: python3 is required to read the Orca pairing offer on this host" >&2
+  exit 4
+fi
+
 if [ -n "$ADDRESS" ]; then
   PAIR_JSON="$(orca-ide pair --address "$ADDRESS" --json 2>/dev/null)"
 else
   PAIR_JSON="$(orca-ide pair --json 2>/dev/null)"
 fi
 PAIR_RC=$?
-
 # Orca prints its envelope as JSON on stdout, with ok:false and an error
 # object on failure, so the reason is read from the JSON rather than from
 # the exit code alone.

@@ -108,6 +108,7 @@ Clients shipped in this drop (`clients/<name>/`):
 |---|---|
 | `t3` | T3 Code on the control plane to the host's `t3 serve` |
 | `herdr-app` | the herdr desktop app to the host's `hc` machine registry |
+| `orca` | the Orca app on the control plane to the host's Orca runtime |
 
 ## The rules
 

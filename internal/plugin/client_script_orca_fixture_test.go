@@ -144,7 +144,7 @@ func (f *orcaFixture) pathWithoutFlock(t *testing.T) string {
 	if err := os.MkdirAll(shim, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"bash", "cat", "chmod", "cksum", "cut", "mkdir", "mv", "python3", "rm"} {
+	for _, tool := range []string{"bash", "cat", "chmod", "cksum", "cut", "mkdir", "mv", "ps", "python3", "rm"} {
 		found, err := exec.LookPath(tool)
 		if err != nil {
 			t.Skipf("%s is not installed", tool)

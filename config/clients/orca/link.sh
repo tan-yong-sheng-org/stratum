@@ -207,7 +207,9 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     fi
     pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
-    kill -0 "$pid" 2>/dev/null && return 1
+    # kill -0 fails with EPERM for a live process owned by another user,
+    # so ask the process table, which answers for any owner.
+    ps -p "$pid" >/dev/null 2>&1 && return 1
     # Two runs can judge the same dead pid stale at once. Rename is
     # atomic, so only one moves the directory, but the loser can resume
     # after the winner has put a FRESH lock back, and a plain mv would
@@ -372,12 +374,11 @@ if mine is not None:
     else:
         print("already\t%s\t%s" % (mine.get("id") or "", mine.get("name") or ""))
 elif holder is not None:
-    # No record for this machine, but the label is taken. It could be an
-    # entry for this same host that was registered outside stratum (or whose
-    # record was lost), or an entry for a different host. Refuse either way:
-    # replacing it silently would point the wrong host at this pairing. This
-    # is reported separately from a conflict with a recorded machine, because
-    # the remedy differs: here the operator may need to remove an orphan.
+    # The label is taken. It could be an entry for this same host that
+    # was registered outside stratum (or whose record was lost), or an
+    # entry for a different host. Refuse either way: replacing it
+    # silently would point the wrong host at this pairing. The two
+    # cases have different remedies, so the message tells them apart.
     print("conflict-self\t%s\t%s" % (holder.get("id") or "", holder.get("name") or ""))
 else:
     print("add\t\t")
@@ -396,8 +397,14 @@ case "$ACTION" in
     exit 6
     ;;
   conflict-self)
-    echo "LINK_FAIL: the name '$LABEL' is already used by Orca environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}'), and this host has no link record for it." >&2
-    echo "    If that environment is this host's, remove it in Orca and retry; otherwise choose another label." >&2
+    if [ -n "$RECORDED_ID$RECORDED_NAME" ]; then
+      # Say which environment is gone and which holds the name.
+      echo "LINK_FAIL: this host was linked to Orca environment '${RECORDED_ID:-$RECORDED_NAME}', which is gone, and the name '$LABEL' is now used by environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}')." >&2
+      echo "    That other environment was left alone. Remove it in Orca if it is this host's, or choose another label." >&2
+    else
+      echo "LINK_FAIL: the name '$LABEL' is already used by Orca environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}'), and this host has no link record for it." >&2
+      echo "    If that environment is this host's, remove it in Orca and retry; otherwise choose another label." >&2
+    fi
     exit 6
     ;;
   already)

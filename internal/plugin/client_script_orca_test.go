@@ -88,11 +88,17 @@ func TestOrcaLinkReportsTheReasonOnStderr(t *testing.T) {
 
 // TestOrcaLinkFailsClosedOnAnUnreadableList: an unreadable list must not
 // be treated as "nothing is linked", because that would spend the code.
+// The message is asserted as well: an exit code alone proves nothing,
+// because the script can exit 6 for many reasons, and a test that
+// passes on any early failure guards nothing.
 func TestOrcaLinkFailsClosedOnAnUnreadableList(t *testing.T) {
 	f := newOrcaFixture(t, `not json at all`)
-	_, _, code := f.run(t, "m1", "box", "ABC")
+	_, errb, code := f.run(t, "m1", "box", "ABC")
 	if code != 6 {
 		t.Fatalf("link.sh exited %d, want 6", code)
+	}
+	if !strings.Contains(errb, "could not read the local Orca environment list") {
+		t.Fatalf("the unreadable list was not reported: %q", errb)
 	}
 	for _, c := range f.callsMade(t) {
 		if strings.Contains(c, "environment add") {
@@ -119,6 +125,21 @@ func TestOrcaLinkRefusesALabelHeldByAnotherHost(t *testing.T) {
 		}
 	}
 }
+
+// TestOrcaLinkRefusesALabelHeldByAnotherHostWithARecord: the same
+// refusal, but this host has a record naming an environment that is
+// still in the list under a different name. That is the conflict
+// branch, and it is a different case from the one above: here this
+// host IS linked, and the label it wants belongs to somebody else.
+//
+// The two messages both say the name is "already used", so the test
+// checks for the wording that tells them apart.
+
+// TestOrcaLinkSaysWhenItsOwnEnvironmentIsGone: this host's record
+// names an environment that is no longer in the list, and the label is
+// now used by a different environment. The message must say which of
+// the two happened: telling the operator that the record is missing
+// sends them looking for something that is there.
 
 // TestOrcaLinkRecordsTheEnvironmentAndTheMachine: the record names the
 // environment, and the machine it was written for, so a case-insensitive
@@ -322,6 +343,30 @@ func TestOrcaUnlinkDoesNotRefuseAnUnplainRecordedName(t *testing.T) {
 	}
 }
 
+// TestOrcaUnlinkKeepsAnEnvironmentThatAnotherHostNowCarries: the
+// record names an environment id that is not in the list any more, and
+// another environment now carries the name. That other environment
+// belongs to whoever registered it last - another host, the Orca app,
+// or the operator - so removing it would unlink a host that never asked
+// to be unlinked.
+//
+// The trigger is the "host rebuilt" workflow: the old environment is
+// deleted, the replacement is linked under the same label, and the old
+// machine is then deleted.
+
+// TestOrcaLinkKeepsALockHeldByAnotherUser: where flock is not
+// installed, the script falls back to a lock directory and judges a
+// lock stale when its owner is gone. `kill -0` cannot tell a dead
+// process from a live one owned by another user - it fails with EPERM
+// for the second - so a shared record directory, or a root run
+// followed by a user run, would judge a live lock dead and take it
+// over. Two links for one machine would then register two
+// environments, one of them orphaned, and the single-use pairing code
+// would be spent twice.
+//
+// The test needs a live process owned by another user. PID 1 is the
+// usual candidate: it always exists and is always run as root.
+
 // TestOrcaLinkRefusesWhileTheMachineLockDirectoryIsHeld: where flock is
 // not installed, the script falls back to a lock directory. Nothing
 // else exercises that path, and it is where the machine lock and the
@@ -344,7 +389,7 @@ func TestOrcaLinkRefusesWhileTheMachineLockDirectoryIsHeld(t *testing.T) {
 	if err := os.MkdirAll(shim, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"cat", "chmod", "cksum", "cut", "mkdir", "mv", "python3", "rm"} {
+	for _, tool := range []string{"cat", "chmod", "cksum", "cut", "mkdir", "mv", "ps", "python3", "rm"} {
 		found, err := exec.LookPath(tool)
 		if err != nil {
 			t.Skipf("%s is not installed", tool)

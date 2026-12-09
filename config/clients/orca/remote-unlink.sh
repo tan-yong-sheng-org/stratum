@@ -27,6 +27,14 @@ if ! command -v orca-ide >/dev/null 2>&1; then
   exit 0
 fi
 
+# The state is read with python3. Without it the state cannot be read,
+# so say so rather than reporting the runtime as not running: the
+# runtime may well be up.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "  the Orca runtime state could not be read: python3 is not installed on this host"
+  exit 0
+fi
+
 STATE="$(orca-ide status --json 2>/dev/null | python3 -c '
 import json, sys
 try:
