@@ -23,6 +23,8 @@ type t3Environment struct {
 	Status           string          `json:"status"`
 	LastError        json.RawMessage `json:"lastError"`
 	LastErrorAlt     json.RawMessage `json:"last_error"`
+	ExpiresAt        string          `json:"expiresAt"`
+	ExpiresAtAlt     string          `json:"expires_at"`
 }
 
 func (e t3Environment) id() string {
@@ -30,6 +32,13 @@ func (e t3Environment) id() string {
 		return e.EnvironmentID
 	}
 	return e.EnvironmentIDAlt
+}
+
+func (e t3Environment) expiresAt() string {
+	if e.ExpiresAt != "" {
+		return e.ExpiresAt
+	}
+	return e.ExpiresAtAlt
 }
 
 func (e t3Environment) lastError() string {
@@ -160,6 +169,18 @@ func inspectClientLinks(d *config.Doc, machines []string, includeLive bool) (map
 			continue
 		}
 		link.State = ClientLinkPresent
+		// The expiry is a fact of the environment list, not a live probe,
+		// so it is reported whenever the list answered - plain status as
+		// well as --live and doctor. An expired link is drift: apply
+		// re-links it, so the recorded link no longer matches what apply
+		// would produce.
+		if expires, expired := t3LinkExpiry(match.expiresAt()); expires != "" {
+			link.ExpiresAt = expires
+			link.Expired = expired
+			if expired {
+				problems = append(problems, fmt.Sprintf("machine %s: recorded T3 link expired on %s", ref.machine, expires))
+			}
+		}
 		if includeLive {
 			link.EnvironmentStatus = sanitizeT3Status(match.Status)
 			link.LastError = match.lastError()
@@ -194,12 +215,13 @@ func doctorClientLinkCheck(d *config.Doc, machines []string) (Check, bool) {
 			if link.State == ClientLinkPresent {
 				linked++
 			}
-			// A missing environment is the warning this check exists for.
+			// A missing environment and an expired link are the warnings
+			// this check exists for: the control plane confirms both.
 			// An unreachable peer and an unverifiable link (the CLI
 			// failed, timed out, or the record has no id) are transient or
 			// weaker, not gone, so they stay details: doctor must not fail
 			// a healthy fleet because the client could not be asked.
-			if link.State == ClientLinkMissing {
+			if link.State == ClientLinkMissing || link.Expired {
 				check.State = StateFailed
 			}
 		}
@@ -349,6 +371,21 @@ func LinkUnreachable(status string) bool {
 	return status != "" && status != "reachable"
 }
 
+// t3LinkExpiry reads the expiry the T3 CLI reports for an environment. It
+// returns the expiry as a date and whether that date has passed. An absent
+// or unparseable value is unknown, not expired: stratum has no deadline to
+// compare and must not guess one.
+func t3LinkExpiry(raw string) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	expiry, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return "", false
+	}
+	return expiry.Format("2006-01-02"), !expiry.After(time.Now())
+}
+
 // sanitizeT3Status bounds and redacts the environment status the T3 CLI
 // reports. The value reaches the JSON report and the detail line, so it is
 // untrusted text: credential-shaped or overlong content is replaced rather
@@ -438,6 +475,13 @@ func DescribeClientLink(link ClientLinkHealth) string {
 		return fmt.Sprintf("%s environment is missing from the T3 environment list", link.Client)
 	case ClientLinkPresent:
 		text := fmt.Sprintf("%s environment is present", link.Client)
+		if link.ExpiresAt != "" {
+			if link.Expired {
+				text += " (expired " + link.ExpiresAt + ")"
+			} else {
+				text += " (expires " + link.ExpiresAt + ")"
+			}
+		}
 		if link.EnvironmentStatus != "" {
 			text += " (status " + link.EnvironmentStatus + ")"
 		}

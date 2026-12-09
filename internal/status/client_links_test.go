@@ -310,6 +310,66 @@ verbs = ["link", "unlink", "status"]
 	}
 }
 
+// TestDoctorWarnsWhenRecordedT3LinkIsExpired pins that an expired link
+// fails the client links check the same way a missing one does: the
+// control plane confirms both, so doctor must not report the fleet healthy.
+func TestDoctorWarnsWhenRecordedT3LinkIsExpired(t *testing.T) {
+	kitDir, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STRATUM_KIT_DIR", filepath.Join(kitDir, "config"))
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+
+[origins]
+
+[secrets.gateway-key]
+source = "auth.json://secrets/gateway-key"
+
+[secrets.hub-key]
+source = "auth.json://secrets/hub-key"
+
+[secrets.tailscale-auth-key]
+source = "auth.json://secrets/tailscale-auth-key"
+
+[machines.box]
+address = "operator@example"
+clients = ["t3"]
+`)
+	write(t, filepath.Join(dir, "clients", "t3", "client.toml"), `
+name = "t3"
+version = "1.0.0"
+min_kit_version = 1
+local_bin = "t3"
+verbs = ["link", "unlink", "status"]
+`)
+	if err := os.Symlink(filepath.Join(kitDir, "config", "schema"), filepath.Join(dir, "schema")); err != nil {
+		t.Fatal(err)
+	}
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"reachable","expiresAt":"2020-01-01T00:00:00Z"}]`)
+
+	r, err := Doctor(dir, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, check := range r.Checks {
+		if check.Subject == "client links" {
+			found = true
+			if check.State != StateFailed {
+				t.Fatalf("client links check = %+v, want failed", check)
+			}
+		}
+	}
+	if !found || !r.Failed() {
+		t.Fatalf("doctor checks = %v, problems = %v; want failed client links check", r.Checks, r.Problems)
+	}
+}
+
 // TestDoctorKeepsUnverifiableClientLinkAsDetail: doctor fails only on a link
 // that is known to be gone. A transient CLI failure is a detail, so a healthy
 // fleet does not exit nonzero because the client could not be asked.
@@ -445,5 +505,110 @@ func TestSanitizeT3StatusRedactsAnOverlongStatus(t *testing.T) {
 	atLimit := strings.Repeat("a", 64)
 	if got := sanitizeT3Status(atLimit); got != atLimit {
 		t.Fatalf("sanitizeT3Status(64 chars) = %q, want it unchanged", got)
+	}
+}
+
+// TestStatusReportsAnExpiredT3Link pins that a link whose expiry has
+// passed is drift, not healthy: status names the date, marks the link
+// expired, and fails the report, because apply would re-link it.
+// expiryFixture is a minimal fleet with one t3 client and no secrets, so
+// the row verdict is decided by the link alone.
+func expiryFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+
+[origins.work]
+type = "instabox"
+
+[machines.box]
+origin = "work"
+clients = ["t3"]
+`)
+	write(t, filepath.Join(dir, "origins", "instabox", "origin.toml"), `
+name = "instabox"
+version = "1.0.0"
+min_kit_version = 1
+cli = "instabox"
+verbs = ["exists"]
+`)
+	write(t, filepath.Join(dir, "clients", "t3", "client.toml"), `
+name = "t3"
+version = "1.0.0"
+min_kit_version = 1
+local_bin = "t3"
+verbs = ["link", "unlink", "status"]
+`)
+	return dir
+}
+
+func TestStatusReportsAnExpiredT3Link(t *testing.T) {
+	dir := expiryFixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"reachable","expiresAt":"2020-01-01T00:00:00Z"}]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.State != ClientLinkPresent {
+		t.Fatalf("link = %+v, want present", link)
+	}
+	if !link.Expired || link.ExpiresAt != "2020-01-01" {
+		t.Fatalf("link = %+v, want expired on 2020-01-01", link)
+	}
+	if got := r.Machines[0].State; got != StateDrift {
+		t.Fatalf("row state = %q, want %q", got, StateDrift)
+	}
+	if !r.Failed() {
+		t.Fatalf("an expired link should fail status: %+v", r.Problems)
+	}
+}
+
+// TestStatusShowsAFutureT3LinkExpiry pins that a live link's expiry is
+// shown while it is still in the future, without failing the report: the
+// operator learns the deadline before an agent hits it.
+func TestStatusShowsAFutureT3LinkExpiry(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"reachable","expiresAt":"2999-01-01T00:00:00Z"}]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.Expired || link.ExpiresAt != "2999-01-01" {
+		t.Fatalf("link = %+v, want expires 2999-01-01 and not expired", link)
+	}
+	if r.Failed() {
+		t.Fatalf("a live link should not fail status: %+v", r.Problems)
+	}
+}
+
+// TestStatusIgnoresAnUnparseableT3LinkExpiry pins that an expiry the CLI
+// reported in a shape stratum cannot read is unknown, not expired: status
+// must not guess a deadline.
+func TestStatusIgnoresAnUnparseableT3LinkExpiry(t *testing.T) {
+	dir := fixture(t)
+	d := load(t, dir)
+	writeT3LinkRecord(t, dir, "env-123")
+	writeT3List(t, `[{"environmentId":"env-123","status":"reachable","expiresAt":"soon"}]`)
+
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := firstClientLink(t, r)
+	if link.Expired || link.ExpiresAt != "" {
+		t.Fatalf("link = %+v, want no expiry", link)
+	}
+	if r.Failed() {
+		t.Fatalf("an unreadable expiry should not fail status: %+v", r.Problems)
 	}
 }

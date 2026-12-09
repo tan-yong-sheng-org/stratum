@@ -126,3 +126,25 @@ new one is made:
 The unlink half of this lives in the client script rather than the kit
 because the pairing URL is minted on the target, so only the script
 knows both the address being linked and the recorded one.
+
+## Link expiry (2026-12-09)
+
+A T3 link lapses after 30 days of inactivity, and the CLI reports the
+deadline as `expiresAt` in `t3 environment list --json`. stratum reads
+that date rather than computing one, so no window constant lives in the
+kit:
+
+- `link.sh` stores the reported `expiresAt` in the record as
+  `expires_at`, next to the existing fields. A record with no
+  `expires_at` predates the field, and an unparseable one is ignored:
+  both are unknown, not expired.
+- `apply` treats a record whose `expires_at` has passed as not current,
+  so it re-links. The record is a snapshot and the deadline slides with
+  activity, so `link.sh` asks the live list before dropping: a link the
+  CLI still considers live is left alone, and only a confirmed-expired
+  link at the same address is dropped and re-minted. An address that
+  differs is dropped as before.
+- `status` and `doctor` report the expiry whenever the environment list
+  answered. An expired link is drift (apply re-links it) and fails the
+  doctor `client links` check; a future expiry is shown as a date without
+  failing. An absent or unparseable `expiresAt` is unknown, not expired.

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -40,6 +41,37 @@ import (
 // hash and re-links when the settings changed - a different port,
 // access level, label or public URL. Without it the skip would be
 // existence-only and a changed pairing would never take effect.
+
+// clientLinkExpired reports whether the link record says the link has
+// lapsed. T3 links expire after 30 days of inactivity, and the CLI
+// returns that expiry as expiresAt, which link.sh stores as expires_at.
+// The record is a snapshot: the expiry slides forward with use, so a
+// stored value in the past is a lower bound, not the live expiry. Treating
+// it as expired therefore re-links at most once per window, which is
+// cheaper than skipping a dead link forever.
+//
+// A record with no expires_at predates this field, and an unparseable one
+// cannot be judged: both count as not expired, so an old fleet is not
+// re-linked on upgrade. Only a timestamp clearly in the past makes the
+// link stale.
+func clientLinkExpired(d *config.Doc, client, machine string) bool {
+	data, err := os.ReadFile(clientRecordPath(d, client, machine))
+	if err != nil {
+		return false
+	}
+	var record struct {
+		ExpiresAt string `json:"expires_at"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil || record.ExpiresAt == "" {
+		return false
+	}
+	expiry, err := time.Parse(time.RFC3339, record.ExpiresAt)
+	if err != nil {
+		return false
+	}
+	return time.Now().After(expiry)
+}
+
 func clientHashPath(d *config.Doc, client, machine string) string {
 	return filepath.Join(d.ClientRecordDir(client), machine+".hash")
 }
@@ -116,6 +148,9 @@ func recordSafeName(name string) bool {
 // re-links.
 func clientLinkCurrent(d *config.Doc, client, machine string, configHash string) bool {
 	if !clientLinked(d, client, machine) {
+		return false
+	}
+	if clientLinkExpired(d, client, machine) {
 		return false
 	}
 	dir := d.ClientRecordDir(client)

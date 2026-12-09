@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -455,5 +456,60 @@ func TestClientLinkCurrentRejectsASymlinkedHash(t *testing.T) {
 	}
 	if clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
 		t.Fatal("a symlinked hash sidecar made a stale record look current")
+	}
+}
+
+// TestClientLinkCurrentRelinksAnExpiredLink pins the expiry rule: a
+// record whose expires_at has passed is not current, so apply re-links
+// it instead of skipping it forever. T3 links expire after 30 days of
+// inactivity, and nothing else in the skip notices.
+func TestClientLinkCurrentRelinksAnExpiredLink(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir}
+	rec := filepath.Join(dir, "client-links", "t3", "dev-box.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	future := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
+
+	write := func(expiry string) {
+		t.Helper()
+		body := `{"environment_id":"env-1","url":"https://box.example","expires_at":"` + expiry + `"}`
+		if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A link that expired must re-link even though the hash matches.
+	write(past)
+	recordClientLink(d, "t3", "dev-box", "hash-a")
+	if clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("an expired link counted as current")
+	}
+
+	// A link that is still live is skipped.
+	write(future)
+	recordClientLink(d, "t3", "dev-box", "hash-a")
+	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("a live link did not count as current")
+	}
+
+	// A record with no expiry predates the field: it must not re-link
+	// the whole fleet on upgrade.
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recordClientLink(d, "t3", "dev-box", "hash-a")
+	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("a record with no expiry counted as expired")
+	}
+
+	// An unparseable expiry cannot be judged, so it is not treated as
+	// expired.
+	write("not-a-timestamp")
+	recordClientLink(d, "t3", "dev-box", "hash-a")
+	if !clientLinkCurrent(d, "t3", "dev-box", "hash-a") {
+		t.Fatal("an unparseable expiry counted as expired")
 	}
 }

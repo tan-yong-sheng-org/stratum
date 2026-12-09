@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // staleLinkFixture runs the real link.sh against a fake t3 CLI that
@@ -265,5 +266,86 @@ func TestLinkClearsTheRecordWhenTheRelinkFails(t *testing.T) {
 	}
 	if _, err := os.Stat(hashPath); !os.IsNotExist(err) {
 		t.Fatalf("the hash sidecar survived a dropped link: %v", err)
+	}
+}
+
+// TestLinkDropsAnExpiredLinkAtTheSameAddress: T3 links expire after 30
+// days of inactivity, and the CLI leaves a link that is already at the
+// address alone ("already linked ... left as it is"). An expired link at
+// the same address therefore cannot be re-minted without dropping it
+// first, so a fleet left idle past the window would stay dead forever.
+func TestLinkDropsAnExpiredLinkAtTheSameAddress(t *testing.T) {
+	f := newStaleLinkFixture(t, `[{"environmentId":"env-old","label":"dev-box","urls":["https://pair.example"],"expiresAt":"2020-01-01T00:00:00Z"}]`)
+	// The record carries the expiry the previous link recorded.
+	body := `{"environment_id":"env-old","url":"https://pair.example","label":"dev-box","expires_at":"2020-01-01T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(f.state, "client-links", "t3", "dev-box.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, code := f.run(t, "dev-box")
+	if code != 0 {
+		t.Fatalf("link.sh exited %d: %s", code, out)
+	}
+	calls := f.cliCalls(t)
+	unlinkAt, linkAt := -1, -1
+	for i, c := range calls {
+		if strings.HasPrefix(c, "environment unlink env-old") && unlinkAt < 0 {
+			unlinkAt = i
+		}
+		if strings.HasPrefix(c, "environment link https://pair.example") && linkAt < 0 {
+			linkAt = i
+		}
+	}
+	if unlinkAt < 0 {
+		t.Fatalf("the expired link was not dropped: %v", calls)
+	}
+	if linkAt < 0 {
+		t.Fatalf("the link was not re-made: %v", calls)
+	}
+	if unlinkAt > linkAt {
+		t.Fatalf("the expired link was dropped after the new link was made: %v", calls)
+	}
+}
+
+// TestLinkKeepsALinkTheCLIStillConsidersLive: the record's expires_at is
+// a snapshot from link time, and use slides the real expiry forward. A
+// snapshot in the past must not end the sessions of a link the CLI still
+// considers live, so the live list decides.
+func TestLinkKeepsALinkTheCLIStillConsidersLive(t *testing.T) {
+	future := time.Now().Add(72 * time.Hour).UTC().Format(time.RFC3339)
+	f := newStaleLinkFixture(t, `[{"environmentId":"env-9","label":"dev-box","urls":["https://pair.example"],"expiresAt":"`+future+`"}]`)
+	path := filepath.Join(f.state, "client-links", "t3", "dev-box.json")
+	body := `{"environment_id":"env-9","url":"https://pair.example","label":"dev-box","expires_at":"2020-01-01T00:00:00Z"}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, code := f.run(t, "dev-box")
+	if code != 0 {
+		t.Fatalf("link.sh exited %d: %s", code, out)
+	}
+	for _, c := range f.cliCalls(t) {
+		if strings.HasPrefix(c, "environment unlink") {
+			t.Fatalf("a link the CLI still considers live was dropped: %v", f.cliCalls(t))
+		}
+	}
+}
+
+// TestLinkRecordsTheExpiry: the expiry the CLI reports is stored in the
+// record, so apply can tell a lapsed link from a live one without asking
+// the CLI on every run.
+func TestLinkRecordsTheExpiry(t *testing.T) {
+	f := newStaleLinkFixture(t, `[{"environmentId":"env-9","label":"dev-box","urls":["https://pair.example"],"expiresAt":"2027-01-07T21:32:46.823Z"}]`)
+
+	out, _, code := f.run(t, "dev-box")
+	if code != 0 {
+		t.Fatalf("link.sh exited %d: %s", code, out)
+	}
+	data, err := os.ReadFile(filepath.Join(f.state, "client-links", "t3", "dev-box.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"expires_at": "2027-01-07T21:32:46.823Z"`) {
+		t.Fatalf("the expiry was not recorded: %s", data)
 	}
 }

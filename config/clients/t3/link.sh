@@ -158,10 +158,86 @@ try:
 except Exception:
     print("")' "$RECORDED" 2>/dev/null)"
   [ -n "$SAVED_URL" ] || return 0
-  # The same address: this is the link we are about to (re)confirm, not a
-  # stale one. Leaving it in place keeps the environment id the record
-  # names, so the link below can keep it.
-  [ "$SAVED_URL" != "$PAIR_URL" ] || return 0
+
+  # The link is dropped when its address differs (a machine that moved)
+  # or when the record says it has expired. The CLI leaves a link that is
+  # already at the address alone ("already linked ... left as it is"), so
+  # an expired link at the same address cannot be re-minted without
+  # dropping it first: without this, a fleet left idle past the window
+  # would stay dead no matter how often apply ran.
+  SAVED_EXPIRY="$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    x = r.get("expires_at") if isinstance(r, dict) else None
+    print(x if isinstance(x, str) else "")
+except Exception:
+    print("")' "$RECORDED" 2>/dev/null)"
+  EXPIRED=""
+  if [ -n "$SAVED_EXPIRY" ]; then
+    EXPIRED="$(SAVED_EXPIRY="$SAVED_EXPIRY" python3 -c 'import datetime,os,sys
+try:
+    x = datetime.datetime.fromisoformat(os.environ["SAVED_EXPIRY"].replace("Z", "+00:00"))
+    print("1" if datetime.datetime.now(datetime.timezone.utc) >= x else "0")
+except Exception:
+    print("")' 2>/dev/null)"
+  fi
+  if [ "$SAVED_URL" = "$PAIR_URL" ]; then
+    if [ "$EXPIRED" != "1" ]; then
+      # The same address and not expired: this is the link we are about
+      # to (re)confirm, not a stale one. Leaving it in place keeps the
+      # environment id the record names, so the link below can keep it.
+      return 0
+    fi
+    # The record says expired, but it is a snapshot: use slides the
+    # expiry forward while the record keeps the value from link time.
+    # Dropping on the snapshot alone would end the sessions of a link
+    # that is still live, once every window. Ask the CLI for the live
+    # expiry instead; a link it still considers valid is left alone,
+    # and the record is rewritten below with the fresh value.
+    LIVE="$(LIST_JSON="$("$T3_BIN" environment list --json 2>/dev/null || true)" SAVED_URL="$SAVED_URL" SAVED_ID="$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    i = r.get("environment_id") if isinstance(r, dict) else None
+    print(i if isinstance(i, str) else "")
+except Exception:
+    print("")' "$RECORDED" 2>/dev/null)" python3 -c 'import datetime,json,os,sys
+try:
+    items = json.loads(os.environ.get("LIST_JSON") or "null")
+except Exception:
+    sys.exit(0)
+if not isinstance(items, list):
+    sys.exit(0)
+want = os.environ.get("SAVED_ID") or ""
+url = os.environ.get("SAVED_URL") or ""
+def matches(e):
+    # Identify the entry by id when the record has one, and by the
+    # address otherwise. A blank id must not match the first entry in
+    # the list: that could be a different environment.
+    if want:
+        return e.get("environmentId") == want
+    return bool(url) and url in (e.get("urls") or [])
+for e in items:
+    if not isinstance(e, dict) or not matches(e):
+        continue
+    x = e.get("expiresAt") or ""
+    if not x:
+        continue
+    try:
+        d = datetime.datetime.fromisoformat(x.replace("Z", "+00:00"))
+    except Exception:
+        continue
+    print("live" if datetime.datetime.now(datetime.timezone.utc) < d else "dead")
+    break' 2>/dev/null)"
+    # Only a list that was read and still carries the entry expired is
+    # proof the link is dead. An entry the list no longer has needs no
+    # drop (the link below creates it fresh), and a list that could not
+    # be read is not proof of expiry: dropping on it would end the
+    # sessions of a link that may be live.
+    if [ "$LIVE" != "dead" ]; then
+      [ "$LIVE" = "live" ] && echo "    [note] the recorded link is still live; leaving it in place"
+      return 0
+    fi
+  fi
 
   STALE_ID="$(python3 -c 'import json,sys
 try:
@@ -173,7 +249,11 @@ except Exception:
   [ -n "$STALE_ID" ] || return 0
 
   if OUT="$("$T3_BIN" environment unlink "$STALE_ID" 2>&1)"; then
-    echo "    [note] dropped the stale link $STALE_ID at $SAVED_URL; re-linking at $PAIR_URL"
+    if [ "$SAVED_URL" = "$PAIR_URL" ]; then
+      echo "    [note] dropped the expired link $STALE_ID; re-linking at $PAIR_URL"
+    else
+      echo "    [note] dropped the stale link $STALE_ID at $SAVED_URL; re-linking at $PAIR_URL"
+    fi
     # The record and its hash sidecar described the link that was just
     # dropped. Leaving them would make the next apply believe the
     # machine is still linked: the kit skips a link whose record and
@@ -316,6 +396,7 @@ for e in ordered:
         "url": url,
         "label": e.get("label") or "",
         "linked_at": e.get("linkedAt"),
+        "expires_at": e.get("expiresAt") or "",
     }))
     break
 else:
@@ -328,6 +409,7 @@ else:
             "url": url,
             "label": idless.get("label") or "",
             "linked_at": idless.get("linkedAt"),
+            "expires_at": idless.get("expiresAt") or "",
         }))
     else:
         # The list was read but no entry matched this link at all:

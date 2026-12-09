@@ -313,6 +313,9 @@ func clientLinkCell(links []status.ClientLinkHealth) string {
 			word = "not linked"
 		case status.ClientLinkPresent:
 			word = "linked"
+			if link.Expired {
+				word = "expired"
+			}
 		case status.ClientLinkMissing:
 			word = "missing"
 		}
@@ -339,6 +342,8 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		// neither.
 		label := "client-link"
 		switch {
+		case link.Expired:
+			label = "link-expired"
 		case link.State == status.ClientLinkMissing:
 			label = "link-missing"
 		case status.LinkUnreachable(link.EnvironmentStatus):
