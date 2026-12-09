@@ -303,3 +303,72 @@ Verified: `config validate` refuses an unknown profile and names the
 inheritors; `config show` and `plan` print the resolved components per
 machine; unit tests cover the merge order, dedup, scalar-override rule,
 stack-member profiles and the error message.
+
+## Code drift: the kit ships newer code than the host runs (2026-12-09)
+
+Issue #36. The config hash answers "what was this component told to do".
+It says nothing about "what does the kit's own code do", and those are
+different questions. A kit release that fixes a component's `install.sh`
+changes no config, so before this every host read "unchanged", `apply`
+skipped the component, and the fix reached nobody until somebody noticed.
+
+- `internal/config/codehash.go`: `ComponentCodeHashes` digests the
+  component's code, split by the command that runs it: `Install` for
+  `stratum apply`, `Update` for `stratum update`. Each digest covers the
+  declared version, the install version, the DECLARED script path (the
+  name the manifest gives - that is the file the kit runs), and the
+  helper files in that script's own directory, so a manifest naming
+  `scripts/setup.sh` also covers `scripts/lib.sh`. The other command's
+  script is left out: the kit pushes the whole component directory on
+  every run, so a change to it cannot leave a stale copy, and hashing it
+  here would make `apply` re-run the install for a fix that lives in
+  `update.sh`. The install digest also covers the container recipe - the
+  image, the command, the volumes, the ports and the environment - since
+  all of them change what `apply` runs and none are in the merged
+  config. An absent script is hashed as absent, so removing one is a
+  change. The digest is empty when the component's version is unknown or a
+  file cannot be read: empty means "unknown", and unknown is never
+  "unchanged".
+- `internal/lockfile/lockfile.go`: the record carries
+  `install_code_hash` and `update_code_hash` alongside `config_hash`.
+- `internal/apply/skip.go`: a component is skipped only when the config
+  hash AND the install code hash both match. A missing code hash on
+  either side means the component re-applies, so a fleet recorded before
+  this change re-applies once and then skips again. A changed UPDATE
+  digest does not make `apply` re-run the install.
+- `internal/apply/update.go`: a successful `stratum update` records the
+  update digest it ran, so the host stops being reported as behind the
+  kit. It leaves the install digest alone: an update does not re-install.
+  An update the probe gate SKIPPED records nothing, because no update
+  code ran.
+- `internal/apply/machine.go`: `apply` records the install digest it ran
+  and carries the PRIOR update digest over. It did not run the update
+  script, so recording the current update digest would claim the host
+  runs update code it never ran, and an update that is still owed would
+  look done.
+- `internal/apply/component.go`: every file of a component is pushed,
+  including the ones in subdirectories. A manifest may name a script in a
+  subdirectory, and that script runs from the component directory on the
+  host, so its subdirectory has to exist there too.
+- `internal/status/drift.go`: a new `behind` drift kind. The config
+  matches but the kit's code does not, so the host is behind the kit.
+  The detail names the verb that carries the change: `stratum apply` for
+  a changed install script, `stratum update` for a changed update
+  script, and both when both scripts changed. An empty digest on either
+  side is not a finding - unknown is not proof of a difference.
+- `internal/status/status.go`: `doctor` gained a `kit version` check
+  that reports the machines running older code. It is drift, not
+  failure: the host is not broken, it is behind, and `doctor` still
+  exits zero. A lockfile that cannot be read fails the check rather than
+  being treated as no lockfile, and a later drift finding does not
+  downgrade that failure - a fleet it could not read must not exit
+  zero. Only the components the machine's config still asks for are
+  checked.
+
+Verified: unit tests cover the digest's stability and sensitivity, the
+helper files beside a script in a subdirectory, the container recipe, the
+declared version in both digests, the skip rule with matching, changed
+and unknown digests, the `behind` finding with each verb and with both,
+the summary count, the doctor check, the unreadable-lockfile path and
+its interaction with a later drift finding, the update recording, and
+the skipped update. Each new test fails against the pre-change code.
