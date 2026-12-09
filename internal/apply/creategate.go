@@ -243,14 +243,16 @@ var (
 	untilRe        = regexp.MustCompile(`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
 	// cooldownLineRe is the marker line an origin plugin prints when it
 	// knows the failure is a cooldown and not a plain error: the retry
-	// count and the wake time, separated by whitespace. It is the
-	// plugin's structured answer, so the kit does not have to read the
-	// provider's JSON to learn when to come back.
+	// count and the wake time. It is the plugin's structured answer, so
+	// the kit does not have to read the provider's JSON to learn when to
+	// come back.
 	//
-	// The separator is whitespace rather than a tab, because a shell that
-	// prints the line with `echo` writes a literal backslash-t, and the
-	// kit must read what a plugin actually prints.
-	cooldownLineRe = regexp.MustCompile(`(?m)^\s*STRATUM_COOLDOWN\s+(\d*)\s+(\S*)\s*$`)
+	// The separators are [ \t], never \s: \s matches a newline, and a
+	// marker whose fields straddle two lines is not a marker. The wake
+	// field is optional: a plugin that knows only the retry count still
+	// says so. STRATUM_INSTANCE_COOLDOWN is the account-scoped form: an
+	// idle sandbox cools one machine, an abuse lock cools the account.
+	cooldownLineRe = regexp.MustCompile(`(?m)^[ \t]*STRATUM_(INSTANCE_)?COOLDOWN[ \t]+(\d+)(?:[ \t]+(\S+))?[ \t]*\r?$`)
 )
 
 // parseCooldown recognizes a provider cooldown in a failed create's output
@@ -281,32 +283,48 @@ func parseCooldown(out string, now time.Time) (time.Time, bool) {
 }
 
 // parseCooldownMarker reads the STRATUM_COOLDOWN line an origin plugin
-// prints. It returns the wake time the plugin named, and falls back to the
-// retry count when the plugin named only that.
+// prints. It returns the wake time the plugin named, the scope the
+// marker declares, and falls back to the retry count when the plugin
+// named only that.
 //
 // A plugin that prints the marker has already decided this is a cooldown,
 // so the marker alone is enough: the kit does not look for a provider
 // error code in the same output.
-func parseCooldownMarker(out string, now time.Time) (time.Time, bool) {
+//
+// The scope is "instance" for STRATUM_INSTANCE_COOLDOWN (the account is
+// locked) and "machine" for STRATUM_COOLDOWN (one sandbox is asleep).
+func parseCooldownMarker(out string, now time.Time) (time.Time, string, bool) {
 	// A shell that prints the marker with `echo "...\t..."` writes a
 	// literal backslash-t instead of a tab. The kit reads what a plugin
 	// actually prints, so the escape is folded to a real tab first.
 	out = strings.ReplaceAll(out, `\t`, "\t")
 	m := cooldownLineRe.FindStringSubmatch(out)
 	if m == nil {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
-	if m[2] != "" {
-		if at, err := time.Parse(time.RFC3339, m[2]); err == nil {
-			return at, true
-		}
-	}
+	scope := "machine"
 	if m[1] != "" {
-		if secs, err := strconv.Atoi(m[1]); err == nil && secs > 0 {
-			return now.Add(time.Duration(secs) * time.Second), true
+		scope = "instance"
+	}
+	if m[3] != "" {
+		if at, err := time.Parse(time.RFC3339, m[3]); err == nil {
+			return at, scope, true
 		}
 	}
-	return time.Time{}, false
+	if secs, err := strconv.Atoi(m[2]); err == nil && secs > 0 {
+		return now.Add(time.Duration(secs) * time.Second), scope, true
+	}
+	return time.Time{}, "", false
+}
+
+// cooldownWakeTime is the wake time a failed create names: the plugin's
+// marker first, which is the structured answer, then the provider's own
+// error text for origins that predate the marker.
+func cooldownWakeTime(out string, now time.Time) (time.Time, bool) {
+	if at, _, ok := parseCooldownMarker(out, now); ok {
+		return at, true
+	}
+	return parseCooldown(out, now)
 }
 
 // cooldownMessage is what an operator sees when a create is skipped.

@@ -53,8 +53,11 @@ api_body() { cat "$API_BODY_FILE"; rm -f "$API_BODY_FILE"; }
 # parses, so the operator sees the wake time instead of a raw JSON blob.
 COOLDOWN_EXIT=3
 
-# cooldown_fields prints "RETRY_SECONDS<TAB>WAKE_AT" for a cooldown body,
-# empty when the body is not a cooldown or carries neither field.
+# cooldown_fields prints "CODE<TAB>RETRY_SECONDS<TAB>WAKE_AT" for a
+# cooldown body, empty when the body is not a cooldown or carries
+# neither a retry count nor a wake time. Printing nothing matters: a
+# marker with no wake time would be rejected by the kit after the body
+# was already deleted, leaving a cooldown nobody recognised.
 cooldown_fields() {
   python3 - "$1" <<'PY'
 import json, re, sys
@@ -88,7 +91,9 @@ if not wake:
         m = re.search(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)", msg)
         if m:
             wake = m.group(1)
-print("%d\t%s" % (secs, wake))
+if secs == 0 and not wake:
+    sys.exit(0)
+print("%s\t%d\t%s" % (code, secs, wake))
 PY
 }
 
@@ -97,10 +102,23 @@ api_fail() {
   if [ "$API_CODE" = "409" ]; then
     fields="$(cooldown_fields "$API_BODY_FILE")"
     if [ -n "$fields" ]; then
+      code="$(printf '%s\n' "$fields" | cut -f1)"
+      rest="$(printf '%s\n' "$fields" | cut -f2-)"
       echo "    [COOLDOWN] instabox API $1 -> HTTP $API_CODE" >&2
+      # The body stays: the create path reads the provider's own error
+      # text for the wake time, and the operator sees what the API said.
+      sed 's/^/    /' "$API_BODY_FILE" >&2 2>/dev/null || true
       # A real tab, not the two characters \t: the kit reads the line
-      # as two fields separated by a tab.
-      printf 'STRATUM_COOLDOWN %s\n' "$fields" >&2
+      # as fields separated by tabs. The marker names the scope: an
+      # idle sandbox is one machine sleeping, an abuse lock is the
+      # account, and the kit records them differently.
+      case "$code" in
+        machine_cooldown) marker="STRATUM_COOLDOWN" ;;
+        *) marker="STRATUM_INSTANCE_COOLDOWN" ;;
+      esac
+      # The leading newline guarantees the marker starts its own line
+      # even when the body file has no trailing newline.
+      printf '\n%s %s\n' "$marker" "$rest" >&2
       rm -f "$API_BODY_FILE"
       exit "$COOLDOWN_EXIT"
     fi

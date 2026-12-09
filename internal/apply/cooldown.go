@@ -33,6 +33,12 @@ type cooldownErr struct {
 	Machine string
 	// Instance is the origin instance the cooldown belongs to.
 	Instance string
+	// Scope is "machine" when one sandbox is asleep and "instance" when
+	// the account is locked. The record is written at that scope.
+	Scope string
+	// What is the verb that hit the cooldown ("push", "exec"), so the
+	// operator knows which step was deferred.
+	What string
 	// RetryAt is when the provider says the machine may be retried.
 	RetryAt time.Time
 	// Reason is the provider's own wording, when it gave one.
@@ -40,8 +46,12 @@ type cooldownErr struct {
 }
 
 func (e *cooldownErr) Error() string {
-	msg := fmt.Sprintf("machine %s is deferred: origin %s is cooling down until %s",
-		e.Machine, e.Instance, e.RetryAt.UTC().Format(time.RFC3339))
+	what := e.What
+	if what == "" {
+		what = "work"
+	}
+	msg := fmt.Sprintf("machine %s: %s deferred, origin %s is cooling down until %s",
+		e.Machine, what, e.Instance, e.RetryAt.UTC().Format(time.RFC3339))
 	if e.Reason != "" {
 		msg += ": " + e.Reason
 	}
@@ -58,8 +68,8 @@ func deferMachine(machine, instance string, at time.Time, reason string) {
 	fmt.Println(line)
 }
 
-// asCooldown reports whether err is a provider cooldown and, if so, when
-// the machine may be retried.
+// asCooldown reports whether err is a provider cooldown and, if so,
+// when the machine may be retried and at which scope.
 //
 // It recognises two shapes:
 //
@@ -70,23 +80,36 @@ func deferMachine(machine, instance string, at time.Time, reason string) {
 //
 // The marker wins when both are present: it names the wake time the
 // provider actually reported, while the text may carry a stale or unrelated
-// timestamp.
-func asCooldown(err error, now time.Time) (time.Time, string, bool) {
+// timestamp. A marker without a scope is machine-scoped, and so is the
+// provider-text fallback: the codes that reach this path on push and exec
+// are the per-sandbox ones.
+func asCooldown(err error, now time.Time) (time.Time, string, string, bool) {
 	if err == nil {
-		return time.Time{}, "", false
+		return time.Time{}, "", "", false
 	}
 	var ce *cooldownErr
 	if errors.As(err, &ce) {
-		return ce.RetryAt, ce.Reason, true
+		return ce.RetryAt, ce.Reason, ce.Scope, true
 	}
 	out := err.Error()
-	if at, ok := parseCooldownMarker(out, now); ok {
-		return at, cooldownReason(out), true
+	if at, scope, ok := parseCooldownMarker(out, now); ok {
+		return at, cooldownReason(out), scope, true
 	}
 	if at, ok := parseCooldown(out, now); ok {
-		return at, cooldownReason(out), true
+		return at, cooldownReason(out), cooldownScopeOf(out), true
 	}
-	return time.Time{}, "", false
+	return time.Time{}, "", "", false
+}
+
+// cooldownScopeOf names the scope a provider-text cooldown belongs to.
+// machine_cooldown is one sandbox asleep; the lockstep codes are the
+// account. The marker path carries the scope itself; this is the
+// fallback for origins that print only the provider's error text.
+func cooldownScopeOf(out string) string {
+	if strings.Contains(strings.ToLower(out), "machine_cooldown") {
+		return "machine"
+	}
+	return "instance"
 }
 
 // cooldownReason is the provider's own wording for the cooldown, if the

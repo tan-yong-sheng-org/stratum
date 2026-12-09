@@ -402,7 +402,7 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 	}
 	if code != 0 {
 		detail := lastLine(out)
-		if at, ok := parseCooldown(out, time.Now()); ok {
+		if at, ok := cooldownWakeTime(out, time.Now()); ok {
 			if rerr := recordCooldown(d, *m.Origin, detail, at); rerr != nil {
 				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 			}

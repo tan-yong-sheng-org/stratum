@@ -140,6 +140,92 @@ func TestADeferredMachineMakesTheRunFail(t *testing.T) {
 	}
 }
 
+// An account-scoped cooldown is recorded at instance scope: every
+// machine on the account waits, not one sandbox.
+func TestAnInstanceCooldownIsRecordedAtInstanceScope(t *testing.T) {
+	d, _ := fleetCooldownFixture(t)
+	pluginDir := filepath.Join(d.Dir, "origins", "fake")
+	script := `#!/usr/bin/env bash
+case "$1" in
+  exists) echo "$2" >> "$CALLS"; exit 0 ;;
+  push)
+    echo "push $2" >> "$CALLS"
+    echo '    {"error":{"code":"abuse_lockstep","message":"locked"}}' >&2
+    printf 'STRATUM_INSTANCE_COOLDOWN 712\t2099-12-08T21:08:06Z\n' >&2
+    exit 3 ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	steps := []plan.Step{
+		{Machine: "cold", Kind: plan.KindComponent, Target: "thing"},
+	}
+	err := applyMachines(d, []string{"cold"}, byMachine(steps), Options{})
+	if err == nil {
+		t.Fatal("the run succeeded although a machine was deferred")
+	}
+	if _, _, ok := cooldownstate.Active(d.Dir, "work", time.Now()); !ok {
+		t.Error("no instance cooldown was recorded for an account lock")
+	}
+	if _, _, ok := cooldownstate.ActiveMachine(d.Dir, "cold", time.Now()); ok {
+		t.Error("an account lock was recorded as one machine sleeping")
+	}
+}
+
+// A machine already known to be cooling down is deferred without
+// touching the provider: the record exists so the fleet does not hammer
+// a sleeping sandbox on every run.
+func TestAMachineWithAnActiveCooldownIsDeferredWithoutACall(t *testing.T) {
+	d, calls := fleetCooldownFixture(t)
+	if err := cooldownstate.SaveMachine(d.Dir, "cold", "idle", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	steps := []plan.Step{
+		{Machine: "cold", Kind: plan.KindComponent, Target: "thing"},
+		{Machine: "warm", Kind: plan.KindComponent, Target: "thing"},
+	}
+	err := applyMachines(d, []string{"cold", "warm"}, byMachine(steps), Options{})
+	if err == nil {
+		t.Fatal("the run succeeded although a machine was deferred")
+	}
+	c := callsFile(t, calls)
+	if strings.Contains(c, "cold") {
+		t.Errorf("the provider was called for a machine already cooling down: %q", c)
+	}
+	if !strings.Contains(c, "warm") {
+		t.Errorf("the rest of the fleet was not reached: %q", c)
+	}
+}
+
+// A successful apply clears a stale machine record: the provider lifted
+// the cooldown early, or the machine was replaced. The record must be
+// expired for the apply to run at all — an active one defers the
+// machine without a call — so this seeds a past wake time.
+func TestASuccessfulApplyClearsTheMachineCooldown(t *testing.T) {
+	d, _ := fleetCooldownFixture(t)
+	if err := cooldownstate.SaveMachine(d.Dir, "warm", "idle", time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	path := cooldownstate.MachinePath(d.Dir, "warm")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the record was not seeded: %v", err)
+	}
+
+	steps := []plan.Step{
+		{Machine: "warm", Kind: plan.KindComponent, Target: "thing"},
+	}
+	if err := applyMachines(d, []string{"warm"}, byMachine(steps), Options{}); err != nil {
+		t.Fatalf("the apply failed: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("a successful apply left a stale cooldown record")
+	}
+}
+
 // An ordinary failure still stops the run. Only a cooldown defers.
 func TestAnOrdinaryFailureStillStopsTheRun(t *testing.T) {
 	d, calls := fleetCooldownFixture(t)

@@ -18,9 +18,12 @@ func TestParseCooldownMarkerReadsTheWakeTime(t *testing.T) {
 	out := "    [COOLDOWN] instabox API exec on work1 -> HTTP 409\n" +
 		"STRATUM_COOLDOWN 712\t2026-12-08T21:08:06Z\n"
 
-	at, ok := parseCooldownMarker(out, now)
+	at, scope, ok := parseCooldownMarker(out, now)
 	if !ok {
 		t.Fatal("the marker line was not recognized")
+	}
+	if scope != "machine" {
+		t.Errorf("scope = %q, want %q", scope, "machine")
 	}
 	want := time.Date(2026, 12, 8, 21, 8, 6, 0, time.UTC)
 	if !at.Equal(want) {
@@ -28,11 +31,44 @@ func TestParseCooldownMarkerReadsTheWakeTime(t *testing.T) {
 	}
 }
 
+// STRATUM_INSTANCE_COOLDOWN is the account-scoped form: an abuse lock
+// cools every machine on the instance, not one sandbox.
+func TestParseCooldownMarkerReadsTheInstanceScope(t *testing.T) {
+	now := time.Date(2026, 12, 8, 21, 0, 0, 0, time.UTC)
+	out := "STRATUM_INSTANCE_COOLDOWN 712\t2026-12-08T21:08:06Z\n"
+
+	_, scope, ok := parseCooldownMarker(out, now)
+	if !ok {
+		t.Fatal("the instance marker was not recognized")
+	}
+	if scope != "instance" {
+		t.Errorf("scope = %q, want %q", scope, "instance")
+	}
+}
+
+// A marker whose fields straddle two lines is not a marker: the
+// separators are spaces and tabs, never newlines.
+func TestParseCooldownMarkerDoesNotCrossALine(t *testing.T) {
+	now := time.Date(2026, 12, 8, 21, 0, 0, 0, time.UTC)
+	out := "STRATUM_COOLDOWN 712\n2026-12-08T21:08:06Z\n"
+
+	at, _, ok := parseCooldownMarker(out, now)
+	if !ok {
+		t.Fatal("the retry count alone was not recognized")
+	}
+	// The wake time on the next line must not be read: the retry count
+	// is the fallback.
+	want := now.Add(712 * time.Second)
+	if !at.Equal(want) {
+		t.Errorf("wake time = %s, want the retry-count fallback %s", at, want)
+	}
+}
+
 func TestParseCooldownMarkerFallsBackToTheRetryCount(t *testing.T) {
 	now := time.Date(2026, 12, 8, 21, 0, 0, 0, time.UTC)
 	out := "STRATUM_COOLDOWN 712\t\n"
 
-	at, ok := parseCooldownMarker(out, now)
+	at, _, ok := parseCooldownMarker(out, now)
 	if !ok {
 		t.Fatal("the marker line was not recognized")
 	}
@@ -51,7 +87,7 @@ func TestParseCooldownMarkerIgnoresOtherOutput(t *testing.T) {
 		"STRATUM_COOLDOWN 0\t\n",
 		"STRATUM_COOLDOWN abc\tnot-a-time\n",
 	} {
-		if _, ok := parseCooldownMarker(out, now); ok {
+		if _, _, ok := parseCooldownMarker(out, now); ok {
 			t.Errorf("output %q was read as a cooldown", out)
 		}
 	}
@@ -63,7 +99,7 @@ func TestAsCooldownTrustsTheMarkerWithoutAProviderCode(t *testing.T) {
 	now := time.Date(2026, 12, 8, 21, 0, 0, 0, time.UTC)
 	err := errors.New("origin push exited 3\nSTRATUM_COOLDOWN 60\t2026-12-08T21:01:00Z\n")
 
-	at, _, ok := asCooldown(err, now)
+	at, _, _, ok := asCooldown(err, now)
 	if !ok {
 		t.Fatal("the marker was not recognized as a cooldown")
 	}
@@ -79,7 +115,7 @@ func TestAsCooldownFallsBackToTheProviderText(t *testing.T) {
 	now := time.Date(2026, 12, 8, 21, 0, 0, 0, time.UTC)
 	err := errors.New(`origin push exited 2: {"error":{"code":"machine_cooldown","retryAfterSeconds":712}}`)
 
-	at, _, ok := asCooldown(err, now)
+	at, _, _, ok := asCooldown(err, now)
 	if !ok {
 		t.Fatal("the provider text was not recognized as a cooldown")
 	}
@@ -96,7 +132,7 @@ func TestAsCooldownIgnoresAnOrdinaryFailure(t *testing.T) {
 		errors.New("remote command exited 1"),
 		errors.New(`{"error":{"code":"insufficient_quota"}}`),
 	} {
-		if _, _, ok := asCooldown(err, now); ok {
+		if _, _, _, ok := asCooldown(err, now); ok {
 			t.Errorf("error %q was read as a cooldown", err)
 		}
 	}
@@ -108,7 +144,7 @@ func TestAsCooldownReadsACooldownErr(t *testing.T) {
 	at := time.Date(2026, 12, 8, 21, 8, 6, 0, time.UTC)
 	err := &cooldownErr{Machine: "work1", Instance: "work", RetryAt: at}
 
-	got, _, ok := asCooldown(err, time.Now())
+	got, _, _, ok := asCooldown(err, time.Now())
 	if !ok {
 		t.Fatal("a cooldownErr was not recognized")
 	}
@@ -133,7 +169,7 @@ case "$1" in
   exec|push)
         echo "    [COOLDOWN] instabox API $1 on $2 -> HTTP 409" >&2
         echo '    {"error":{"code":"machine_cooldown","message":"this sandbox has been on a while without much activity"}}' >&2
-        printf '%%s\n' %s >&2
+        printf '%%s\n' '%s' >&2
         exit 3 ;;
 esac
 exit 0

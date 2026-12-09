@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	cooldownstate "github.com/tan-yong-sheng/stratum/internal/cooldown"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
@@ -79,14 +80,34 @@ func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan
 	var deferred []string
 	for _, name := range machines {
 		m := d.Config.Machines[name]
+		// A machine already known to be cooling down is deferred
+		// without touching the provider: the record exists so the
+		// fleet does not hammer a sleeping sandbox on every run. A
+		// machine with nothing to apply is not deferred: there is no
+		// work for the provider to refuse.
+		if len(byMachine[name]) > 0 {
+			if rec, at, ok := cooldownstate.ActiveMachine(d.Dir, name, time.Now()); ok {
+				deferMachine(name, originInstance(d, m), at, rec.Reason)
+				deferred = append(deferred, name)
+				continue
+			}
+		}
 		err := applyMachine(d, name, m, byMachine[name], opts)
 		if err == nil {
+			// A success clears a stale record: the provider lifted the
+			// cooldown early, or the machine was replaced.
+			cooldownstate.ClearMachine(d.Dir, name)
 			continue
 		}
-		if at, reason, ok := asCooldown(err, time.Now()); ok {
-			// The record is machine-scoped: an idle sandbox is one
-			// machine sleeping, not an account the provider locked.
-			if rerr := recordMachineCooldown(d, name, reason, at); rerr != nil {
+		if at, reason, scope, ok := asCooldown(err, time.Now()); ok {
+			// The record lands at the scope the provider named: an
+			// idle sandbox is one machine sleeping, a locked account
+			// is every machine on the instance.
+			if scope == "instance" {
+				if rerr := recordCooldown(d, originInstance(d, m), reason, at); rerr != nil {
+					fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
+				}
+			} else if rerr := recordMachineCooldown(d, name, reason, at); rerr != nil {
 				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 			}
 			deferMachine(name, originInstance(d, m), at, reason)

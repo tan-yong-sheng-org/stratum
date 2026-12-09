@@ -68,7 +68,7 @@ func (c *ctx) push(local, remote string) error {
 		// push until it wakes up, so retrying it three times only
 		// wastes the attempt and hides the reason.
 		if err == nil {
-			if _, _, ok := asCooldown(errors.New(out), time.Now()); ok {
+			if _, _, _, ok := asCooldown(errors.New(out), time.Now()); ok {
 				break
 			}
 		}
@@ -89,18 +89,19 @@ func (c *ctx) push(local, remote string) error {
 // visible to the operator instead of only its exit code.
 func (c *ctx) cooldownErr(out, what string) error {
 	now := time.Now()
-	at, reason, ok := asCooldown(errors.New(out), now)
+	at, reason, scope, ok := asCooldown(errors.New(out), now)
 	if !ok {
 		return nil
 	}
-	// An idle sandbox is a machine-level cooldown: the account is fine,
-	// this one machine sleeps until it wakes up. The record is kept at
-	// machine scope, so the operator is not told that the whole account
-	// is locked when only one sandbox is. applyMachines writes the
-	// record when it defers the machine.
+	// The scope the provider named decides where the record lands:
+	// machine scope for an idle sandbox, instance scope for a locked
+	// account. applyMachines writes the record when it defers the
+	// machine.
 	return &cooldownErr{
 		Machine:  c.name,
 		Instance: originInstance(c.d, c.m),
+		Scope:    scope,
+		What:     what,
 		RetryAt:  at,
 		Reason:   reason,
 	}
