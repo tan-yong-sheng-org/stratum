@@ -160,7 +160,8 @@ func TestRecordAppliedKeepsThePriorUpdateDigest(t *testing.T) {
 		},
 	}}
 	mc := &ctx{d: d, name: "box"}
-	recordApplied(mc, lock, c, hashes)
+	installHash := hashes.Install
+	recordApplied(mc, lock, c, installHash)
 
 	rec := lock.Components["pi"]
 	if rec.UpdateCodeHash != "old-update" {
@@ -186,7 +187,8 @@ func TestRecordAppliedRecordsTheCurrentUpdateDigestOnAFirstApply(t *testing.T) {
 
 	lock := &lockfile.Lock{Machine: "box", Components: map[string]lockfile.Record{}}
 	mc := &ctx{d: d, name: "box"}
-	recordApplied(mc, lock, c, hashes)
+	installHash := hashes.Install
+	recordApplied(mc, lock, c, installHash)
 
 	rec := lock.Components["pi"]
 	if rec.UpdateCodeHash != hashes.Update {

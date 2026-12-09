@@ -186,8 +186,9 @@ func updateComponents(mc *ctx, comps []*config.Component, lock *lockfile.Lock, r
 	for _, c := range comps {
 		// The update digest is captured BEFORE the update script runs, so
 		// the lockfile records the code this run selected, not whatever the
-		// kit happens to hold when the record is written.
-		updateHash := mc.d.ComponentCodeHashes(c).Update
+		// kit happens to hold when the record is written. Only the update
+		// digest is needed here, so only it is computed.
+		updateHash := mc.d.UpdateCodeHash(c)
 		ran, err := run(mc, c, runDir, secretsDir)
 		if err != nil {
 			// The updates that already succeeded are recorded before the

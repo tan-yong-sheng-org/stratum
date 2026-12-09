@@ -148,8 +148,32 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		// The code digests are captured BEFORE the component runs, so the
 		// lockfile records the code this run selected, not whatever the
 		// kit happens to hold when the record is written.
-		codeHashes := mc.d.ComponentCodeHashes(c)
-		if skipped(mc, lock, c, opts, codeHashes) {
+		//
+		// They are captured LAZILY: the skip decision only needs the
+		// install digest, and only when the record's config hash already
+		// matches. A no-op apply used to read and hash every component's
+		// scripts - and for a sync component with a local archive, its
+		// whole tree - only to skip it. The digest is computed here, at
+		// the moment the run needs it, and before the component runs, so
+		// the two properties hold at once.
+		var installHash string
+		var captured bool
+		// captureInstall records the digest of the install code this run
+		// selected. It is called before the component runs, so a kit that
+		// changes mid-run is not recorded as code the host received.
+		//
+		// It is only called when the run needs it: the skip decision asks
+		// for it only after the record's config hash already matches, and
+		// a component that will run asks for it on the way in. A no-op
+		// apply therefore hashes nothing for the components it skips.
+		captureInstall := func() string {
+			if !captured {
+				installHash = mc.d.InstallCodeHash(c)
+				captured = true
+			}
+			return installHash
+		}
+		if skipped(mc, lock, c, opts, captureInstall) {
 			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
 			continue
 		}
@@ -162,6 +186,10 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
+		// The component is about to run, so the digest is captured NOW,
+		// before it does. A kit that changes while the component runs must
+		// not be recorded as the code the host received.
+		captureInstall()
 		if err := applyComponent(mc, c, runDir, secretsDir); err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
@@ -190,7 +218,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
-		recordApplied(mc, lock, c, codeHashes)
+		recordApplied(mc, lock, c, captureInstall())
 	}
 	// The lockfile is written as soon as the components are done, before
 	// the clients run. A client link is a separate concern from what is on
@@ -210,30 +238,6 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 	fmt.Printf("[ok] machine %s applied\n", name)
 	return nil
-}
-
-// skipped reports whether the component's install step can be skipped this
-// run, and is the one place the pure shouldSkip rule is applied to a live
-// run: the current merged config is hashed here, and the previous record is
-// read from the lockfile the run is building on.
-//
-// opts.Component is treated as explicit: naming a component asks for it to
-// run, so `apply --component pi` always installs pi even when the lockfile
-// says it is unchanged. That is the partial-operation semantic operators
-// expect from the flag.
-func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options, codeHashes config.CodeHashes) bool {
-	merged, err := componentConfig(mc.d, mc.m, c)
-	if err != nil {
-		// Without a merged config there is no hash, and "no hash" is
-		// not "unchanged".
-		return false
-	}
-	var prev *lockfile.Record
-	if rec, ok := lock.Components[c.Name]; ok {
-		prev = &rec
-	}
-	return shouldSkip(c, prev, lockfile.ConfigHash(merged),
-		codeHashes.Install, opts.Component != "", opts.Force)
 }
 
 // recordApplied writes one component's applied state into the lockfile.
@@ -260,20 +264,23 @@ func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options, co
 // the install and would then have recorded the NEW update digest too, so
 // the update that still has to run would look done. Carrying the old
 // digest over keeps the update owed.
-func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component, hashes config.CodeHashes) {
+func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component, installCodeHash string) {
 	merged, err := componentConfig(mc.d, mc.m, c)
 	// The update digest the host last actually ran.
 	//
 	// A component that was never applied has none, and apply installs it
 	// fresh, so the host runs the kit's current code and the current
-	// update digest is the honest one to record.
+	// update digest is the honest one to record. Only that first case
+	// needs the digest computed, so it is computed there and nowhere
+	// else.
 	//
 	// A component that WAS applied keeps the digest it had. Apply did not
 	// run the update script, so recording the current update digest would
 	// claim the host runs update code it never ran.
-	priorUpdate := hashes.Update
-	if prior, ok := lock.Components[c.Name]; ok {
-		priorUpdate = prior.UpdateCodeHash
+	prior, applied := lock.Components[c.Name]
+	priorUpdate := prior.UpdateCodeHash
+	if !applied {
+		priorUpdate = mc.d.UpdateCodeHash(c)
 	}
 	if err != nil {
 		// The merged config could not be built, so there is no hash to
@@ -284,7 +291,7 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component, hashes con
 			Axis:            "components",
 			Version:         c.InstallVersion,
 			ConfigHash:      "",
-			InstallCodeHash: hashes.Install,
+			InstallCodeHash: installCodeHash,
 			UpdateCodeHash:  priorUpdate,
 		})
 		return
@@ -299,7 +306,7 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component, hashes con
 		Axis:            "components",
 		Version:         version,
 		ConfigHash:      lockfile.ConfigHash(merged),
-		InstallCodeHash: hashes.Install,
+		InstallCodeHash: installCodeHash,
 		UpdateCodeHash:  priorUpdate,
 	})
 }

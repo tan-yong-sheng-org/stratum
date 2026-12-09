@@ -90,6 +90,30 @@ func (d *Doc) ComponentCodeHashes(c *Component) CodeHashes {
 	}
 }
 
+// InstallCodeHash returns the digest of the code `stratum apply` runs for
+// the component, and nothing else.
+//
+// It exists so a caller can ask for one command's digest without paying
+// for the other: the skip decision needs the install digest, and only a
+// component that is going to run needs the update digest. A no-op apply
+// used to hash every component's scripts - and for a sync component with a
+// local archive, its whole tree - only to skip it.
+func (d *Doc) InstallCodeHash(c *Component) string {
+	if c == nil {
+		return ""
+	}
+	return d.roleDigest(c, d.PluginDir("components", c.Key()), roleInstall)
+}
+
+// UpdateCodeHash returns the digest of the code `stratum update` runs for
+// the component, and nothing else.
+func (d *Doc) UpdateCodeHash(c *Component) string {
+	if c == nil {
+		return ""
+	}
+	return d.roleDigest(c, d.PluginDir("components", c.Key()), roleUpdate)
+}
+
 // roleDigest computes the digest for one command's code.
 //
 // The digest names the script the command runs, then the content of the

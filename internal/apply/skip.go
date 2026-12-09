@@ -50,6 +50,17 @@ import (
 // installCodeHash is the digest of the code `stratum apply` runs for the
 // component. It is passed in for the same reason.
 func shouldSkip(c *config.Component, rec *lockfile.Record, hash, installCodeHash string, explicit, force bool) bool {
+	return skipComponent(c, rec, hash, func() string { return installCodeHash }, explicit, force)
+}
+
+// skipComponent is shouldSkip with the code digest behind a function, so a
+// caller can ask for the digest only when the decision actually needs it.
+//
+// The digest is not free: it reads the component's scripts, and for a sync
+// component with a local archive it reads the whole tree. A no-op apply
+// used to pay that for every component it then skipped. The checks that
+// do not need the digest come first, and only the last one asks.
+func skipComponent(c *config.Component, rec *lockfile.Record, hash string, installCodeHash func() string, explicit, force bool) bool {
 	if force || explicit {
 		return false
 	}
@@ -80,8 +91,36 @@ func shouldSkip(c *config.Component, rec *lockfile.Record, hash, installCodeHash
 	// component with no install code of its own is either a kind that
 	// always runs (configure) or one whose apply fails before a record
 	// exists, so it never reaches this comparison.
-	if rec.InstallCodeHash == "" || installCodeHash == "" {
+	if rec.InstallCodeHash == "" {
 		return false
 	}
-	return rec.InstallCodeHash == installCodeHash
+	digest := installCodeHash()
+	if digest == "" {
+		return false
+	}
+	return rec.InstallCodeHash == digest
+}
+
+// skipped reports whether the component's install step can be skipped this
+// run, and is the one place the pure shouldSkip rule is applied to a live
+// run: the current merged config is hashed here, and the previous record is
+// read from the lockfile the run is building on.
+//
+// opts.Component is treated as explicit: naming a component asks for it to
+// run, so `apply --component pi` always installs pi even when the lockfile
+// says it is unchanged. That is the partial-operation semantic operators
+// expect from the flag.
+func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options, installCodeHash func() string) bool {
+	merged, err := componentConfig(mc.d, mc.m, c)
+	if err != nil {
+		// Without a merged config there is no hash, and "no hash" is
+		// not "unchanged".
+		return false
+	}
+	var prev *lockfile.Record
+	if rec, ok := lock.Components[c.Name]; ok {
+		prev = &rec
+	}
+	return skipComponent(c, prev, lockfile.ConfigHash(merged),
+		installCodeHash, opts.Component != "", opts.Force)
 }

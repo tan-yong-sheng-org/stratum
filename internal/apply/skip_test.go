@@ -228,3 +228,46 @@ func TestShouldSkipIgnoresTheUpdateCode(t *testing.T) {
 		t.Fatal("a changed update code must not make apply re-run the install")
 	}
 }
+
+// The digest is expensive: it reads the component's scripts, and for a sync
+// component with a local archive its whole tree. The skip decision must not
+// ask for it until the record's config hash already matches, or a no-op
+// apply hashes every component it then skips.
+func TestSkipComponentDoesNotReadTheDigestUntilTheConfigMatches(t *testing.T) {
+	calls := 0
+	digest := func() string {
+		calls++
+		return "code"
+	}
+	c := &config.Component{Name: "x", Kind: config.KindInstall}
+
+	// The config changed: the component runs, and the digest is not the
+	// skip decision's business.
+	rec := &lockfile.Record{Kind: config.KindInstall, ConfigHash: "old", InstallCodeHash: "code"}
+	if skipComponent(c, rec, "new", digest, false, false) {
+		t.Fatal("a component whose config changed must not be skipped")
+	}
+	if calls != 0 {
+		t.Fatalf("the digest was read %d times for a config mismatch", calls)
+	}
+
+	// The config matches: now the digest decides.
+	rec = &lockfile.Record{Kind: config.KindInstall, ConfigHash: "h", InstallCodeHash: "code"}
+	if !skipComponent(c, rec, "h", digest, false, false) {
+		t.Fatal("a component with matching config and code must be skipped")
+	}
+	if calls != 1 {
+		t.Fatalf("the digest was read %d times, want exactly 1", calls)
+	}
+
+	// A configure step always runs, so the digest is never read.
+	calls = 0
+	configure := &config.Component{Name: "y", Kind: config.KindConfigure}
+	rec = &lockfile.Record{Kind: config.KindConfigure, ConfigHash: "h", InstallCodeHash: "code"}
+	if skipComponent(configure, rec, "h", digest, false, false) {
+		t.Fatal("a configure step must never be skipped")
+	}
+	if calls != 0 {
+		t.Fatalf("the digest was read %d times for a configure step", calls)
+	}
+}
