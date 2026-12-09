@@ -174,8 +174,8 @@ fi
 # no descriptor and can be held alongside.
 LOCK_DIRS=()
 
-lock_one() {  # $1 = key, $2 = "flock" or "dir"
-  local key="$1" mode="$2"
+lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
+  local key="$1" mode="$2" shown="${3:-$1}"
   if [ "$mode" = "flock" ] && command -v flock >/dev/null 2>&1; then
     local lf="$LINKS_DIR/.$key.flock"
     { exec 9>>"$lf"; } 2>/dev/null || {
@@ -183,7 +183,7 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir"
       exit 6
     }
     flock -n 9 || {
-      echo "LINK_FAIL: another link for '$key' is already running; wait for it to finish" >&2
+      echo "LINK_FAIL: another link for $shown is already running; wait for it to finish" >&2
       exit 6
     }
     return 0
@@ -228,39 +228,36 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir"
     return 0
   }
   lock_acquire || {
-    echo "LINK_FAIL: another link for '$key' is already running; wait for it to finish" >&2
+    echo "LINK_FAIL: another link for $shown is already running; wait for it to finish" >&2
     exit 6
   }
   LOCK_DIRS+=("$ld")
+  # The trap is set as soon as the first lock directory is held, so a
+  # later failure (the second lock) does not leave it behind.
+  trap 'for d in "${LOCK_DIRS[@]}"; do rm -rf "$d" 2>/dev/null; done' EXIT
   return 0
 }
 
-lock_one "$LOCK_KEY" flock
+lock_one "$LOCK_KEY" flock "the machine '$MACHINE'"
 
 # A second lock, keyed by the label. The machine lock does not cover the
 # case where two machines carry the same label: they take different locks,
 # both see the label free, and both call `environment add`. The second one
-# is refused by Orca only after its pairing code has been spent. Taking
-# the label lock as well makes the two runs exclude each other.
+# is refused by Orca only after its pairing code has been spent.
 #
-# The order is always machine then label, so two runs never hold one lock
-# while waiting for the other. When the two keys are the same, one lock
-# is enough: taking it twice would deadlock against itself.
-if [ "$LOCK_KEY" != "$LABEL" ]; then
-  case "$LABEL" in
-    */*|*\\*|.|..|"")
-      echo "LINK_FAIL: cannot use '$LABEL' as a link lock name" >&2
-      exit 6
-      ;;
-  esac
-  lock_one "$LABEL" dir
-fi
-
-# The lock directories are removed on exit. The flock locks are released
-# by the kernel when the process exits, so they need no trap.
-if [ "${#LOCK_DIRS[@]}" -gt 0 ]; then
-  trap 'for d in "${LOCK_DIRS[@]}"; do rm -rf "$d" 2>/dev/null; done' EXIT
-fi
+# The label lock lives under "label-<label>", not under the machine's
+# name: when a machine's name and its label are the same, the machine
+# lock is a flock file and the label lock a directory, and under one name
+# the two files would not exclude each other.
+#
+# The order is always machine then label, so two runs never deadlock.
+case "$LABEL" in
+  */*|*\\*|.|..|"")
+    echo "LINK_FAIL: cannot use '$LABEL' as a link lock name" >&2
+    exit 6
+    ;;
+esac
+lock_one "label-$LABEL" dir "the label '$LABEL'"
 
 RECORDED_ID=""
 RECORDED_NAME=""

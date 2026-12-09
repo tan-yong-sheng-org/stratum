@@ -255,3 +255,48 @@ func TestOrcaLinkRefusesWhileTheMachineLockIsHeld(t *testing.T) {
 		t.Fatalf("the held lock was not reported: %q", errb)
 	}
 }
+
+// TestOrcaLinkRefusesWhileTheLabelLockIsHeld: two machines carrying the
+// same label would both see the label free and both call environment
+// add, so the second one spends its pairing code before Orca refuses it.
+func TestOrcaLinkRefusesWhileTheLabelLockIsHeld(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".label-box.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A pid that is alive, so the lock is not reclaimed as stale.
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.run(t, "other-machine", "box", "ABC")
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6", code)
+	}
+	if !strings.Contains(errb, "already running") {
+		t.Fatalf("the held label lock was not reported: %q", errb)
+	}
+}
+
+// TestOrcaLinkRefusesWhenMachineNameEqualsLabel: the machine lock is a
+// flock file and the label lock is a lock directory, so under one name
+// they must still exclude each other.
+func TestOrcaLinkRefusesWhenMachineNameEqualsLabel(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".label-same.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.run(t, "same", "same", "ABC")
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6", code)
+	}
+	if !strings.Contains(errb, "already running") {
+		t.Fatalf("the held label lock was not reported: %q", errb)
+	}
+}

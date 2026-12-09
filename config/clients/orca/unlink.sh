@@ -59,44 +59,59 @@ if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
   exit 6
 fi
 
-busy() {
-  echo "UNLINK_FAIL: another link or unlink for '$LOCK_KEY' is already running; wait for it to finish" >&2
-  exit 6
-}
+# One lock per key, as in link.sh. The machine lock takes the flock when
+# there is one; the label lock always uses a lock directory, because
+# flock needs a file descriptor and bash only has 0-9.
+LOCK_DIRS=()
 
-if command -v flock >/dev/null 2>&1; then
-  LOCK_FILE="$LINKS_DIR/.$LOCK_KEY.flock"
-  { exec 9>>"$LOCK_FILE"; } 2>/dev/null || {
-    echo "UNLINK_FAIL: cannot open the link lock $LOCK_FILE" >&2
-    exit 6
-  }
-  flock -n 9 || busy
-else
-  LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
+lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
+  local key="$1" mode="$2" shown="${3:-$1}"
+  if [ "$mode" = "flock" ] && command -v flock >/dev/null 2>&1; then
+    local lf="$LINKS_DIR/.$key.flock"
+    { exec 9>>"$lf"; } 2>/dev/null || {
+      echo "UNLINK_FAIL: cannot open the link lock $lf" >&2
+      exit 6
+    }
+    flock -n 9 || {
+      echo "UNLINK_FAIL: another link or unlink for $shown is already running; wait for it to finish" >&2
+      exit 6
+    }
+    return 0
+  fi
+  local ld="$LINKS_DIR/.$key.lock"
   lock_acquire() {
     local pid moved moved_pid
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    if mkdir "$ld" 2>/dev/null; then
+      echo $$ >"$ld/pid" 2>/dev/null
       return 0
     fi
-    pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+    pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
     kill -0 "$pid" 2>/dev/null && return 1
-    moved="$LOCK_DIR.stale.$$"
-    mv "$LOCK_DIR" "$moved" 2>/dev/null || return 1
+    moved="$ld.stale.$$"
+    mv "$ld" "$moved" 2>/dev/null || return 1
     moved_pid="$(cat "$moved/pid" 2>/dev/null)"
     if [ "$moved_pid" != "$pid" ]; then
-      mv "$moved" "$LOCK_DIR" 2>/dev/null || true
+      mv "$moved" "$ld" 2>/dev/null || true
       return 1
     fi
     rm -rf "$moved" 2>/dev/null
-    mkdir "$LOCK_DIR" 2>/dev/null || return 1
-    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    mkdir "$ld" 2>/dev/null || return 1
+    echo $$ >"$ld/pid" 2>/dev/null
     return 0
   }
-  lock_acquire || busy
-  trap 'rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
-fi
+  lock_acquire || {
+    echo "UNLINK_FAIL: another link or unlink for $shown is already running; wait for it to finish" >&2
+    exit 6
+  }
+  LOCK_DIRS+=("$ld")
+  # The trap is set as soon as the first lock directory is held, so a
+  # later failure (the second lock) does not leave it behind.
+  trap 'for d in "${LOCK_DIRS[@]}"; do rm -rf "$d" 2>/dev/null; done' EXIT
+  return 0
+}
+
+lock_one "$LOCK_KEY" flock "the machine '$MACHINE'"
 
 # Resolve the selector: the recorded id first, then the recorded name,
 # then the machine name.
@@ -138,6 +153,19 @@ fi
 if [ -z "$SELECTOR" ]; then
   SELECTOR="$NAME"
 fi
+
+# Take the label lock as well, now that the record has told us the label
+# the environment was registered under. link.sh takes the machine lock
+# and then the label lock, in that order, so doing the same here keeps
+# the two scripts from deadlocking against each other. The namespace is
+# the same one link.sh uses.
+case "$NAME" in
+  */*|*\\*|.|..|"")
+    echo "UNLINK_FAIL: cannot use '$NAME' as a link lock name" >&2
+    exit 6
+    ;;
+esac
+lock_one "label-$NAME" dir "the label '$NAME'"
 
 # Find the environment in the list, by id first and then by name.
 LIST_JSON="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null)"
