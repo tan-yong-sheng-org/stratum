@@ -88,9 +88,14 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
     # kill -0 fails with EPERM for a live process owned by another user,
-    # so ask the process table; without ps the owner cannot be judged
-    # gone, so the lock is left alone.
-    command -v ps >/dev/null 2>&1 || return 1
+    # so ask the process table. Without ps the owner cannot be judged
+    # gone, so the lock is left alone and the operator is told which
+    # directory to remove if the process really is gone - "wait for it
+    # to finish" would be a lie, because it never will.
+    if ! command -v ps >/dev/null 2>&1; then
+      echo "UNLINK_FAIL: the lock $ld is held by pid $pid and ps is not on PATH, so the owner cannot be judged gone; remove $ld if that process is gone" >&2
+      exit 6
+    fi
     ps -p "$pid" >/dev/null 2>&1 && return 1
     moved="$ld.stale.$$"
     mv "$ld" "$moved" 2>/dev/null || return 1

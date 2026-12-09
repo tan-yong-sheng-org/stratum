@@ -158,8 +158,14 @@ func TestOrcaLinkKeepsALockWhenTheProcessTableCannotBeRead(t *testing.T) {
 	if code != 6 {
 		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
 	}
-	if !strings.Contains(errb, "already running") {
+	// The message must not say "wait for it to finish": without ps the
+	// lock will never clear on its own. It names the directory to remove
+	// instead.
+	if !strings.Contains(errb, "ps is not on PATH") {
 		t.Fatalf("the lock was taken over without a process table: %q", errb)
+	}
+	if strings.Contains(errb, "wait for it to finish") {
+		t.Fatalf("the failure told the operator to wait for a lock that cannot clear: %q", errb)
 	}
 	for _, call := range f.callsMade(t) {
 		if strings.Contains(call, "environment add") {
