@@ -132,59 +132,74 @@ LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
 # Serialize the check, the add and the record write per machine. Two
 # concurrent runs for the same machine would otherwise both pass the
 # environment-list check, both register an environment, and the later
-# record write would hide the earlier one from unlink.sh. The lock is a
-# directory: mkdir is atomic on every filesystem the kit runs on, and
-# flock is not available everywhere.
+# record write would hide the earlier one from unlink.sh.
+#
+# `flock` is the primitive when it is available: it is atomic, and the
+# kit's own create gate uses the same call. Where it is missing (a stock
+# macOS has no flock binary) a lock directory stands in, and that path
+# is documented below with the race it cannot close.
 LOCK_KEY="${MACHINE:-$LABEL}"
-# The lock key becomes a directory name and is removed with rm -rf, so it
-# must be a plain name: a label is operator config and is not validated
-# anywhere else, and a separator or a dot segment would put the lock
-# outside the record directory.
+# The lock key becomes a file or directory name under the record
+# directory, so it must be a plain name: a label is operator config and
+# is not validated anywhere else, and a separator or a dot segment would
+# put the lock outside it.
 case "$LOCK_KEY" in
   */*|*\\*|.|..|"")
     echo "LINK_FAIL: cannot use '$LOCK_KEY' as a link lock name" >&2
     exit 6
     ;;
 esac
-LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
 if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
   echo "LINK_FAIL: cannot create the link record directory $LINKS_DIR" >&2
   exit 6
 fi
 
-# The owner pid is written inside the lock, so a run that died without
-# running its EXIT trap (SIGKILL, OOM kill, power loss) does not block
-# every later link for this machine: a lock whose owner is gone is
-# stale and is taken over.
-lock_acquire() {
-  local pid
-  if mkdir "$LOCK_DIR" 2>/dev/null; then
-    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
-    return 0
-  fi
-  pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
-  if [ -n "$pid" ]; then
-    # A live owner holds the lock; a dead one left it behind.
-    kill -0 "$pid" 2>/dev/null && return 1
-  else
-    # No pid yet: either a run that has just taken the lock and not
-    # written it, or a lock from an older version. Only an old one is
-    # stale, so a fresh lock is left alone.
-    [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin -1 2>/dev/null)" ] && return 1
-  fi
-  rm -rf "$LOCK_DIR" 2>/dev/null
-  if mkdir "$LOCK_DIR" 2>/dev/null; then
-    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
-    return 0
-  fi
-  return 1
-}
-
-if ! lock_acquire; then
+busy() {
   echo "LINK_FAIL: another link for '$LOCK_KEY' is already running; wait for it to finish" >&2
   exit 6
+}
+
+if command -v flock >/dev/null 2>&1; then
+  LOCK_FILE="$LINKS_DIR/.$LOCK_KEY.flock"
+  exec 9>>"$LOCK_FILE" 2>/dev/null || {
+    echo "LINK_FAIL: cannot open the link lock $LOCK_FILE" >&2
+    exit 6
+  }
+  flock -n 9 || busy
+  # The kernel drops the lock when the process exits, so no trap is
+  # needed here.
+else
+  # Fallback: a lock directory. mkdir is atomic, so exactly one run
+  # takes it. The owner pid is written inside, so a run that died
+  # without cleaning up (SIGKILL, OOM kill, power loss) does not block
+  # the machine forever.
+  #
+  # A stale lock is claimed by RENAMING it, not by deleting it: rename
+  # is atomic, so of two contenders only one moves the directory, and a
+  # successor's fresh lock is never removed. A lock with no pid is left
+  # alone: the pid is written immediately after mkdir, so a missing pid
+  # means either a run that is mid-acquire or a lock from an older
+  # version, and neither is proof that the owner is gone.
+  LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
+  lock_acquire() {
+    local pid moved
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+      return 0
+    fi
+    pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null && return 1
+    moved="$LOCK_DIR.stale.$$"
+    mv "$LOCK_DIR" "$moved" 2>/dev/null || return 1
+    rm -rf "$moved" 2>/dev/null
+    mkdir "$LOCK_DIR" 2>/dev/null || return 1
+    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    return 0
+  }
+  lock_acquire || busy
+  trap 'rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
 fi
-trap 'rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
 
 RECORDED_ID=""
 RECORDED_NAME=""
