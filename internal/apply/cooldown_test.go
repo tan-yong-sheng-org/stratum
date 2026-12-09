@@ -115,13 +115,29 @@ func TestAsCooldownFallsBackToTheProviderText(t *testing.T) {
 	now := time.Date(2026, 12, 8, 21, 0, 0, 0, time.UTC)
 	err := errors.New(`origin push exited 2: {"error":{"code":"machine_cooldown","retryAfterSeconds":712}}`)
 
-	at, _, _, ok := asCooldown(err, now)
+	at, _, scope, ok := asCooldown(err, now)
 	if !ok {
 		t.Fatal("the provider text was not recognized as a cooldown")
 	}
 	want := now.Add(712 * time.Second)
 	if !at.Equal(want) {
 		t.Errorf("wake time = %s, want %s", at, want)
+	}
+	// The scope is the whole point of the fallback: a per-sandbox code
+	// must not be recorded as an account lock, which would defer every
+	// machine on the origin.
+	if scope != "machine" {
+		t.Errorf("scope = %q, want %q", scope, "machine")
+	}
+
+	// An account lock in the provider text is the instance scope.
+	instanceErr := errors.New(`origin push exited 2: {"error":{"code":"abuse_lockstep","retryAfterSeconds":712}}`)
+	_, _, instanceScope, instanceOK := asCooldown(instanceErr, now)
+	if !instanceOK {
+		t.Fatal("the instance-scoped provider text was not recognized as a cooldown")
+	}
+	if instanceScope != "instance" {
+		t.Errorf("scope = %q, want %q", instanceScope, "instance")
 	}
 }
 

@@ -175,6 +175,70 @@ exit 0
 	}
 }
 
+// A locked account is every machine on the instance: the machine that
+// hit the lock is deferred, and so is the next one on the same instance,
+// without a second doomed call.
+func TestAnAccountLockDefersEveryMachineOnTheInstance(t *testing.T) {
+	d, calls := fleetCooldownFixture(t)
+	pluginDir := filepath.Join(d.Dir, "origins", "fake")
+	script := `#!/usr/bin/env bash
+case "$1" in
+  exists) echo "$2" >> "$CALLS"; exit 0 ;;
+  push)
+    echo "push $2" >> "$CALLS"
+    echo '    {"error":{"code":"abuse_lockstep","message":"locked"}}' >&2
+    printf 'STRATUM_INSTANCE_COOLDOWN 712\t2099-12-08T21:08:06Z\n' >&2
+    exit 3 ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	steps := []plan.Step{
+		{Machine: "cold", Kind: plan.KindComponent, Target: "thing"},
+		{Machine: "warm", Kind: plan.KindComponent, Target: "thing"},
+	}
+	err := applyMachines(d, []string{"cold", "warm"}, byMachine(steps), Options{})
+	if err == nil {
+		t.Fatal("the run succeeded although machines were deferred")
+	}
+	c := callsFile(t, calls)
+	if strings.Count(c, "push") != 1 {
+		t.Errorf("the provider was called %d times for one locked account: %q",
+			strings.Count(c, "push"), c)
+	}
+	if !strings.Contains(err.Error(), "warm") {
+		t.Errorf("the failure does not name the second deferred machine: %v", err)
+	}
+}
+
+// A locked account recorded by an earlier run defers every machine on
+// the instance, without a provider call.
+func TestARecordedAccountLockDefersEveryMachineOnTheInstance(t *testing.T) {
+	d, calls := fleetCooldownFixture(t)
+	if err := cooldownstate.Save(d.Dir, "work", "locked", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	steps := []plan.Step{
+		{Machine: "cold", Kind: plan.KindComponent, Target: "thing"},
+		{Machine: "warm", Kind: plan.KindComponent, Target: "thing"},
+	}
+	err := applyMachines(d, []string{"cold", "warm"}, byMachine(steps), Options{})
+	if err == nil {
+		t.Fatal("the run succeeded although machines were deferred")
+	}
+	c := callsFile(t, calls)
+	if strings.Contains(c, "push") {
+		t.Errorf("the provider was called for a locked account: %q", c)
+	}
+	if !strings.Contains(err.Error(), "warm") {
+		t.Errorf("the failure does not name the deferred machine: %v", err)
+	}
+}
+
 // A machine already known to be cooling down is deferred without
 // touching the provider: the record exists so the fleet does not hammer
 // a sleeping sandbox on every run.

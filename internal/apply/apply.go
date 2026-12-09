@@ -78,6 +78,11 @@ func Run(d *config.Doc, opts Options) error {
 // and the operator needs to see it before the rest of the fleet runs.
 func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan.Step, opts Options) error {
 	var deferred []string
+	// locked holds the origin instances this run found locked, with the
+	// wake time the provider gave. A locked account is every machine on
+	// the instance, so the machines after the one that hit the lock are
+	// deferred too, without a call.
+	locked := map[string]time.Time{}
 	for _, name := range machines {
 		m := d.Config.Machines[name]
 		// A machine already known to be cooling down is deferred
@@ -86,10 +91,37 @@ func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan
 		// machine with nothing to apply is not deferred: there is no
 		// work for the provider to refuse.
 		if len(byMachine[name]) > 0 {
+			// A machine already known to be cooling down is deferred
+			// without touching the provider: the record exists so the
+			// fleet does not hammer a sleeping sandbox on every run. A
+			// machine with nothing to apply is not deferred: there is no
+			// work for the provider to refuse.
 			if rec, at, ok := cooldownstate.ActiveMachine(d.Dir, name, time.Now()); ok {
 				deferMachine(name, originInstance(d, m), at, rec.Reason)
 				deferred = append(deferred, name)
 				continue
+			}
+			// A locked account is every machine on the instance, so the
+			// instance record defers them all without a provider call.
+			// Checking it only here, after the machine record, keeps the
+			// per-sandbox case from being read as an account lock.
+			if inst := originInstance(d, m); inst != "" {
+				if at, ok := locked[inst]; ok {
+					// The record was written when the lock was found,
+					// so the reason is there to repeat.
+					reason := ""
+					if rec, _, ok := activeCooldown(d, inst, time.Now()); ok {
+						reason = rec.Reason
+					}
+					deferMachine(name, inst, at, reason)
+					deferred = append(deferred, name)
+					continue
+				}
+				if rec, at, ok := activeCooldown(d, inst, time.Now()); ok {
+					deferMachine(name, inst, at, rec.Reason)
+					deferred = append(deferred, name)
+					continue
+				}
 			}
 		}
 		err := applyMachine(d, name, m, byMachine[name], opts)
@@ -107,6 +139,7 @@ func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan
 				if rerr := recordCooldown(d, originInstance(d, m), reason, at); rerr != nil {
 					fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 				}
+				locked[originInstance(d, m)] = at
 			} else if rerr := recordMachineCooldown(d, name, reason, at); rerr != nil {
 				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 			}

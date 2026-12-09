@@ -124,7 +124,7 @@ func cooldownReason(out string) string {
 		if l == "" {
 			continue
 		}
-		if strings.HasPrefix(l, "STRATUM_COOLDOWN") {
+		if strings.HasPrefix(l, "STRATUM_COOLDOWN") || strings.HasPrefix(l, "STRATUM_INSTANCE_COOLDOWN") {
 			continue
 		}
 		low := strings.ToLower(l)

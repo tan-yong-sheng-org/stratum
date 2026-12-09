@@ -320,11 +320,19 @@ func parseCooldownMarker(out string, now time.Time) (time.Time, string, bool) {
 // cooldownWakeTime is the wake time a failed create names: the plugin's
 // marker first, which is the structured answer, then the provider's own
 // error text for origins that predate the marker.
-func cooldownWakeTime(out string, now time.Time) (time.Time, bool) {
-	if at, _, ok := parseCooldownMarker(out, now); ok {
-		return at, true
+//
+// The scope comes with it, because the two are different facts: one
+// sandbox asleep is a machine cooldown, a locked account is an instance
+// cooldown, and writing the second where the first belongs locks every
+// machine on the account.
+func cooldownWakeTime(out string, now time.Time) (time.Time, string, bool) {
+	if at, scope, ok := parseCooldownMarker(out, now); ok {
+		return at, scope, true
 	}
-	return parseCooldown(out, now)
+	if at, ok := parseCooldown(out, now); ok {
+		return at, cooldownScopeOf(out), true
+	}
+	return time.Time{}, "", false
 }
 
 // cooldownMessage is what an operator sees when a create is skipped.
@@ -334,4 +342,15 @@ func cooldownMessage(d *config.Doc, instance string, at time.Time, reason string
 		msg += ": " + reason
 	}
 	return msg + fmt.Sprintf("\n  the record is %s; delete it to try sooner", cooldownPath(d, instance))
+}
+
+// machineCooldownMessage is what an operator sees when a create is
+// skipped because one machine on the origin is asleep. It names the
+// machine, not the account: the account is fine.
+func machineCooldownMessage(d *config.Doc, machine string, at time.Time, reason string) string {
+	msg := fmt.Sprintf("machine %s is cooling down until %s", machine, at.UTC().Format(time.RFC3339))
+	if reason != "" {
+		msg += ": " + reason
+	}
+	return msg + fmt.Sprintf("\n  the record is %s; delete it to try sooner", cooldownstate.MachinePath(d.Dir, machine))
 }
