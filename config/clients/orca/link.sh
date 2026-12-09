@@ -129,6 +129,24 @@ fi
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
 
+# Serialize the check, the add and the record write per machine. Two
+# concurrent runs for the same machine would otherwise both pass the
+# environment-list check, both register an environment, and the later
+# record write would hide the earlier one from unlink.sh. The lock is a
+# directory: mkdir is atomic on every filesystem the kit runs on, and
+# flock is not available everywhere.
+LOCK_KEY="${MACHINE:-$LABEL}"
+LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
+if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
+  echo "LINK_FAIL: cannot create the link record directory $LINKS_DIR" >&2
+  exit 6
+fi
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  echo "LINK_FAIL: another link for '$LOCK_KEY' is already running; wait for it to finish" >&2
+  exit 6
+fi
+trap 'rmdir "$LOCK_DIR" 2>/dev/null' EXIT
+
 RECORDED_ID=""
 RECORDED_NAME=""
 if [ -n "$MACHINE" ] && [ -f "$LINKS_DIR/$MACHINE.json" ]; then
@@ -289,6 +307,12 @@ ADD_RC=$?
 
 if [ "$ADD_RC" -ne 0 ] || [ "$(env_ok "$ADD_OUT")" != "yes" ]; then
   ERR="$(err_msg "$ADD_OUT")"
+  # A CLI error can quote the rejected argument, and the argument here is
+  # the pairing code. Never print it.
+  ERR="$(printf '%s' "$ERR" | python3 -c '
+import sys
+print(sys.stdin.read().replace(sys.argv[1], "[redacted]"))
+' "$PAIR_URL" 2>/dev/null)"
   echo "LINK_FAIL: could not register the Orca environment as '$LABEL': ${ERR:-orca-ide environment add failed}" >&2
   exit 6
 fi
