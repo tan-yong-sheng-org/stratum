@@ -200,6 +200,11 @@ func TestRecordAppliedRecordsTheCurrentUpdateDigestOnAFirstApply(t *testing.T) {
 // skip a component - the host does not have it installed - and then no
 // update code ran at all. Recording the digest anyway would hide the
 // update drift that is still owed.
+//
+// The test drives updateComponents, not updateComponent: the digest is
+// recorded by the loop that ran the update, so a test of the script alone
+// would stay green even if the loop recorded the digest for an update that
+// never ran.
 func TestUpdateSkippedByTheProbeDoesNotAdvanceTheUpdateDigest(t *testing.T) {
 	dir := updateCodeFixture(t)
 	d, err := config.Load(dir)
@@ -222,13 +227,22 @@ exit 0
 		t.Fatal(err)
 	}
 
+	lock := &lockfile.Lock{Machine: "box", Components: map[string]lockfile.Record{
+		"pi": {
+			Component:       "pi",
+			Kind:            c.Kind,
+			InstallCodeHash: "an-install-digest",
+			UpdateCodeHash:  "an-older-update-digest",
+		},
+	}}
 	mc := &ctx{d: d, name: "box", script: script, env: map[string]string{}}
-	ran, err := updateComponent(mc, c, t.TempDir(), t.TempDir())
-	if err != nil {
+	if err := updateComponents(mc, []*config.Component{c}, lock,
+		t.TempDir(), t.TempDir(), updateComponent); err != nil {
 		t.Fatal(err)
 	}
-	if ran {
-		t.Fatal("update reported that it ran, but the probe gate skipped it")
+	if got := lock.Components["pi"].UpdateCodeHash; got != "an-older-update-digest" {
+		t.Fatalf("update digest = %q, want the prior %q: the probe gate skipped the update, so no update code ran",
+			got, "an-older-update-digest")
 	}
 }
 

@@ -169,14 +169,17 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 			changed := changedSinceLastApply(mc, runDir, c.Name)
 			if err := invalidate(mc, c, changed, runDir, lock); err != nil {
 				// The component's own change landed but the invalidation
-				// it caused did not. Leaving its old record in place
-				// would make the next apply skip it - the config hash
-				// would still match - and never retry the restart, so
-				// the daemon would stay stale for good.
+				// it caused did not. The next apply has to re-run the
+				// component and retry the restart, so its record cannot
+				// read as "unchanged" any more.
 				//
-				// Drop its record and persist that, so the next apply
-				// re-runs the component and retries the invalidation.
-				lock.Remove(c.Name)
+				// The record is KEPT, and only the install digest is
+				// cleared. Dropping the record would throw away the
+				// update digest the host last ran: the retry would then
+				// look like a first apply and seed the CURRENT update
+				// digest, claiming the host runs update code that never
+				// ran and hiding the update that is still owed.
+				markInvalidationOwed(lock, c.Name)
 				if err := lock.Save(mc.d.Dir); err != nil {
 					fmt.Printf("[warn] could not record the failed invalidation of %s: %v\n", c.Name, err)
 				}
@@ -292,6 +295,34 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 		InstallCodeHash: hashes.Install,
 		UpdateCodeHash:  priorUpdate,
 	})
+}
+
+// markInvalidationOwed records that a component's invalidation failed and
+// has to be retried by the next apply.
+//
+// The record is kept and only the install code digest is cleared. The
+// install digest is what the skip rule reads to decide "unchanged", and an
+// empty digest is "unknown", and unknown never reads as unchanged - so the
+// next apply re-runs the component and retries the invalidation.
+//
+// The update digest is deliberately left alone. The component's own change
+// landed, but the invalidation it caused did not, and the update digest
+// says what update code the host last RAN. Dropping the record would lose
+// that digest, and the retry would then look like a first apply: it would
+// seed the CURRENT update digest and claim the host runs update code that
+// never ran, hiding the update that is still owed.
+func markInvalidationOwed(lock *lockfile.Lock, component string) {
+	rec, ok := lock.Components[component]
+	if !ok {
+		// The component was never recorded, so there is nothing to
+		// keep. It has no record and no skip rule to defeat.
+		return
+	}
+	rec.InstallCodeHash = ""
+	// The record is written directly rather than through Set: Set stamps
+	// a fresh applied_at, and that would claim the component was
+	// installed just now when it was not.
+	lock.Components[component] = rec
 }
 
 // prepareLock loads a machine's apply record, clearing it first when the
