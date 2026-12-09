@@ -283,6 +283,16 @@ func collectFiles(dir string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("component directory %s cannot be read: %w", dir, err)
 	}
+	// The root has to be a DIRECTORY. A regular file at the component root
+	// would be collected as the single entry "." and pushed to remoteDir/.,
+	// which fails on the remote side instead of being rejected here.
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("component directory %s cannot be read: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("component path %s is not a directory", dir)
+	}
 	var out []string
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -307,15 +317,10 @@ func collectFiles(dir string) ([]string, error) {
 			return fmt.Errorf("component symlink %s cannot be read: %w", path, err)
 		}
 		if !target.Mode().IsRegular() {
-			// Name the link's TARGET, not the link. `target` comes from
-			// os.Stat, so target.Name() is the link's own name again and
-			// the error read as if the link pointed at itself.
-			link, lerr := os.Readlink(path)
-			if lerr != nil {
-				link = "(unreadable)"
-			}
-			return fmt.Errorf("component symlink %s points at %s, which is not a regular file",
-				path, link)
+			// Report the LINK, not its target. An absolute target would
+			// put a private local filesystem path into the error text.
+			return fmt.Errorf("component symlink %s points at a target that is not a regular file",
+				path)
 		}
 		out = append(out, path)
 		return nil

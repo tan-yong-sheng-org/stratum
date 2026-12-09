@@ -138,10 +138,28 @@ func TestCollectFilesRejectsASymlinkToANonFile(t *testing.T) {
 	if !strings.Contains(err.Error(), "setup.sh") {
 		t.Errorf("error %q does not name the offending file", err)
 	}
-	// The error has to name the TARGET, not the link again. An operator
-	// reading "setup.sh points at setup.sh" cannot tell what is wrong.
-	if !strings.Contains(err.Error(), sub) {
-		t.Errorf("error %q does not name the symlink target %q", err, sub)
+	// The error must NOT name the TARGET path. An absolute target would
+	// put a private local filesystem location into the error text.
+	if strings.Contains(err.Error(), sub) {
+		t.Errorf("error %q leaks the symlink target %q", err, sub)
+	}
+}
+
+// A regular file where the component directory is expected is a malformed
+// component. It must be rejected locally, not pushed as the relative path
+// "." to remoteDir/..
+func TestCollectFilesRejectsARegularFileAsTheComponentRoot(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "install.sh")
+	if err := os.WriteFile(file, []byte("#!/usr/bin/env bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := collectFiles(file)
+	if err == nil {
+		t.Fatalf("collectFiles accepted a regular file as the component root: %v", files)
+	}
+	if !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("error %q does not say the component path is not a directory", err)
 	}
 }
 
