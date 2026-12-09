@@ -119,9 +119,10 @@ lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 # then the machine name.
 SELECTOR=""
 NAME=""
+RECORDED_ID=""
 HAVE_RECORD=0
 if [ -f "$RECORDED" ]; then
-  if ! SELECTOR="$(python3 -c 'import json,sys
+  if ! RECORDED_ID="$(python3 -c 'import json,sys
 try:
     r = json.load(open(sys.argv[1]))
 except Exception:
@@ -154,7 +155,9 @@ fi
 if [ -z "$NAME" ]; then
   NAME="$MACHINE"
 fi
-if [ -z "$SELECTOR" ]; then
+if [ -n "$RECORDED_ID" ]; then
+  SELECTOR="$RECORDED_ID"
+else
   SELECTOR="$NAME"
 fi
 
@@ -194,7 +197,7 @@ if d.get("ok") is not True or not isinstance((d.get("result") or {}).get("enviro
   exit 6
 fi
 
-TARGET="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" HAVE_RECORD="$HAVE_RECORD" python3 -c '
+TARGET="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" RECORDED_ID="$RECORDED_ID" HAVE_RECORD="$HAVE_RECORD" python3 -c '
 import json, os, sys
 try:
     d = json.load(sys.stdin)
@@ -204,6 +207,7 @@ envs = (d.get("result") or {}).get("environments") or []
 sel = os.environ.get("SELECTOR") or ""
 name = os.environ.get("NAME") or ""
 have_record = os.environ.get("HAVE_RECORD") == "1"
+recorded_id = os.environ.get("RECORDED_ID") or ""
 
 def eid(e):
     return e.get("id") or ""
@@ -219,10 +223,11 @@ for e in envs:
 # app, or the operator by hand. Removing it would unlink a host that
 # never asked to be unlinked, so the name is not used as a fallback
 # here. The record is kept, and the operator is told what happened.
-if have_record and sel:
+if recorded_id:
     print(""); raise SystemExit
 
-# No record, so no id to match: the name is all there is. It still has
+# No recorded id, so the name is all there is - either because there is
+# no record at all, or because the record carries no id. It still has
 # to be unambiguous, because with several environments carrying the
 # name one of them may be another writer and the remove matches by id.
 by_name = [e for e in envs if isinstance(e, dict) and name and e.get("name") == name]
@@ -232,7 +237,7 @@ else:
     print("")
 ' 2>/dev/null)"
 if [ -z "$TARGET" ]; then
-  if [ "$HAVE_RECORD" = "1" ] && [ -n "$SELECTOR" ]; then
+  if [ -n "$RECORDED_ID" ]; then
     # The record names an environment that is not in the list any more.
     echo "    [OK] the Orca environment $SELECTOR that this host was linked to is already gone"
     echo "    [warn] the name '$NAME' is now used by another environment, which was left alone"
@@ -277,7 +282,7 @@ fi
 # which one was ours, and throwing it away would let a later unlink
 # remove that other environment.
 if [ -f "$RECORDED" ]; then
-  if [ "$HAVE_RECORD" = "1" ] && [ -n "$SELECTOR" ] && [ -z "$TARGET" ]; then
+  if [ -n "$RECORDED_ID" ] && [ -z "$TARGET" ]; then
     echo "    [note] kept the link record for $MACHINE; it still names environment $SELECTOR"
   else
     rm -f "$RECORDED"

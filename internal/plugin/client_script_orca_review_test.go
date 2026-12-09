@@ -82,6 +82,34 @@ func TestOrcaUnlinkKeepsAnEnvironmentThatAnotherHostNowCarries(t *testing.T) {
 	}
 }
 
+func TestOrcaUnlinkFallsBackToTheNameWhenTheRecordNamesNoEnvironment(t *testing.T) {
+	// A record that carries no environment id leaves the name as the
+	// only selector. That is the case the name fallback is FOR: there
+	// is no id to contradict it, so the environment is removed.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"box"}]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"name":"box","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, code := f.runUnlink(t, "m1")
+	if code != 0 {
+		t.Fatalf("unlink.sh exited %d, want 0: %q", code, errb)
+	}
+	removed := false
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment rm --environment env-B") {
+			removed = true
+		}
+	}
+	if !removed {
+		t.Fatalf("the environment the record named was not removed: %q\n%s", out, errb)
+	}
+}
+
 func TestOrcaLinkKeepsALockHeldByAnotherUser(t *testing.T) {
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
 	dir := filepath.Join(f.state, "client-links", "orca")
