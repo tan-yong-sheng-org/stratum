@@ -5,8 +5,10 @@ package apply
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -198,11 +200,11 @@ func buildRemoteScript(compDir string, c *config.Component, secretsDir string) s
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
 	sb.WriteString("export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n")
-	sb.WriteString("cd '" + compDir + "'\n")
-	sb.WriteString("if [ -f '" + secretsDir + "/exec.env' ]; then . '" + secretsDir + "/exec.env'; fi\n")
-	sb.WriteString("bash '" + c.Install + "'")
+	sb.WriteString("cd " + shellQuote(compDir) + "\n")
+	sb.WriteString("if [ -f " + shellQuote(secretsDir+"/exec.env") + " ]; then . " + shellQuote(secretsDir+"/exec.env") + "; fi\n")
+	sb.WriteString("bash " + shellQuote(c.Install))
 	if c.InstallVersion != "" {
-		sb.WriteString(" '" + c.InstallVersion + "'")
+		sb.WriteString(" " + shellQuote(c.InstallVersion))
 	}
 	sb.WriteString("\n")
 	return sb.String()
@@ -210,19 +212,39 @@ func buildRemoteScript(compDir string, c *config.Component, secretsDir string) s
 
 func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 	localDir := mc.d.PluginDir("components", c.Key())
-	entries, err := os.ReadDir(localDir)
-	if err != nil {
-		return err
-	}
 	if err := mc.mkdir([]string{remoteDir}); err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	// Every FILE is pushed, including the ones in subdirectories. A
+	// manifest may name a script in a subdirectory (`scripts/setup.sh`), and
+	// that script runs from the component directory on the host, so its
+	// subdirectory has to exist there too. Skipping directories would leave
+	// the declared script behind and the install would fail on the host.
+	files, err := collectFiles(localDir)
+	if err != nil {
+		return err
+	}
+	// The paths come back under the RESOLVED root, because a symlinked
+	// component directory is resolved before the walk. The relative path
+	// is taken against the same root, or a symlinked root would push
+	// every file under a name the host does not expect.
+	root, err := filepath.EvalSymlinks(localDir)
+	if err != nil {
+		return fmt.Errorf("component directory %s cannot be read: %w", localDir, err)
+	}
+	for _, f := range files {
+		rel, err := filepath.Rel(root, f)
+		if err != nil {
+			return err
 		}
-		if err := mc.push(filepath.Join(localDir, e.Name()), remoteDir+"/"+e.Name()); err != nil {
-			return fmt.Errorf("push %s: %w", e.Name(), err)
+		remote := remoteDir + "/" + filepath.ToSlash(rel)
+		if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
+			if err := mc.mkdir([]string{remoteDir + "/" + dir}); err != nil {
+				return err
+			}
+		}
+		if err := mc.push(f, remote); err != nil {
+			return fmt.Errorf("push %s: %w", rel, err)
 		}
 	}
 	// Restore the executable bits the origin's file API dropped.
@@ -234,12 +256,85 @@ func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 	// fails with permission denied. Chmod the local script names back to
 	// executable on the target so a component's own internal calls behave
 	// the same on every origin.
-	return mc.chmodExecutables(remoteDir, entries)
+	return mc.chmodExecutables(remoteDir, files, root)
+}
+
+// collectFiles lists every regular file under dir, recursively.
+//
+// The paths are returned in a stable order so a push is deterministic and
+// a failure is reproducible.
+//
+// A symlink to a regular file is listed under its own path, so the origin
+// pushes the CONTENT it points at. The digest of a component's code reads
+// through symlinks too, so the host ends up with the bytes the digest
+// covers. A symlink to anything else - a directory, a device - is an
+// error rather than a skip: the kit cannot reproduce it on the host, and
+// skipping it silently would leave the host running different code than
+// the digest describes.
+//
+// The ROOT is resolved before the walk. A component directory can itself
+// be a symlink - a kit checked out next to the real one, a component
+// shared from another tree - and WalkDir does not follow a symlinked
+// root, so the walk would report the link and nothing under it. The
+// strictness above applies to the files INSIDE the tree, not to the tree
+// itself.
+func collectFiles(dir string) ([]string, error) {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("component directory %s cannot be read: %w", dir, err)
+	}
+	// The root has to be a DIRECTORY. A regular file at the component root
+	// would be collected as the single entry "." and pushed to remoteDir/.,
+	// which fails on the remote side instead of being rejected here.
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("component directory %s cannot be read: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("component path %s is not a directory", dir)
+	}
+	var out []string
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if d.Type().IsRegular() {
+			out = append(out, path)
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			return fmt.Errorf("component file %s is not a regular file", path)
+		}
+		// A symlink is pushed by its path, and the origin reads the file
+		// at that path - so the content that lands is the content the
+		// link points at. That is only true when the target is a regular
+		// file.
+		target, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("component symlink %s cannot be read: %w", path, err)
+		}
+		if !target.Mode().IsRegular() {
+			// Report the LINK, not its target. An absolute target would
+			// put a private local filesystem path into the error text.
+			return fmt.Errorf("component symlink %s points at a target that is not a regular file",
+				path)
+		}
+		out = append(out, path)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // chmodExecutables marks the pushed shell scripts executable on the target.
-func (c *ctx) chmodExecutables(remoteDir string, entries []os.DirEntry) error {
-	cmd := chmodExecutablesCommand(remoteDir, entries)
+func (c *ctx) chmodExecutables(remoteDir string, files []string, localDir string) error {
+	cmd := chmodExecutablesCommand(remoteDir, files, localDir)
 	if cmd == "" {
 		return nil
 	}
@@ -247,21 +342,30 @@ func (c *ctx) chmodExecutables(remoteDir string, entries []os.DirEntry) error {
 }
 
 // chmodExecutablesCommand builds the chmod command for the shell scripts
-// among the pushed entries. It returns "" when there is nothing to chmod.
-func chmodExecutablesCommand(remoteDir string, entries []os.DirEntry) string {
+// among the pushed files. It returns "" when there is nothing to chmod.
+//
+// The files are the paths that were pushed, absolute on this machine. A
+// script in a subdirectory is pushed too, so it needs its executable bit
+// back as well; the chmod path keeps the subdirectory, because that is
+// where the file landed.
+func chmodExecutablesCommand(remoteDir string, files []string, localDir string) string {
 	var names []string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sh") {
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".sh") {
 			continue
 		}
-		names = append(names, e.Name())
+		rel, err := filepath.Rel(localDir, f)
+		if err != nil {
+			continue
+		}
+		names = append(names, filepath.ToSlash(rel))
 	}
 	if len(names) == 0 {
 		return ""
 	}
 	args := make([]string, 0, len(names))
 	for _, n := range names {
-		args = append(args, "'"+remoteDir+"/"+n+"'")
+		args = append(args, shellQuote(remoteDir+"/"+n))
 	}
 	return "chmod +x " + strings.Join(args, " ")
 }
