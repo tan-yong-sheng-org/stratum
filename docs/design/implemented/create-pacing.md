@@ -42,14 +42,6 @@ from different keys" is therefore not a special case to code: it is what
 `max_parallel_creates = 2` does, with the per-account cap coming from the
 provider's own quota.
 
-Cooldowns are state, not an error message. A create that fails with
-`machine_cooldown` / `abuse_lockstep` writes
-`locks/cooldowns/<origin-instance>.toml` with `retry_at` and the provider's
-line, and a later apply refuses early with the time and the path to delete
-instead of sending a create that cannot succeed. A successful create clears
-the record. Only cooldown markers trigger this; a quota error still fails
-with the provider's message and records nothing.
-
 Known gap, deliberately left: the gate counts creates, it does not read the
 provider's quota first. A quota preflight (`/v1/usage` per account) would make
 "would exceed maxMachines" a refusal before the call rather than an error
@@ -58,13 +50,13 @@ after it. Deferred until a usage verb exists in the origin plugin.
 ## Cooldowns as state (2026-12-06)
 
 A provider lock is a time, not an error message. A create that fails with
-`machine_cooldown` / `abuse_lockstep` writes
-`locks/cooldowns/<origin-instance>.toml` with `retry_at` and the provider's
-line, and the next apply refuses early:
+`machine_cooldown` / `abuse_lockstep` writes a cooldown record with
+`retry_at` and the provider's line, and the next apply defers the machine
+instead of sending a create that cannot succeed:
 
 ```
-origin work3 is cooling down creation until 2026-12-07T10:51:08Z: {"error":"machine_cooldown",...}
-  the record is ~/.config/stratum/locks/cooldowns/work3.toml; delete it to try sooner
+origin work is cooling down creation until 2026-12-07T10:51:08Z: idle
+  the record is ~/.config/stratum/locks/cooldowns/work.toml; delete it to try sooner
 ```
 
 A successful create clears the record. Only cooldown markers trigger this; a
@@ -73,3 +65,64 @@ real config mistake is never hidden behind a timer.
 
 The local record can outlive the provider's lock (the vendor may lift it
 early), which is why the message names the file: deleting it is the escape.
+
+The record's scope follows the marker the provider sent, because the two
+kinds of lock are not the same event:
+
+- `STRATUM_INSTANCE_COOLDOWN` - the account is locked (`abuse_lockstep`).
+  The record is `locks/cooldowns/<origin-instance>.toml`, and every
+  machine on that instance defers.
+- `STRATUM_COOLDOWN` - one sandbox is asleep (`machine_cooldown`). The
+  record is `locks/cooldowns/.machines/<machine>.toml`, and only that
+  machine defers.
+
+The scope lives in the marker rather than in the record, because the
+provider is the only party that knows which kind of lock it applied. A
+machine-scoped record also carries machine wording in every message, so an
+idle sandbox never reads as a locked account.
+
+## A cooldown defers, it does not fail (2026-12-09)
+
+A cooldown is not an error the operator has to clear by hand, so it does not
+abort the run. One cooling-down machine defers itself; the fleet continues
+to the next machine, and the run still exits non-zero and names what it did
+not do, because a machine that was not applied was not applied. Ordinary
+failures still abort immediately: a quota error or a bad config stops the
+run at once.
+
+The deferral is a decision made by the apply loop, not by the error
+classifier. The classifier only says what kind of failure it was; the loop
+decides what to record and which machine to hold back. That is why the
+create path returns a typed `*cooldownErr` rather than an error whose text
+happens to contain the provider's token: the wording of a provider's
+message is not something to parse.
+
+When one account is locked, every machine on it is held back for the rest of
+the run, without another provider call: the first refusal tells the loop
+that the instance is locked, and the loop defers the remaining machines on
+that instance from that one answer.
+
+## Cooldowns on push and exec (2026-12-09)
+
+The create cooldown above covers the account being locked. A different
+cooldown exists too: an idle sandbox answers a push or exec with HTTP 409
+`machine_cooldown` ("this sandbox has been idle"), while the account is
+fine. Before this change, one such machine aborted the whole fleet apply
+with the raw JSON body.
+
+Now the origin plugin reports the cooldown on a dedicated marker line
+(`STRATUM_COOLDOWN <retryAfterSeconds>\t<wake time>`) and exits 3; the kit
+reads the marker and defers the machine instead of failing the run:
+
+- the fleet continues to the next machine;
+- the run still exits non-zero and names the deferred machines, because a
+  machine that was not applied was not applied;
+- the cooldown is recorded at MACHINE scope,
+  `locks/cooldowns/.machines/<machine>.toml`, so the report says "machine
+  cold is cooling down until T" instead of implying the whole account is
+  locked. The two scopes are separate on purpose: an idle sandbox must
+  not make the operator think the account is locked.
+
+`stratum doctor` reports active machine and instance cooldowns as DRIFT
+(not a failure), with the wake time, so the operator learns when to come
+back before running apply.

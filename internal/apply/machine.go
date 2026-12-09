@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	cooldownstate "github.com/tan-yong-sheng/stratum/internal/cooldown"
 	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
@@ -297,6 +298,11 @@ func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*l
 // ensureOrigin makes sure the machine exists on its origin. It reports
 // whether this call created the machine, which is the signal that the host
 // is new and any previous apply record no longer describes it.
+//
+// A create that the provider refused because of a cooldown returns a
+// *cooldownErr, not a plain error: the apply loop must be able to tell a
+// deferral from a hard failure without reading the message text, or one
+// cooling-down sandbox aborts the whole fleet.
 func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (bool, error) {
 	if m.Origin == nil {
 		return false, nil // ssh/address machines are assumed reachable
@@ -338,9 +344,14 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		return false, fmt.Errorf("origin %s (%s) cannot create machines (no create verb)", *m.Origin, inst.Type)
 	}
 	// A provider cooldown recorded earlier is a create that cannot succeed
-	// yet. Say so instead of sending it.
+	// yet. Say so instead of sending it. Both scopes count: a locked
+	// account refuses every create on the origin, and a machine that is
+	// asleep refuses its own create.
 	if c, at, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
 		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
+	}
+	if c, at, ok := cooldownstate.ActiveMachine(d.Dir, name, time.Now()); ok {
+		return false, errors.New(machineCooldownMessage(d, name, at, c.Reason))
 	}
 	// The guard and the create must be atomic against another apply
 	// process. The identity lock is exclusive per origin instance and
@@ -402,11 +413,39 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 	}
 	if code != 0 {
 		detail := lastLine(out)
-		if at, ok := parseCooldown(out, time.Now()); ok {
-			if rerr := recordCooldown(d, *m.Origin, detail, at); rerr != nil {
+		if at, scope, ok := cooldownWakeTime(out, time.Now()); ok {
+			// The reason is the provider's own wording, not the kit's
+			// marker line: the operator wants to read what the
+			// provider said, not the kit's summary of it.
+			reason := cooldownReason(out)
+			if reason == "" {
+				reason = lastLine(out)
+			}
+			// The record lands at the scope the provider named. A
+			// machine-scoped cooldown must not be written as an
+			// account-wide lock: that would refuse creation for
+			// every other machine on the origin and tell doctor the
+			// whole account is locked.
+			var rerr error
+			if scope == "machine" {
+				rerr = recordMachineCooldown(d, name, reason, at)
+			} else {
+				rerr = recordCooldown(d, *m.Origin, reason, at)
+			}
+			if rerr != nil {
 				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 			}
-			return false, errors.New(cooldownMessage(d, *m.Origin, at, detail))
+			// A typed error, so the apply loop defers this machine
+			// instead of aborting the fleet. The message is the one
+			// the operator reads; the fields are what the loop needs.
+			return false, &cooldownErr{
+				Machine:  name,
+				Instance: *m.Origin,
+				Scope:    scope,
+				What:     "create",
+				RetryAt:  at,
+				Reason:   reason,
+			}
 		}
 		if detail != "" {
 			return false, fmt.Errorf("origin create exited %d: %s", code, detail)
@@ -414,6 +453,7 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		return false, fmt.Errorf("origin create exited %d", code)
 	}
 	clearCooldown(d, *m.Origin)
+	cooldownstate.ClearMachine(d.Dir, name)
 	fmt.Printf("[ok] created machine %s on origin %s\n", name, inst.Type)
 	return true, nil
 }

@@ -33,9 +33,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	cooldownstate "github.com/tan-yong-sheng/stratum/internal/cooldown"
 )
 
 func createLockDir(d *config.Doc) string {
@@ -207,58 +206,32 @@ func writeStamp(path string, at time.Time) error {
 // A cooldown is the provider saying "not until T". Recording it locally turns
 // a repeat that cannot succeed into a clear message, instead of another
 // doomed create that looks like hammering.
+//
+// The record itself lives in the cooldown package, so that the read-only
+// verbs can show the operator a machine that is cooling down without
+// knowing anything about apply.
 
-// cooldown is one provider-imposed pause on creating machines for an origin
-// instance (an account).
-type cooldown struct {
-	RetryAt string `toml:"retry_at"`
-	Reason  string `toml:"reason"`
-}
-
+// cooldownDir is where the cooldown records live.
 func cooldownDir(d *config.Doc) string {
-	return filepath.Join(d.Dir, "locks", "cooldowns")
+	return cooldownstate.Dir(d.Dir)
 }
 
+// cooldownPath is the record path for one origin instance.
 func cooldownPath(d *config.Doc, instance string) string {
-	return filepath.Join(cooldownDir(d), instance+".toml")
+	return cooldownstate.Path(d.Dir, instance)
 }
 
 // activeCooldown returns the cooldown still in force for an instance, if any.
-func activeCooldown(d *config.Doc, instance string, now time.Time) (cooldown, time.Time, bool) {
-	b, err := os.ReadFile(cooldownPath(d, instance))
-	if err != nil {
-		return cooldown{}, time.Time{}, false
-	}
-	var c cooldown
-	if err := toml.Unmarshal(b, &c); err != nil {
-		return cooldown{}, time.Time{}, false
-	}
-	at, err := time.Parse(time.RFC3339, c.RetryAt)
-	if err != nil {
-		return cooldown{}, time.Time{}, false
-	}
-	if !at.After(now) {
-		return cooldown{}, time.Time{}, false
-	}
-	return c, at, true
+func activeCooldown(d *config.Doc, instance string, now time.Time) (cooldownstate.Record, time.Time, bool) {
+	return cooldownstate.Active(d.Dir, instance, now)
 }
 
 func recordCooldown(d *config.Doc, instance, reason string, until time.Time) error {
-	if err := os.MkdirAll(cooldownDir(d), 0o755); err != nil {
-		return fmt.Errorf("cooldown dir: %w", err)
-	}
-	b, err := toml.Marshal(cooldown{RetryAt: until.UTC().Format(time.RFC3339), Reason: reason})
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(cooldownPath(d, instance), b, 0o644); err != nil {
-		return fmt.Errorf("cooldown record: %w", err)
-	}
-	return nil
+	return cooldownstate.Save(d.Dir, instance, reason, until)
 }
 
 func clearCooldown(d *config.Doc, instance string) {
-	_ = os.Remove(cooldownPath(d, instance))
+	cooldownstate.Clear(d.Dir, instance)
 }
 
 // cooldownMarkers are the provider error codes that mean "locked, retry after
@@ -268,6 +241,18 @@ var cooldownMarkers = []string{"machine_cooldown", "abuse_lockstep", "lockstep_g
 var (
 	retrySecondsRe = regexp.MustCompile(`(?i)retry_?after_?seconds["'\s:=]+(\d+)`)
 	untilRe        = regexp.MustCompile(`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
+	// cooldownLineRe is the marker line an origin plugin prints when it
+	// knows the failure is a cooldown and not a plain error: the retry
+	// count and the wake time. It is the plugin's structured answer, so
+	// the kit does not have to read the provider's JSON to learn when to
+	// come back.
+	//
+	// The separators are [ \t], never \s: \s matches a newline, and a
+	// marker whose fields straddle two lines is not a marker. The wake
+	// field is optional: a plugin that knows only the retry count still
+	// says so. STRATUM_INSTANCE_COOLDOWN is the account-scoped form: an
+	// idle sandbox cools one machine, an abuse lock cools the account.
+	cooldownLineRe = regexp.MustCompile(`(?m)^[ \t]*STRATUM_(INSTANCE_)?COOLDOWN[ \t]+(\d+)(?:[ \t]+(\S+))?[ \t]*\r?$`)
 )
 
 // parseCooldown recognizes a provider cooldown in a failed create's output
@@ -297,6 +282,59 @@ func parseCooldown(out string, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// parseCooldownMarker reads the STRATUM_COOLDOWN line an origin plugin
+// prints. It returns the wake time the plugin named, the scope the
+// marker declares, and falls back to the retry count when the plugin
+// named only that.
+//
+// A plugin that prints the marker has already decided this is a cooldown,
+// so the marker alone is enough: the kit does not look for a provider
+// error code in the same output.
+//
+// The scope is "instance" for STRATUM_INSTANCE_COOLDOWN (the account is
+// locked) and "machine" for STRATUM_COOLDOWN (one sandbox is asleep).
+func parseCooldownMarker(out string, now time.Time) (time.Time, string, bool) {
+	// A shell that prints the marker with `echo "...\t..."` writes a
+	// literal backslash-t instead of a tab. The kit reads what a plugin
+	// actually prints, so the escape is folded to a real tab first.
+	out = strings.ReplaceAll(out, `\t`, "\t")
+	m := cooldownLineRe.FindStringSubmatch(out)
+	if m == nil {
+		return time.Time{}, "", false
+	}
+	scope := "machine"
+	if m[1] != "" {
+		scope = "instance"
+	}
+	if m[3] != "" {
+		if at, err := time.Parse(time.RFC3339, m[3]); err == nil {
+			return at, scope, true
+		}
+	}
+	if secs, err := strconv.Atoi(m[2]); err == nil && secs > 0 {
+		return now.Add(time.Duration(secs) * time.Second), scope, true
+	}
+	return time.Time{}, "", false
+}
+
+// cooldownWakeTime is the wake time a failed create names: the plugin's
+// marker first, which is the structured answer, then the provider's own
+// error text for origins that predate the marker.
+//
+// The scope comes with it, because the two are different facts: one
+// sandbox asleep is a machine cooldown, a locked account is an instance
+// cooldown, and writing the second where the first belongs locks every
+// machine on the account.
+func cooldownWakeTime(out string, now time.Time) (time.Time, string, bool) {
+	if at, scope, ok := parseCooldownMarker(out, now); ok {
+		return at, scope, true
+	}
+	if at, ok := parseCooldown(out, now); ok {
+		return at, cooldownScopeOf(out), true
+	}
+	return time.Time{}, "", false
+}
+
 // cooldownMessage is what an operator sees when a create is skipped.
 func cooldownMessage(d *config.Doc, instance string, at time.Time, reason string) string {
 	msg := fmt.Sprintf("origin %s is cooling down creation until %s", instance, at.UTC().Format(time.RFC3339))
@@ -304,4 +342,15 @@ func cooldownMessage(d *config.Doc, instance string, at time.Time, reason string
 		msg += ": " + reason
 	}
 	return msg + fmt.Sprintf("\n  the record is %s; delete it to try sooner", cooldownPath(d, instance))
+}
+
+// machineCooldownMessage is what an operator sees when a create is
+// skipped because one machine on the origin is asleep. It names the
+// machine, not the account: the account is fine.
+func machineCooldownMessage(d *config.Doc, machine string, at time.Time, reason string) string {
+	msg := fmt.Sprintf("machine %s is cooling down until %s", machine, at.UTC().Format(time.RFC3339))
+	if reason != "" {
+		msg += ": " + reason
+	}
+	return msg + fmt.Sprintf("\n  the record is %s; delete it to try sooner", cooldownstate.MachinePath(d.Dir, machine))
 }

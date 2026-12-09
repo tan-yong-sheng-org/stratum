@@ -251,6 +251,9 @@ func Doctor(dir string, host string) (*Report, error) {
 	r.Checks = append(r.Checks, doctorTools(d, machines))
 	r.Checks = append(r.Checks, doctorSecrets(d, machines))
 	r.Checks = append(r.Checks, doctorMachines(d, machines))
+	if check, found := doctorCooldownCheck(d, machines); found {
+		r.Checks = append(r.Checks, check)
+	}
 	if check, found := doctorClientLinkCheck(d, machines); found {
 		r.Checks = append(r.Checks, check)
 	}
