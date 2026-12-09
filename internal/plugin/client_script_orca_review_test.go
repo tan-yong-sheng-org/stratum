@@ -281,3 +281,34 @@ func TestOrcaUnlinkNamesTheNumberOfEnvironmentsThatTookTheName(t *testing.T) {
 		}
 	}
 }
+
+func TestOrcaUnlinkTreatsANullEnvironmentIDAsNoEnvironmentID(t *testing.T) {
+	// A JSON null must read as an absent id, not as the text "None".
+	// "None" is not in the environment list, so the record would be
+	// reported as "already gone" - when in fact it names no
+	// environment, and the refusal is the honest answer.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"box"}]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"environment_id":null,"name":"box","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runUnlink(t, "m1")
+	if code != 6 {
+		t.Fatalf("unlink.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "names no Orca environment id") {
+		t.Fatalf("the record with no environment id was not refused: %q", errb)
+	}
+	if strings.Contains(errb, "None") {
+		t.Fatalf("the null id was read as the text None: %q", errb)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment rm") {
+			t.Fatalf("unlink.sh removed an environment the record could not identify: %q", call)
+		}
+	}
+}

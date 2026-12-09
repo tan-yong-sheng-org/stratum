@@ -127,6 +127,10 @@ lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 NAME=""
 RECORDED_ID=""
 HAVE_RECORD=0
+# A JSON null must read as empty, not as the text "None": get(k, "")
+# returns the null itself. An id of "None" is not in the list, so the
+# record would be reported as gone and its name kept, when in fact the
+# record names no environment at all.
 if [ -f "$RECORDED" ]; then
   if ! RECORDED_ID="$(python3 -c 'import json,sys
 try:
@@ -138,7 +142,7 @@ if not isinstance(r, dict):
 machine = r.get("machine")
 if machine and machine != sys.argv[2]:
     raise SystemExit(1)
-print(r.get("environment_id", ""))' "$RECORDED" "$MACHINE" 2>/dev/null)"; then
+print(r.get("environment_id") or "")' "$RECORDED" "$MACHINE" 2>/dev/null)"; then
     echo "UNLINK_FAIL: could not read the link record; it was kept at $RECORDED" >&2
     exit 6
   fi
@@ -152,7 +156,7 @@ if not isinstance(r, dict):
 machine = r.get("machine")
 if machine and machine != sys.argv[2]:
     raise SystemExit(1)
-print(r.get("name", ""))' "$RECORDED" "$MACHINE" 2>/dev/null)"; then
+print(r.get("name") or "")' "$RECORDED" "$MACHINE" 2>/dev/null)"; then
     echo "UNLINK_FAIL: could not read the link record; it was kept at $RECORDED" >&2
     exit 6
   fi
@@ -242,8 +246,6 @@ if recorded_id:
 # removing it would unlink a host that never asked. link.sh always
 # writes an id, so this is a legacy or hand-edited record; it is left
 # alone and the operator is told which one it is.
-if have_record:
-    say("unidentified")
 
 # No record at all, so the name is all there is. It still has to be
 # unambiguous, because with several environments carrying the name one
