@@ -372,3 +372,47 @@ and unknown digests, the `behind` finding with each verb and with both,
 the summary count, the doctor check, the unreadable-lockfile path and
 its interaction with a later drift finding, the update recording, and
 the skipped update. Each new test fails against the pre-change code.
+
+## Machine environment reaches systemd user services (2026-12-09)
+
+Issue #57: `machine.env` is sourced by `.profile`, and a `systemd --user`
+unit is not started by a login shell, so the variables never reached the
+services stratum runs as units.
+
+- `[machines.<m>.systemd_env]` is the opt-in list of variable names that
+  may reach a service. A `secret_env` variable reaches a service only
+  when it is named here; `env_policy` (deny wins over allow) is applied
+  on top, so a denied name is stripped even when opted in. A name with
+  no value fails the apply rather than silently running without it.
+- `[machines.<m>.service_units]` names systemd user units the machine
+  runs that stratum does not own (the magpie daemon, herdr). The kit
+  writes the drop-in but never restarts them.
+- `service_unit` in a component manifest names the unit the component
+  owns (t3 -> `t3code.service`, t3-transport -> `t3-transport.service`).
+  The kit restarts an owned unit so the new values take effect.
+- `apply` and `update` both run the wiring after the components and
+  before the lockfile write, so a failed wiring is retried and never
+  recorded as applied. Component-owned units win over a machine-level
+  name for the same unit, and the restart flag follows ownership.
+- The values land in `~/.config/stratum/systemd.env` (mode 0600), a
+  second copy written in systemd's format - no `export` prefix, because
+  `EnvironmentFile=` reads `export FOO` as a variable literally named
+  "export FOO" (verified against systemd 255 via `systemd-run --user`).
+  Each unit gets `~/.config/systemd/user/<unit>.d/stratum-env.conf`
+  with `EnvironmentFile=%h/.config/stratum/systemd.env`, then
+  `daemon-reload`, then a restart for owned units only. Values never
+  appear in argv, the unit file, or kit output.
+- A machine with no `service_units` and no component `service_unit` gets
+  no file and no drop-in. A machine whose selection comes out empty has
+  its earlier drop-ins removed, so a stale drop-in cannot fail a unit on
+  its next start. `delete --uninstall` removes the drop-ins and the env
+  file with the other kit landings.
+- Hosts with no usable `systemctl --user` (no user D-Bus) skip the whole
+  step quietly, the same guard `t3-transport/install.sh` already uses.
+
+Verified: unit tests cover selection (opt-in, policy deny, missing
+value), the systemd file format against a real user manager when one is
+available (including proof that `export` lines are dropped), the
+drop-in and install/teardown scripts, unit ownership and dedup, config
+validation of both new fields and `service_unit`, and stack merges. Each
+test fails against the pre-change code where a mutation applies.

@@ -80,6 +80,19 @@ type Component struct {
 	Daemon        bool     `toml:"daemon"`
 	Probe         string   `toml:"probe"`
 
+	// ServiceUnit names the systemd user unit this component owns.
+	//
+	// A component that installs a user service declares the unit here,
+	// and the kit then wires the machine's environment into it: the kit
+	// writes an environment drop-in for the unit and restarts it, so the
+	// running service sees the values the machine declared.
+	//
+	// The unit is the component's own, so the restart is the kit's to
+	// make. A unit stratum does not own is named by the machine's
+	// `service_units` instead, and the kit only drops an environment
+	// file into it.
+	ServiceUnit string `toml:"service_unit"`
+
 	// key is the map key this component was registered under (e.g. "pi" or
 	// "user/myagent"). It may differ from Name when the component is
 	// namespaced under the user plugin home.

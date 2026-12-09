@@ -200,17 +200,36 @@ type Machine struct {
 	// Profile names a reusable set of components, agents and origin
 	// defaults this machine inherits. The machine's own fields are the
 	// deltas: they win over the profile's.
-	Profile        string                    `toml:"profile"`
-	Origin         *string                   `toml:"origin"`
-	Address        string                    `toml:"address"`
-	Runtime        string                    `toml:"runtime"`
-	Components     []string                  `toml:"components"`
-	Clients        []string                  `toml:"clients"`
-	DefaultAgent   string                    `toml:"default_agent"`
-	Secrets        []string                  `toml:"secrets"`
-	SecretEnv      map[string]string         `toml:"secret_env"`
-	Env            map[string]string         `toml:"env"`
-	EnvPolicy      *EnvPolicy                `toml:"env_policy"`
+	Profile      string            `toml:"profile"`
+	Origin       *string           `toml:"origin"`
+	Address      string            `toml:"address"`
+	Runtime      string            `toml:"runtime"`
+	Components   []string          `toml:"components"`
+	Clients      []string          `toml:"clients"`
+	DefaultAgent string            `toml:"default_agent"`
+	Secrets      []string          `toml:"secrets"`
+	SecretEnv    map[string]string `toml:"secret_env"`
+	Env          map[string]string `toml:"env"`
+	EnvPolicy    *EnvPolicy        `toml:"env_policy"`
+	// ServiceUnits names systemd user units this machine runs that
+	// stratum does not own. Stratum writes an environment drop-in for
+	// them but never restarts them: restarting a unit the kit does not
+	// own is a heavier action than dropping an environment file into it.
+	//
+	// A unit a component owns is declared by the component, with
+	// `service_unit` in its manifest.
+	ServiceUnits []string `toml:"service_units"`
+	// SystemdEnv names the environment variables that may reach a
+	// systemd-managed service.
+	//
+	// It is an opt-in: a variable the machine declares in `secret_env`
+	// reaches a service only when it is named here. A variable is not
+	// handed to a service by accident, and a machine that names none
+	// hands nothing to any service.
+	//
+	// `env_policy` applies on top of this list, so a denied name is
+	// stripped even when it is named here.
+	SystemdEnv     []string                  `toml:"systemd_env"`
 	Overrides      map[string]map[string]any `toml:"overrides"`
 	OriginSettings map[string]any            `toml:"origin_settings"`
 }

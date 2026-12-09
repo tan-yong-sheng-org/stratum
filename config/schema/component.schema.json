@@ -32,6 +32,12 @@
     "daemon": { "type": "boolean", "default": false },
     "probe": { "type": "string", "description": "Alive check run on the machine by the kit." },
 
+    "service_unit": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+$",
+      "description": "The systemd user unit this component owns. The kit wires the machine's environment into the unit - an environment drop-in plus a restart - so the running service sees the values the machine declared."
+    },
+
     "after": {
       "type": "array",
       "items": { "type": "string" },

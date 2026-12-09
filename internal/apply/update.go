@@ -169,6 +169,13 @@ func updateMachine(d *config.Doc, name string, m config.Machine, steps []plan.St
 	if err := updateComponents(mc, comps, lock, runDir, secretsDir, updateComponent); err != nil {
 		return err
 	}
+	// The systemd environment is wired in after the components update, so
+	// the units the drop-ins name exist by then. An update can change the
+	// values a service reads, so the drop-ins are rewritten and the units
+	// the kit owns are restarted - the same way an apply does it.
+	if err := applySystemdEnv(mc, comps, runDir); err != nil {
+		return fmt.Errorf("systemd environment: %w", err)
+	}
 	if err := lock.Save(mc.d.Dir); err != nil {
 		return fmt.Errorf("record the update in the lockfile: %w", err)
 	}

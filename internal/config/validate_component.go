@@ -62,6 +62,14 @@ func (d *Doc) componentRefs() []Problem {
 		// asks for it has nothing to run.
 		problems = append(problems, ValidateAgentContract(at, c)...)
 
+		// A component that names a systemd unit has to name a plain one.
+		// The name becomes a path the kit builds, so a name with a slash
+		// could write outside the unit's drop-in directory.
+		if c.ServiceUnit != "" && !ValidSystemdUnitName(c.ServiceUnit) {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("service_unit = %q is not a plain systemd unit name", c.ServiceUnit)})
+		}
+
 		switch c.Kind {
 		case KindInstall, KindAgent, KindPackage:
 			if c.Runtime == "bare" && c.Install == "" {

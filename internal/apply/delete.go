@@ -106,6 +106,12 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 		if err := uninstallComponents(mc, d, m, opts.Purge); err != nil {
 			return err
 		}
+		// The systemd drop-ins go with the components: a drop-in pointing at
+		// an env file the kit no longer writes would fail the unit on its
+		// next start.
+		if err := teardownSystemdEnv(mc, systemdUnitsForMachine(machineComponents(d, m), m)); err != nil {
+			return err
+		}
 		// Kit landings (machine.env, receipt) outlive component teardown so
 		// uninstall scripts can still use them; remove them last.
 		if err := teardownKitLandings(mc); err != nil {

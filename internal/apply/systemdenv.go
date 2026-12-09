@@ -1,0 +1,350 @@
+// Wiring the machine's environment into systemd-managed services.
+//
+// A systemd user unit is not started by a login shell, so the `.profile`
+// line that sources `machine.env` never reaches it. The kit therefore
+// writes a second copy of the environment in systemd's own file format
+// and points a drop-in at it.
+//
+// Three rules shape the code.
+//
+// The format is systemd's, not the shell's. `machine.env` holds lines
+// like `export FOO=bar`, because it is sourced by a shell. systemd's
+// `EnvironmentFile=` does not understand `export`: it reads the whole
+// left of the `=` as the variable name, so `export FOO=bar` defines a
+// variable literally named "export FOO" and FOO is never set. The
+// systemd copy is therefore written without `export`, and a value is
+// quoted the way systemd expects.
+//
+// Nothing reaches a service by accident. A variable the machine
+// declares in `secret_env` reaches a service only when the operator
+// names it in `systemd_env`.
+//
+// Secrets stay out of argv and out of the unit file. The drop-in names
+// the file and the file holds the values, so the values never appear in
+// a unit file, in argv, or in anything the kit prints.
+
+package apply
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// kitSystemdEnvFile is the name of the systemd-format copy of the
+// machine's environment, under the kit's landing directory.
+const kitSystemdEnvFile = "systemd.env"
+
+// kitSystemdDropin is the drop-in file name the kit writes into a unit's
+// drop-in directory. It is the same name for every unit, so the kit's
+// files are recognisable and a teardown can find them.
+const kitSystemdDropin = "stratum-env.conf"
+
+// systemdEnvSelection picks the variables that may reach a systemd
+// service.
+//
+// It returns the selected names and their values.
+//
+// The machine's `systemd_env` is the opt-in: only a name listed there is
+// eligible. A name that is not listed is never handed to a service,
+// even when the machine has the value.
+//
+// The machine's `env_policy` applies on top, so a denied name is
+// stripped even when it was opted in. Deny wins over allow, the same way
+// it wins inside the policy itself.
+//
+// A name that is opted in but has no value is an error, not a silent
+// skip: the operator asked for the variable, and a service that quietly
+// runs without it is worse than a failed apply.
+func systemdEnvSelection(d *config.Doc, m config.Machine) ([]string, map[string]string, error) {
+	var names []string
+	values := map[string]string{}
+	for _, name := range m.SystemdEnv {
+		if !envAllowedByPolicy(name, m.EnvPolicy) {
+			continue
+		}
+		if _, ok := m.SecretEnv[name]; !ok {
+			return nil, nil, fmt.Errorf("systemd_env names %s but the machine has no value for it; declare it in secret_env", name)
+		}
+		value, err := systemdEnvValue(d, m, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		names = append(names, name)
+		values[name] = value
+	}
+	sort.Strings(names)
+	return names, values, nil
+}
+
+// envAllowedByPolicy reports whether a variable name survives the
+// machine's env policy.
+//
+// Deny wins over allow. With no allow list every name that is not denied
+// is eligible. With a non-empty allow list only a matching name is.
+func envAllowedByPolicy(name string, policy *config.EnvPolicy) bool {
+	if policy == nil {
+		return true
+	}
+	for _, pattern := range policy.Deny {
+		if globMatch(pattern, name) {
+			return false
+		}
+	}
+	if len(policy.Allow) == 0 {
+		return true
+	}
+	for _, pattern := range policy.Allow {
+		if globMatch(pattern, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// globMatch matches a name against a glob pattern.
+//
+// The patterns are the same syntax the kit already uses for
+// `[kit].redact_env`: `*` matches any run of characters, `?` matches one.
+// A pattern with no wildcard matches exactly.
+func globMatch(pattern, name string) bool {
+	if pattern == "" {
+		return false
+	}
+	if !strings.ContainsAny(pattern, "*?") {
+		return pattern == name
+	}
+	return globMatchHere(pattern, name)
+}
+
+// globMatchHere matches a name against a glob pattern with wildcards.
+//
+// It is a small recursive matcher rather than path.Match, because the
+// kit's patterns are matched against a bare variable name and path.Match
+// treats a "/" as a separator, which a variable name never has but a
+// pattern may still contain.
+func globMatchHere(pattern, name string) bool {
+	if pattern == "" {
+		return name == ""
+	}
+	switch pattern[0] {
+	case '*':
+		// A '*' matches any run of characters, including none.
+		for i := 0; i <= len(name); i++ {
+			if globMatchHere(pattern[1:], name[i:]) {
+				return true
+			}
+		}
+		return false
+	case '?':
+		if name == "" {
+			return false
+		}
+		return globMatchHere(pattern[1:], name[1:])
+	default:
+		if name == "" || name[0] != pattern[0] {
+			return false
+		}
+		return globMatchHere(pattern[1:], name[1:])
+	}
+}
+
+// systemdEnvFile renders the environment as systemd reads it.
+//
+// Each line is `NAME=value`, with the value quoted the way systemd's
+// `EnvironmentFile=` expects: a double-quoted value may span lines, and
+// a backslash inside it escapes the next character. The kit quotes every
+// value, so a value with a space, a quote or a dollar sign survives
+// intact - and a value that begins with a quote character is not
+// mistaken for the quoting itself.
+func systemdEnvFile(values map[string]string, names []string) string {
+	var sb strings.Builder
+	for _, name := range names {
+		sb.WriteString(name)
+		sb.WriteString("=")
+		sb.WriteString(systemdQuote(values[name]))
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// systemdQuote renders a value as a systemd env-file value.
+//
+// The value is wrapped in double quotes, and the characters systemd
+// treats specially inside them are escaped: a backslash, a double quote
+// and a dollar sign. A newline is escaped as a line continuation, which
+// systemd joins back into one value.
+func systemdQuote(value string) string {
+	var sb strings.Builder
+	sb.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '\\':
+			sb.WriteString(`\\`)
+		case '"':
+			sb.WriteString(`\"`)
+		case '$':
+			sb.WriteString(`\$`)
+		case '\n':
+			sb.WriteString(`\` + "\n")
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	sb.WriteByte('"')
+	return sb.String()
+}
+
+// systemdDropin renders the drop-in that points a unit at the env file.
+//
+// It is a drop-in rather than an edit of the unit file, so the component
+// that owns the unit stays the owner of the unit file: the kit writes
+// one file in a directory systemd merges into the unit, and the
+// component's install script keeps owning `foo.service` itself.
+//
+// The path is `%h/.config/stratum/systemd.env`: systemd expands `%h` to
+// the user's home, so the drop-in does not hard-code a path that would
+// be wrong on another host.
+func systemdDropin() string {
+	return "[Service]\n" +
+		"EnvironmentFile=%h/.config/stratum/" + kitSystemdEnvFile + "\n"
+}
+
+// systemdDropinPath is the path of the drop-in the kit writes for a unit,
+// relative to the user's home.
+func systemdDropinPath(unit string) string {
+	return ".config/systemd/user/" + unit + ".d/" + kitSystemdDropin
+}
+
+// systemdInstallScript renders the script that installs the drop-ins.
+//
+// It writes the drop-in for each unit, reloads the manager, and restarts
+// the units the kit owns.
+//
+// The restart is what makes the values reach a running service. Without
+// it the drop-in is written and the unit keeps the environment it was
+// started with.
+//
+// A unit the kit does not own is NOT restarted. Restarting a service
+// stratum did not start is a heavier action than dropping an environment
+// file into it, and the operator can restart it when they choose.
+//
+// The manager may be unavailable - a host with no user D-Bus, which the
+// kit already treats as a normal condition elsewhere. Then there is no
+// unit to reload and no unit to restart, so the script says so and
+// succeeds: the drop-in is still on disk and takes effect the next time
+// the unit is started.
+func systemdInstallScript(units []systemdUnit) string {
+	var sb strings.Builder
+	sb.WriteString("set -e\n")
+	sb.WriteString("dir=\"$HOME/.config/systemd/user\"\n")
+	sb.WriteString("have_manager=0\n")
+	sb.WriteString("if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then\n")
+	sb.WriteString("  have_manager=1\n")
+	sb.WriteString("else\n")
+	sb.WriteString("  echo '[warn] no usable systemd user session; the environment drop-in is in place and applies at the next start' >&2\n")
+	sb.WriteString("fi\n")
+	for _, u := range units {
+		sb.WriteString("dropin=\"$HOME/" + systemdDropinPath(u.name) + "\"\n")
+		sb.WriteString("mkdir -p \"$(dirname \"$dropin\")\"\n")
+		sb.WriteString("cat > \"$dropin\" <<'STRATUM_EOF'\n")
+		sb.WriteString(systemdDropin())
+		sb.WriteString("STRATUM_EOF\n")
+		sb.WriteString("chmod 600 \"$dropin\"\n")
+		sb.WriteString("echo \"[ok] environment drop-in for " + u.name + "\"\n")
+	}
+	if len(units) > 0 {
+		sb.WriteString("if [ \"$have_manager\" = 1 ]; then\n")
+		sb.WriteString("  systemctl --user daemon-reload\n")
+		for _, u := range units {
+			if !u.restart {
+				continue
+			}
+			sb.WriteString("  systemctl --user restart " + u.name + " >/dev/null 2>&1 || true\n")
+		}
+		sb.WriteString("fi\n")
+	}
+	return sb.String()
+}
+
+// systemdUnit is one unit the kit wires the environment into.
+type systemdUnit struct {
+	// name is the unit name, for example "t3-transport.service".
+	name string
+	// restart says whether the kit restarts the unit. It is true for a
+	// unit a component owns and false for a unit the machine only names.
+	restart bool
+}
+
+// systemdTeardownScript renders the script that removes the kit's
+// drop-ins.
+//
+// It removes the drop-in files the kit wrote and reloads the manager.
+// It does not restart anything: a removed drop-in does not take effect
+// until the unit is next started, and restarting a unit on the way out
+// would be a change the teardown was not asked for.
+func systemdTeardownScript(units []systemdUnit) string {
+	var sb strings.Builder
+	sb.WriteString("set -e\n")
+	for _, u := range units {
+		sb.WriteString("rm -f \"$HOME/" + systemdDropinPath(u.name) + "\"\n")
+		sb.WriteString("rmdir \"$HOME/.config/systemd/user/" + u.name + ".d\" 2>/dev/null || true\n")
+	}
+	if len(units) > 0 {
+		sb.WriteString("if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then\n")
+		sb.WriteString("  systemctl --user daemon-reload || true\n")
+		sb.WriteString("fi\n")
+	}
+	return sb.String()
+}
+
+// systemdUnitsForMachine collects the units the kit wires the environment
+// into, from the components the machine runs and the units the machine
+// names.
+//
+// A component that owns a unit contributes it, and the kit restarts it:
+// the component installed the service, so the component's own state is
+// what the restart picks up.
+//
+// A unit the machine names contributes a drop-in and no restart.
+//
+// The same unit named twice - once by a component and once by the
+// machine - is one unit, and it is restarted, because a component owns
+// it.
+func systemdUnitsForMachine(comps []*config.Component, m config.Machine) []systemdUnit {
+	seen := map[string]bool{}
+	var units []systemdUnit
+	add := func(unit string, restart bool) {
+		if unit == "" || seen[unit] {
+			return
+		}
+		seen[unit] = true
+		units = append(units, systemdUnit{name: unit, restart: restart})
+	}
+	for _, c := range comps {
+		if c == nil {
+			continue
+		}
+		add(c.ServiceUnit, true)
+	}
+	for _, unit := range m.ServiceUnits {
+		add(unit, false)
+	}
+	sort.Slice(units, func(i, j int) bool { return units[i].name < units[j].name })
+	return units
+}
+
+// systemdEnvValue resolves the value of one environment variable for the
+// systemd file.
+//
+// The value comes from the machine's `secret_env`, resolved through the
+// secret registry, so the value never appears in the kit's own output.
+func systemdEnvValue(d *config.Doc, m config.Machine, name string) (string, error) {
+	secretName, ok := m.SecretEnv[name]
+	if !ok {
+		return "", fmt.Errorf("no secret for %s", name)
+	}
+	return resolveSecret(d, secretName)
+}
