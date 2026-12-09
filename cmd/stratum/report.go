@@ -308,12 +308,17 @@ func clientLinkCell(links []status.ClientLinkHealth) string {
 	parts := make([]string, 0, len(links))
 	for _, link := range links {
 		word := "unknown"
-		switch link.State {
-		case status.ClientLinkNotLinked:
+		switch {
+		case link.State == status.ClientLinkNotLinked:
 			word = "not linked"
-		case status.ClientLinkPresent:
+		case link.Expired:
+			// An expired link is still present in the list, but it no
+			// longer works, so "linked" would hide the one thing the
+			// operator needs to see.
+			word = "expired"
+		case link.State == status.ClientLinkPresent:
 			word = "linked"
-		case status.ClientLinkMissing:
+		case link.State == status.ClientLinkMissing:
 			word = "missing"
 		}
 		parts = append(parts, link.Client+" "+word)
@@ -334,13 +339,15 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 	}
 	for _, link := range m.ClientLinks {
 		// The label carries the severity, so it has to agree with
-		// settleLinks: a missing environment is drift, a live peer that
-		// cannot be reached is a failure, and an unverifiable link is
-		// neither.
+		// settleLinks: a missing environment and an expired link are
+		// drift, a live peer that cannot be reached is a failure, and an
+		// unverifiable link is neither.
 		label := "client-link"
 		switch {
 		case link.State == status.ClientLinkMissing:
 			label = "link-missing"
+		case link.Expired:
+			label = "link-expired"
 		case status.LinkUnreachable(link.EnvironmentStatus):
 			label = "link-unreachable"
 		case link.State == status.ClientLinkUnknown:
@@ -488,7 +495,7 @@ func factColor(label string) string {
 	switch label {
 	case "blocked", "probe":
 		return "red"
-	case "drift", "note", "unapplied", "link-missing", "link-unknown":
+	case "drift", "note", "unapplied", "link-missing", "link-unknown", "link-expired":
 		return "yellow"
 	case "link-unreachable":
 		return "red"
