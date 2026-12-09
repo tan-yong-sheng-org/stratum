@@ -48,6 +48,56 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 6
 fi
 
+# Serialize with link.sh. An unlink that runs while a link is in flight
+# could remove the record a link is about to write, or remove an
+# environment a link just registered. The lock key is the machine name,
+# the same key link.sh uses, so the two scripts exclude each other per
+# machine. The primitive and the fallback mirror link.sh.
+LOCK_KEY="$MACHINE"
+if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
+  echo "UNLINK_FAIL: cannot create the link record directory $LINKS_DIR" >&2
+  exit 6
+fi
+
+busy() {
+  echo "UNLINK_FAIL: another link or unlink for '$LOCK_KEY' is already running; wait for it to finish" >&2
+  exit 6
+}
+
+if command -v flock >/dev/null 2>&1; then
+  LOCK_FILE="$LINKS_DIR/.$LOCK_KEY.flock"
+  { exec 9>>"$LOCK_FILE"; } 2>/dev/null || {
+    echo "UNLINK_FAIL: cannot open the link lock $LOCK_FILE" >&2
+    exit 6
+  }
+  flock -n 9 || busy
+else
+  LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
+  lock_acquire() {
+    local pid moved moved_pid
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+      return 0
+    fi
+    pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null && return 1
+    moved="$LOCK_DIR.stale.$$"
+    mv "$LOCK_DIR" "$moved" 2>/dev/null || return 1
+    moved_pid="$(cat "$moved/pid" 2>/dev/null)"
+    if [ "$moved_pid" != "$pid" ]; then
+      mv "$moved" "$LOCK_DIR" 2>/dev/null || true
+      return 1
+    fi
+    rm -rf "$moved" 2>/dev/null
+    mkdir "$LOCK_DIR" 2>/dev/null || return 1
+    echo $$ >"$LOCK_DIR/pid" 2>/dev/null
+    return 0
+  }
+  lock_acquire || busy
+  trap 'rm -rf "$LOCK_DIR" 2>/dev/null' EXIT
+fi
+
 # Resolve the selector: the recorded id first, then the recorded name,
 # then the machine name.
 SELECTOR=""

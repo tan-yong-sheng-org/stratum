@@ -67,7 +67,7 @@ export PATH="$HOME/.local/bin:$PATH"
 # way the t3 client does, so a diagnostic is never mistaken for the offer.
 LINE=""
 INPUT=""
-while IFS= read -r l; do
+while IFS= read -r l || [ -n "$l" ]; do
   case "$l" in
     *"$(printf '\t')"*) LINE="$l"; break ;;
   esac
@@ -91,7 +91,16 @@ if [ -z "$PAIR_URL" ]; then
 fi
 
 case "$PAIR_URL" in
-  orca://pair?code=*) ;;
+  orca://pair\?code=*)
+    # The code is everything after "code=". It is what the CLI quotes
+    # when it rejects a code, so it is what has to be kept out of any
+    # message. It is never printed.
+    PAIR_CODE="${PAIR_URL#orca://pair?code=}"
+    if [ -z "$PAIR_CODE" ]; then
+      echo "LINK_FAIL: the pairing URL carries no pairing code" >&2
+      exit 6
+    fi
+    ;;
   *)
     echo "LINK_FAIL: the pairing URL is not an Orca pairing code" >&2
     exit 6
@@ -161,7 +170,7 @@ busy() {
 
 if command -v flock >/dev/null 2>&1; then
   LOCK_FILE="$LINKS_DIR/.$LOCK_KEY.flock"
-  exec 9>>"$LOCK_FILE" 2>/dev/null || {
+  { exec 9>>"$LOCK_FILE"; } 2>/dev/null || {
     echo "LINK_FAIL: cannot open the link lock $LOCK_FILE" >&2
     exit 6
   }
@@ -182,7 +191,7 @@ else
   # version, and neither is proof that the owner is gone.
   LOCK_DIR="$LINKS_DIR/.$LOCK_KEY.lock"
   lock_acquire() {
-    local pid moved
+    local pid moved moved_pid
     if mkdir "$LOCK_DIR" 2>/dev/null; then
       echo $$ >"$LOCK_DIR/pid" 2>/dev/null
       return 0
@@ -190,8 +199,19 @@ else
     pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
     kill -0 "$pid" 2>/dev/null && return 1
+    # Two runs can judge the same dead pid stale at the same time. Rename is
+    # atomic, so only one moves the directory, but the loser can resume after
+    # the winner has put a FRESH lock back, and a plain mv would then move
+    # that fresh lock away. Re-read the pid inside the moved directory: if it
+    # is not the dead pid we judged, the lock is someone else's fresh one and
+    # goes straight back.
     moved="$LOCK_DIR.stale.$$"
     mv "$LOCK_DIR" "$moved" 2>/dev/null || return 1
+    moved_pid="$(cat "$moved/pid" 2>/dev/null)"
+    if [ "$moved_pid" != "$pid" ]; then
+      mv "$moved" "$LOCK_DIR" 2>/dev/null || true
+      return 1
+    fi
     rm -rf "$moved" 2>/dev/null
     mkdir "$LOCK_DIR" 2>/dev/null || return 1
     echo $$ >"$LOCK_DIR/pid" 2>/dev/null
@@ -292,10 +312,12 @@ if mine is not None:
         print("already\t%s\t%s" % (mine.get("id") or "", mine.get("name") or ""))
 elif holder is not None:
     # No record for this machine, but the label is taken. It could be an
-    # entry for this same host that was registered outside stratum, or an
-    # entry for a different host. Refuse either way: replacing it silently
-    # would point the wrong host at this pairing.
-    print("conflict\t%s\t%s" % (holder.get("id") or "", holder.get("name") or ""))
+    # entry for this same host that was registered outside stratum (or whose
+    # record was lost), or an entry for a different host. Refuse either way:
+    # replacing it silently would point the wrong host at this pairing. This
+    # is reported separately from a conflict with a recorded machine, because
+    # the remedy differs: here the operator may need to remove an orphan.
+    print("conflict-self\t%s\t%s" % (holder.get("id") or "", holder.get("name") or ""))
 else:
     print("add\t\t")
 PY
@@ -307,12 +329,25 @@ EOF
 
 case "$ACTION" in
   conflict)
-    echo "LINK_FAIL: the name '$LABEL' is already used by another Orca server; choose another label" >&2
+    echo "LINK_FAIL: the name '$LABEL' is already used by another Orca server (environment '${EXISTING_NAME:-unnamed}', id '${EXISTING_ID:-unknown}'); choose another label" >&2
+    exit 6
+    ;;
+  conflict-self)
+    echo "LINK_FAIL: the name '$LABEL' is already used by Orca environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}'), and this host has no link record for it." >&2
+    echo "    If that environment is this host's, remove it in Orca and retry; otherwise choose another label." >&2
     exit 6
     ;;
   already)
-    echo "LINK_FAIL: this host is already linked in Orca. Its environment was kept, and the pairing code was not used." >&2
+    echo "LINK_FAIL: this host is already linked in Orca as '${EXISTING_NAME:-$EXISTING_ID}'. Its environment was kept, and the pairing code was not used." >&2
     echo "    Remove the existing environment in Orca, then retry the Stratum link." >&2
+    exit 6
+    ;;
+  add) ;;
+  *)
+    # An empty or unknown decision means the environment list could not be
+    # interpreted. Adding anyway could spend the single-use code against a
+    # host that is already linked, so this fails closed.
+    echo "LINK_FAIL: could not decide whether '$LABEL' is already linked; the pairing code was not used" >&2
     exit 6
     ;;
 esac
@@ -334,14 +369,32 @@ print((((d.get("result") or {}).get("environment") or {}).get("id")) or "")
 ' 2>/dev/null
 }
 
-env_ok() {  # $1 = JSON envelope
+env_ok() {  # $1 = JSON envelope -> yes | no | unknown
   printf '%s' "$1" | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
-    print("no"); raise SystemExit
-print("yes" if d.get("ok") is True else "no")
+    print("unknown"); raise SystemExit
+ok = d.get("ok")
+if ok is True:
+    print("yes")
+elif ok is False:
+    print("no")
+else:
+    print("unknown")
+' 2>/dev/null
+}
+
+env_ids() {  # $1 = JSON envelope -> space-separated environment ids
+  printf '%s' "$1" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit
+print(" ".join(str(e.get("id")) for e in ((d.get("result") or {}).get("environments") or [])
+             if isinstance(e, dict) and e.get("id")))
 ' 2>/dev/null
 }
 
@@ -358,21 +411,67 @@ print(((d.get("error") or {}).get("message")) or "")
 
 ADD_OUT="$("$ORCA_BIN" environment add --name "$LABEL" --pairing-code "$PAIR_URL" --json 2>/dev/null)"
 ADD_RC=$?
+ADD_OK="$(env_ok "$ADD_OUT")"
 
-if [ "$ADD_RC" -ne 0 ] || [ "$(env_ok "$ADD_OUT")" != "yes" ]; then
+if [ "$ADD_RC" -ne 0 ] || [ "$ADD_OK" != "yes" ]; then
   ERR="$(err_msg "$ADD_OUT")"
-  # A CLI error can quote the rejected argument, and the argument here is
-  # the pairing code. Never print it.
-  ERR="$(printf '%s' "$ERR" | python3 -c '
-import sys
-print(sys.stdin.read().replace(sys.argv[1], "[redacted]"))
-' "$PAIR_URL" 2>/dev/null)"
-  echo "LINK_FAIL: could not register the Orca environment as '$LABEL': ${ERR:-orca-ide environment add failed}" >&2
+  # A CLI error can quote the rejected credential, either as the whole
+  # URL or as the bare code. Neither may reach the operator's logs (the
+  # kit captures this script's stderr and puts it in the apply log), so
+  # both are replaced before the message is printed. The replacement is
+  # done in the shell, not in a child process, so the code does not
+  # land on a second command line either.
+  ERR="${ERR//"$PAIR_URL"/[redacted]}"
+  ERR="${ERR//"$PAIR_CODE"/[redacted]}"
+  EXTRA=""
+  if [ "$ADD_OK" = "yes" ]; then
+    # The envelope says the add succeeded but the CLI exited non-zero. The
+    # environment exists and its id is in the envelope, so it can be removed
+    # safely, exactly as the record-write path does below.
+    ENV_ID="$(env_id "$ADD_OUT")"
+    if [ -n "$ENV_ID" ]; then
+      if "$ORCA_BIN" environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
+        echo "    [warn] the add reported success but exited $ADD_RC; removed the Orca environment $ENV_ID it registered" >&2
+      else
+        echo "    [warn] the add reported success but exited $ADD_RC; remove the Orca environment $ENV_ID by hand" >&2
+      fi
+    else
+      EXTRA="; the add reported success but carried no environment id, so an Orca environment named '$LABEL' may exist that no record points at"
+    fi
+  elif [ "$ADD_OK" != "no" ]; then
+    # ok:false is an explicit refusal, so Orca registered nothing. Any other
+    # outcome is unknown: the CLI may have registered the environment and
+    # then failed to report it. Re-list and name a suspect, so an environment
+    # no record points at is visible instead of silent. It is not removed
+    # here: an id found by a name lookup cannot be proven to be this run's,
+    # and removing another writer's environment would break a link the
+    # operator did not ask to break.
+    SUSPECT="$("$ORCA_BIN" environment list --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit
+label = sys.argv[1]
+before = set(sys.argv[2].split())
+for e in (d.get("result") or {}).get("environments") or []:
+    if isinstance(e, dict) and e.get("name") == label:
+        eid = e.get("id") or ""
+        if eid and eid not in before:
+            print(eid); break
+' "$LABEL" "$(env_ids "$LIST_JSON")" 2>/dev/null)"
+    if [ -n "$SUSPECT" ]; then
+      EXTRA="; Orca may hold environment $SUSPECT named '$LABEL' that no Stratum record points at - check Orca and remove it if it is unwanted"
+    fi
+  fi
+  echo "LINK_FAIL: could not register the Orca environment as '$LABEL': ${ERR:-orca-ide environment add failed}${EXTRA}" >&2
   exit 6
 fi
 
 ENV_ID="$(env_id "$ADD_OUT")"
+ENV_ID_FROM_ENVELOPE=1
 if [ -z "$ENV_ID" ]; then
+  ENV_ID_FROM_ENVELOPE=0
   # The add succeeded but the envelope carried no id. The environment
   # exists in Orca, so it has to be found there: an entry that was not
   # registered would leave an Orca entry that no later unlink can target.
@@ -390,14 +489,12 @@ print("")
 ' "$LABEL" 2>/dev/null)"
 fi
 if [ -z "$ENV_ID" ]; then
-  # Neither the envelope nor the list names it. The name was free before
-  # the add, so anything now holding it is the entry this run created.
-  echo "LINK_FAIL: the environment was registered but could not be identified" >&2
-  if "$ORCA_BIN" environment rm --environment "$LABEL" --json >/dev/null 2>&1; then
-    echo "    [ok] removed the environment that could not be recorded" >&2
-  else
-    echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2
-  fi
+  # Neither the envelope nor the list names it. The environment cannot
+  # be identified, so it cannot be removed safely: a name-keyed remove
+  # could delete an entry another writer (the Orca app, another link)
+  # created in the meantime. Report it and leave it to the operator.
+  echo "LINK_FAIL: the environment was registered as '$LABEL' but could not be identified" >&2
+  echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2
   exit 6
 fi
 
@@ -411,30 +508,35 @@ echo "    [ok] registered Orca environment '$LABEL' ($ENV_ID)"
 if [ -n "$MACHINE" ]; then
   RECORD_OK=0
   if mkdir -p "$LINKS_DIR" 2>/dev/null; then
-    TMP="$(mktemp "$LINKS_DIR/.$MACHINE.XXXXXX" 2>/dev/null)"
-    if [ -n "$TMP" ]; then
-      if python3 - "$TMP" "$ENV_ID" "$LABEL" "$ENDPOINT" "$MACHINE" <<'PY'
-import json, os, sys
+    # The temp file is created and written by python itself, on a file
+    # descriptor it holds open. It is never reopened by name, so nothing
+    # can be swapped in between the create and the write.
+    TMP="$(LINKS_DIR="$LINKS_DIR" python3 - "$ENV_ID" "$LABEL" "$ENDPOINT" "$MACHINE" <<'PY'
+import json, os, sys, tempfile
 
-path, env_id, label, endpoint, machine = sys.argv[1:6]
+env_id, label, endpoint, machine = sys.argv[1:5]
 doc = {
     "environment_id": env_id,
     "name": label,
     "endpoint": endpoint,
     "machine": machine,
 }
-with open(path, "w") as fh:
-    json.dump(doc, fh, indent=2)
-    fh.write("\n")
-os.chmod(path, 0o600)
+fd, path = tempfile.mkstemp(dir=os.environ["LINKS_DIR"], prefix=".%s." % machine)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(doc, fh, indent=2)
+        fh.write("\n")
+    os.chmod(path, 0o600)
+except Exception:
+    os.unlink(path)
+    raise SystemExit(1)
+print(path)
 PY
-      then
-        if mv "$TMP" "$LINKS_DIR/$MACHINE.json"; then
-          RECORD_OK=1
-          echo "    [ok] recorded Orca environment id for $MACHINE"
-        else
-          rm -f "$TMP"
-        fi
+)"
+    if [ -n "$TMP" ]; then
+      if mv "$TMP" "$LINKS_DIR/$MACHINE.json"; then
+        RECORD_OK=1
+        echo "    [ok] recorded Orca environment id for $MACHINE"
       else
         rm -f "$TMP"
       fi
@@ -442,8 +544,16 @@ PY
   fi
   if [ "$RECORD_OK" -ne 1 ]; then
     echo "LINK_FAIL: the environment was registered, but its link record could not be saved; removing the new environment" >&2
-    if ! "$ORCA_BIN" environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
-      echo "    [warn] could not remove the Orca environment $ENV_ID; remove it by hand" >&2
+    # Only an environment this run's own add reported can be removed
+    # safely. An id found by name lookup could belong to an entry
+    # another writer created, and removing that would break a link the
+    # operator did not ask to break.
+    if [ "$ENV_ID_FROM_ENVELOPE" -eq 1 ]; then
+      if ! "$ORCA_BIN" environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
+        echo "    [warn] could not remove the Orca environment $ENV_ID; remove it by hand" >&2
+      fi
+    else
+      echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2
     fi
     exit 6
   fi
