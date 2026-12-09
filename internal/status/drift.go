@@ -13,6 +13,7 @@
 package status
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -47,6 +48,11 @@ const (
 	// merged fix to a component's install script leaves every host
 	// reporting "unchanged" and "no drift" until somebody notices.
 	DriftBehind DriftKind = "behind"
+	// DriftUnknownLockfile means the machine's lockfile is in a format
+	// this kit does not understand, so what the host runs is unknown.
+	// It is a finding about that machine, not a reason to report
+	// nothing about the rest of the fleet.
+	DriftUnknownLockfile DriftKind = "unknown lockfile"
 )
 
 // Drift is one finding about one machine.
@@ -64,6 +70,35 @@ type DriftReport struct {
 
 // Has reports whether any drift was found.
 func (r *DriftReport) Has() bool { return len(r.Findings) > 0 }
+
+// unknownLockfile turns a lockfile this kit cannot read into a finding
+// about that machine.
+//
+// The lockfile is left alone: a kit that understands the version can
+// still read it. What matters for the report is that the machine's state
+// is UNKNOWN - not that it is clean, and not that the whole fleet
+// cannot be reported.
+func unknownLockfile(machine string, err error) *Drift {
+	var version *lockfile.UnknownVersionError
+	if errors.As(err, &version) {
+		return &Drift{
+			Machine:   machine,
+			Component: "(all)",
+			Kind:      DriftUnknownLockfile,
+			Detail:    "lockfile is in a format this kit does not understand: " + version.Error(),
+		}
+	}
+	var format *lockfile.UnknownFormatError
+	if errors.As(err, &format) {
+		return &Drift{
+			Machine:   machine,
+			Component: "(all)",
+			Kind:      DriftUnknownLockfile,
+			Detail:    "lockfile is in a format this kit does not understand: " + format.Error(),
+		}
+	}
+	return nil
+}
 
 // Lines renders the drift report as human-readable lines.
 func (r *DriftReport) Lines() []string {
@@ -137,6 +172,14 @@ func checkDrift(d *config.Doc, host string, cache *codeHashCache) (*DriftReport,
 	for _, name := range machines {
 		lock, err := lockfile.Load(d.Dir, name)
 		if err != nil {
+			// A lockfile this kit cannot read is a finding about THAT
+			// machine, not a reason to abandon the whole fleet. A newer
+			// kit's lockfile on one host must not make `stratum status`
+			// and `doctor` say nothing about every other host.
+			if unknown := unknownLockfile(name, err); unknown != nil {
+				rep.Findings = append(rep.Findings, *unknown)
+				continue
+			}
 			return nil, err
 		}
 		m := d.Config.Machines[name]
@@ -362,7 +405,7 @@ func (r *DriftReport) DriftSummary() string {
 		counts[f.Kind]++
 	}
 	var parts []string
-	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftBehind, DriftStale, DriftInvalidationOwed} {
+	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftBehind, DriftStale, DriftInvalidationOwed, DriftUnknownLockfile} {
 		if counts[kind] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[kind], kind))
 		}

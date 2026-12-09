@@ -2,6 +2,7 @@ package apply
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -198,9 +199,19 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 // uninstalled. The file stays: the machine still exists, and an empty
 // lockfile says "nothing is applied" honestly, which is different from
 // "no record".
+//
+// A lockfile in a format this kit does not understand is removed instead
+// of emptied. The components are already uninstalled, so the records in
+// it are stale either way, and the uninstall itself has succeeded - failing
+// here would report a failed uninstall after the work was done. Removing
+// the file leaves the machine honestly unrecorded, and a newer kit can
+// write a fresh one.
 func clearLockfile(configDir, machine string, m config.Machine) error {
 	lock, err := lockfile.Load(configDir, machine)
 	if err != nil {
+		if unknownLockfileFormat(err) {
+			return removeLockfile(configDir, machine)
+		}
 		return err
 	}
 	if lock == nil {
@@ -208,6 +219,15 @@ func clearLockfile(configDir, machine string, m config.Machine) error {
 	}
 	lock.Components = map[string]lockfile.Record{}
 	return lock.Save(configDir)
+}
+
+// unknownLockfileFormat reports whether a lockfile load failed because
+// the file is not a format this kit understands, as opposed to a missing
+// file or a filesystem error.
+func unknownLockfileFormat(err error) bool {
+	var version *lockfile.UnknownVersionError
+	var format *lockfile.UnknownFormatError
+	return errors.As(err, &version) || errors.As(err, &format)
 }
 
 // removeLockfile deletes a machine's lockfile. A missing lockfile is not an

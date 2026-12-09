@@ -32,6 +32,47 @@ import (
 // recognise it treats the lockfile as unknown rather than as a match.
 const LockVersion = 1
 
+// UnknownVersionError says a lockfile declares a format version this kit
+// does not recognise.
+//
+// The lockfile records what the kit applied. A kit that cannot read the
+// format cannot know what the records mean, so treating such a file as
+// ordinary records would let the kit claim a fleet is up to date when it
+// has no idea what the fleet runs. The file is left alone: a kit that
+// understands the version can still read it.
+type UnknownVersionError struct {
+	// Path is the lockfile that could not be read.
+	Path string
+	// Version is the version the file declares.
+	Version int
+	// Known is the version this kit understands.
+	Known int
+}
+
+func (e *UnknownVersionError) Error() string {
+	return fmt.Sprintf("%s: lockfile version %d is not one this kit understands (%d)",
+		e.Path, e.Version, e.Known)
+}
+
+// UnknownFormatError says a lockfile could not be decoded as this kit's
+// lockfile format.
+//
+// The version check runs only after the TOML decodes, so a file whose
+// shape changed under a compatible-looking version still has to be
+// treated as unknown rather than as ordinary records.
+type UnknownFormatError struct {
+	// Path is the lockfile that could not be read.
+	Path string
+	// Err is the decode failure.
+	Err error
+}
+
+func (e *UnknownFormatError) Error() string {
+	return fmt.Sprintf("%s: lockfile could not be decoded: %v", e.Path, e.Err)
+}
+
+func (e *UnknownFormatError) Unwrap() error { return e.Err }
+
 // Record is one applied component.
 type Record struct {
 	// Component is the component's name, the key under components/.
@@ -117,6 +158,12 @@ func Path(configDir, machine string) string {
 // Load reads the lockfile for a machine. A missing lockfile is not an
 // error: it means the machine has never been applied, which is a fact the
 // caller may want to report, not a failure.
+//
+// A lockfile written in a format this kit does not understand is an
+// error, not a record. The version says what the records MEAN, so a kit
+// that cannot read the version cannot know what it is looking at, and
+// treating the file as ordinary records would let the kit report a fleet
+// as up to date when it has no idea what the fleet runs.
 func Load(configDir, machine string) (*Lock, error) {
 	data, err := os.ReadFile(Path(configDir, machine))
 	if os.IsNotExist(err) {
@@ -127,7 +174,17 @@ func Load(configDir, machine string) (*Lock, error) {
 	}
 	var l Lock
 	if err := toml.Unmarshal(data, &l); err != nil {
-		return nil, fmt.Errorf("%s: %w", Path(configDir, machine), err)
+		return nil, &UnknownFormatError{
+			Path: Path(configDir, machine),
+			Err:  err,
+		}
+	}
+	if l.Version != LockVersion {
+		return nil, &UnknownVersionError{
+			Path:    Path(configDir, machine),
+			Version: l.Version,
+			Known:   LockVersion,
+		}
 	}
 	if l.Components == nil {
 		l.Components = map[string]Record{}

@@ -357,7 +357,13 @@ func markInvalidationOwed(lock *lockfile.Lock, component string) {
 func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*lockfile.Lock, error) {
 	lock, err := lockfile.Load(d.Dir, name)
 	if err != nil {
-		return nil, err
+		// A host the origin just created is empty by definition, so a
+		// lockfile this kit cannot read has no usable record to keep. The
+		// fresh lockfile below replaces it instead of leaving the new host
+		// unapplyable.
+		if !created || !unknownLockfileFormat(err) {
+			return nil, err
+		}
 	}
 	if created {
 		lock = &lockfile.Lock{Machine: name}

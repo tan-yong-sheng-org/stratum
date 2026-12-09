@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 )
 
 func testDoc(t *testing.T) *config.Doc {
@@ -123,5 +124,86 @@ func TestDeleteUninstallOnlyIsAllowedOnAdoptedMachine(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "adopted") {
 		t.Fatalf("adopted machine wrongly refused for uninstall-only: %v", err)
+	}
+}
+
+// An uninstall empties the lockfile because the components are gone. A
+// lockfile in a format this kit does not understand cannot be emptied
+// safely, and the uninstall has already happened, so the file is removed
+// instead of failing a run whose work succeeded.
+func TestClearLockfileRemovesAnUnknownVersionLockfile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(lockfile.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `
+version = 999
+machine = "box"
+origin = "work"
+kit_version = 1
+updated_at = "2026-01-01T00:00:00Z"
+
+[components.pi]
+component = "pi"
+kind = "agent"
+axis = "components"
+config_hash = "abc"
+applied_at = "2026-01-01T00:00:00Z"
+`
+	path := lockfile.Path(dir, "box")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origin := "work"
+	if err := clearLockfile(dir, "box", config.Machine{Origin: &origin}); err != nil {
+		t.Fatalf("clearLockfile failed on an unknown lockfile: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the unknown lockfile was left behind: %v", err)
+	}
+}
+
+// A lockfile that cannot even be decoded is also unknown. The uninstall
+// already happened, so the file is removed rather than failing the run.
+func TestClearLockfileRemovesAnUndecodableLockfile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(lockfile.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := lockfile.Path(dir, "box")
+	if err := os.WriteFile(path, []byte("version = ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origin := "work"
+	if err := clearLockfile(dir, "box", config.Machine{Origin: &origin}); err != nil {
+		t.Fatalf("clearLockfile failed on an undecodable lockfile: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the undecodable lockfile was left behind: %v", err)
+	}
+}
+
+// A lockfile in the current format is emptied, not removed. The file
+// stays, because the machine still exists.
+func TestClearLockfileEmptiesACurrentLockfile(t *testing.T) {
+	dir := t.TempDir()
+	lock := &lockfile.Lock{Machine: "box"}
+	lock.Set(lockfile.Record{Component: "pi"})
+	if err := lock.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	origin := "work"
+	if err := clearLockfile(dir, "box", config.Machine{Origin: &origin}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := lockfile.Load(dir, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		t.Fatal("the lockfile was removed instead of emptied")
+	}
+	if len(got.Components) != 0 {
+		t.Fatalf("the lockfile still records %d component(s)", len(got.Components))
 	}
 }
