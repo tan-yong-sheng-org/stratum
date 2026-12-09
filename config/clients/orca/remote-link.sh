@@ -11,8 +11,12 @@
 # using. On a host where Orca was installed by hand, start the runtime
 # first, for example:
 #
-#   orca-ide serve --bind 0.0.0.0 --json          # one-off, foreground
-#   orca-ide serve service install                # once: the background service
+#   orca-ide serve --json                      # one-off, foreground
+#   orca-ide serve service install             # once: the background service
+#
+# The bind address is the operator's choice: `serve` listens on the
+# interface the paired client has to reach. The plugin does not start the
+# runtime, so it never opens a listening socket of its own.
 #
 # What it does here:
 #   1. checks the orca-ide CLI is installed
