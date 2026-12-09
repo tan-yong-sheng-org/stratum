@@ -311,6 +311,13 @@ func clientLinkCell(links []status.ClientLinkHealth) string {
 		switch {
 		case link.State == status.ClientLinkNotLinked:
 			word = "not linked"
+		case link.State == status.ClientLinkMissing:
+			word = "missing"
+		case status.LinkUnreachable(link.EnvironmentStatus):
+			// The peer cannot be reached, which is a failure now, not
+			// merely an out-of-date deadline. It has to outrank expiry
+			// here too, so the cell and the detail facts agree.
+			word = "unreachable"
 		case link.Expired:
 			// An expired link is still present in the list, but it no
 			// longer works, so "linked" would hide the one thing the
@@ -318,8 +325,6 @@ func clientLinkCell(links []status.ClientLinkHealth) string {
 			word = "expired"
 		case link.State == status.ClientLinkPresent:
 			word = "linked"
-		case link.State == status.ClientLinkMissing:
-			word = "missing"
 		}
 		parts = append(parts, link.Client+" "+word)
 	}

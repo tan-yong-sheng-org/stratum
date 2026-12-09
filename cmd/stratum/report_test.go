@@ -65,3 +65,31 @@ func TestLinkLabelMatchesSeverity(t *testing.T) {
 		}
 	}
 }
+
+// TestClientLinkCellAgreesWithSeverity pins the table cell to the same
+// precedence the detail facts use: a peer that cannot be reached is a
+// failure and outranks an expired deadline, so the cell and the facts
+// never give the same link two different severities.
+func TestClientLinkCellAgreesWithSeverity(t *testing.T) {
+	links := []status.ClientLinkHealth{
+		{Client: "t3", State: status.ClientLinkNotLinked},
+		{Client: "t3", State: status.ClientLinkMissing},
+		{Client: "t3", State: status.ClientLinkPresent, EnvironmentStatus: "unreachable"},
+		{Client: "t3", State: status.ClientLinkPresent, Expired: true},
+		{Client: "t3", State: status.ClientLinkPresent, Expired: true, EnvironmentStatus: "unreachable"},
+		{Client: "t3", State: status.ClientLinkPresent},
+	}
+	want := []string{
+		"t3 not linked", "t3 missing", "t3 unreachable",
+		"t3 expired", "t3 unreachable", "t3 linked",
+	}
+	got := strings.Split(clientLinkCell(links), ", ")
+	if len(got) != len(want) {
+		t.Fatalf("clientLinkCell = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("cell %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
