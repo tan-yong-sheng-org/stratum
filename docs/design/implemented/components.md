@@ -295,9 +295,12 @@ Two limits of that idempotency are handled rather than hidden:
   root - a declaration with a trailing slash, or a $HOME that is a
   symlink, would otherwise miss and fail a converged host. The
   resolution is portable: `realpath -m` is a GNU flag that BSD realpath
-  (macOS) does not have, so the directory is resolved through its
-  parent when it does not exist yet, and the missing tail is carried
-  along unchanged.
+  (macOS) does not have, so the script resolves the path with `realpath`
+  when the host has one, and folds it in the shell when it does not -
+  a `cd -P`/`pwd -P` pair for a directory that is there, and a
+  path-segment walk for one that is not. No external tool decides the
+  split, so the `--` operand separator that strict BSD `dirname` and
+  `basename` do not share is never needed.
 - Upstream does not apply a new `project_title` or a new `project_track`
   to a project that is already registered. The script cannot make that
   happen, so it warns that the declaration was not applied instead of

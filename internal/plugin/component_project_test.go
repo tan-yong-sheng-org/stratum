@@ -66,12 +66,34 @@ exit 2
 // fake t3 and returns stdout, stderr and the exit code.
 func (f *projectFixture) run(t *testing.T, extraEnv map[string]string) (string, string, int) {
 	t.Helper()
-	cmd := exec.Command("bash", f.script)
-	cmd.Env = append(os.Environ(),
-		"PATH="+f.dir+":"+os.Getenv("PATH"),
-		"HOME="+f.dir,
-	)
+	// The env is built as one map and rendered once: a duplicated
+	// variable would let the last copy win, and the fixture's PATH (the
+	// fake t3) must not be lost to a caller's own PATH.
+	env := map[string]string{
+		"PATH": f.dir + ":" + os.Getenv("PATH"),
+		"HOME": f.dir,
+	}
 	for k, v := range extraEnv {
+		env[k] = v
+	}
+	if p, ok := extraEnv["PATH"]; ok {
+		// The caller's PATH is a PREFIX of shims, not a whole PATH: the
+		// fake t3 has to come before the host's own PATH, or the real
+		// t3 on the machine would be found instead of the shim.
+		env["PATH"] = p + ":" + f.dir + ":" + os.Getenv("PATH")
+	}
+	cmd := exec.Command("bash", f.script)
+	// The PATH of the base environment is dropped: a duplicated
+	// variable would let the first copy win, and the real t3 on the
+	// host would be found instead of the fixture's shim.
+	cmd.Env = nil
+	for _, e := range os.Environ() {
+		if strings.HasPrefix(e, "PATH=") {
+			continue
+		}
+		cmd.Env = append(cmd.Env, e)
+	}
+	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	var stdout, stderr strings.Builder
@@ -398,5 +420,76 @@ func TestProjectScriptResolvesAPathThatDoesNotExistYet(t *testing.T) {
 	}
 	if !strings.Contains(stderr, child) {
 		t.Fatalf("stderr = %q, want the missing path %q", stderr, child)
+	}
+}
+
+// A host without a working realpath - macOS did not ship one for a
+// long time - must still resolve the declared path to the same root
+// upstream reports, or the already-exists match misses and a converged
+// host fails the install.
+func TestProjectScriptResolvesWithoutRealpath(t *testing.T) {
+	f := newProjectFixture(t)
+	// A link that points at the workspace.
+	link := filepath.Join(f.dir, "ws-link")
+	if err := os.Symlink(f.ws, link); err != nil {
+		t.Fatal(err)
+	}
+	// A realpath that always fails, in a directory that comes first on
+	// the PATH.
+	shimDir := filepath.Join(f.dir, "no-realpath")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(shimDir, "realpath")
+	if err := os.WriteFile(broken, []byte("#!/usr/bin/env bash\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": link,
+		"FAKE_ADD_RC":                    "1",
+		"FAKE_ADD_OUT":                   "An active project already exists for '" + f.ws + "'.",
+		"PATH":                           shimDir,
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q stderr = %q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "project already registered") {
+		t.Fatalf("stdout = %q, want the already-registered note", stdout)
+	}
+}
+
+// The path resolution must not lean on the GNU-only "--" operand
+// separator of dirname/basename: strict BSD userland treats it as an
+// operand, and a path may start with a dash. The script uses shell
+// expansion instead, so no external tool decides the split.
+//
+// The shims are broken together with realpath: without a realpath, a
+// script that split the path with dirname/basename would produce an
+// empty parent and an empty tail, and the project path would collapse
+// to "/" - a project registered at the root instead of the declared
+// one. The declared path must still reach t3.
+func TestProjectScriptResolvesWithoutDirnameOrBasename(t *testing.T) {
+	f := newProjectFixture(t)
+	// A shim directory whose realpath, dirname and basename all fail.
+	shimDir := filepath.Join(f.dir, "no-dirname")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"realpath", "dirname", "basename"} {
+		broken := filepath.Join(shimDir, tool)
+		if err := os.WriteFile(broken, []byte("#!/usr/bin/env bash\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": f.ws,
+		"PATH":                           shimDir,
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q stderr = %q", code, stdout, stderr)
+	}
+	// The declared path must reach t3 unchanged.
+	if got := f.addedArgs(t); !strings.Contains(got, f.ws) {
+		t.Fatalf("t3 was called with %q, want the declared path %q", got, f.ws)
 	}
 }

@@ -33,26 +33,78 @@ set -euo pipefail
 
 fail() { echo "    [FAIL] $*" >&2; exit 1; }
 
+# canonical_path folds a path with no external tool: trailing slashes
+# gone, "." dropped, ".." resolved against the segments above it.
+#
+# It is the fallback for a host with no realpath. macOS did not ship one
+# for a long time, and BSD realpath has no -m flag for a path that does
+# not exist yet, so the folding is done here instead - the same way a
+# reader of the path would do it by hand.
+#
+# The segments are walked one at a time rather than with a substitution
+# loop, so a ".." that climbs above the root stops at the root instead
+# of escaping it.
+canonical_path() {
+  local p="$1" seg res="" part abs=1
+  local -a parts=() kept=()
+  case "$p" in
+    /*) ;;
+    *) p="./$p"; abs=0 ;;
+  esac
+  local IFS="/"
+  read -r -a parts <<< "$p"
+  for seg in "${parts[@]}"; do
+    case "$seg" in
+      ""|".") continue ;;
+      "..")
+        if [ ${#kept[@]} -gt 0 ]; then
+          kept=("${kept[@]:0:${#kept[@]}-1}")
+        fi
+        ;;
+      *) kept+=("$seg") ;;
+    esac
+  done
+  for part in "${kept[@]}"; do
+    res="$res/$part"
+  done
+  if [ -z "$res" ]; then
+    # The root, when the path was absolute; the current directory, when
+    # it was not. A relative path stays relative.
+    if [ "$abs" -eq 1 ]; then
+      res="/"
+    else
+      res="."
+    fi
+  elif [ "$abs" -eq 0 ]; then
+    res=".${res}"
+  fi
+  printf '%s\n' "$res"
+}
+
 # resolve_project_path prints the canonical form of a path: symlinks
 # resolved, trailing slashes gone, "." and ".." folded.
 #
-# The directory is resolved through its parent when it does not exist
-# yet, and the missing tail is appended unchanged. GNU realpath's -m does
-# this in one step; BSD realpath has no such flag, so the parent is
-# resolved and the tail carried along.
+# realpath does the whole job when the host has one. A host without it -
+# macOS did not ship one for a long time - falls back to the shell: a
+# subshell that changes into the directory and asks for the physical
+# path resolves the symlinks the same way realpath does, and the folding
+# above handles a path that is not there yet.
 resolve_project_path() {
-  local p="$1" dir base
+  local p="$1"
   if [ -d "$p" ]; then
-    realpath "$p" 2>/dev/null && return 0
+    if command -v realpath >/dev/null 2>&1; then
+      realpath "$p" 2>/dev/null && return 0
+    fi
+    # `cd -P` then `pwd -P` is the portable spelling of realpath: the
+    # subshell changes into the directory and reports the physical path,
+    # with the symlinks followed. The path is made relative-safe first,
+    # so a name that starts with a dash is not read as an option.
+    case "$p" in
+      /*) (cd -P "$p" 2>/dev/null && pwd -P) && return 0 ;;
+      *)  (cd -P "./$p" 2>/dev/null && pwd -P) && return 0 ;;
+    esac
   fi
-  dir="$(dirname -- "$p")"
-  base="$(basename -- "$p")"
-  # The parent is resolved when it exists; a parent that does not exist
-  # either is left as it is, so the path still names what was declared.
-  if [ -d "$dir" ]; then
-    dir="$(realpath "$dir" 2>/dev/null || echo "$dir")"
-  fi
-  echo "$dir/$base"
+  canonical_path "$p"
 }
 
 project_path="${STRATUM_COMPONENT_PROJECT_PATH:-}"
@@ -77,11 +129,11 @@ esac
 # the declared project.
 #
 # `realpath -m` is GNU-only; BSD realpath (macOS) has no such flag and
-# fails on a path that does not exist. The path exists by the time this
-# runs - the existence check follows - but it may not exist yet on the
-# first add of a new project, so both forms are handled: the directory
-# form resolves through its parent, and the non-existent tail is
-# appended as it was declared.
+# fails on a path that does not exist. So the resolution has two forms:
+# realpath when the host has it, and a pure-shell folding when it does
+# not. Both give the same answer for a path that has no symlink in it,
+# and the path is checked for existence right after - a project the
+# machine does not have is refused before anything is registered.
 project_path="$(resolve_project_path "$project_path")"
 [ -d "$project_path" ] || fail "project path $project_path does not exist on this machine; create it or drop the project_path declaration"
 

@@ -119,7 +119,37 @@ func (d *Doc) clientRefs() []Problem {
 					fmt.Sprintf("scripts.%s = %q does not exist", script, rel)})
 			}
 		}
+		problems = append(problems, d.clientIgnoredOverrides(c, at)...)
 	}
 
+	return problems
+}
+
+// clientLinkerKeys are the [config] keys the linker itself reads. A
+// client that names one of them in ignored_overrides would lose it: the
+// key is deleted from the merged config after the override merge, so the
+// linker would fall back to its default AND the value would be missing
+// from the link hash - a changed setting would not even re-link.
+var clientLinkerKeys = []string{"public_url", "port", "ttl", "label", "access"}
+
+// clientIgnoredOverrides checks the ignored_overrides list of a client.
+//
+// The list names keys the client accepts but does not use, so they stay
+// out of the link hash. It must not name a key the linker reads.
+func (d *Doc) clientIgnoredOverrides(c *ClientPlugin, at string) []Problem {
+	var problems []Problem
+	for _, k := range c.IgnoredOverrides {
+		if k == "" {
+			problems = append(problems, Problem{at,
+				"ignored_overrides lists an empty key"})
+			continue
+		}
+		for _, linkerKey := range clientLinkerKeys {
+			if k == linkerKey {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("ignored_overrides lists %q, but the linker reads that key", k)})
+			}
+		}
+	}
 	return problems
 }
