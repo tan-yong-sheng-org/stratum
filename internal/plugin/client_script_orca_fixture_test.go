@@ -42,6 +42,8 @@ type orcaFixtureOpts struct {
 	// addErrorMessage makes the add REFUSE, with this text as the
 	// reason. A real CLI refuses a rejected pairing code this way.
 	addErrorMessage string
+	// rmErrorMessage makes the rm REFUSE, with this text as the reason.
+	rmErrorMessage string
 }
 
 // newOrcaFixture builds a fixture whose fake orca-ide answers with the
@@ -79,6 +81,13 @@ func newOrcaFixtureOpts(t *testing.T, listJSON string, opts orcaFixtureOpts) *or
 		addEnv = `{"ok":false,"error":{"message":"` + opts.addErrorMessage + `"}}`
 		addBody = "  \"environment add\") printf '%s\\n' '" + addEnv + "'; exit 1 ;;\n"
 	}
+	rmBody := "  \"environment rm\") printf '%s\\n' '{\"ok\":true,\"result\":{}}'; exit 0 ;;\n"
+	if opts.rmErrorMessage != "" {
+		// A refusal: the envelope carries the reason, and the CLI
+		// exits non-zero, the way a real one refuses a selector.
+		rmEnv := `{"ok":false,"error":{"message":"` + opts.rmErrorMessage + `"}}`
+		rmBody = "  \"environment rm\") printf '%s\\n' '" + rmEnv + "'; exit 1 ;;\n"
+	}
 	listBody := "  \"environment list\") printf '%s\\n' '" + listJSON + "'; exit 0 ;;\n"
 	if f.laterListJSON != "" {
 		// The list changes between the decision step and the lookup.
@@ -93,7 +102,7 @@ func newOrcaFixtureOpts(t *testing.T, listJSON string, opts orcaFixtureOpts) *or
 		"case \"$1 $2\" in\n" +
 		listBody +
 		addBody +
-		"  \"environment rm\") printf '%s\\n' '{\"ok\":true,\"result\":{}}'; exit 0 ;;\n" +
+		rmBody +
 		"esac\n" +
 		"exit 2\n"
 	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
@@ -250,4 +259,38 @@ func (f *orcaFixture) record(t *testing.T, machine string) string {
 		return ""
 	}
 	return string(data)
+}
+
+// pathWithBrokenPs builds a PATH whose ps exists but cannot answer about a
+// pid, the way BusyBox ps rejects -p ("invalid option -- 'p'"). Every other
+// tool is symlinked as usual.
+func (f *orcaFixture) pathWithBrokenPs(t *testing.T) string {
+	t.Helper()
+	shim := filepath.Join(f.dir, "shimbin-busybox-ps")
+	if err := os.MkdirAll(shim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"bash", "cat", "chmod", "cksum", "cut", "mkdir", "mv", "python3", "rm"} {
+		found, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+		if err := os.Symlink(found, filepath.Join(shim, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// BusyBox answers `ps` with a list but rejects `-p`, and says so on
+	// stderr with a non-zero status.
+	broken := "#!/bin/sh\n" +
+		"for a in \"$@\"; do\n" +
+		"  case \"$a\" in -p*) echo \"ps: invalid option -- 'p'\" >&2; exit 1 ;; esac\n" +
+		"done\n" +
+		"exit 0\n"
+	if err := os.WriteFile(filepath.Join(shim, "ps"), []byte(broken), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.bin, "orca-ide"), filepath.Join(shim, "orca-ide")); err != nil {
+		t.Fatal(err)
+	}
+	return shim
 }

@@ -92,8 +92,16 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     # gone, so the lock is left alone and the operator is told which
     # directory to remove if the process really is gone - "wait for it
     # to finish" would be a lie, because it never will.
-    if ! command -v ps >/dev/null 2>&1; then
-      echo "UNLINK_FAIL: the lock $ld is held by pid $pid and ps is not on PATH, so the owner cannot be judged gone; remove $ld if that process is gone" >&2
+    # `ps -p` exits non-zero both for "no such process" and for "cannot
+    # answer": BusyBox ps has no -p option, and a /proc mounted with
+    # hidepid hides other users' processes. Asking about our own pid
+    # separates the two, because this process is certainly alive - a
+    # non-zero answer here would call a live process dead. So the owner
+    # cannot be judged gone, and the lock is left alone. (hidepid can
+    # still hide a foreign pid from a ps that answers for our own; that
+    # remainder is not distinguishable and is left alone as well.)
+    if ! command -v ps >/dev/null 2>&1 || ! ps -p $$ >/dev/null 2>&1; then
+      echo "UNLINK_FAIL: the lock $ld is held by pid $pid and the process table cannot be read, so the owner cannot be judged gone; remove $ld if that process is gone" >&2
       exit 6
     fi
     ps -p "$pid" >/dev/null 2>&1 && return 1
@@ -336,8 +344,13 @@ except Exception:
     print(""); raise SystemExit
 print(((d.get("error") or {}).get("message")) or "")
 ' 2>/dev/null)"
+    # The CLI answers `Unknown environment: <selector>` when the selector
+    # names nothing. Match the whole sentence, not the phrase: an error
+    # that merely mentions an unknown environment would otherwise be read
+    # as "already gone", and the record below would be dropped for an
+    # environment that is still there.
     case "$ERR" in
-      *"Unknown environment"*)
+      "Unknown environment: $TARGET")
         echo "    [OK] orca environment $TARGET is not linked" ;;
       *)
         echo "    [FAIL] could not remove the orca environment $TARGET: ${ERR:-environment rm failed}" >&2

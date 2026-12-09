@@ -3,6 +3,7 @@ package plugin
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -190,7 +191,7 @@ func TestOrcaLinkKeepsALockWhenTheProcessTableCannotBeRead(t *testing.T) {
 	// The message must not say "wait for it to finish": without ps the
 	// lock will never clear on its own. It names the directory to remove
 	// instead.
-	if !strings.Contains(errb, "ps is not on PATH") {
+	if !strings.Contains(errb, "process table cannot be read") {
 		t.Fatalf("the lock was taken over without a process table: %q", errb)
 	}
 	if strings.Contains(errb, "wait for it to finish") {
@@ -332,5 +333,72 @@ func TestOrcaUnlinkRefusesAnEnvironmentThatHasNoID(t *testing.T) {
 		if strings.Contains(call, "environment rm") {
 			t.Fatalf("unlink.sh removed an environment it could not target by id: %q", call)
 		}
+	}
+}
+
+func TestOrcaLinkKeepsALockWhenPsCannotAnswerForAProcess(t *testing.T) {
+	// `ps -p` exits non-zero both for "no such process" and for "cannot
+	// answer": BusyBox ps has no -p option, and a /proc mounted with
+	// hidepid hides other users' processes. Reading the second as the
+	// first takes over a lock whose owner is alive, which is how one
+	// machine ends up with two environments and a spent code.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".machine-m1.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A live pid: the test binary itself owns the lock.
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", f.pathWithBrokenPs(t))
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "process table cannot be read") {
+		t.Fatalf("a ps that cannot answer was read as proof the owner is dead: %q", errb)
+	}
+	// The lock is still there: it was left alone, not renamed away.
+	if _, err := os.Stat(filepath.Join(lockDir, "pid")); err != nil {
+		t.Fatalf("the lock held by a live process was taken over: %v", err)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment add") {
+			t.Fatalf("link.sh registered an environment while the lock was held: %q", call)
+		}
+	}
+}
+
+func TestOrcaUnlinkKeepsTheRecordWhenTheRemovalErrorMerelyMentionsThePhrase(t *testing.T) {
+	// The CLI answers `Unknown environment: <selector>` when the selector
+	// names nothing, and that is the one failure that means the
+	// environment is already gone. Matching the phrase instead of the
+	// sentence reads any error that mentions an unknown environment as
+	// "already gone" and drops the record, so a later unlink acts on a
+	// stale id.
+	// The first list is link.sh's decision step (nothing there yet); the
+	// second is unlink.sh's, where the added environment is listed.
+	f := newOrcaFixtureOpts(t, `{"ok":true,"result":{"environments":[]}}`,
+		orcaFixtureOpts{
+			laterListJSON:  `{"ok":true,"result":{"environments":[{"id":"env-new","name":"box"}]}}`,
+			rmErrorMessage: "Unknown environment id env-new is still paired",
+		})
+	if _, _, code := f.run(t, "m1", "box", "ABC"); code != 0 {
+		t.Fatalf("link.sh exited %d, want 0", code)
+	}
+	record := filepath.Join(f.state, "client-links", "orca", "m1.json")
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("link.sh wrote no record: %v", err)
+	}
+	_, errb, code := f.runUnlink(t, "m1")
+	if code != 1 {
+		t.Fatalf("unlink.sh exited %d, want 1: %q", code, errb)
+	}
+	if !strings.Contains(errb, "could not remove") {
+		t.Fatalf("an error that only mentions the phrase was read as already gone: %q", errb)
+	}
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("the record was dropped for an environment that is still there: %v", err)
 	}
 }
