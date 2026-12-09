@@ -17,6 +17,7 @@ func TestFactColorAgreesWithSettleLinks(t *testing.T) {
 		want  string
 	}{
 		{"link-missing", "yellow"},
+		{"link-expired", "yellow"},
 		{"link-unreachable", "red"},
 		{"link-unknown", "yellow"},
 		{"client-link", ""},
@@ -32,13 +33,21 @@ func TestFactColorAgreesWithSettleLinks(t *testing.T) {
 // is what carries the colour, so a live unreachable link must not be
 // filed under the unknown label.
 func TestLinkLabelMatchesSeverity(t *testing.T) {
+	// An expired link whose peer is also unreachable is the case that
+	// must not slip: settleLinks fails the row, so the label - and the
+	// colour it carries - has to say unreachable, not expired.
 	links := []status.ClientLinkHealth{
 		{Client: "t3", State: status.ClientLinkMissing},
 		{Client: "t3", State: status.ClientLinkPresent, EnvironmentStatus: "unreachable"},
 		{Client: "t3", State: status.ClientLinkUnknown},
 		{Client: "t3", State: status.ClientLinkPresent},
+		{Client: "t3", State: status.ClientLinkPresent, Expired: true},
+		{Client: "t3", State: status.ClientLinkPresent, Expired: true, EnvironmentStatus: "unreachable"},
 	}
-	want := []string{"link-missing", "link-unreachable", "link-unknown", "client-link"}
+	want := []string{
+		"link-missing", "link-unreachable", "link-unknown", "client-link",
+		"link-expired", "link-unreachable",
+	}
 	row := status.MachineRow{ClientLinks: links}
 	facts := machineFacts(row, false)
 	var got []string
