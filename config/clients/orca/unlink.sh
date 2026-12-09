@@ -268,8 +268,8 @@ case "$RESOLVE_STATUS" in
     fi
     ;;
   ambiguous)
-    echo "UNLINK_FAIL: $RESOLVE_DETAIL Orca environments carry the name '$NAME' and the record does not say which one is this host's; nothing was removed" >&2
-    echo "    Remove the one this host owns in Orca and retry, or link the host again." >&2
+    echo "UNLINK_FAIL: $RESOLVE_DETAIL Orca environments carry the name '$NAME' and nothing says which one is this host's; nothing was removed" >&2
+    echo "    Remove the one this host owns in Orca by hand, then link the host again." >&2
     exit 6
     ;;
   absent)
