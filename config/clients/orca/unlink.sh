@@ -162,10 +162,13 @@ fi
 if [ -z "$NAME" ]; then
   NAME="$MACHINE"
 fi
+# Only a recorded id selects by id. The name never goes in SELECTOR: it
+# is compared against environment ids there, so a name that happened to
+# equal one would win the id match and skip the uniqueness rule below.
 if [ -n "$RECORDED_ID" ]; then
   SELECTOR="$RECORDED_ID"
 else
-  SELECTOR="$NAME"
+  SELECTOR=""
 fi
 
 # Take the label lock as well, now that the record has told us the label
@@ -237,10 +240,18 @@ if recorded_id:
     said = [e for e in envs if isinstance(e, dict) and name and e.get("name") == name]
     say("gone", str(len(said)))
 
-# No recorded id, so the name is all there is - either because there is
-# no record at all, or because the record carries no id. It still has
-# to be unambiguous, because with several environments carrying the
-# name one of them may be another writer and the remove matches by id.
+# A record that exists but names no environment is not proof of
+# ownership: an environment carrying the name now may have been
+# registered by another writer after this host lost its own, and
+# removing it would unlink a host that never asked. link.sh always
+# writes an id, so this is a legacy or hand-edited record; it is left
+# alone and the operator is told which one it is.
+if have_record:
+    say("unidentified")
+
+# No record at all, so the name is all there is. It still has to be
+# unambiguous, because with several environments carrying the name one
+# of them may belong to another writer.
 by_name = [e for e in envs if isinstance(e, dict) and name and e.get("name") == name]
 if len(by_name) == 1:
     say("found", eid(by_name[0]) or name)
@@ -268,6 +279,11 @@ case "$RESOLVE_STATUS" in
     ;;
   absent)
     echo "    [OK] no Orca environment for $MACHINE"
+    ;;
+  unidentified)
+    echo "UNLINK_FAIL: the link record for $MACHINE names no Orca environment id, so this host cannot prove which environment is its own; nothing was removed" >&2
+    echo "    Remove the Orca environment '$NAME' by hand if it is this host's, then delete $RECORDED." >&2
+    exit 6
     ;;
   *)
     echo "UNLINK_FAIL: could not work out which Orca environment is this host's; nothing was removed" >&2

@@ -82,10 +82,13 @@ func TestOrcaUnlinkKeepsAnEnvironmentThatAnotherHostNowCarries(t *testing.T) {
 	}
 }
 
-func TestOrcaUnlinkFallsBackToTheNameWhenTheRecordNamesNoEnvironment(t *testing.T) {
-	// A record that carries no environment id leaves the name as the
-	// only selector. That is the case the name fallback is FOR: there
-	// is no id to contradict it, so the environment is removed.
+func TestOrcaUnlinkRefusesARecordThatNamesNoEnvironment(t *testing.T) {
+	// The record carries no environment id, so it cannot prove which
+	// environment is this host's: the one carrying the name now may
+	// have been registered by another writer after this host lost its
+	// own. link.sh always writes an id, so this is a legacy or
+	// hand-edited record, and it is left alone rather than matched by
+	// name.
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"box"}]}}`)
 	dir := filepath.Join(f.state, "client-links", "orca")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -95,18 +98,44 @@ func TestOrcaUnlinkFallsBackToTheNameWhenTheRecordNamesNoEnvironment(t *testing.
 	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, errb, code := f.runUnlink(t, "m1")
-	if code != 0 {
-		t.Fatalf("unlink.sh exited %d, want 0: %q", code, errb)
+	_, errb, code := f.runUnlink(t, "m1")
+	if code != 6 {
+		t.Fatalf("unlink.sh exited %d, want 6: %q", code, errb)
 	}
-	removed := false
+	if !strings.Contains(errb, "names no Orca environment id") {
+		t.Fatalf("the unidentifiable record was not reported: %q", errb)
+	}
 	for _, call := range f.callsMade(t) {
-		if strings.Contains(call, "environment rm --environment env-B") {
-			removed = true
+		if strings.Contains(call, "environment rm") {
+			t.Fatalf("unlink.sh removed an environment the record could not identify: %q", call)
 		}
 	}
-	if !removed {
-		t.Fatalf("the environment the record named was not removed: %q\n%s", out, errb)
+	if _, err := os.Stat(filepath.Join(dir, "m1.json")); err != nil {
+		t.Fatalf("the record was dropped: %v", err)
+	}
+}
+
+func TestOrcaUnlinkDoesNotMatchTheNameAgainstAnEnvironmentID(t *testing.T) {
+	// The name is a label, not an id. If it happened to equal one
+	// environment id while two environments carry the name, matching it
+	// as an id would pick one of them and skip the uniqueness rule.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"box","name":"box"},{"id":"env-C","name":"box"}]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"name":"box","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runUnlink(t, "m1")
+	if code != 6 {
+		t.Fatalf("unlink.sh exited %d, want 6: %q", code, errb)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment rm") {
+			t.Fatalf("unlink.sh removed an environment by matching the name as an id: %q", call)
+		}
 	}
 }
 
@@ -175,18 +204,10 @@ func TestOrcaLinkKeepsALockWhenTheProcessTableCannotBeRead(t *testing.T) {
 }
 
 func TestOrcaUnlinkRefusesWhenSeveralEnvironmentsCarryTheName(t *testing.T) {
-	// Two environments carry the name and the record does not say which
-	// one is this host's. Reporting success would leave an orphan with
-	// no record, so the unlink refuses and changes nothing.
-	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"box"},{"id":"env-C","name":"box"}]}}`)
-	dir := filepath.Join(f.state, "client-links", "orca")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	rec := `{"name":"box","endpoint":"ws://host:1","machine":"m1"}`
-	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// No record, so the name is all there is, and two environments
+	// carry it. Reporting success would leave an orphan with no record,
+	// so the unlink refuses and changes nothing.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"m1"},{"id":"env-C","name":"m1"}]}}`)
 	_, errb, code := f.runUnlink(t, "m1")
 	if code != 6 {
 		t.Fatalf("unlink.sh exited %d, want 6: %q", code, errb)
