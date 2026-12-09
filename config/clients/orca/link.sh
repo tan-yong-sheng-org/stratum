@@ -147,17 +147,19 @@ LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
 # kit's own create gate uses the same call. Where it is missing (a stock
 # macOS has no flock binary) a lock directory stands in, and that path
 # is documented below with the race it cannot close.
-LOCK_KEY="${MACHINE:-$LABEL}"
-# The lock key becomes a file or directory name under the record
-# directory, so it must be a plain name: a label is operator config and
-# is not validated anywhere else, and a separator or a dot segment would
-# put the lock outside it.
-case "$LOCK_KEY" in
-  */*|*\\*|.|..|"")
-    echo "LINK_FAIL: cannot use '$LOCK_KEY' as a link lock name" >&2
-    exit 6
-    ;;
-esac
+LOCK_KEY="$MACHINE"
+# The key becomes a file or directory name under the record directory, so
+# it must be a plain name: a machine name is not validated anywhere else,
+# and a separator or a dot segment would put the lock outside it. Without
+# a machine name the label lock below is the only lock, so no key to check.
+if [ -n "$LOCK_KEY" ]; then
+  case "$LOCK_KEY" in
+    */*|*\\*|.|..)
+      echo "LINK_FAIL: cannot use '$LOCK_KEY' as a link lock name" >&2
+      exit 6
+      ;;
+  esac
+fi
 if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
   echo "LINK_FAIL: cannot create the link record directory $LINKS_DIR" >&2
   exit 6
@@ -238,7 +240,12 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
   return 0
 }
 
-lock_one "$LOCK_KEY" flock "the machine '$MACHINE'"
+# The machine lock. A link without a machine name has no record to
+# guard, so the label lock below is what serializes it; unlink.sh
+# requires a machine name and keys on it, so the two never disagree.
+if [ -n "$LOCK_KEY" ]; then
+  lock_one "$LOCK_KEY" flock "the machine '$MACHINE'"
+fi
 
 # A second lock, keyed by the label. The machine lock does not cover the
 # case where two machines carry the same label: they take different locks,
@@ -596,16 +603,17 @@ PY
     fi
   fi
   if [ "$RECORD_OK" -ne 1 ]; then
-    echo "LINK_FAIL: the environment was registered, but its link record could not be saved; removing the new environment" >&2
     # Only an environment this run's own add reported can be removed
     # safely. An id found by name lookup could belong to an entry
     # another writer created, and removing that would break a link the
     # operator did not ask to break.
     if [ "$ENV_ID_FROM_ENVELOPE" -eq 1 ]; then
+      echo "LINK_FAIL: the environment was registered, but its link record could not be saved; removing the new environment" >&2
       if ! "$ORCA_BIN" 9>&- environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
         echo "    [warn] could not remove the Orca environment $ENV_ID; remove it by hand" >&2
       fi
     else
+      echo "LINK_FAIL: the environment was registered, but its link record could not be saved; it was left in place" >&2
       echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2
     fi
     exit 6

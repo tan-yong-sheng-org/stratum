@@ -300,3 +300,27 @@ func TestOrcaLinkRefusesWhenMachineNameEqualsLabel(t *testing.T) {
 		t.Fatalf("the held label lock was not reported: %q", errb)
 	}
 }
+
+// TestOrcaLinkWithoutMachineNameTakesTheLabelLock: the record is keyed
+// by machine, so a link without a machine name writes none. It must
+// still serialize against unlink.sh, which requires a machine name and
+// therefore always keys the machine lock: the label lock is what the
+// two have in common, so a label-only link has to take it.
+func TestOrcaLinkWithoutMachineNameTakesTheLabelLock(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".label-box.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.run(t, "", "box", "ABC")
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6", code)
+	}
+	if !strings.Contains(errb, "already running") {
+		t.Fatalf("the held label lock was not reported: %q", errb)
+	}
+}
