@@ -16,24 +16,18 @@
 # ---------------------
 # An Orca pairing code is single use. `orca-ide environment add` spends
 # the code even when the add is REFUSED, and the refusal it gives for a
-# server that is already paired ("This server is already paired as X") is
-# the one this script is most likely to hit, because re-linking a host is
-# normal. So this script never calls `add` speculatively, and never
-# removes anything before it knows the add can succeed:
-#
-#   - the label is checked against the environment list first, so a label
-#     that belongs to a DIFFERENT host is refused before anything is
-#     changed
-#   - an entry that is already this machine's own pairing is left alone:
-#     the operator is asked to unlink it first, because replacing it
-#     would mean removing a working link before the new code is known to
-#     be good
+# server that is already paired is the one this script is most likely to
+# hit, because re-linking a host is normal. So this script never calls
+# `add` speculatively, and never removes anything before it knows the add
+# can succeed: a label that belongs to a DIFFERENT host is refused before
+# anything is changed, and an entry that is already this machine's own
+# pairing is left alone (the operator is asked to unlink it first).
 #
 # Which entry belongs to this machine? Not the offer: the offer carries a
-# fresh device id every time the host prints one, so it cannot be matched
-# against a saved environment. The link record does: link.sh wrote the
-# environment id for this machine when it linked it, and that id names
-# exactly the entry this run is about.
+# fresh device id every time, so it cannot be matched against a saved
+# environment. The link record does: link.sh wrote the environment id for
+# this machine when it linked it, and that id names the entry this run is
+# about.
 #
 # The record lives at $STRATUM_CLIENT_RECORD_DIR/<machine>.json and holds
 # the environment id, the name it was registered under, the endpoint, and
@@ -128,6 +122,10 @@ if [ -z "$ORCA_BIN" ]; then
   echo "LINK_FAIL: no usable local 'orca-ide' CLI (looked on PATH and in ~/.local/bin)" >&2
   exit 6
 fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "LINK_FAIL: python3 is required to read the Orca environment list; the pairing code was not used" >&2
+  exit 6
+fi
 
 # --- 3. work out what to do, before spending the code ------------------------
 #
@@ -145,13 +143,11 @@ LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
 #
 # `flock` is the primitive when it is available: it is atomic, and the
 # kit's own create gate uses the same call. Where it is missing (a stock
-# macOS has no flock binary) a lock directory stands in, and that path
-# is documented below with the race it cannot close.
+# macOS has no flock binary) a lock directory stands in.
 LOCK_KEY="$MACHINE"
 # The key becomes a file or directory name under the record directory, so
-# it must be a plain name: a machine name is not validated anywhere else,
-# and a separator or a dot segment would put the lock outside it. Without
-# a machine name the label lock below is the only lock, so no key to check.
+# it must be a plain name. Without a machine name the label lock below is
+# the only lock, so no key to check.
 if [ -n "$LOCK_KEY" ]; then
   case "$LOCK_KEY" in
     */*|*\\*|.|..)
@@ -166,8 +162,9 @@ if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
 fi
 
 # One lock per key. The primitive is flock where it exists; elsewhere a
-# lock directory stands in. Both are keyed by name, so a second key means
-# a second lock file and a second lock directory.
+# lock directory stands in. The two namespaces are prefixed ("machine-"
+# and "label-") so they are disjoint: a machine named "label-web" would
+# otherwise take the lock the label "web" takes, and refuse itself.
 #
 # flock needs a file descriptor, and bash only has 0-9 (and `exec {var}>>`
 # would need bash 4.1, which the bash 3.2 that macOS ships does not have),
@@ -198,9 +195,9 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
   # A stale lock is claimed by RENAMING it, not by deleting it: rename
   # is atomic, so of two contenders only one moves the directory, and a
   # successor's fresh lock is never removed. A lock with no pid is left
-  # alone: the pid is written immediately after mkdir, so a missing pid
-  # means either a run that is mid-acquire or a lock from an older
-  # version, and neither is proof that the owner is gone.
+  # alone: the pid is written right after mkdir, so a missing pid means
+  # either a run that is mid-acquire or an older lock, and neither is
+  # proof that the owner is gone.
   local ld="$LINKS_DIR/.$key.lock"
   lock_acquire() {
     local pid moved moved_pid
@@ -211,12 +208,12 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
     kill -0 "$pid" 2>/dev/null && return 1
-    # Two runs can judge the same dead pid stale at the same time. Rename is
-    # atomic, so only one moves the directory, but the loser can resume after
-    # the winner has put a FRESH lock back, and a plain mv would then move
-    # that fresh lock away. Re-read the pid inside the moved directory: if it
-    # is not the dead pid we judged, the lock is someone else's fresh one and
-    # goes straight back.
+    # Two runs can judge the same dead pid stale at once. Rename is
+    # atomic, so only one moves the directory, but the loser can resume
+    # after the winner has put a FRESH lock back, and a plain mv would
+    # then move that fresh lock away. Re-read the pid inside the moved
+    # directory: if it is not the dead pid we judged, the lock is
+    # someone else's fresh one and goes straight back.
     moved="$ld.stale.$$"
     mv "$ld" "$moved" 2>/dev/null || return 1
     moved_pid="$(cat "$moved/pid" 2>/dev/null)"
@@ -244,7 +241,7 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
 # guard, so the label lock below is what serializes it; unlink.sh
 # requires a machine name and keys on it, so the two never disagree.
 if [ -n "$LOCK_KEY" ]; then
-  lock_one "$LOCK_KEY" flock "the machine '$MACHINE'"
+  lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 fi
 
 # A second lock, keyed by the label. The machine lock does not cover the
@@ -252,19 +249,23 @@ fi
 # both see the label free, and both call `environment add`. The second one
 # is refused by Orca only after its pairing code has been spent.
 #
-# The label lock lives under "label-<label>", not under the machine's
-# name: when a machine's name and its label are the same, the machine
-# lock is a flock file and the label lock a directory, and under one name
-# the two files would not exclude each other.
+# The label lock lives under "label-<label>", its own namespace, so it
+# can never collide with a machine lock (a machine named "label-web"
+# would otherwise take the lock the label "web" takes).
 #
 # The order is always machine then label, so two runs never deadlock.
 case "$LABEL" in
   */*|*\\*|.|..|"")
-    echo "LINK_FAIL: cannot use '$LABEL' as a link lock name" >&2
-    exit 6
+    # A label that is not a plain name cannot be a lock name, but it must
+    # not stop the link either. The lock key is hashed instead, so the
+    # lock is still exclusive per label. unlink.sh hashes the same way.
+    LABEL_KEY="label-$(printf '%s' "$LABEL" | cksum | cut -d' ' -f1)"
+    ;;
+  *)
+    LABEL_KEY="label-$LABEL"
     ;;
 esac
-lock_one "label-$LABEL" dir "the label '$LABEL'"
+lock_one "$LABEL_KEY" dir "the label '$LABEL'"
 
 RECORDED_ID=""
 RECORDED_NAME=""
@@ -542,10 +543,15 @@ try:
 except Exception:
     print(""); raise SystemExit
 name = sys.argv[1]
-for e in (d.get("result") or {}).get("environments") or []:
-    if isinstance(e, dict) and e.get("name") == name and e.get("id"):
-        print(e["id"]); raise SystemExit
-print("")
+found = [e["id"] for e in (d.get("result") or {}).get("environments") or []
+         if isinstance(e, dict) and e.get("name") == name and e.get("id")]
+# Only an unambiguous name is accepted: with several environments
+# carrying the name, one of them may belong to another writer, and a
+# later unlink matches by id, so it would remove that one instead.
+if len(found) == 1:
+    print(found[0])
+else:
+    print("")
 ' "$LABEL" 2>/dev/null)"
 fi
 if [ -z "$ENV_ID" ]; then
@@ -608,9 +614,13 @@ PY
     # another writer created, and removing that would break a link the
     # operator did not ask to break.
     if [ "$ENV_ID_FROM_ENVELOPE" -eq 1 ]; then
-      echo "LINK_FAIL: the environment was registered, but its link record could not be saved; removing the new environment" >&2
-      if ! "$ORCA_BIN" 9>&- environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
-        echo "    [warn] could not remove the Orca environment $ENV_ID; remove it by hand" >&2
+      # The message says what happened, not what is about to happen: the
+      # removal runs below, and it may fail.
+      if "$ORCA_BIN" 9>&- environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
+        echo "LINK_FAIL: the environment was registered, but its link record could not be saved; the new environment was removed" >&2
+      else
+        echo "LINK_FAIL: the environment was registered, but its link record could not be saved; the new environment was left in place" >&2
+        echo "    [warn] remove the Orca environment $ENV_ID by hand" >&2
       fi
     else
       echo "LINK_FAIL: the environment was registered, but its link record could not be saved; it was left in place" >&2

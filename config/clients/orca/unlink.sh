@@ -111,7 +111,7 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
   return 0
 }
 
-lock_one "$LOCK_KEY" flock "the machine '$MACHINE'"
+lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 
 # Resolve the selector: the recorded id first, then the recorded name,
 # then the machine name.
@@ -159,13 +159,20 @@ fi
 # and then the label lock, in that order, so doing the same here keeps
 # the two scripts from deadlocking against each other. The namespace is
 # the same one link.sh uses.
+#
+# A name that is not a plain name cannot be used as a lock name, but it
+# must not stop the unlink: the environment is still there, and refusing
+# here leaves it forever. The lock key is hashed instead, so the lock is
+# still exclusive per label. link.sh hashes the same way.
 case "$NAME" in
   */*|*\\*|.|..|"")
-    echo "UNLINK_FAIL: cannot use '$NAME' as a link lock name" >&2
-    exit 6
+    LABEL_KEY="label-$(printf '%s' "$NAME" | cksum | cut -d' ' -f1)"
+    ;;
+  *)
+    LABEL_KEY="label-$NAME"
     ;;
 esac
-lock_one "label-$NAME" dir "the label '$NAME'"
+lock_one "$LABEL_KEY" dir "the label '$NAME'"
 
 # Find the environment in the list, by id first and then by name.
 LIST_JSON="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null)"

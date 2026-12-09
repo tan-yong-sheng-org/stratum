@@ -25,13 +25,37 @@ type orcaFixture struct {
 	bin   string
 	// calls records every orca-ide invocation, one per line.
 	calls string
+	// addHasNoID makes the add envelope carry no environment id, so
+	// the script has to look the environment up by name.
+	addHasNoID bool
+	// laterListJSON is the environment list the fake CLI answers with
+	// from the second list call on. The first call is the decision
+	// step's, so this makes the list change under the script.
+	laterListJSON string
+}
+
+// orcaFixtureOpts changes what the fake orca-ide answers.
+type orcaFixtureOpts struct {
+	// addHasNoID makes the add envelope carry no environment id.
+	addHasNoID bool
+	// laterListJSON is the list the CLI answers with from the second
+	// list call on.
+	laterListJSON string
 }
 
 // newOrcaFixture builds a fixture whose fake orca-ide answers with the
 // given environment list envelope and accepts an add.
 func newOrcaFixture(t *testing.T, listJSON string) *orcaFixture {
 	t.Helper()
-	f := &orcaFixture{dir: t.TempDir()}
+	return newOrcaFixtureOpts(t, listJSON, orcaFixtureOpts{})
+}
+
+// newOrcaFixtureOpts builds a fixture with the given options. The
+// options change what the fake CLI answers, so the shim is written after
+// they are known.
+func newOrcaFixtureOpts(t *testing.T, listJSON string, opts orcaFixtureOpts) *orcaFixture {
+	t.Helper()
+	f := &orcaFixture{dir: t.TempDir(), addHasNoID: opts.addHasNoID, laterListJSON: opts.laterListJSON}
 	f.home = filepath.Join(f.dir, "home")
 	f.state = filepath.Join(f.dir, "state")
 	f.calls = filepath.Join(f.dir, "calls")
@@ -43,11 +67,25 @@ func newOrcaFixture(t *testing.T, listJSON string) *orcaFixture {
 		t.Fatal(err)
 	}
 	shim := filepath.Join(bin, "orca-ide")
+	addEnv := `{"ok":true,"result":{"environment":{"id":"env-new","name":"box"}}}`
+	if f.addHasNoID {
+		addEnv = `{"ok":true,"result":{"environment":{"name":"box"}}}`
+	}
+	listBody := "  \"environment list\") printf '%s\\n' '" + listJSON + "'; exit 0 ;;\n"
+	if f.laterListJSON != "" {
+		// The list changes between the decision step and the lookup.
+		listBody = "  \"environment list\") " +
+			"n=$(cat " + f.calls + ".lists 2>/dev/null | wc -l); " +
+			"echo x >> " + f.calls + ".lists; " +
+			"if [ \"$n\" -ge 1 ]; then printf '%s\\n' '" + f.laterListJSON + "'; " +
+			"else printf '%s\\n' '" + listJSON + "'; fi; exit 0 ;;\n"
+	}
 	body := "#!/usr/bin/env bash\n" +
 		"echo \"$*\" >> " + f.calls + "\n" +
 		"case \"$1 $2\" in\n" +
-		"  \"environment list\") printf '%s\\n' '" + listJSON + "'; exit 0 ;;\n" +
-		"  \"environment add\") printf '%s\\n' '{\"ok\":true,\"result\":{\"environment\":{\"id\":\"env-new\",\"name\":\"box\"}}}'; exit 0 ;;\n" +
+		listBody +
+		"  \"environment add\") printf '%s\\n' '" + addEnv + "'; exit 0 ;;\n" +
+		"  \"environment rm\") printf '%s\\n' '{\"ok\":true,\"result\":{}}'; exit 0 ;;\n" +
 		"esac\n" +
 		"exit 2\n"
 	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
@@ -81,6 +119,34 @@ func (f *orcaFixture) run(t *testing.T, machine, label, code string) (string, st
 			exit = ee.ExitCode()
 		} else {
 			t.Fatalf("running link.sh: %v", err)
+		}
+	}
+	return out.String(), errb.String(), exit
+}
+
+// runUnlink executes unlink.sh for the given machine.
+func (f *orcaFixture) runUnlink(t *testing.T, machine string) (string, string, int) {
+	t.Helper()
+	script, err := filepath.Abs("../../config/clients/orca/unlink.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", script, machine)
+	cmd.Env = append(os.Environ(),
+		"PATH="+f.bin+":"+os.Getenv("PATH"),
+		"HOME="+f.home,
+		"STRATUM_STATE_DIR="+f.state,
+	)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	exit := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			exit = ee.ExitCode()
+		} else {
+			t.Fatalf("running unlink.sh: %v", err)
 		}
 	}
 	return out.String(), errb.String(), exit
@@ -232,6 +298,12 @@ func TestOrcaLinkRecordsTheEnvironmentAndTheMachine(t *testing.T) {
 // TestOrcaLinkRefusesWhileTheMachineLockIsHeld: two runs for one
 // machine would otherwise both register an environment.
 func TestOrcaLinkRefusesWhileTheMachineLockIsHeld(t *testing.T) {
+	if _, err := exec.LookPath("flock"); err != nil {
+		// Without flock the script falls back to a lock directory, and
+		// this test holds a flock, so it would not be testing the path
+		// the script takes.
+		t.Skip("flock is not installed")
+	}
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
 	dir := filepath.Join(f.state, "client-links", "orca")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -239,7 +311,7 @@ func TestOrcaLinkRefusesWhileTheMachineLockIsHeld(t *testing.T) {
 	}
 	// The lock the script takes is a flock on this file, the same
 	// primitive the kit's own create gate uses.
-	lock, err := os.OpenFile(filepath.Join(dir, ".m1.flock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(filepath.Join(dir, ".machine-m1.flock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,5 +394,74 @@ func TestOrcaLinkWithoutMachineNameTakesTheLabelLock(t *testing.T) {
 	}
 	if !strings.Contains(errb, "already running") {
 		t.Fatalf("the held label lock was not reported: %q", errb)
+	}
+}
+
+// TestOrcaLinkRefusesAMachineNamedLikeALabelLock: the machine lock and
+// the label lock live in different namespaces, so a machine whose name
+// looks like a label lock key cannot collide with it. Without the
+// prefixes a machine named "label-web" took the very lock directory the
+// label "web" takes, and refused itself.
+func TestOrcaLinkRefusesAMachineNamedLikeALabelLock(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	// The label lock for the label "web" is held by another run.
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".label-web.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The machine is named like that label lock key, but it is a
+	// different lock, so the link is not refused by its own name.
+	_, _, code := f.run(t, "label-web", "other", "ABC")
+	if code != 0 {
+		t.Fatalf("link.sh exited %d, want 0: the machine lock collided with the label lock", code)
+	}
+}
+
+// TestOrcaLinkRefusesAnAmbiguousNameLookup: when the add envelope
+// carries no id, the id is looked up by name. With several environments
+// carrying that name, one of them may be another writer's, and the
+// record must not point at it: a later unlink matches by id.
+func TestOrcaLinkRefusesAnAmbiguousNameLookup(t *testing.T) {
+	// The decision step sees an empty list, so the add runs. The add
+	// envelope carries no id, so the script looks the environment up by
+	// name, and by then two environments carry that name: one of them
+	// may be another writer's, and the record must not point at it.
+	f := newOrcaFixtureOpts(t, `{"ok":true,"result":{"environments":[]}}`, orcaFixtureOpts{
+		addHasNoID:   true,
+		laterListJSON: `{"ok":true,"result":{"environments":[{"id":"env-a","name":"box"},{"id":"env-b","name":"box"}]}}`,
+	})
+	_, errb, code := f.run(t, "m1", "box", "ABC")
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6", code)
+	}
+	if !strings.Contains(errb, "could not be identified") {
+		t.Fatalf("the ambiguous lookup was not reported: %q", errb)
+	}
+}
+
+// TestOrcaUnlinkDoesNotRefuseAnUnplainRecordedName: a record written by
+// an older script version can carry a name that is not a plain name.
+// The unlink must still remove the environment: refusing leaves it there
+// forever, and the operator has no way to act on the message.
+func TestOrcaUnlinkDoesNotRefuseAnUnplainRecordedName(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-1","name":"web"}]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"environment_id":"env-1","name":"web/../other","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, code := f.runUnlink(t, "m1")
+	if code != 0 {
+		t.Fatalf("unlink.sh exited %d, want 0: %q", code, errb)
+	}
+	if !strings.Contains(out, "unlinked") {
+		t.Fatalf("the environment was not unlinked: %q", out)
 	}
 }
