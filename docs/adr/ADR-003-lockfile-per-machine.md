@@ -146,6 +146,13 @@ read it. The one exception is `delete --uninstall-only`: the components
 are already uninstalled there, so the records are stale either way, and
 the file is removed instead of failing a run whose work succeeded.
 
+A host the origin has just created is the second exception. A newly
+created host is empty by definition, so a lockfile this kit cannot read
+has no usable record to keep; the fresh lockfile replaces it so the new
+host can be applied to, instead of leaving it unapplyable. The replaced
+file is the one the newer kit wrote, so a newer kit that comes back to
+this host reads a lockfile this kit wrote rather than its own.
+
 To keep one implementation of the merge, `componentConfig` moved to the
 config package as `Doc.ComponentConfig`. The installer, the plan and the
 drift check all need the same merged result, and only one implementation
