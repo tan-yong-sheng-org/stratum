@@ -23,6 +23,12 @@ if [ -z "$MACHINE" ]; then
   echo "UNLINK_FAIL: no machine name given" >&2
   exit 6
 fi
+case "$MACHINE" in
+  */*|*\\*|.|..)
+    echo "UNLINK_FAIL: machine name '$MACHINE' is not a plain name" >&2
+    exit 6
+    ;;
+esac
 
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
@@ -37,24 +43,44 @@ if [ -z "$ORCA_BIN" ]; then
   echo "    [OK] orca-ide is not installed; nothing to unlink"
   exit 0
 fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "UNLINK_FAIL: python3 is required to read the Orca environment list; the link record was kept" >&2
+  exit 6
+fi
 
 # Resolve the selector: the recorded id first, then the recorded name,
 # then the machine name.
 SELECTOR=""
 NAME=""
-if [ -f "$RECORDED" ] && command -v python3 >/dev/null 2>&1; then
-  SELECTOR="$(python3 -c 'import json,sys
+if [ -f "$RECORDED" ]; then
+  if ! SELECTOR="$(python3 -c 'import json,sys
 try:
     r = json.load(open(sys.argv[1]))
-    print(r.get("environment_id","") if isinstance(r, dict) else "")
 except Exception:
-    print("")' "$RECORDED" 2>/dev/null)"
-  NAME="$(python3 -c 'import json,sys
+    raise SystemExit(1)
+if not isinstance(r, dict):
+    raise SystemExit(1)
+machine = r.get("machine")
+if machine and machine != sys.argv[2]:
+    raise SystemExit(1)
+print(r.get("environment_id", ""))' "$RECORDED" "$MACHINE" 2>/dev/null)"; then
+    echo "UNLINK_FAIL: could not read the link record; it was kept at $RECORDED" >&2
+    exit 6
+  fi
+  if ! NAME="$(python3 -c 'import json,sys
 try:
     r = json.load(open(sys.argv[1]))
-    print(r.get("name","") if isinstance(r, dict) else "")
 except Exception:
-    print("")' "$RECORDED" 2>/dev/null)"
+    raise SystemExit(1)
+if not isinstance(r, dict):
+    raise SystemExit(1)
+machine = r.get("machine")
+if machine and machine != sys.argv[2]:
+    raise SystemExit(1)
+print(r.get("name", ""))' "$RECORDED" "$MACHINE" 2>/dev/null)"; then
+    echo "UNLINK_FAIL: could not read the link record; it was kept at $RECORDED" >&2
+    exit 6
+  fi
 fi
 if [ -z "$NAME" ]; then
   NAME="$MACHINE"
@@ -63,9 +89,22 @@ if [ -z "$SELECTOR" ]; then
   SELECTOR="$NAME"
 fi
 
-# Find the environment in the list, by id first and then by name, so a
-# record that names a label rather than the machine still resolves.
+# Find the environment in the list, by id first and then by name.
 LIST_JSON="$("$ORCA_BIN" environment list --json 2>/dev/null)"
+LIST_RC=$?
+if [ "$LIST_RC" -ne 0 ] || ! printf '%s' "$LIST_JSON" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(1)
+if d.get("ok") is not True or not isinstance((d.get("result") or {}).get("environments"), list):
+    raise SystemExit(1)
+' 2>/dev/null; then
+  echo "UNLINK_FAIL: could not read the local Orca environment list; the link record was kept" >&2
+  exit 6
+fi
+
 TARGET="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" python3 -c '
 import json, os, sys
 try:
@@ -93,7 +132,15 @@ if [ -z "$TARGET" ]; then
 else
   RM_OUT="$("$ORCA_BIN" environment rm --environment "$TARGET" --json 2>&1)"
   RM_RC=$?
-  if [ "$RM_RC" -eq 0 ]; then
+  RM_OK="$(printf '%s' "$RM_OUT" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("no"); raise SystemExit
+print("yes" if d.get("ok") is True else "no")
+' 2>/dev/null)"
+  if [ "$RM_RC" -eq 0 ] && [ "$RM_OK" = "yes" ]; then
     echo "    [OK] orca environment $TARGET unlinked"
   else
     ERR="$(printf '%s' "$RM_OUT" | python3 -c '

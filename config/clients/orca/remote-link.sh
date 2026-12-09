@@ -56,7 +56,9 @@ fi
 # part is used, because `pair` appends the port itself.
 ADDRESS=""
 if [ -n "$PUBLIC_URL" ]; then
-  ADDRESS="$(printf '%s' "$PUBLIC_URL" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#[:/].*$##')"
+  # Strip the scheme, then keep a bracketed IPv6 literal intact (an
+  # IPv6 URL is http://[2001:db8::1]:7412) and drop the port and path.
+  ADDRESS="$(printf '%s' "$PUBLIC_URL" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#^\[([^]]*)\].*$#\1#; s#[:/].*$##')"
 fi
 
 if [ -n "$ADDRESS" ]; then

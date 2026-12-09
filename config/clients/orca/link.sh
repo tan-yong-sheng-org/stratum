@@ -7,34 +7,37 @@
 #
 # Steps:
 #   1. read the pairing offer from stdin
-#   2. check the orca-ide CLI is installed
-#   3. work out what to replace, BEFORE spending the pairing code
-#   4. register the pairing code with `orca-ide environment add`
+#   2. check the orca-ide CLI and the saved environment list
+#   3. decide, BEFORE spending the pairing code, what to do
+#   4. register a new pairing offer
 #   5. record what was linked, so unlink.sh can find it later
 #
 # Why the order matters
 # ---------------------
-# An Orca pairing code is single use. `orca-ide environment add` spends the
-# code even when the add is REFUSED, and the refusal it gives for a server
-# that is already paired ("This server is already paired as X") is the one
-# this script is most likely to hit, because re-linking a host is normal.
-# So this script never calls `add` speculatively, and never removes
-# anything before it knows the add can succeed:
+# An Orca pairing code is single use. `orca-ide environment add` spends
+# the code even when the add is REFUSED, and the refusal it gives for a
+# server that is already paired ("This server is already paired as X") is
+# the one this script is most likely to hit, because re-linking a host is
+# normal. So this script never calls `add` speculatively, and never
+# removes anything before it knows the add can succeed:
 #
 #   - the label is checked against the environment list first, so a label
 #     that belongs to a DIFFERENT host is refused before anything is
 #     changed
-#   - the previous entry for this machine is only removed once the new
-#     offer is in hand
+#   - an entry that is already this machine's own pairing is left alone:
+#     the operator is asked to unlink it first, because replacing it
+#     would mean removing a working link before the new code is known to
+#     be good
 #
 # Which entry belongs to this machine? Not the offer: the offer carries a
 # fresh device id every time the host prints one, so it cannot be matched
 # against a saved environment. The link record does: link.sh wrote the
 # environment id for this machine when it linked it, and that id names
-# exactly the entry this run is replacing.
+# exactly the entry this run is about.
 #
 # The record lives at $STRATUM_CLIENT_RECORD_DIR/<machine>.json and holds
-# the environment id, the name it was registered under, and the endpoint.
+# the environment id, the name it was registered under, the endpoint, and
+# the machine name it was written for.
 set -uo pipefail
 
 # The kit passes: access, label, ssh_config, machine_name.
@@ -46,6 +49,15 @@ LABEL="${2:-}"
 SSH_CONFIG="${3:-}"
 MACHINE="${4:-}"
 
+if [ -n "$MACHINE" ]; then
+  case "$MACHINE" in
+    */*|*\\*|.|..)
+      echo "LINK_FAIL: machine name '$MACHINE' is not a plain name" >&2
+      exit 6
+      ;;
+  esac
+fi
+
 export PATH="$HOME/.local/bin:$PATH"
 
 # --- 1. read the pairing offer ---------------------------------------------
@@ -54,12 +66,15 @@ export PATH="$HOME/.local/bin:$PATH"
 # pairing URL, a tab, the endpoint. Scan for the line that has a tab, the
 # way the t3 client does, so a diagnostic is never mistaken for the offer.
 LINE=""
+INPUT=""
 while IFS= read -r l; do
   case "$l" in
-    *"$(printf '\t')"*) LINE="$l" ;;
+    *"$(printf '\t')"*) LINE="$l"; break ;;
   esac
+  INPUT="$INPUT$l
+"
 done
-[ -n "$LINE" ] || LINE="$(cat)"
+[ -n "$LINE" ] || LINE="$INPUT"
 
 if [ -z "$LINE" ]; then
   echo "LINK_FAIL: the remote half produced no pairing line" >&2
@@ -105,54 +120,72 @@ if [ -z "$ORCA_BIN" ]; then
   exit 6
 fi
 
-# --- 3. work out what to replace, before spending the code ------------------
+# --- 3. work out what to do, before spending the code ------------------------
 #
 # The record for this machine names the entry a previous link created.
-# Without a machine name there is no record, and the label is then the only
-# handle we have on the entry.
+# Without a record, only an exact label match is safe to identify;
+# endpoints can be shared or reassigned, so they do not prove a saved
+# entry is this machine.
 STATE_DIR="${STRATUM_STATE_DIR:-$HOME/.config/stratum}"
 LINKS_DIR="${STRATUM_CLIENT_RECORD_DIR:-$STATE_DIR/client-links/orca}"
 
 RECORDED_ID=""
 RECORDED_NAME=""
-if [ -n "$MACHINE" ]; then
-  case "$MACHINE" in
-    */*|*\\*|.|..) MACHINE="" ;;
-  esac
-fi
 if [ -n "$MACHINE" ] && [ -f "$LINKS_DIR/$MACHINE.json" ]; then
+  # The record path is keyed by the machine name, but on a case
+  # insensitive filesystem "Web-01" and "web-01" share one file. The
+  # record therefore also carries the machine name it was written for,
+  # and a record written for a different machine is not trusted.
   RECORDED_ID="$(python3 -c '
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
 except Exception:
     print(""); raise SystemExit
+machine = d.get("machine")
+if machine and machine != sys.argv[2]:
+    print(""); raise SystemExit
 print(d.get("environment_id") or "")
-' "$LINKS_DIR/$MACHINE.json" 2>/dev/null)"
+' "$LINKS_DIR/$MACHINE.json" "$MACHINE" 2>/dev/null)"
   RECORDED_NAME="$(python3 -c '
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
 except Exception:
     print(""); raise SystemExit
+machine = d.get("machine")
+if machine and machine != sys.argv[2]:
+    print(""); raise SystemExit
 print(d.get("name") or "")
-' "$LINKS_DIR/$MACHINE.json" 2>/dev/null)"
+' "$LINKS_DIR/$MACHINE.json" "$MACHINE" 2>/dev/null)"
 fi
 
 LIST_JSON="$("$ORCA_BIN" environment list --json 2>/dev/null)"
+LIST_RC=$?
+if [ "$LIST_RC" -ne 0 ] || ! printf '%s' "$LIST_JSON" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(1)
+if d.get("ok") is not True or not isinstance((d.get("result") or {}).get("environments"), list):
+    raise SystemExit(1)
+' 2>/dev/null; then
+  echo "LINK_FAIL: could not read the local Orca environment list; the pairing code was not used" >&2
+  exit 6
+fi
 
 # Decide, in one place, what the environment list says. Print:
 #   <action> <existing-id> <existing-name>
 # where action is one of:
-#   add       - nothing to replace, register the offer as it is
-#   replace   - remove <existing-id> first, then register the offer
-#   conflict  - the label belongs to another host; refuse, change nothing
-DECISION="$(PAIR_URL="$PAIR_URL" ENDPOINT="$ENDPOINT" LABEL="$LABEL" RECORDED_ID="$RECORDED_ID" \
+#   add       - no matching saved environment; register the offer
+#   already   - this host is already linked; keep it and ask for an explicit unlink
+#   conflict  - the requested label belongs to another host; change nothing
+DECISION="$(LABEL="$LABEL" RECORDED_ID="$RECORDED_ID" \
             RECORDED_NAME="$RECORDED_NAME" LIST_JSON="$LIST_JSON" python3 - <<'PY'
 import json, os
 
 label = os.environ["LABEL"]
-endpoint = (os.environ.get("ENDPOINT") or "").strip()
 recorded_id = os.environ["RECORDED_ID"]
 recorded_name = os.environ["RECORDED_NAME"]
 
@@ -170,38 +203,21 @@ for e in envs:
     if e.get("name"):
         by_name.setdefault(e["name"], e)
 
-def endpoints_of(e):
-    out = set()
-    for ep in e.get("endpoints") or []:
-        if isinstance(ep, dict) and ep.get("endpoint"):
-            out.add(ep["endpoint"])
-    return out
-
-# The entry this run replaces: the one the record points at.
+# The entry this run is about: the one the record points at.
 mine = by_id.get(recorded_id) if recorded_id else None
 if mine is None and not recorded_id and recorded_name:
     # No id recorded, but we know the name we used last time.
     mine = by_name.get(recorded_name)
-if mine is None and endpoint:
-    # No record for this machine, but the offer names the runtime endpoint.
-    # A saved entry with the same endpoint is the same host, paired under
-    # some other name (a rename outside stratum, or a link whose record
-    # was lost). Orca allows one pairing per host, so that entry is what
-    # this run has to replace.
-    for e in envs:
-        if endpoint in endpoints_of(e):
-            mine = e
-            break
 
 holder = by_name.get(label)
 
 if mine is not None:
-    # The label is ours if it is the entry we are replacing, or if nothing
+    # The label is ours if it is the entry we are about, or if nothing
     # holds it. If another host holds it, the two would collide in Orca.
     if holder is not None and holder.get("id") != mine.get("id"):
         print("conflict\t%s\t%s" % (holder.get("id") or "", holder.get("name") or ""))
     else:
-        print("replace\t%s\t%s" % (mine.get("id") or "", mine.get("name") or ""))
+        print("already\t%s\t%s" % (mine.get("id") or "", mine.get("name") or ""))
 elif holder is not None:
     # No record for this machine, but the label is taken. It could be an
     # entry for this same host that was registered outside stratum, or an
@@ -220,6 +236,11 @@ EOF
 case "$ACTION" in
   conflict)
     echo "LINK_FAIL: the name '$LABEL' is already used by another Orca server; choose another label" >&2
+    exit 6
+    ;;
+  already)
+    echo "LINK_FAIL: this host is already linked in Orca. Its environment was kept, and the pairing code was not used." >&2
+    echo "    Remove the existing environment in Orca, then retry the Stratum link." >&2
     exit 6
     ;;
 esac
@@ -241,6 +262,17 @@ print((((d.get("result") or {}).get("environment") or {}).get("id")) or "")
 ' 2>/dev/null
 }
 
+env_ok() {  # $1 = JSON envelope
+  printf '%s' "$1" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("no"); raise SystemExit
+print("yes" if d.get("ok") is True else "no")
+' 2>/dev/null
+}
+
 err_msg() {  # $1 = JSON envelope
   printf '%s' "$1" | python3 -c '
 import json, sys
@@ -252,29 +284,42 @@ print(((d.get("error") or {}).get("message")) or "")
 ' 2>/dev/null
 }
 
-if [ "$ACTION" = "replace" ]; then
-  SELECTOR="${EXISTING_ID:-$EXISTING_NAME}"
-  if [ -n "$EXISTING_NAME" ] && [ "$EXISTING_NAME" != "$LABEL" ]; then
-    echo "    [note] this host was paired as '$EXISTING_NAME'; moving it to '$LABEL'"
-  fi
-  "$ORCA_BIN" environment rm --environment "$SELECTOR" --json >/dev/null 2>&1
-fi
-
 ADD_OUT="$("$ORCA_BIN" environment add --name "$LABEL" --pairing-code "$PAIR_URL" --json 2>/dev/null)"
 ADD_RC=$?
 
-if [ "$ADD_RC" -ne 0 ]; then
+if [ "$ADD_RC" -ne 0 ] || [ "$(env_ok "$ADD_OUT")" != "yes" ]; then
   ERR="$(err_msg "$ADD_OUT")"
   echo "LINK_FAIL: could not register the Orca environment as '$LABEL': ${ERR:-orca-ide environment add failed}" >&2
-  if [ "$ACTION" = "replace" ]; then
-    echo "    [note] the previous pairing for this host was removed; re-run the link to retry" >&2
-  fi
   exit 6
 fi
 
 ENV_ID="$(env_id "$ADD_OUT")"
 if [ -z "$ENV_ID" ]; then
-  echo "LINK_FAIL: the environment was registered but no id was returned" >&2
+  # The add succeeded but the envelope carried no id. The environment
+  # exists in Orca, so it has to be found there: an entry that was not
+  # registered would leave an Orca entry that no later unlink can target.
+  ENV_ID="$("$ORCA_BIN" environment list --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(""); raise SystemExit
+name = sys.argv[1]
+for e in (d.get("result") or {}).get("environments") or []:
+    if isinstance(e, dict) and e.get("name") == name and e.get("id"):
+        print(e["id"]); raise SystemExit
+print("")
+' "$LABEL" 2>/dev/null)"
+fi
+if [ -z "$ENV_ID" ]; then
+  # Neither the envelope nor the list names it. The name was free before
+  # the add, so anything now holding it is the entry this run created.
+  echo "LINK_FAIL: the environment was registered but could not be identified" >&2
+  if "$ORCA_BIN" environment rm --environment "$LABEL" --json >/dev/null 2>&1; then
+    echo "    [ok] removed the environment that could not be recorded" >&2
+  else
+    echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2
+  fi
   exit 6
 fi
 
@@ -283,19 +328,22 @@ echo "    [ok] registered Orca environment '$LABEL' ($ENV_ID)"
 # --- 5. record the link ------------------------------------------------------
 #
 # Write-then-rename: a crash mid-write must not leave a truncated record
-# behind.
+# behind. If the record cannot be committed, remove the new environment so
+# a successful link never becomes an untracked Orca entry.
 if [ -n "$MACHINE" ]; then
+  RECORD_OK=0
   if mkdir -p "$LINKS_DIR" 2>/dev/null; then
     TMP="$(mktemp "$LINKS_DIR/.$MACHINE.XXXXXX" 2>/dev/null)"
     if [ -n "$TMP" ]; then
-      if python3 - "$TMP" "$ENV_ID" "$LABEL" "$ENDPOINT" <<'PY'
+      if python3 - "$TMP" "$ENV_ID" "$LABEL" "$ENDPOINT" "$MACHINE" <<'PY'
 import json, os, sys
 
-path, env_id, label, endpoint = sys.argv[1:5]
+path, env_id, label, endpoint, machine = sys.argv[1:6]
 doc = {
     "environment_id": env_id,
     "name": label,
     "endpoint": endpoint,
+    "machine": machine,
 }
 with open(path, "w") as fh:
     json.dump(doc, fh, indent=2)
@@ -303,15 +351,23 @@ with open(path, "w") as fh:
 os.chmod(path, 0o600)
 PY
       then
-        mv "$TMP" "$LINKS_DIR/$MACHINE.json"
-        echo "    [ok] recorded Orca environment id for $MACHINE"
+        if mv "$TMP" "$LINKS_DIR/$MACHINE.json"; then
+          RECORD_OK=1
+          echo "    [ok] recorded Orca environment id for $MACHINE"
+        else
+          rm -f "$TMP"
+        fi
       else
         rm -f "$TMP"
-        echo "    [warn] could not write the link record; unlink will match by name"
       fi
     fi
-  else
-    echo "    [warn] could not create $LINKS_DIR; no link record written, unlink will match by name"
+  fi
+  if [ "$RECORD_OK" -ne 1 ]; then
+    echo "LINK_FAIL: the environment was registered, but its link record could not be saved; removing the new environment" >&2
+    if ! "$ORCA_BIN" environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
+      echo "    [warn] could not remove the Orca environment $ENV_ID; remove it by hand" >&2
+    fi
+    exit 6
   fi
 else
   echo "    [warn] no machine name; no link record written, unlink will match by name"

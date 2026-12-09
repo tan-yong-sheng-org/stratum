@@ -46,7 +46,10 @@ remote_unlink = "remote-unlink.sh"
 
 [config]
 # Label shown for the linked environment in Orca's Remote Orca Servers list.
-label = "stratum"
+# Empty = name the environment after the machine it links to. A shared
+# label cannot work: Orca environment names are unique, so a fixed label
+# would make every machine after the first clash with the first.
+label = ""
 # Port published through the origin whose public URL the pairing links to.
 # Empty = no port override.
 port = ""
