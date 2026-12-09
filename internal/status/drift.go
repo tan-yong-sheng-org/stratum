@@ -39,6 +39,14 @@ const (
 	// invalidation it caused did not: the dependent service still runs the
 	// old code, and the next apply has to retry the restart.
 	DriftInvalidationOwed DriftKind = "invalidation owed"
+	// DriftBehind means the host is running older code than the kit
+	// ships: the config is unchanged, but the component's scripts or
+	// declared version are not what was applied.
+	//
+	// This is the finding that makes a kit release visible. Without it, a
+	// merged fix to a component's install script leaves every host
+	// reporting "unchanged" and "no drift" until somebody notices.
+	DriftBehind DriftKind = "behind"
 )
 
 // Drift is one finding about one machine.
@@ -75,7 +83,52 @@ func (r *DriftReport) Lines() []string {
 // A machine with no lockfile has never been applied, so every component it
 // asks for is unrecorded. That is reported once, not once per component,
 // because "this machine has no lockfile" is the actionable fact.
+// codeHashCache memoises the kit's component code digests.
+//
+// The digests depend only on the kit's component code, not on the machine
+// that is being checked, so a fleet status must not re-read and re-hash
+// every component's scripts once per machine. For a sync component with a
+// local archive that means walking the whole tree, twice per component,
+// once per machine.
+//
+// The request count is kept so a test can assert the digests are asked
+// for once per component rather than once per machine. The compute count
+// is kept because a counter that only moves on a miss would read 1 no
+// matter how often the digest was requested.
+type codeHashCache struct {
+	doc      *config.Doc
+	hashes   map[string]config.CodeHashes
+	requests map[string]int
+	computed map[string]int
+}
+
+func newCodeHashCache(d *config.Doc) *codeHashCache {
+	return &codeHashCache{
+		doc:      d,
+		hashes:   map[string]config.CodeHashes{},
+		requests: map[string]int{},
+		computed: map[string]int{},
+	}
+}
+
+// get returns the digests for a component, computing them the first time
+// the component is asked for.
+func (c *codeHashCache) get(compName string, comp *config.Component) config.CodeHashes {
+	c.requests[compName]++
+	if h, ok := c.hashes[compName]; ok {
+		return h
+	}
+	h := c.doc.ComponentCodeHashes(comp)
+	c.hashes[compName] = h
+	c.computed[compName]++
+	return h
+}
+
 func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
+	return checkDrift(d, host, newCodeHashCache(d))
+}
+
+func checkDrift(d *config.Doc, host string, cache *codeHashCache) (*DriftReport, error) {
 	rep := &DriftReport{}
 	machines, err := selectedMachines(d, host)
 	if err != nil {
@@ -164,6 +217,22 @@ func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
 					Detail: fmt.Sprintf("config changed (lockfile %s, config %s)",
 						shortHash(rec.ConfigHash), shortHash(hash)),
 				})
+				// The config changed, but the code may have changed
+				// too. Recording only the config change would hide the
+				// other one, and the operator would apply the config
+				// and still be running old code. So the behind finding
+				// is recorded as well, and only then does the check move
+				// on to the next component.
+				if behind := behindFinding(name, c, rec, cache.get(compName, c)); behind != nil {
+					rep.Findings = append(rep.Findings, *behind)
+				}
+				continue
+			}
+			// The config is unchanged, so the only thing left that can
+			// differ is the code: the host may be running an older
+			// install script than the kit ships.
+			if behind := behindFinding(name, c, rec, cache.get(compName, c)); behind != nil {
+				rep.Findings = append(rep.Findings, *behind)
 			}
 		}
 		// Components the lockfile knows but the config no longer asks for
@@ -189,6 +258,88 @@ func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
 	return rep, nil
 }
 
+// behindFinding reports a host that is running older component code than
+// the kit ships, or nil when there is nothing to report.
+//
+// The digests are split by the command that runs them, because the
+// command decides what the operator has to do. A component whose INSTALL
+// code changed is carried by `stratum apply`. A component whose UPDATE
+// code changed is carried by `stratum update`, because re-running the
+// install would install the component again rather than upgrade it - and
+// a component with an update script is precisely the one whose fix
+// belongs in update.sh.
+//
+// When BOTH changed, both commands are named. The install side is named
+// first because apply is what installs the component; but the update is
+// still owed afterwards, and naming only one of them would send the
+// operator half the way.
+//
+// An empty digest on either side means "unknown". Unknown is not "the
+// same", but it is also not proof of a difference, so it is not reported
+// as drift. The apply path still re-runs the component in that case.
+func behindFinding(machine string, c *config.Component, rec lockfile.Record, hashes config.CodeHashes) *Drift {
+	installBehind := hashes.Install != "" && rec.InstallCodeHash != "" && hashes.Install != rec.InstallCodeHash
+	updateBehind := hashes.Update != "" && rec.UpdateCodeHash != "" && hashes.Update != rec.UpdateCodeHash
+	switch {
+	case installBehind && updateBehind:
+		return &Drift{
+			Machine:   machine,
+			Component: c.Name,
+			Kind:      DriftBehind,
+			Detail:    behindDetail(c, rec, "install") + "; then run `stratum update`",
+		}
+	case installBehind:
+		return &Drift{
+			Machine:   machine,
+			Component: c.Name,
+			Kind:      DriftBehind,
+			Detail:    behindDetail(c, rec, "install"),
+		}
+	case updateBehind:
+		return &Drift{
+			Machine:   machine,
+			Component: c.Name,
+			Kind:      DriftBehind,
+			Detail:    behindDetail(c, rec, "update"),
+		}
+	}
+	return nil
+}
+
+// behindDetail describes a host that is running older component code than
+// the kit ships, and names the verb that carries the change.
+//
+// The verb matters: a change to a component's install code is carried by
+// re-running the install, and a change to its update code is carried by
+// the update script. Telling an operator to run apply for a component
+// whose fix lives in update.sh sends them to the wrong command, and
+// telling them to run update for a component whose fix lives in
+// install.sh sends them to a command that will not run the changed
+// script.
+//
+// The two versions are on different axes and are labelled as such: the
+// record holds the INSTALL version that was applied ("latest" for most
+// components), the manifest holds the DECLARED version of the component
+// in the kit. They are context, not the comparison - the comparison is
+// the code digest, and the versions only say what the operator is
+// looking at.
+func behindDetail(c *config.Component, rec lockfile.Record, role string) string {
+	applied := rec.Version
+	if applied == "" {
+		applied = "unknown"
+	}
+	current := c.Version
+	if current == "" {
+		current = "unknown"
+	}
+	verb := "stratum apply"
+	if role == "update" {
+		verb = "stratum update"
+	}
+	return fmt.Sprintf("host runs older kit code (applied %s, kit declares %s); run `%s`",
+		applied, current, verb)
+}
+
 // shortHash shortens a hash for display. An empty hash means "not
 // recorded", which is different from "matches".
 func shortHash(h string) string {
@@ -211,7 +362,7 @@ func (r *DriftReport) DriftSummary() string {
 		counts[f.Kind]++
 	}
 	var parts []string
-	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftStale, DriftInvalidationOwed} {
+	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftBehind, DriftStale, DriftInvalidationOwed} {
 		if counts[kind] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[kind], kind))
 		}
