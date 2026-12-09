@@ -4,8 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+// versionPattern is the version shape the preflight comparison reads:
+// X.Y.Z, optionally with a prerelease suffix.
+var versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
 // clientRefs checks the clients in the fleet against each other.
 //
@@ -74,6 +79,13 @@ func (d *Doc) clientRefs() []Problem {
 			case "min_version":
 				if p.MinVersion == "" {
 					problems = append(problems, Problem{at, where + " is a min_version check with no min_version"})
+				} else if !versionPattern.MatchString(p.MinVersion) {
+					// A version the comparison cannot read would fail
+					// every link at run time with "could not
+					// compare". It is a config error, so it is
+					// caught here.
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("%s has min_version = %q, which is not an X.Y.Z version", where, p.MinVersion)})
 				}
 			default:
 				problems = append(problems, Problem{at, fmt.Sprintf("%s has kind = %q, which is not binary or min_version", where, p.Kind)})

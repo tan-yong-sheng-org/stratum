@@ -554,6 +554,21 @@ bin = "t3"
 			wantSub: "no min_version",
 		},
 		{
+			name: "preflight check with an unreadable min_version",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "min_version"
+bin = "t3"
+min_version = "banana"
+`)
+			},
+			wantSub: "not an X.Y.Z version",
+		},
+		{
 			name: "preflight check with a bad severity",
 			mutate: func(t *testing.T, dir string) {
 				path := filepath.Join(dir, "clients", "t3", "client.toml")
