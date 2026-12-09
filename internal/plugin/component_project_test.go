@@ -1,0 +1,239 @@
+package plugin
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The t3 component's project.sh decides whether a declared workspace
+// root becomes a project on the server. There is no `t3 project list`,
+// so idempotency rides on upstream's "already exists" error - a second
+// deploy must converge, not fail. These tests run the real script
+// against a fake t3 CLI so the contract is enforced by the script
+// itself.
+
+// projectScript returns the path of the t3 component's project script.
+func projectScript(t *testing.T) string {
+	t.Helper()
+	script, err := filepath.Abs("../../config/components/t3/project.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(script); err != nil {
+		t.Skipf("the t3 project script is not present: %v", err)
+	}
+	return script
+}
+
+// projectFixture is a fake t3 CLI plus a workspace dir, ready for
+// project.sh to run against. The shim's `project add` exit code and
+// output come from FAKE_ADD_RC / FAKE_ADD_OUT env vars, and every call
+// is appended to args.log.
+type projectFixture struct {
+	dir     string
+	script  string
+	ws      string
+	argsLog string
+}
+
+func newProjectFixture(t *testing.T) *projectFixture {
+	t.Helper()
+	f := &projectFixture{dir: t.TempDir(), script: projectScript(t)}
+	f.ws = filepath.Join(f.dir, "workspace")
+	if err := os.MkdirAll(f.ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.argsLog = filepath.Join(f.dir, "args.log")
+	shim := filepath.Join(f.dir, "t3")
+	body := `#!/usr/bin/env bash
+if [ "$1" = "project" ] && [ "$2" = "add" ]; then
+  printf '%s\n' "$*" >> "` + f.argsLog + `"
+  printf '%s\n' "${FAKE_ADD_OUT:-added}"
+  exit "${FAKE_ADD_RC:-0}"
+fi
+exit 2
+`
+	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// run executes project.sh with the given env on top of the fixture's
+// fake t3 and returns stdout, stderr and the exit code.
+func (f *projectFixture) run(t *testing.T, extraEnv map[string]string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command("bash", f.script)
+	cmd.Env = append(os.Environ(),
+		"PATH="+f.dir+":"+os.Getenv("PATH"),
+		"HOME="+f.dir,
+	)
+	for k, v := range extraEnv {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("run project.sh: %v", err)
+		}
+		code = exitErr.ExitCode()
+	}
+	return stdout.String(), stderr.String(), code
+}
+
+// addedArgs returns the args the shim recorded for `project add`, or ""
+// when t3 was never called.
+func (f *projectFixture) addedArgs(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(f.argsLog)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func TestProjectScriptNoDeclarationDoesNothing(t *testing.T) {
+	f := newProjectFixture(t)
+	stdout, _, code := f.run(t, nil)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "no project_path declared") {
+		t.Fatalf("stdout = %q, want the no-declaration note", stdout)
+	}
+	if got := f.addedArgs(t); got != "" {
+		t.Fatalf("t3 was called with %q, want no call", got)
+	}
+}
+
+func TestProjectScriptAddsTheDeclaredPath(t *testing.T) {
+	f := newProjectFixture(t)
+	stdout, _, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": f.ws,
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "project registered: "+f.ws) {
+		t.Fatalf("stdout = %q, want the registered note", stdout)
+	}
+	if got := f.addedArgs(t); got != "project add "+f.ws {
+		t.Fatalf("t3 args = %q, want %q", got, "project add "+f.ws)
+	}
+}
+
+func TestProjectScriptTreatsAlreadyExistsAsSuccess(t *testing.T) {
+	// The second deploy: upstream refuses the duplicate, and that refusal
+	// is the desired end state - the project is registered.
+	f := newProjectFixture(t)
+	stdout, _, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": f.ws,
+		"FAKE_ADD_RC":                    "1",
+		"FAKE_ADD_OUT":                   "An active project already exists for '" + f.ws + "'.",
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 - already-exists must converge", code)
+	}
+	if !strings.Contains(stdout, "already registered") {
+		t.Fatalf("stdout = %q, want the already-registered note", stdout)
+	}
+}
+
+func TestProjectScriptFailsOnARealAddFailure(t *testing.T) {
+	f := newProjectFixture(t)
+	_, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": f.ws,
+		"FAKE_ADD_RC":                    "1",
+		"FAKE_ADD_OUT":                   "ServerOwnsDatabaseError: the database is locked",
+	})
+	if code == 0 {
+		t.Fatal("exit = 0, want non-zero on a real add failure")
+	}
+	if !strings.Contains(stderr, "t3 project add failed") {
+		t.Fatalf("stderr = %q, want the failure message", stderr)
+	}
+}
+
+func TestProjectScriptFailsWhenThePathIsMissing(t *testing.T) {
+	f := newProjectFixture(t)
+	missing := filepath.Join(f.dir, "no-such-dir")
+	_, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": missing,
+	})
+	if code == 0 {
+		t.Fatal("exit = 0, want non-zero for a missing project path")
+	}
+	if !strings.Contains(stderr, "does not exist") {
+		t.Fatalf("stderr = %q, want the missing-path message", stderr)
+	}
+	if got := f.addedArgs(t); got != "" {
+		t.Fatalf("t3 was called with %q, want no call for a missing path", got)
+	}
+}
+
+func TestProjectScriptPassesTitleAndTracks(t *testing.T) {
+	f := newProjectFixture(t)
+	trackA := filepath.Join(f.dir, "extra-a")
+	trackB := filepath.Join(f.dir, "extra b") // a space, to prove paths survive
+	for _, d := range []string{trackA, trackB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH":   f.ws,
+		"STRATUM_COMPONENT_PROJECT_TITLE":  "My Project",
+		"STRATUM_COMPONENT_PROJECT_TRACKS": trackA + "," + trackB,
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	// The shim logs "$*", which collapses the quoted args; compare on the
+	// pieces that matter instead of exact spacing.
+	got := f.addedArgs(t)
+	for _, piece := range []string{"project add " + f.ws, "--title My Project", "--track " + trackA, "--track " + trackB} {
+		if !strings.Contains(got, piece) {
+			t.Fatalf("t3 args = %q, want it to contain %q", got, piece)
+		}
+	}
+}
+
+func TestProjectScriptFailsOnAMissingTrack(t *testing.T) {
+	f := newProjectFixture(t)
+	_, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH":   f.ws,
+		"STRATUM_COMPONENT_PROJECT_TRACKS": filepath.Join(f.dir, "no-such-track"),
+	})
+	if code == 0 {
+		t.Fatal("exit = 0, want non-zero for a missing track")
+	}
+	if !strings.Contains(stderr, "does not exist") {
+		t.Fatalf("stderr = %q, want the missing-track message", stderr)
+	}
+	if got := f.addedArgs(t); got != "" {
+		t.Fatalf("t3 was called with %q, want no call for a missing track", got)
+	}
+}
+
+func TestProjectScriptExpandsTildeInPath(t *testing.T) {
+	// HOME is the fixture dir, so ~/workspace is the workspace.
+	f := newProjectFixture(t)
+	_, _, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": "~/workspace",
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	// The script expands ~ before calling t3, so the arg is absolute.
+	if got := f.addedArgs(t); got != "project add "+f.ws {
+		t.Fatalf("t3 args = %q, want the expanded path %q", got, f.ws)
+	}
+}

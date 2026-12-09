@@ -253,3 +253,45 @@ that list only when it wrote the key itself, so a host that already had
 `T3CODE_HOST=127.0.0.1` keeps it through the uninstall even though the
 value is identical to the one stratum would write. A key on the list is
 updated in place on a later deploy, and the list is removed with it.
+
+## T3 project declaration (2026-12)
+
+Issue #65: a provisioned T3 host served no project. Upstream `t3 serve`
+forces auto-bootstrap off for headless startup
+(`apps/server/src/cli/config.ts`, PR #34227), so the server never picks
+a project by itself - and with no project, the linked-environment MCP
+surface stratum's `clients/t3` relies on has nothing to launch against.
+
+The t3 component now declares a project per machine through `per_machine`
+keys, set under `[machines.<m>.overrides.t3]`:
+
+- `project_path` - the workspace root the server serves as a project
+  (required to enable; `~` expands).
+- `project_title` - optional title passed as `--title`.
+- `project_tracks` - optional comma-separated folders passed as
+  `--track`, for folders outside the workspace root the project also
+  works in.
+
+`install.sh` ends by running `project.sh`, which no-ops without
+`project_path`. A declared path that does not exist fails the install -
+a silently skipped declaration reproduces the bug this fixes. Tracked
+folders get the same check.
+
+Idempotency: upstream has no `t3 project list`, and `t3 project add`
+fails with ProjectAlreadyExistsError ("An active project already exists
+for '<root>'") for a path that is already an active project. The script
+treats that specific failure as success - it IS the desired end state -
+and any other failure is fatal. An archived project at the same path is
+restored by the same command. A changed declaration re-runs install.sh
+because the merged config feeds the component's config hash.
+
+No restart is needed: `t3 project add` goes through
+`RunningServer.changeState`, which prefers the live server (the mutation
+is applied and visible to clients immediately) and only writes the
+server's own state directly when no server answers - the same state the
+server reads at next boot.
+
+Removing the declaration does not remove the project: the server's
+project list is upstream state, and `t3 project remove` stays a manual
+action. `project_title` applies at creation; renaming an existing
+project is `t3 project rename` by hand.
