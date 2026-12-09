@@ -60,7 +60,13 @@ services stratum runs as units.
   retried: the service would keep its old environment while every later
   apply reported success. The failure writes
   `~/.config/stratum/systemd-restart-pending`, which makes the next
-  apply restart even when nothing changed.
+  apply restart even when nothing changed. The record is cleared only
+  when EVERY restart of the run succeeded - cleared per unit, a failure
+  would be lost as soon as a later unit succeeded, and the next apply
+  would skip the unit that never got its new environment. The teardown
+  removes the record too: it is the kit's own file, and a teardown that
+  left it behind would make the next apply restart a unit the teardown
+  just unwired.
 - The env file's mode is 0600 on every apply, not only when its content
   changed. A file that was copied or chmodded wider would otherwise
   stay world-readable with the secret values in it.

@@ -333,17 +333,28 @@ func systemdInstallScript(units []systemdUnit) string {
 		// a failure would be swallowed for good: the service would keep
 		// its old environment while the apply reported success.
 		sb.WriteString("  if [ \"$changed\" = 1 ] || [ -f \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\" ]; then\n")
+		// The pending file is cleared only if EVERY restart succeeded.
+		// Clearing it per unit would lose a failure: with two owned
+		// units, the first failing and the second succeeding would clear
+		// the record, and the next apply would skip the restart of the
+		// unit that never got its new environment.
+		sb.WriteString("    failed=0\n")
 		for _, u := range units {
 			if !u.restart {
 				continue
 			}
 			sb.WriteString("    if systemctl --user restart " + u.name + " >/dev/null 2>&1; then\n")
-			sb.WriteString("      rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n")
+			sb.WriteString("      echo \"[ok] restarted " + u.name + "\"\n")
 			sb.WriteString("    else\n")
-			sb.WriteString("      touch \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n")
+			sb.WriteString("      failed=1\n")
 			sb.WriteString("      echo \"[warn] restart of " + u.name + " failed; the next apply retries it\" >&2\n")
 			sb.WriteString("    fi\n")
 		}
+		sb.WriteString("    if [ \"$failed\" = 1 ]; then\n")
+		sb.WriteString("      touch \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n")
+		sb.WriteString("    else\n")
+		sb.WriteString("      rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n")
+		sb.WriteString("    fi\n")
 		sb.WriteString("  fi\n")
 		sb.WriteString("fi\n")
 	}

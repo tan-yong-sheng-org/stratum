@@ -177,6 +177,55 @@ func TestFailedRestartIsRecordedForTheNextApply(t *testing.T) {
 	assertShellSyntax(t, script)
 }
 
+// A pending record is cleared only if EVERY restart succeeded. Clearing
+// it per unit would lose a failure: with two owned units, the first
+// failing and the second succeeding would clear the record, and the
+// next apply would skip the restart of the unit that never got its new
+// environment.
+func TestPendingRestartSurvivesAFailedUnitAndASuccessfulOne(t *testing.T) {
+	script := systemdInstallScript([]systemdUnit{
+		{name: "a.service", restart: true},
+		{name: "b.service", restart: true},
+	})
+	// The pending file is cleared ONCE, after every restart, and only
+	// when one of them failed. A clear inside the per-unit loop would
+	// lose the failure: the first unit failing and the second
+	// succeeding would clear the record, and the next apply would skip
+	// the restart of the unit that never got its new environment.
+	clear := "rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\""
+	if n := strings.Count(script, clear); n != 1 {
+		t.Errorf("the pending record is cleared %d times, want exactly 1:\n%s", n, script)
+	}
+	// The record is written when a restart failed.
+	if !strings.Contains(script, `if [ "$failed" = 1 ]; then`) {
+		t.Errorf("a failed restart is not recorded:\n%s", script)
+	}
+	// The clear sits AFTER the last restart, so it cannot clear a
+	// failure recorded by an earlier unit.
+	clearAt := strings.Index(script, clear)
+	lastRestart := strings.LastIndex(script, "systemctl --user restart")
+	if clearAt < lastRestart {
+		t.Errorf("the pending record is cleared before the restarts finish:\n%s", script)
+	}
+	// A failing unit sets the flag.
+	if !strings.Contains(script, "failed=1") {
+		t.Errorf("a failed restart does not set the flag:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
+// The teardown removes the pending record too. It is the kit's own
+// file, it survives the teardown otherwise, and a teardown that leaves
+// it behind would make the next apply restart a unit the teardown just
+// unwired.
+func TestTeardownRemovesThePendingRestartRecord(t *testing.T) {
+	script := systemdTeardownAllScript([]string{"a.service"})
+	if !strings.Contains(script, "rm -f \"$HOME/"+kitLandingDir+"/"+kitSystemdRestartPending+"\"") {
+		t.Errorf("the teardown leaves the pending record behind:\n%s", script)
+	}
+	assertShellSyntax(t, script)
+}
+
 // The env file holds secret values. Its mode has to be 0600 on every
 // apply, not only when the content changed: a file that was copied or
 // chmodded wider would otherwise stay world-readable.
@@ -394,8 +443,10 @@ func TestTeardownReloadsTheManagerAfterRemovingFiles(t *testing.T) {
 		t.Errorf("the reload runs before the env file is removed:\n%s", script)
 	}
 	// A teardown must not restart the unit: the caller decides whether
-	// the unit keeps running.
-	if strings.Contains(script, "restart") {
+	// the unit keeps running. The check is for the command, not for the
+	// word: the teardown removes the pending-restart record, whose name
+	// carries the word.
+	if strings.Contains(script, "systemctl --user restart") {
 		t.Errorf("the teardown restarts a unit:\n%s", script)
 	}
 	assertShellSyntax(t, script)

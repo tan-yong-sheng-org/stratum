@@ -147,6 +147,11 @@ func systemdTeardownAllScript(unitNames []string) string {
 	return systemdTeardownScript(unitNames) +
 		"rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdEnvFile + "\"\n" +
 		"rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\"\n" +
+		// The pending record goes too. It is the kit's own file, it
+		// survives the teardown otherwise, and a teardown that leaves it
+		// behind would make the next apply restart a unit the teardown
+		// just unwired.
+		"rm -f \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n" +
 		"if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then\n" +
 		"  systemctl --user daemon-reload || true\n" +
 		"fi\n"
