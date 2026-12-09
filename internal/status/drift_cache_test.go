@@ -35,6 +35,18 @@ clients = ["t3"]
 	if _, err := checkDrift(d, "", cache); err != nil {
 		t.Fatal(err)
 	}
+	// The request count is what detects the per-machine cost: with two
+	// machines asking for the same component, the digest must be
+	// requested twice but computed once.
+	if len(cache.requests) != len(cache.computed) {
+		t.Errorf("requested %d component(s), hashed %d - the request count does not cover the hashed ones",
+			len(cache.requests), len(cache.computed))
+	}
+	for comp, n := range cache.requests {
+		if n != 2 {
+			t.Errorf("component %q requested %d times, want 2 (once per machine)", comp, n)
+		}
+	}
 	for comp, n := range cache.computed {
 		if n != 1 {
 			t.Errorf("component %q hashed %d times, want 1", comp, n)
@@ -59,5 +71,8 @@ func TestCodeHashCacheReusesTheDigest(t *testing.T) {
 	}
 	if cache.computed["magpie"] != 1 {
 		t.Errorf("magpie hashed %d times, want 1", cache.computed["magpie"])
+	}
+	if cache.requests["magpie"] != 2 {
+		t.Errorf("magpie requested %d times, want 2", cache.requests["magpie"])
 	}
 }

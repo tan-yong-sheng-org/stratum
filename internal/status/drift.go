@@ -91,11 +91,14 @@ func (r *DriftReport) Lines() []string {
 // local archive that means walking the whole tree, twice per component,
 // once per machine.
 //
-// The counts are kept so a test can assert the digests are computed once
-// per component rather than once per machine.
+// The request count is kept so a test can assert the digests are asked
+// for once per component rather than once per machine. The compute count
+// is kept because a counter that only moves on a miss would read 1 no
+// matter how often the digest was requested.
 type codeHashCache struct {
 	doc      *config.Doc
 	hashes   map[string]config.CodeHashes
+	requests map[string]int
 	computed map[string]int
 }
 
@@ -103,6 +106,7 @@ func newCodeHashCache(d *config.Doc) *codeHashCache {
 	return &codeHashCache{
 		doc:      d,
 		hashes:   map[string]config.CodeHashes{},
+		requests: map[string]int{},
 		computed: map[string]int{},
 	}
 }
@@ -110,6 +114,7 @@ func newCodeHashCache(d *config.Doc) *codeHashCache {
 // get returns the digests for a component, computing them the first time
 // the component is asked for.
 func (c *codeHashCache) get(compName string, comp *config.Component) config.CodeHashes {
+	c.requests[compName]++
 	if h, ok := c.hashes[compName]; ok {
 		return h
 	}
