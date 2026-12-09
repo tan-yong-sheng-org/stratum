@@ -180,3 +180,38 @@ func TestMkdirCommandQuotesApostrophesInPaths(t *testing.T) {
 		t.Errorf("mkdir command does not escape the apostrophe: %q", cmd)
 	}
 }
+
+// A component directory can itself be a symlink - a kit checked out next
+// to the real one, a component shared from another tree. WalkDir does not
+// follow a symlinked root, so without resolving it the walk reports the
+// link and nothing under it.
+func TestCollectFilesAcceptsASymlinkedRoot(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.MkdirAll(filepath.Join(real, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(real, "install.sh"), filepath.Join(real, "scripts", "setup.sh")} {
+		if err := os.WriteFile(p, []byte("#!/usr/bin/env bash\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(base, "linked")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	files, err := collectFiles(link)
+	if err != nil {
+		t.Fatalf("collectFiles rejected a symlinked root: %v", err)
+	}
+	// The paths come back under the resolved root, so the caller can take
+	// the relative path against it.
+	for _, f := range files {
+		if !strings.HasPrefix(f, real) {
+			t.Errorf("file %q is not under the resolved root %q", f, real)
+		}
+	}
+	if len(files) != 2 {
+		t.Fatalf("collectFiles returned %d files, want 2: %v", len(files), files)
+	}
+}

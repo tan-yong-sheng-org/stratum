@@ -224,8 +224,16 @@ func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 	if err != nil {
 		return err
 	}
+	// The paths come back under the RESOLVED root, because a symlinked
+	// component directory is resolved before the walk. The relative path
+	// is taken against the same root, or a symlinked root would push
+	// every file under a name the host does not expect.
+	root, err := filepath.EvalSymlinks(localDir)
+	if err != nil {
+		return fmt.Errorf("component directory %s cannot be read: %w", localDir, err)
+	}
 	for _, f := range files {
-		rel, err := filepath.Rel(localDir, f)
+		rel, err := filepath.Rel(root, f)
 		if err != nil {
 			return err
 		}
@@ -248,7 +256,7 @@ func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 	// fails with permission denied. Chmod the local script names back to
 	// executable on the target so a component's own internal calls behave
 	// the same on every origin.
-	return mc.chmodExecutables(remoteDir, files, localDir)
+	return mc.chmodExecutables(remoteDir, files, root)
 }
 
 // collectFiles lists every regular file under dir, recursively.
@@ -263,9 +271,20 @@ func pushComponent(mc *ctx, c *config.Component, remoteDir string) error {
 // error rather than a skip: the kit cannot reproduce it on the host, and
 // skipping it silently would leave the host running different code than
 // the digest describes.
+//
+// The ROOT is resolved before the walk. A component directory can itself
+// be a symlink - a kit checked out next to the real one, a component
+// shared from another tree - and WalkDir does not follow a symlinked
+// root, so the walk would report the link and nothing under it. The
+// strictness above applies to the files INSIDE the tree, not to the tree
+// itself.
 func collectFiles(dir string) ([]string, error) {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("component directory %s cannot be read: %w", dir, err)
+	}
 	var out []string
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
