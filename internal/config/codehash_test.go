@@ -146,10 +146,12 @@ func TestTheCodeDigestIgnoresTheConfig(t *testing.T) {
 	}
 }
 
-// TestTheCodeDigestIsEmptyWithoutAVersion: a component with no declared
-// version has no code digest. Empty means "unknown", and the callers must
-// not read two empty digests as "the same".
-func TestTheCodeDigestIsEmptyWithoutAVersion(t *testing.T) {
+// TestTheCodeDigestDoesNotNeedAVersion: a component with no declared
+// version still has scripts, and those scripts decide what the host runs.
+// Refusing a digest there would leave the component permanently "unknown",
+// and the skip rule reads unknown as "never unchanged" - so a user plugin
+// that omits version would re-run its install script on every apply.
+func TestTheCodeDigestDoesNotNeedAVersion(t *testing.T) {
 	dir := codeFixture(t)
 	path := filepath.Join(dir, "components", "pi", "component.toml")
 	body, _ := os.ReadFile(path)
@@ -159,8 +161,8 @@ func TestTheCodeDigestIsEmptyWithoutAVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := d.ComponentCodeHashes(d.Components["pi"]); got.Install != "" {
-		t.Fatalf("code digest = %q, want empty", got.Install)
+	if got := d.ComponentCodeHashes(d.Components["pi"]); got.Install == "" {
+		t.Fatal("code digest is empty for a component with no version; apply could never skip it")
 	}
 }
 

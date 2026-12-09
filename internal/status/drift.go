@@ -35,6 +35,10 @@ const (
 	// DriftStale means the lockfile records a component the config no
 	// longer asks for: it is still on the host, unmanaged.
 	DriftStale DriftKind = "stale"
+	// DriftInvalidationOwed means a component's change landed but the
+	// invalidation it caused did not: the dependent service still runs the
+	// old code, and the next apply has to retry the restart.
+	DriftInvalidationOwed DriftKind = "invalidation owed"
 )
 
 // Drift is one finding about one machine.
@@ -121,6 +125,24 @@ func CheckDrift(d *config.Doc, host string) (*DriftReport, error) {
 				})
 				continue
 			}
+			if rec.InvalidationOwed {
+				// The component's own change landed, but the restart
+				// it caused did not. The record's config hash still
+				// matches, so without this marker the machine reads
+				// as clean while the dependent service still runs the
+				// old code.
+				//
+				// The finding is appended and the check falls through:
+				// a config change on top of the owed invalidation is
+				// still a config change, and dropping it would make
+				// the report claim the re-apply changes nothing.
+				rep.Findings = append(rep.Findings, Drift{
+					Machine:   name,
+					Component: compName,
+					Kind:      DriftInvalidationOwed,
+					Detail:    "invalidation failed; run `stratum apply` to retry it",
+				})
+			}
 			merged, err := d.ComponentConfig(m, c)
 			if err != nil {
 				// The merged config cannot be built, so it cannot be
@@ -189,7 +211,7 @@ func (r *DriftReport) DriftSummary() string {
 		counts[f.Kind]++
 	}
 	var parts []string
-	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftStale} {
+	for _, kind := range []DriftKind{DriftConfig, DriftUnrecorded, DriftStale, DriftInvalidationOwed} {
 		if counts[kind] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[kind], kind))
 		}
