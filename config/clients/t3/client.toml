@@ -42,6 +42,11 @@ verbs = ["link", "unlink", "status"]
 per_machine = ["access", "ttl", "label", "port", "public_url",
   "project_path", "project_title", "project_tracks"]
 
+# The three project keys are the component's business - the client never
+# reads them. They stay out of the link hash, or a change to the
+# project's path would force the environment to pair again.
+ignored_overrides = ["project_path", "project_title", "project_tracks"]
+
 [scripts]
 link = "link.sh"
 unlink = "unlink.sh"

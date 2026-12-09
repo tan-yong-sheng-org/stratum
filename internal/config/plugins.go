@@ -158,18 +158,24 @@ func (a *AgentContract) CLIName(component string) string {
 
 // ClientPlugin is clients/<name>/client.toml.
 type ClientPlugin struct {
-	Name          string            `toml:"name"`
-	Description   string            `toml:"description"`
-	Homepage      string            `toml:"homepage"`
-	Version       string            `toml:"version"`
-	MinKitVersion int               `toml:"min_kit_version"`
-	LocalBin      string            `toml:"local_bin"`
-	Verbs         []string          `toml:"verbs"`
-	Requires      []string          `toml:"requires"`
-	Scripts       ClientScripts     `toml:"scripts"`
-	PerMachine    []string          `toml:"per_machine"`
-	Config        map[string]any    `toml:"config"`
-	Preflight     []ClientPreflight `toml:"preflight"`
+	Name          string        `toml:"name"`
+	Description   string        `toml:"description"`
+	Homepage      string        `toml:"homepage"`
+	Version       string        `toml:"version"`
+	MinKitVersion int           `toml:"min_kit_version"`
+	LocalBin      string        `toml:"local_bin"`
+	Verbs         []string      `toml:"verbs"`
+	Requires      []string      `toml:"requires"`
+	Scripts       ClientScripts `toml:"scripts"`
+	PerMachine    []string      `toml:"per_machine"`
+	// IgnoredOverrides are [config] keys the client accepts but does
+	// not use. A name that is both a component and a client shares one
+	// override table, so the component's keys have to be accepted
+	// here - but they must stay out of the link hash, or a
+	// component-only change would force the environment to pair again.
+	IgnoredOverrides []string          `toml:"ignored_overrides"`
+	Config           map[string]any    `toml:"config"`
+	Preflight        []ClientPreflight `toml:"preflight"`
 
 	// key is the map key this client was registered under (e.g. "t3" or
 	// "user/t3"). It may differ from Name when the client is namespaced

@@ -46,6 +46,14 @@ case "$project_path" in
   "~") project_path="$HOME" ;;
   "~/"*) project_path="$HOME/${project_path#"~/"}" ;;
 esac
+
+# Upstream reports the project's RESOLVED root, so the comparison below
+# has to be against a resolved path too. A declaration with a trailing
+# slash, or a $HOME that is a symlink, would otherwise produce a
+# different string than upstream echoes - and the already-exists match
+# would miss, failing the install on a host that already serves exactly
+# the declared project.
+project_path="$(realpath -m -- "$project_path")"
 [ -d "$project_path" ] || fail "project path $project_path does not exist on this machine; create it or drop the project_path declaration"
 
 add_args=(project add "$project_path")

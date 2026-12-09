@@ -334,3 +334,25 @@ func TestProjectScriptTrimsSpaceAfterTheComma(t *testing.T) {
 		t.Fatalf("exit = %d, want 0; stdout = %q stderr = %q", code, stdout, stderr)
 	}
 }
+
+// Upstream reports the project's RESOLVED root. A declaration with a
+// trailing slash, or a $HOME that is a symlink, produces a different
+// string than upstream echoes, so the comparison has to be against a
+// resolved path too - otherwise a converged host fails the install.
+func TestProjectScriptMatchesAResolvedPath(t *testing.T) {
+	f := newProjectFixture(t)
+	// The declared path has a trailing slash; upstream echoes the
+	// resolved root without one.
+	declared := f.ws + "/"
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": declared,
+		"FAKE_ADD_RC":                    "1",
+		"FAKE_ADD_OUT":                   "An active project already exists for '" + f.ws + "'.",
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stdout = %q stderr = %q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "project already registered") {
+		t.Fatalf("stdout = %q, want the already-registered note", stdout)
+	}
+}

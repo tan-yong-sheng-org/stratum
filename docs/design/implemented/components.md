@@ -290,7 +290,10 @@ Two limits of that idempotency are handled rather than hidden:
 - The already-exists failure has to name the DECLARED path. An
   "already exists" that names a different path means the server still
   serves the old project, so the script fails instead of reporting
-  success for a declaration that did not take effect.
+  success for a declaration that did not take effect. The comparison is
+  against the RESOLVED path, because upstream reports the resolved
+  root - a declaration with a trailing slash, or a $HOME that is a
+  symlink, would otherwise miss and fail a converged host.
 - Upstream does not apply a new `project_title` or a new `project_track`
   to a project that is already registered. The script cannot make that
   happen, so it warns that the declaration was not applied instead of
@@ -311,5 +314,9 @@ The override table for "t3" feeds both the t3 component and the t3
 client, because a name can be both. Both sides therefore declare the
 same key set: the component's `per_machine` list carries the three
 project keys, and the client's list carries them too, or the client
-linker would reject a table that config.toml accepts. The client
-ignores them - the project is the component's business.
+linker would reject a table that config.toml accepts.
+
+The client then drops them again, in its `ignored_overrides` list. The
+link hash is made of the merged config, so a component-only change - a
+new project_path - would otherwise move the hash and force the
+environment to pair again for a value the client never reads.
