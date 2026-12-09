@@ -138,3 +138,84 @@ func TestOrcaLinkKeepsALockHeldByAnotherUser(t *testing.T) {
 		}
 	}
 }
+
+func TestOrcaLinkKeepsALockWhenTheProcessTableCannotBeRead(t *testing.T) {
+	// The staleness check needs the process table. Without ps a dead pid
+	// cannot be told from a live process owned by another user, so the
+	// lock is left alone rather than taken over: taking it over is how
+	// one machine ends up with two environments and a spent code.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".machine-m1.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A pid that is certainly gone: the maximum pid is far below this.
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte("4194304"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", f.pathWithoutFlock(t, "ps"))
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "already running") {
+		t.Fatalf("the lock was taken over without a process table: %q", errb)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment add") {
+			t.Fatalf("link.sh registered an environment without a process table: %q", call)
+		}
+	}
+}
+
+func TestOrcaUnlinkRefusesWhenSeveralEnvironmentsCarryTheName(t *testing.T) {
+	// Two environments carry the name and the record does not say which
+	// one is this host's. Reporting success would leave an orphan with
+	// no record, so the unlink refuses and changes nothing.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"box"},{"id":"env-C","name":"box"}]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"name":"box","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runUnlink(t, "m1")
+	if code != 6 {
+		t.Fatalf("unlink.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "carry the name") {
+		t.Fatalf("the ambiguous name was not reported: %q", errb)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment rm") {
+			t.Fatalf("unlink.sh removed an environment it could not identify: %q", call)
+		}
+	}
+}
+
+func TestOrcaUnlinkDoesNotClaimTheNameIsUsedWhenNothingCarriesIt(t *testing.T) {
+	// The record names an environment that is gone and nothing has
+	// taken the name. Saying the name "is now used by another
+	// environment" would send the operator looking for one.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"environment_id":"env-A","name":"box","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, code := f.runUnlink(t, "m1")
+	if code != 0 {
+		t.Fatalf("unlink.sh exited %d, want 0: %q", code, errb)
+	}
+	if strings.Contains(out, "is now used by another environment") {
+		t.Fatalf("the warning named an environment that does not exist: %q", out)
+	}
+	if !strings.Contains(out, "already gone") {
+		t.Fatalf("the gone environment was not reported: %q", out)
+	}
+}

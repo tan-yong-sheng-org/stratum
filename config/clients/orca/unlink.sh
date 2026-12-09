@@ -88,7 +88,9 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
     # kill -0 fails with EPERM for a live process owned by another user,
-    # so ask the process table, which answers for any owner.
+    # so ask the process table; without ps the owner cannot be judged
+    # gone, so the lock is left alone.
+    command -v ps >/dev/null 2>&1 || return 1
     ps -p "$pid" >/dev/null 2>&1 && return 1
     moved="$ld.stale.$$"
     mv "$ld" "$moved" 2>/dev/null || return 1
@@ -197,12 +199,12 @@ if d.get("ok") is not True or not isinstance((d.get("result") or {}).get("enviro
   exit 6
 fi
 
-TARGET="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" RECORDED_ID="$RECORDED_ID" HAVE_RECORD="$HAVE_RECORD" python3 -c '
+RESOLVED="$(printf '%s' "$LIST_JSON" | SELECTOR="$SELECTOR" NAME="$NAME" RECORDED_ID="$RECORDED_ID" HAVE_RECORD="$HAVE_RECORD" python3 -c '
 import json, os, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
-    print(""); raise SystemExit
+    print("error\t"); raise SystemExit
 envs = (d.get("result") or {}).get("environments") or []
 sel = os.environ.get("SELECTOR") or ""
 name = os.environ.get("NAME") or ""
@@ -212,9 +214,12 @@ recorded_id = os.environ.get("RECORDED_ID") or ""
 def eid(e):
     return e.get("id") or ""
 
+def say(status, target=""):
+    print("%s\t%s" % (status, target)); raise SystemExit
+
 for e in envs:
     if isinstance(e, dict) and sel and eid(e) == sel:
-        print(eid(e)); raise SystemExit
+        say("found", eid(e))
 
 # The recorded id was not in the list. A record that names an id means
 # THIS host linked a specific environment; that environment is gone, and
@@ -224,7 +229,8 @@ for e in envs:
 # never asked to be unlinked, so the name is not used as a fallback
 # here. The record is kept, and the operator is told what happened.
 if recorded_id:
-    print(""); raise SystemExit
+    said = [e for e in envs if isinstance(e, dict) and name and e.get("name") == name]
+    say("gone", str(len(said)))
 
 # No recorded id, so the name is all there is - either because there is
 # no record at all, or because the record carries no id. It still has
@@ -232,19 +238,38 @@ if recorded_id:
 # name one of them may be another writer and the remove matches by id.
 by_name = [e for e in envs if isinstance(e, dict) and name and e.get("name") == name]
 if len(by_name) == 1:
-    print(eid(by_name[0]) or name)
+    say("found", eid(by_name[0]) or name)
+elif len(by_name) > 1:
+    say("ambiguous", str(len(by_name)))
 else:
-    print("")
+    say("absent")
 ' 2>/dev/null)"
-if [ -z "$TARGET" ]; then
-  if [ -n "$RECORDED_ID" ]; then
+RESOLVE_STATUS="${RESOLVED%%	*}"
+RESOLVE_DETAIL="${RESOLVED#*	}"
+TARGET=""
+case "$RESOLVE_STATUS" in
+  found) TARGET="$RESOLVE_DETAIL" ;;
+  gone)
     # The record names an environment that is not in the list any more.
     echo "    [OK] the Orca environment $SELECTOR that this host was linked to is already gone"
-    echo "    [warn] the name '$NAME' is now used by another environment, which was left alone"
-  else
+    if [ "${RESOLVE_DETAIL:-0}" -gt 0 ] 2>/dev/null; then
+      echo "    [warn] the name '$NAME' is now used by another environment, which was left alone"
+    fi
+    ;;
+  ambiguous)
+    echo "UNLINK_FAIL: $RESOLVE_DETAIL Orca environments carry the name '$NAME' and the record does not say which one is this host's; nothing was removed" >&2
+    echo "    Remove the one this host owns in Orca and retry, or link the host again." >&2
+    exit 6
+    ;;
+  absent)
     echo "    [OK] no Orca environment for $MACHINE"
-  fi
-else
+    ;;
+  *)
+    echo "UNLINK_FAIL: could not work out which Orca environment is this host's; nothing was removed" >&2
+    exit 6
+    ;;
+esac
+if [ -n "$TARGET" ]; then
   RM_OUT="$("$ORCA_BIN" 9>&- environment rm --environment "$TARGET" --json 2>&1)"
   RM_RC=$?
   RM_OK="$(printf '%s' "$RM_OUT" | python3 -c '

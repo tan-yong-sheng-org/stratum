@@ -137,14 +137,22 @@ func (f *orcaFixture) run(t *testing.T, machine, label, code string) (string, st
 // tools are symlinked into a directory of their own, because the
 // directory that holds flock usually holds those tools too. bash is
 // included: the fake CLI's shebang is /usr/bin/env bash, and env finds
-// bash on PATH.
-func (f *orcaFixture) pathWithoutFlock(t *testing.T) string {
+// bash on PATH. Extra names are left out as well, so a test can drive
+// the script down a path it takes only when a tool is absent.
+func (f *orcaFixture) pathWithoutFlock(t *testing.T, absent ...string) string {
 	t.Helper()
-	shim := filepath.Join(f.dir, "shimbin")
+	shim := filepath.Join(f.dir, "shimbin-"+strings.Join(absent, "-"))
 	if err := os.MkdirAll(shim, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	skip := map[string]bool{}
+	for _, name := range absent {
+		skip[name] = true
+	}
 	for _, tool := range []string{"bash", "cat", "chmod", "cksum", "cut", "mkdir", "mv", "ps", "python3", "rm"} {
+		if skip[tool] {
+			continue
+		}
 		found, err := exec.LookPath(tool)
 		if err != nil {
 			t.Skipf("%s is not installed", tool)

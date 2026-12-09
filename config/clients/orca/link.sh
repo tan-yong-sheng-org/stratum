@@ -208,7 +208,9 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
     # kill -0 fails with EPERM for a live process owned by another user,
-    # so ask the process table, which answers for any owner.
+    # so ask the process table; without ps the owner cannot be judged
+    # gone, so the lock is left alone.
+    command -v ps >/dev/null 2>&1 || return 1
     ps -p "$pid" >/dev/null 2>&1 && return 1
     # Two runs can judge the same dead pid stale at once. Rename is
     # atomic, so only one moves the directory, but the loser can resume
