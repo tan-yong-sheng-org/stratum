@@ -186,7 +186,8 @@ case "$NAME" in
 esac
 lock_one "$LABEL_KEY" dir "the label '$NAME'"
 
-# Find the environment in the list, by id first and then by name.
+# Find the environment in the list: by the recorded id, or by name when
+# there is no record at all. A record that exists never selects by name.
 LIST_JSON="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null)"
 LIST_RC=$?
 if [ "$LIST_RC" -ne 0 ] || ! printf '%s' "$LIST_JSON" | python3 -c '
