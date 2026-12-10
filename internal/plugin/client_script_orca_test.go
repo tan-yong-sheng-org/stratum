@@ -57,7 +57,12 @@ func TestOrcaLinkAcceptsARelinkWithoutSpendingTheCode(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1","name":"box","machine":"m1"}`), 0o600); err != nil {
+	// A record that names the environment, but not the endpoint the
+	// relink has. The endpoint is what the record is rewritten with, so
+	// it is what the assertion can be made on: a record that already
+	// names "env-1" would satisfy an assertion on "env-1" whether or
+	// not the relink wrote anything.
+	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1","name":"box","machine":"m1","endpoint":"ws://old:1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, errb, code := f.run(t, "m1", "box", "SECRETCODE")
@@ -72,9 +77,14 @@ func TestOrcaLinkAcceptsARelinkWithoutSpendingTheCode(t *testing.T) {
 			t.Fatalf("the pairing code was spent on an already-linked host: %q", c)
 		}
 	}
-	// The record still names the environment, so unlink.sh can find it.
-	if got := f.record(t, "m1"); !strings.Contains(got, "env-1") {
-		t.Fatalf("the record does not name the linked environment: %q", got)
+	// The record was rewritten: it now names the endpoint of this run
+	// and no longer the one the seed carried.
+	got := f.record(t, "m1")
+	if strings.Contains(got, "ws://old:1") {
+		t.Errorf("the record was not rewritten by the relink: %q", got)
+	}
+	if !strings.Contains(got, "env-1") {
+		t.Errorf("the record does not name the linked environment: %q", got)
 	}
 }
 
@@ -183,6 +193,42 @@ func TestOrcaLinkRefusesALabelHeldByAnotherHost(t *testing.T) {
 // sends them looking for something that is there.
 
 // TestOrcaLinkRecordsTheEnvironmentAndTheMachine: the record names the
+// TestOrcaLinkRefusesToRelinkAnEnvironmentWithoutAnID checks that a
+// relink does not report success when the environment it found carries
+// no id.
+//
+// A record with no id is a record unlink.sh cannot act on: it refuses
+// to remove an environment it cannot identify, because a name-keyed
+// remove could take an entry another writer created. So a success here
+// would hand the operator a link the kit calls fine and that it cannot
+// undo.
+//
+// The pairing code is not spent either way, and the environment is left
+// in place: the link itself is fine, it just cannot be recorded.
+func TestOrcaLinkRefusesToRelinkAnEnvironmentWithoutAnID(t *testing.T) {
+	// The environment carries a name and no id.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"name":"box"}]}}`)
+	rec := filepath.Join(f.state, "client-links", "orca", "m1.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(`{"name":"box","machine":"m1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.run(t, "m1", "box", "SECRETCODE")
+	if code == 0 {
+		t.Fatalf("link.sh exited 0, want a failure: the environment has no id, so the link cannot be recorded")
+	}
+	if !strings.Contains(errb, "no id") {
+		t.Errorf("stderr = %q, want it to say the environment carries no id", errb)
+	}
+	for _, c := range f.callsMade(t) {
+		if strings.Contains(c, "environment add") {
+			t.Errorf("the pairing code was spent on an already-linked host: %q", c)
+		}
+	}
+}
+
 // environment, and the machine it was written for, so a case-insensitive
 // filesystem cannot hand one machine another machine's pairing.
 func TestOrcaLinkRecordsTheEnvironmentAndTheMachine(t *testing.T) {

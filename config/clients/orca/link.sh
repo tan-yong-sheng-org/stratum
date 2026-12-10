@@ -283,6 +283,13 @@ fi
 #   already   - this host is already linked; keep it and ask for an explicit unlink
 #   conflict  - the requested label belongs to another host; change nothing
 DECISION=""
+# The decision is three fields: the action, the environment id, and the
+# environment name. The separator is a US character (0x1f), not a tab:
+# tab is an IFS whitespace character, so bash collapses a run of tabs and
+# drops the leading and trailing ones. A decision with an empty id would
+# then read as id=<the name>, and the link record would carry the name as
+# if it were the id.
+DECISION_SEP="$(printf '\037')"
 if [ "$LIST_OK" -eq 1 ]; then
   DECISION="$(LABEL="$LABEL" RECORDED_ID="$RECORDED_ID" \
               RECORDED_NAME="$RECORDED_NAME" python3 -c '
@@ -291,6 +298,10 @@ import json, os, sys
 label = os.environ["LABEL"]
 recorded_id = os.environ["RECORDED_ID"]
 recorded_name = os.environ["RECORDED_NAME"]
+# The field separator. A tab is an IFS whitespace character, so bash
+# would collapse a run of tabs and drop the leading and trailing ones,
+# and a decision with an empty id would read as id=<the name>.
+sep = "\x1f"
 
 try:
     doc = json.load(open(sys.argv[1]))
@@ -318,24 +329,24 @@ if mine is not None:
     # The label is ours if it is the entry we are about, or if nothing
     # holds it. If another host holds it, the two would collide in Orca.
     if holder is not None and holder.get("id") != mine.get("id"):
-        print("conflict\t%s\t%s" % (holder.get("id") or "", holder.get("name") or ""))
+        print("conflict" + sep + (holder.get("id") or "") + sep + (holder.get("name") or ""))
     else:
-        print("already\t%s\t%s" % (mine.get("id") or "", mine.get("name") or ""))
+        print("already" + sep + (mine.get("id") or "") + sep + (mine.get("name") or ""))
 elif holder is not None:
     # The label is taken. It could be an entry for this same host that
     # was registered outside stratum (or whose record was lost), or an
     # entry for a different host. Refuse either way: replacing it
     # silently would point the wrong host at this pairing. The two
     # cases have different remedies, so the message tells them apart.
-    print("conflict-self\t%s\t%s" % (holder.get("id") or "", holder.get("name") or ""))
+    print("conflict-self" + sep + (holder.get("id") or "") + sep + (holder.get("name") or ""))
 else:
-    print("add\t\t")
+    print("add" + sep + sep)
 ' "$LIST_FILE"
 )"
 fi
 rm -f "$LIST_FILE" 2>/dev/null
 
-IFS="$(printf '\t')" read -r ACTION EXISTING_ID EXISTING_NAME <<EOF
+IFS="$DECISION_SEP" read -r ACTION EXISTING_ID EXISTING_NAME <<EOF
 $DECISION
 EOF
 
@@ -379,13 +390,22 @@ case "$ACTION" in
     ENV_ID_FROM_ENVELOPE=0
     RECORD_ONLY=1
     if [ -z "$ENV_ID" ]; then
-      # The environment was found by name, and it carries no id. The
-      # link is fine - it points at this host - but a record without an
-      # id cannot be selected for removal, so unlink.sh would have to
-      # match by name. That is a weaker guarantee: the name is unique
-      # in Orca today, but it is the operator's to reuse. Say so
-      # rather than writing a record that pretends to be precise.
-      echo "    [note] the linked Orca environment carries no id; the record will name it, and unlink will match it by name" >&2
+      # The environment was found by name, and it carries no id.
+      #
+      # A record with no id is a record that unlink.sh cannot act on: it
+      # refuses to remove an environment it cannot identify, because a
+      # name-keyed remove could take an entry another writer created.
+      # So reporting a success here would hand the operator a link the
+      # kit says is fine and that it cannot undo - the same trouble the
+      # old failure avoided.
+      #
+      # This is the rare case: an environment with a name and no id.
+      # The link itself is fine, so the message says so, and the
+      # operator is told what to do about it.
+      echo "LINK_FAIL: this host is linked in Orca as '$LABEL', but that environment carries no id, so the link cannot be recorded in a way that unlink can act on" >&2
+      echo "    [warn] the pairing code was not used and the environment was left in place." >&2
+      echo "    Remove the Orca environment '$LABEL' by hand, or give it an id in Orca, then link the host again." >&2
+      exit 6
     fi
     ;;
   add) ;;
