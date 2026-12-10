@@ -1,6 +1,7 @@
 package clientcheck
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -198,13 +199,15 @@ func TestCheckMinVersionRefusesAExitCodeTheDeadlineDidNotCause(t *testing.T) {
 	}
 }
 
-// The deadline kill and a natural failure are told apart by the exit
-// code: a killed process never got to exit, so it has no code of its
-// own, while a CLI that failed exits with one.
+// The deadline kill and a natural failure are told apart by two facts
+// together: the deadline passed, and the process was killed rather than
+// having exited on its own. A killed process never got to exit, so it
+// has no exit code of its own.
 //
 // This is the check that keeps a natural failure from being forgiven
 // when the context happens to have expired by the time the exit code
-// is read.
+// is read, and that keeps a CLI killed by some other signal from being
+// forgiven when the deadline had not passed.
 func TestKilledByDeadlineTellsAKillFromANaturalExit(t *testing.T) {
 	dir := t.TempDir()
 
@@ -221,18 +224,32 @@ func TestKilledByDeadlineTellsAKillFromANaturalExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	if !killedByDeadline(cmd) {
-		t.Error("a process killed by a signal must be told apart from a natural exit")
+
+	// The deadline passed and the process was killed: a deadline kill.
+	expired, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	<-expired.Done()
+	if !killedByDeadline(cmd, expired) {
+		t.Error("a killed process with an expired deadline must be read as a deadline kill")
 	}
 
-	// A process that exited on its own reports the code it exited with.
+	// The deadline had not passed: not a deadline kill, whatever the
+	// signal was.
+	live, cancelLive := context.WithCancel(context.Background())
+	defer cancelLive()
+	if killedByDeadline(cmd, live) {
+		t.Error("a killed process with a live deadline must not be read as a deadline kill")
+	}
+
+	// A process that exited on its own reports the code it exited with,
+	// so it is not a kill even when the deadline has passed.
 	natural := filepath.Join(dir, "natural")
 	if err := os.WriteFile(natural, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd = exec.Command(natural)
 	_ = cmd.Run()
-	if killedByDeadline(cmd) {
+	if killedByDeadline(cmd, expired) {
 		t.Error("a process that exited 3 must not be read as a deadline kill")
 	}
 }

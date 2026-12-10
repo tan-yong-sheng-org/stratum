@@ -241,7 +241,7 @@ func readVersion(path string) (string, error) {
 	// code it exited with. Checking only whether the context expired
 	// would accept a CLI that had already failed, because the context
 	// can expire after the child exited.
-	if waitErr != nil && !killedByDeadline(cmd) {
+	if waitErr != nil && !killedByDeadline(cmd, ctx) {
 		return "", waitErr
 	}
 	p, err := version.Parse(string(res.out))
@@ -258,7 +258,18 @@ func readVersion(path string) (string, error) {
 // an exit code of -1 and the error is a signal. A CLI that failed on
 // its own exits with a code of its own, which is a real failure and
 // must not be forgiven.
-func killedByDeadline(cmd *exec.Cmd) bool {
+//
+// Both facts are needed. The signal alone says only that the process
+// was killed by some signal, which a CLI may do to itself; the expired
+// context alone says only that the deadline passed, which can happen
+// after the child has already exited on its own. Only together do they
+// say the deadline killed this child.
+func killedByDeadline(cmd *exec.Cmd, ctx context.Context) bool {
+	if ctx.Err() == nil {
+		// The deadline had not passed, so this child was not killed by
+		// it.
+		return false
+	}
 	if cmd.ProcessState == nil {
 		return false
 	}
