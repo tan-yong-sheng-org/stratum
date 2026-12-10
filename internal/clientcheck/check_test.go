@@ -2,6 +2,7 @@ package clientcheck
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -147,6 +148,11 @@ func TestCheckMinVersionFailsWhenTheBinaryNeverAnswers(t *testing.T) {
 // A CLI that prints its version and then hangs must still be read: the
 // deadline kills the child, so Wait reports an error even though the
 // version was fully read. The read is authoritative over that kill.
+//
+// The deadline is a second, not a few milliseconds: it has to leave the
+// child time to be forked, to load /bin/sh and to print, or a loaded
+// machine fails the test for a reason that has nothing to do with the
+// behaviour under test.
 func TestCheckMinVersionReadsAVersionThatLandsAsTheDeadlineKills(t *testing.T) {
 	dir := t.TempDir()
 	// Print the version, close stdout so the read completes, then hang.
@@ -157,7 +163,7 @@ func TestCheckMinVersionReadsAVersionThatLandsAsTheDeadlineKills(t *testing.T) {
 	}
 
 	prev := versionTimeout
-	versionTimeout = 50 * time.Millisecond
+	versionTimeout = time.Second
 	t.Cleanup(func() { versionTimeout = prev })
 
 	v, err := readVersion(p)
@@ -166,6 +172,68 @@ func TestCheckMinVersionReadsAVersionThatLandsAsTheDeadlineKills(t *testing.T) {
 	}
 	if v != "1.2.3" {
 		t.Fatalf("readVersion = %q, want 1.2.3", v)
+	}
+}
+
+// A CLI that fails on its own must fail the check, even when its
+// version was printed first. The deadline kill is told apart from a
+// natural failure by the exit code: a killed process never got to
+// exit, so it has no code of its own, while a CLI that failed exits
+// with one.
+func TestCheckMinVersionRefusesAExitCodeTheDeadlineDidNotCause(t *testing.T) {
+	dir := t.TempDir()
+	// Print the version, close stdout so the read completes, then fail.
+	script := "#!/bin/sh\necho \"fail 1.2.3\"\nexec 1>&-\nexit 3\n"
+	p := filepath.Join(dir, "fakebin-fail")
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	prev := versionTimeout
+	versionTimeout = time.Second
+	t.Cleanup(func() { versionTimeout = prev })
+
+	if _, err := readVersion(p); err == nil {
+		t.Fatal("a CLI that exited 3 must fail, not pass as a version read")
+	}
+}
+
+// The deadline kill and a natural failure are told apart by the exit
+// code: a killed process never got to exit, so it has no code of its
+// own, while a CLI that failed exits with one.
+//
+// This is the check that keeps a natural failure from being forgiven
+// when the context happens to have expired by the time the exit code
+// is read.
+func TestKilledByDeadlineTellsAKillFromANaturalExit(t *testing.T) {
+	dir := t.TempDir()
+
+	// A process killed by a signal has no exit code of its own.
+	killed := filepath.Join(dir, "killed")
+	if err := os.WriteFile(killed, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(killed)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if !killedByDeadline(cmd) {
+		t.Error("a process killed by a signal must be told apart from a natural exit")
+	}
+
+	// A process that exited on its own reports the code it exited with.
+	natural := filepath.Join(dir, "natural")
+	if err := os.WriteFile(natural, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command(natural)
+	_ = cmd.Run()
+	if killedByDeadline(cmd) {
+		t.Error("a process that exited 3 must not be read as a deadline kill")
 	}
 }
 

@@ -233,9 +233,15 @@ func readVersion(path string) (string, error) {
 	// A read that completed as the deadline expired is authoritative:
 	// the context killed the child only because the answer arrived at
 	// the boundary, so the wait error is a consequence of that race,
-	// not a fault in the binary. A wait error from a child the deadline
-	// did not kill - a non-zero exit, a crash - is still a failure.
-	if waitErr != nil && ctx.Err() == nil {
+	// not a fault in the binary.
+	//
+	// The deadline kill is told apart from a natural failure by the
+	// exit code: a killed process has no exit code of its own, so the
+	// wait reports -1, while a CLI that failed on its own reports the
+	// code it exited with. Checking only whether the context expired
+	// would accept a CLI that had already failed, because the context
+	// can expire after the child exited.
+	if waitErr != nil && !killedByDeadline(cmd) {
 		return "", waitErr
 	}
 	p, err := version.Parse(string(res.out))
@@ -243,4 +249,18 @@ func readVersion(path string) (string, error) {
 		return "", fmt.Errorf("no X.Y.Z version in %q", strings.TrimSpace(string(res.out)))
 	}
 	return p.String(), nil
+}
+
+// killedByDeadline reports whether the command was killed rather than
+// having exited on its own.
+//
+// A process the deadline killed never got to exit, so the wait reports
+// an exit code of -1 and the error is a signal. A CLI that failed on
+// its own exits with a code of its own, which is a real failure and
+// must not be forgiven.
+func killedByDeadline(cmd *exec.Cmd) bool {
+	if cmd.ProcessState == nil {
+		return false
+	}
+	return cmd.ProcessState.ExitCode() == -1
 }
