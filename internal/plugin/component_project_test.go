@@ -469,8 +469,6 @@ func TestProjectScriptRefusesAPathThatDoesNotExistYet(t *testing.T) {
 // resolved form does not.
 func TestProjectScriptResolvesAPathThatDoesNotExistYet(t *testing.T) {
 	f := newProjectFixture(t)
-	// A directory under the workspace that is not there yet.
-	child := filepath.Join(f.ws, "new-project")
 	// The declared form differs from the resolved one: a "." segment
 	// and a trailing slash.
 	declared := filepath.Join(f.ws, ".") + "/new-project/"
@@ -483,8 +481,12 @@ func TestProjectScriptResolvesAPathThatDoesNotExistYet(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("exit = 0, want a failure; stdout = %q stderr = %q", stdout, stderr)
 	}
-	if !strings.Contains(stderr, child) {
-		t.Fatalf("stderr = %q, want the declared path %q", stderr, child)
+	// The assertion is on the DECLARED path, not the folded one. The
+	// folded path is a prefix of the declared one, so asserting on it
+	// would pass even if the script printed the folded form - the
+	// thing this test exists to catch.
+	if !strings.Contains(stderr, declared) {
+		t.Fatalf("stderr = %q, want the declared path %q", stderr, declared)
 	}
 }
 
