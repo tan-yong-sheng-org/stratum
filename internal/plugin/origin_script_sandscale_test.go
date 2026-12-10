@@ -136,6 +136,21 @@ func TestSandscaleExistsAnswersYesAndNo(t *testing.T) {
 	}
 }
 
+func TestSandscaleAFailedListIsUnknownNotAbsent(t *testing.T) {
+	// Every verb that resolves a name lists the fleet first. If that
+	// list fails, the sandbox's state is unknown, and unknown must
+	// never read as absent: exit 2, not 1. Exit 1 would tell the kit
+	// the machine is gone.
+	for _, verb := range []string{"info", "exec", "stop", "start", "delete", "ssh-config", "url"} {
+		t.Run(verb, func(t *testing.T) {
+			_, _, code := runSandscale(t, verb, []string{"work-1", "8000"}, `{"error":{"code":"unauthorized"}}`, 401)
+			if code != 2 {
+				t.Fatalf("%s exited %d on a failed list, want 2", verb, code)
+			}
+		})
+	}
+}
+
 func TestSandscaleCreateRefusesAutoSuspend(t *testing.T) {
 	// --auto-suspend is the kit's idle timeout. Sandscale has no idle
 	// timer, so the adapter must refuse rather than map it onto

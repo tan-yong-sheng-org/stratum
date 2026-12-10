@@ -145,8 +145,11 @@ sandbox_id() {
   local name="$1" all found
   all="$(mktemp)"
   if ! fetch_all_sandboxes "$all"; then
+    # The list failed, so the account's sandboxes are unknown. Unknown
+    # is not absent: exit 2, so the kit does not read the failure as
+    # "no machine" and act on a missing one.
     rm -f "$all"
-    return 1
+    return 2
   fi
   found="$(python3 - "$all" "$name" <<'PY'
 import json, sys
