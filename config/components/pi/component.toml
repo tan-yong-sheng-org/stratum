@@ -47,7 +47,8 @@ package_remove = "pi remove --no-approve {source}"
 # MCP servers are registered through pi's own CLI, so the config format
 # stays pi's business. `pi mcp add` replaces an entry of the same name;
 # `pi mcp login` has no --no-browser flag, so the component wraps it in its
-# own timeout and a headless host gets the URL to open elsewhere.
+# own timeout and the sign-in output goes to the apply log, where a
+# headless host gets the URL to open elsewhere.
 mcp_add = "pi mcp add {name} --url {url}"
 mcp_remove = "pi mcp remove {name}"
 mcp_login = "pi mcp login {name}"

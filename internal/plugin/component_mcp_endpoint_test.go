@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +42,8 @@ type mcpFixture struct {
 	// would let a registration that only reached one agent look like it
 	// reached both.
 	state map[string]string
+	// envs is the fake t3 CLI's environment list.
+	envs string
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
@@ -97,16 +101,16 @@ esac
 	  {"name":"codex","cli":"codex","add":"codex mcp add {name} --url {url}","remove":"codex mcp remove {name}","login":"codex mcp login {name} --no-browser","list":"codex mcp list --json"}
 	]`
 
-	// A fake t3 CLI that reports no linked environment. The tests that
-	// need an address set the endpoint explicitly, so the environment list
-	// only has to answer, not describe anything.
-	envs := filepath.Join(f.dir, "envs.json")
-	if err := os.WriteFile(envs, []byte("[]"), 0o644); err != nil {
+	// A fake t3 CLI. It answers with the environment list in f.envs, which
+	// starts empty: the tests that need an address set the endpoint
+	// explicitly, so the list only has to answer, not describe anything.
+	f.envs = filepath.Join(f.dir, "envs.json")
+	if err := os.WriteFile(f.envs, []byte("[]"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t3 := `#!/usr/bin/env bash
 if [ "$1" = "environment" ] && [ "$2" = "list" ]; then
-  cat "` + envs + `"
+  cat "` + f.envs + `"
   exit 0
 fi
 exit 2
@@ -334,5 +338,63 @@ func TestMCPEndpointKeepsOwnershipWhenRemovalFails(t *testing.T) {
 	}
 	if !strings.Contains(string(after), "codex\tt3\t") {
 		t.Fatalf("a failed removal dropped the ownership row: %q", after)
+	}
+}
+
+// A live environment list has to be usable on its own: the component
+// resolves the address from `t3 environment list` and only registers it
+// once the address confirms the environment it claims to be. An address
+// that answers with a different environment is not the one asked for, and
+// an environment with no id cannot be confirmed at all.
+func TestMCPEndpointResolvesTheLiveEnvironmentList(t *testing.T) {
+	f := newMCPFixture(t)
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required by the component")
+	}
+
+	// A local server that answers the environment descriptor with the id
+	// it was given, so the probe has something real to confirm.
+	id := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/t3/environment" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"environmentId":"env-aaa"}`))
+	}))
+	defer id.Close()
+
+	// The same server answers for the second environment, so it confirms
+	// the wrong environment and must not be registered.
+	wrong := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"environmentId":"env-zzz"}`))
+	}))
+	defer wrong.Close()
+
+	list := `[{"environmentId":"env-aaa","label":"Box A","urls":["` + id.URL + `"]},` +
+		`{"environmentId":"env-bbb","label":"Box B","urls":["` + wrong.URL + `"]},` +
+		`{"environmentId":"","label":"No Id","urls":["` + id.URL + `"]}]`
+	if err := os.WriteFile(f.envs, []byte(list), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := f.run(t, "install", map[string]string{"SERVER_NAME": "t3"})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	for _, cli := range []string{"pi", "codex"} {
+		got := f.servers(t, cli)
+		if len(got) != 1 {
+			t.Fatalf("%s servers = %v, want exactly one confirmed entry", cli, got)
+		}
+		for name, url := range got {
+			if url != id.URL+"/mcp" {
+				t.Fatalf("%s registered %s at %s, want the confirmed address", cli, name, url)
+			}
+			if name != "t3-box-a" {
+				t.Fatalf("%s registered %q, want the name built from the label", cli, name)
+			}
+		}
 	}
 }
