@@ -1,0 +1,99 @@
+# origin.toml - manifest for a machine origin plugin.
+#
+# An origin plugin knows how a machine comes to exist, and how to reach
+# it: create, start, stop, delete. It is the terraform half of the kit;
+# components/ is the ansible half.
+#
+# "origin" and not "provider" on purpose: in the LLM tooling world
+# "provider" already means a vendor or subscription.
+
+name = "sandscale"
+description = "Sandscale cloud sandboxes and workspaces for agents."
+homepage = "https://sandscale.dev"
+
+# The kit refuses a plugin whose min_kit_version is newer than the kit.
+version = "1.0.0"
+min_kit_version = 1
+
+# The vendor CLI is OAuth/PKCE and is not installed by the kit, and the
+# adapter needs nothing it provides: every verb below talks to the
+# documented REST API. "none" means origin.sh is self-contained.
+cli = "none"
+
+# Canonical verbs this plugin implements. The kit refuses a verb that is
+# absent here rather than calling a script that will fail.
+#
+#   exists <name>              exit 0 yes / 1 no / 2 unknown
+#   list [--json]              machines this account can see
+#   create <name> [opts]       create; prints the machine id
+#   start <name> / stop <name> / delete <name>
+#   info <name>                state, address, resources (--json)
+#   exec <name> -- <cmd...>    run a command on the machine
+#   push <name> <local> <remote> / pull <name> <remote> <local>
+#   ssh-config <name>          print a ~/.ssh/config Host block
+#   url <name> <port>          public URL of a published port
+#
+# The verbs differ from the other plugins in two ways, and both are
+# forced by the vendor rather than chosen here.
+#
+# start/stop are pause/resume. A sandbox has no start and stop: it is
+# created running and it ends on its own when its time to live runs out.
+# The nearest equivalent is the pause/resume pair, so start resumes a
+# paused sandbox and stop pauses a running one. A paused sandbox keeps
+# its disk and its memory snapshot; see "delete" below for the verb that
+# does not.
+#
+# delete destroys the disk. DELETE /sandbox/instances/{id} stops the
+# sandbox and erases its disk with it, so delete is not reversible and
+# is not a stop. There is no other verb that erases.
+verbs = [
+  "exists", "list", "create", "start", "stop", "delete", "info",
+  "exec", "push", "pull", "ssh-config", "url",
+  "snapshot",
+]
+# NOTE: no push/pull recursion beyond one file, and no secrets. The
+# vendor has no provider-side secret delivery for sandboxes, so
+# auth.json staging is the only path.
+
+capabilities = ["snapshots", "templates", "locations"]
+
+[auth]
+env = ["SANDSCALE_API_KEY"]
+login = ""
+keys = ["api_key"]
+
+[settings]
+# The template a new sandbox runs. Empty means the vendor default
+# (builtin:base). The vendor's builtin templates are builtin:base,
+# builtin:browser, builtin:datascience, builtin:desktop and
+# builtin:docker.
+template = ""
+
+# The sandbox's time to live, in seconds. This is a maximum lifetime,
+# not an idle timer: the sandbox ends when it runs out. The vendor's
+# plan allows 900, 3600 and 14400 seconds.
+ttl_seconds = "3600"
+
+# The network mode. "none" means the sandbox reaches nothing at all;
+# only files and commands reach it, through the vendor. "allowlist"
+# means the sandbox reaches the hosts on the organization's egress
+# allowlist, through the egress proxy. The vendor's plans do not offer
+# an open network.
+#
+# Stratum installs components over the network, so a sandbox on "none"
+# cannot host them. Read the account's policy with
+# GET /api/v1/sandbox/policy and set this before creating machines on
+# an account that has egress.
+network = "none"
+
+# The size of a new sandbox's /workspace, in MB. 0 means the template's
+# own size, else the vendor default.
+disk_mb = ""
+
+# The number of vCPUs a new sandbox gets. Empty means the vendor
+# default.
+vcpus = ""
+
+# The memory a new sandbox gets, in MiB. Empty means the vendor
+# default. The kit passes this as --mem-mib.
+mem_mib = ""
