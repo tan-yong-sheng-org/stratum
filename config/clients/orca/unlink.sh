@@ -59,102 +59,31 @@ if ! mkdir -p "$LINKS_DIR" 2>/dev/null; then
   exit 6
 fi
 
-# One lock per key, as in link.sh. The machine lock takes the flock when
-# there is one; the label lock always uses a lock directory, because
-# flock needs a file descriptor and bash only has 0-9.
-LOCK_DIRS=()
-
-lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
-  local key="$1" mode="$2" shown="${3:-$1}"
-  if [ "$mode" = "flock" ] && command -v flock >/dev/null 2>&1; then
-    local lf="$LINKS_DIR/.$key.flock"
-    { exec 9>>"$lf"; } 2>/dev/null || {
-      echo "UNLINK_FAIL: cannot open the link lock $lf" >&2
-      exit 6
-    }
-    flock -n 9 || {
-      echo "UNLINK_FAIL: another link or unlink for $shown is already running; wait for it to finish" >&2
-      exit 6
-    }
-    return 0
-  fi
-  local ld="$LINKS_DIR/.$key.lock"
-  lock_acquire() {
-    local pid moved moved_pid owner_uid
-    if mkdir "$ld" 2>/dev/null; then
-      echo $$ >"$ld/pid" 2>/dev/null
-      echo "${UID:-$(id -u 2>/dev/null || echo 0)}" >"$ld/uid" 2>/dev/null
-      return 0
-    fi
-    pid="$(cat "$ld/pid" 2>/dev/null)"
-    if [ -z "$pid" ]; then
-      # A lock with no pid is left alone: the pid is written right after
-      # mkdir, so a missing pid means either a run that is mid-acquire or
-      # an older lock, and neither is proof that the owner is gone. The
-      # directory is named, because "wait for it to finish" would be a
-      # lie here: there is no pid to wait for, so the run may never
-      # finish. The operator has to look at the directory.
-      echo "UNLINK_FAIL: the lock $ld has no pid, so its owner cannot be judged gone; it is left alone. Remove $ld if that run is gone." >&2
-      exit 6
-    fi
-    # A lock held by another user is left alone. The owner wrote its
-    # user id next to the pid, so this is decidable without the
-    # process table - which is the point: a /proc mounted with hidepid
-    # hides another user's processes, so asking ps about such a pid
-    # answers "no such process" for a process that is very much
-    # alive. A lock with no uid is an older lock, written before the
-    # uid was recorded; it falls through to the process-table check
-    # below, which is the conservative branch.
-    owner_uid="$(cat "$ld/uid" 2>/dev/null)"
-    if [ -n "$owner_uid" ] && [ "$owner_uid" != "${UID:-$(id -u 2>/dev/null || echo 0)}" ]; then
-      echo "UNLINK_FAIL: the lock $ld is held by pid $pid of another user, so it is left alone; remove $ld if that run is gone" >&2
-      exit 6
-    fi
-    # kill -0 fails with EPERM for a live process owned by another user,
-    # so ask the process table. Without ps the owner cannot be judged
-    # gone, so the lock is left alone and the operator is told which
-    # directory to remove if the process really is gone - "wait for it
-    # to finish" would be a lie, because it never will.
-    # `ps -p` exits non-zero both for "no such process" and for "cannot
-    # answer": BusyBox ps has no -p option, and a /proc mounted with
-    # hidepid hides other users' processes. Asking about our own pid
-    # separates the two, because this process is certainly alive - a
-    # non-zero answer here would call a live process dead. So the owner
-    # cannot be judged gone, and the lock is left alone.
-    #
-    # The hidepid remainder is the case of a lock with no uid: an older
-    # lock, written before the uid was recorded. A foreign pid hidden
-    # from this ps looks gone, and its lock is treated as stale. The
-    # uid is what makes that remainder reachable at all - a lock with a
-    # uid of another user was already refused above.
-    if ! command -v ps >/dev/null 2>&1 || ! ps -p $$ >/dev/null 2>&1; then
-      echo "UNLINK_FAIL: the lock $ld is held by pid $pid and the process table cannot be read, so the owner cannot be judged gone; remove $ld if that process is gone" >&2
-      exit 6
-    fi
-    ps -p "$pid" >/dev/null 2>&1 && return 1
-    moved="$ld.stale.$$"
-    mv "$ld" "$moved" 2>/dev/null || return 1
-    moved_pid="$(cat "$moved/pid" 2>/dev/null)"
-    if [ "$moved_pid" != "$pid" ]; then
-      mv "$moved" "$ld" 2>/dev/null || true
-      return 1
-    fi
-    rm -rf "$moved" 2>/dev/null
-    mkdir "$ld" 2>/dev/null || return 1
-    echo $$ >"$ld/pid" 2>/dev/null
-    echo "${UID:-$(id -u 2>/dev/null || echo 0)}" >"$ld/uid" 2>/dev/null
-    return 0
-  }
-  lock_acquire || {
-    echo "UNLINK_FAIL: another link or unlink for $shown is already running; wait for it to finish" >&2
-    exit 6
-  }
-  LOCK_DIRS+=("$ld")
-  # The trap is set as soon as the first lock directory is held, so a
-  # later failure (the second lock) does not leave it behind.
-  trap 'for d in "${LOCK_DIRS[@]}"; do rm -rf "$d" 2>/dev/null; done' EXIT
-  return 0
-}
+# The link lock. It lives in lock.sh because link.sh needs the same
+# lock: two scripts that each carry their own copy of it would have to
+# be kept in step by hand, and a difference between them would show up
+# as a lock that one script takes and the other does not.
+#
+# The sibling file is next to this one: the kit runs the client's
+# scripts from the client directory, so it is there. A copy of the
+# client that is missing it fails loudly rather than silently running
+# without a lock.
+#
+# The directory is worked out with bash alone, not with `dirname`: the
+# kit runs a client script with a deliberately small PATH, and a
+# `dirname` that is not on it would fail the unlink for a reason that
+# has nothing to do with Orca.
+LOCK_FAIL_PFX="UNLINK_FAIL"
+LOCK_ACTION="another link or unlink"
+LOCK_LIB_DIR="${BASH_SOURCE[0]%/*}"
+case "$LOCK_LIB_DIR" in
+  "$0"|"") LOCK_LIB_DIR="." ;;
+esac
+# shellcheck source=config/clients/orca/lock.sh
+if ! . "$LOCK_LIB_DIR/lock.sh"; then
+  echo "UNLINK_FAIL: cannot read the link lock at $LOCK_LIB_DIR/lock.sh" >&2
+  exit 6
+fi
 
 lock_one "machine-$LOCK_KEY" flock "the machine '$MACHINE'"
 
