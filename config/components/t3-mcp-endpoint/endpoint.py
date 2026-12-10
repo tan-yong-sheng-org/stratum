@@ -24,6 +24,7 @@ entries this component wrote, so a later apply updates them in place and the
 uninstall removes exactly those and nothing else.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -130,6 +131,22 @@ def slug(text):
     out = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return out or "environment"
 
+def unique_name(base, taken):
+    """A server name not used by an environment already in `taken`.
+
+    Two labels can slug to the same string ("Box A" and "box-a"), and a
+    second entry of the same name replaces the first in the agent's config,
+    which would leave one environment unregistered. The second one gets a
+    suffix instead.
+    """
+    used = {name for name, _, _ in taken}
+    if base not in used:
+        return base
+    n = 2
+    while "%s-%d" % (base, n) in used:
+        n += 1
+    return "%s-%d" % (base, n)
+
 
 def probe(base):
     """The environment id a candidate address answers as, or None."""
@@ -191,6 +208,7 @@ def resolve():
     out = []
     for e in envs:
         eid = e.get("environmentId")
+        eid = eid if isinstance(eid, str) and eid else ""
         label = str(e.get("label") or eid or "environment")
         urls = [u for u in (e.get("urls") or []) if isinstance(u, str)]
         # https first: it is the only scheme that works everywhere, and the
@@ -199,14 +217,17 @@ def resolve():
                             key=lambda u: 0 if u.startswith("https://") else 1)
         chosen = None
         for u in candidates:
-            if probe(u) == eid:
+            # The probe returns None when it cannot answer, so a missing
+            # environment id would otherwise match that None and register an
+            # address that never identified itself.
+            if eid and probe(u) == eid:
                 chosen = u
                 break
         if not chosen:
             warn("no address for %r confirmed itself as environment %s; "
-                 "leaving it unregistered" % (label, eid))
+                 "leaving it unregistered" % (label, eid or "<no id>"))
             continue
-        name = SERVER_NAME if single else "t3-" + slug(label)
+        name = SERVER_NAME if single else unique_name(SERVER_NAME + "-" + slug(label), out)
         out.append((name, chosen.rstrip("/") + "/mcp", label))
     return out
 
@@ -219,13 +240,19 @@ def render(template, name, url):
             .replace("{url}", shlex.quote(url)))
 
 
-def sh(command, timeout=None):
+def sh(command, timeout=None, capture=True):
     """Run one command template. `exec` makes the shell replace itself, so a
-    timeout kills the agent's CLI and not just the shell around it."""
+    timeout kills the agent's CLI and not just the shell around it.
+
+    With capture=False the command's output goes to the apply log, which is
+    what a sign-in needs: an agent CLI that prints an authorization URL for
+    a human to open has to reach the operator, not a buffer.
+    """
     try:
         return subprocess.run(
             ["exec " + command], shell=True,
-            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL if capture else None,
+            capture_output=capture, text=True,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
@@ -275,6 +302,47 @@ def marker_path():
     return os.path.join(base, "stratum", COMPONENT, "entries.tsv")
 
 
+def marker_lock_path():
+    return marker_path() + ".lock"
+
+
+class marker_lock:
+    """Serialize the marker read-modify-write across invocations.
+
+    Two runs of this component at the same time - an apply and a purge, or
+    two applies - would otherwise read the same marker, each decide what it
+    owns, and each write the file back: the second write loses the first
+    one's ownership changes, and an entry it recorded becomes unowned and
+    leaked in the agent's config.
+
+    The lock is an exclusive file lock, so it is released even if the
+    process is killed, and it does not leave a stale lock file behind.
+    """
+
+    def __enter__(self):
+        self.handle = None
+        try:
+            os.makedirs(os.path.dirname(marker_lock_path()), exist_ok=True)
+            self.handle = open(marker_lock_path(), "a+", encoding="utf-8")
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
+        except OSError:
+            # A lock that cannot be taken must not stop the work: the
+            # component still converges the agent configs, which is the
+            # part that matters. It only risks the marker.
+            if self.handle is not None:
+                self.handle.close()
+                self.handle = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.handle is not None:
+            try:
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                self.handle.close()
+        return False
+
+
 def read_marker():
     """{(agent, server_name): url} for the entries this component wrote."""
     out = {}
@@ -293,9 +361,13 @@ def write_marker(owned):
     path = marker_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
+        # Written to a temporary file and moved into place, so a reader
+        # never sees a half-written marker.
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
             for (agent, name), url in sorted(owned.items()):
                 handle.write("%s\t%s\t%s\n" % (agent, name, url))
+        os.replace(tmp, path)
     except OSError as exc:
         warn("could not write %s: %s" % (path, exc))
 
@@ -316,6 +388,11 @@ def remove_entry(agent, name, url):
 # --- install ---------------------------------------------------------------
 
 def install():
+    with marker_lock():
+        return install_locked()
+
+
+def install_locked():
     agents = [a for a in agent_list() if a.get("add")]
     if not agents:
         skip("no agent on this machine declares an mcp_add command")
@@ -341,6 +418,15 @@ def install():
         aname = name_of(agent)
         current = entries(agent)
         if current is None:
+            # The agent cannot say what it has, so the component cannot tell
+            # an entry it owns from one the operator wrote. Registering
+            # anyway would let `mcp add` replace a hand-configured server
+            # even with overwrite off, so the agent is left alone unless
+            # overwrite says the operator does not mind.
+            if not OVERWRITE:
+                warn("%s: could not read its current MCP servers; leaving "
+                     "them alone" % aname)
+                continue
             warn("%s: could not read its current MCP servers; registering "
                  "without checking" % aname)
             current = {}
@@ -351,7 +437,11 @@ def install():
             if ma != aname or mn in wanted:
                 continue
             if current.get(mn) == murl:
-                remove_entry(agent, mn, murl)
+                # Keep the marker row when the removal did not happen: it is
+                # the only record that the entry is ours, and dropping it
+                # would leak the entry in the agent config forever.
+                if not remove_entry(agent, mn, murl):
+                    continue
             del owned[(ma, mn)]
 
         for name, url, _label in targets:
@@ -386,7 +476,11 @@ def install():
             if not template:
                 continue
             command = render(template, name, url)
-            r = sh(command, timeout=LOGIN_TIMEOUT)
+            # Not captured: an agent CLI that signs in through a browser
+            # prints the authorization URL for the operator to open, and
+            # capturing it would throw that URL away. It goes to the apply
+            # log instead.
+            r = sh(command, timeout=LOGIN_TIMEOUT, capture=False)
             if r is None:
                 warn("%s: sign-in for %s did not finish within %ds; run it "
                      "by hand: %s" % (name_of(agent), name, LOGIN_TIMEOUT, command))
@@ -402,6 +496,11 @@ def install():
 # --- uninstall -------------------------------------------------------------
 
 def uninstall():
+    with marker_lock():
+        return uninstall_locked()
+
+
+def uninstall_locked():
     agents = [a for a in agent_list() if a.get("remove")]
     if not agents:
         skip("no agent on this machine declares an mcp_remove command")
@@ -437,7 +536,12 @@ def uninstall():
                 continue
             handled.add(mn)
             if current.get(mn) == murl:
-                remove_entry(agent, mn, murl)
+                if not remove_entry(agent, mn, murl):
+                    # The removal did not happen. Keep the marker row: it is
+                    # the only record that the entry is ours, and dropping it
+                    # would leave the entry in the agent config with nobody
+                    # to remove it later.
+                    continue
             # Either way it is no longer ours: removed, or the user changed it.
             del owned[(ma, mn)]
 

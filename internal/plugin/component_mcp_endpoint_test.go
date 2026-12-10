@@ -35,16 +35,18 @@ type mcpFixture struct {
 	script string
 	bin    string
 	home   string
-	state  string
 	agents string
+	// state is the fake agent's own server file, one per CLI: a shared file
+	// would let a registration that only reached one agent look like it
+	// reached both.
+	state map[string]string
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
 	t.Helper()
-	f := &mcpFixture{dir: t.TempDir(), script: mcpEndpointScript(t)}
+	f := &mcpFixture{dir: t.TempDir(), script: mcpEndpointScript(t), state: map[string]string{}}
 	f.bin = filepath.Join(f.dir, "bin")
 	f.home = filepath.Join(f.dir, "home")
-	f.state = filepath.Join(f.home, "servers.tsv")
 	if err := os.MkdirAll(f.bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -52,9 +54,13 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 		t.Fatal(err)
 	}
 
+	for _, cli := range []string{"pi", "codex"} {
+		f.state[cli] = filepath.Join(f.home, cli+"-servers.tsv")
+	}
 	fake := `#!/usr/bin/env bash
 set -uo pipefail
-STATE="` + f.state + `"
+CLI="$(basename "$0")"
+STATE="__STATE__"
 [ -f "$STATE" ] || : > "$STATE"
 cmd="$1 $2"
 case "$cmd" in
@@ -70,6 +76,7 @@ case "$cmd" in
     ;;
   "mcp remove")
     name="$3"
+    if [ "$CLI" = "${FAIL_REMOVE_CLI:-}" ]; then exit 1; fi
     grep -v "^$name"$'\t' "$STATE" > "$STATE.tmp" 2>/dev/null || true
     mv "$STATE.tmp" "$STATE"
     ;;
@@ -79,7 +86,8 @@ esac
 `
 	for _, cli := range []string{"pi", "codex"} {
 		path := filepath.Join(f.bin, cli)
-		if err := os.WriteFile(path, []byte(fake), 0o755); err != nil {
+		body := strings.Replace(fake, "__STATE__", f.state[cli], 1)
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -120,6 +128,11 @@ func (f *mcpFixture) run(t *testing.T, command string, settings map[string]strin
 		"STRATUM_COMPONENT_AGENT_MCP=" + f.agents,
 		"STRATUM_COMPONENT_LOGIN=false",
 	}
+	// FAIL_REMOVE_CLI makes that agent's remove command fail, so a test
+	// can see what the component does when a removal does not happen.
+	if v, ok := settings["FAIL_REMOVE_CLI"]; ok {
+		env = append(env, "FAIL_REMOVE_CLI="+v)
+	}
 	for k, v := range settings {
 		env = append(env, "STRATUM_COMPONENT_"+k+"="+v)
 	}
@@ -129,10 +142,10 @@ func (f *mcpFixture) run(t *testing.T, command string, settings map[string]strin
 	return string(out), "", err
 }
 
-// servers reads the fake agent's state as name -> url.
-func (f *mcpFixture) servers(t *testing.T) map[string]string {
+// servers reads one fake agent's state as name -> url.
+func (f *mcpFixture) servers(t *testing.T, cli string) map[string]string {
 	t.Helper()
-	data, err := os.ReadFile(f.state)
+	data, err := os.ReadFile(f.state[cli])
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]string{}
@@ -161,9 +174,11 @@ func TestMCPFixtureIsPresent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
-	got := f.servers(t)
-	if got["t3"] != "https://env.example.ts.net/mcp" {
-		t.Fatalf("servers = %v", got)
+	for _, cli := range []string{"pi", "codex"} {
+		got := f.servers(t, cli)
+		if got["t3"] != "https://env.example.ts.net/mcp" {
+			t.Fatalf("%s servers = %v", cli, got)
+		}
 	}
 }
 
@@ -172,20 +187,22 @@ func TestMCPEndpointIsIdempotent(t *testing.T) {
 	if _, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net"}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.Stat(f.state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net"})
-	if err != nil {
-		t.Fatalf("second install failed: %v\n%s", err, out)
-	}
-	after, err := os.Stat(f.state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !before.ModTime().Equal(after.ModTime()) {
-		t.Fatalf("second install rewrote the agent config: %v -> %v", before.ModTime(), after.ModTime())
+	for _, cli := range []string{"pi", "codex"} {
+		before, err := os.Stat(f.state[cli])
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net"})
+		if err != nil {
+			t.Fatalf("second install failed: %v\n%s", err, out)
+		}
+		after, err := os.Stat(f.state[cli])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !before.ModTime().Equal(after.ModTime()) {
+			t.Fatalf("second install rewrote %s's config: %v -> %v", cli, before.ModTime(), after.ModTime())
+		}
 	}
 }
 
@@ -193,8 +210,11 @@ func TestMCPUninstallRemovesOnlyItsOwnEntry(t *testing.T) {
 	f := newMCPFixture(t)
 	// A foreign entry under the same name in one agent, and an unrelated
 	// entry in the other.
-	if err := os.WriteFile(f.state, []byte("t3\thttps://user-owned.invalid/mcp\nother\thttps://other.invalid/mcp\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, cli := range []string{"pi", "codex"} {
+		body := "t3\thttps://user-owned.invalid/mcp\nother\thttps://other.invalid/mcp\n"
+		if err := os.WriteFile(f.state[cli], []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net", "OVERWRITE": "true"}); err != nil {
 		t.Fatal(err)
@@ -202,12 +222,14 @@ func TestMCPUninstallRemovesOnlyItsOwnEntry(t *testing.T) {
 	if _, _, err := f.run(t, "uninstall", nil); err != nil {
 		t.Fatal(err)
 	}
-	got := f.servers(t)
-	if _, ok := got["t3"]; ok {
-		t.Fatalf("t3 survived uninstall: %v", got)
-	}
-	if got["other"] != "https://other.invalid/mcp" {
-		t.Fatalf("unrelated entry was removed: %v", got)
+	for _, cli := range []string{"pi", "codex"} {
+		got := f.servers(t, cli)
+		if _, ok := got["t3"]; ok {
+			t.Fatalf("%s: t3 survived uninstall: %v", cli, got)
+		}
+		if got["other"] != "https://other.invalid/mcp" {
+			t.Fatalf("%s: unrelated entry was removed: %v", cli, got)
+		}
 	}
 }
 
@@ -223,8 +245,10 @@ func TestMCPEndpointReadsTheKitEnvPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
-	if got := f.servers(t); len(got) != 0 {
-		t.Fatalf("no endpoint was configured, but servers = %v", got)
+	for _, cli := range []string{"pi", "codex"} {
+		if got := f.servers(t, cli); len(got) != 0 {
+			t.Fatalf("no endpoint was configured, but %s servers = %v", cli, got)
+		}
 	}
 
 	// With the setting under the kit's prefix, it is honoured.
@@ -235,8 +259,80 @@ func TestMCPEndpointReadsTheKitEnvPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
-	got := f.servers(t)
-	if got["myt3"] != "https://env.example.ts.net/mcp" {
-		t.Fatalf("servers = %v, want myt3 at the configured endpoint", got)
+	for _, cli := range []string{"pi", "codex"} {
+		got := f.servers(t, cli)
+		if got["myt3"] != "https://env.example.ts.net/mcp" {
+			t.Fatalf("%s servers = %v, want myt3 at the configured endpoint", cli, got)
+		}
+	}
+}
+
+// An agent whose MCP server list cannot be read cannot say which entries
+// are its own. Registering anyway would let `mcp add` replace a
+// hand-configured server even with overwrite off, so the agent is left
+// alone.
+func TestMCPEndpointSkipsAnAgentWithAnUnreadableList(t *testing.T) {
+	f := newMCPFixture(t)
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required by the component")
+	}
+	// pi's list command fails; codex's works.
+	broken := `#!/usr/bin/env bash
+echo "cannot list" >&2
+exit 3
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "pi"), []byte(broken), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net"})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	if got := f.servers(t, "pi"); len(got) != 0 {
+		t.Fatalf("pi was registered even though its list was unreadable: %v", got)
+	}
+	if got := f.servers(t, "codex"); got["t3"] != "https://env.example.ts.net/mcp" {
+		t.Fatalf("codex servers = %v", got)
+	}
+}
+
+// When a removal fails, the ownership marker row has to stay: it is the
+// only record that the entry is this component's, and dropping it would
+// leave the entry in the agent config with nobody to remove it later.
+func TestMCPEndpointKeepsOwnershipWhenRemovalFails(t *testing.T) {
+	f := newMCPFixture(t)
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required by the component")
+	}
+	if _, _, err := f.run(t, "install", map[string]string{
+		"ENDPOINT":        "https://env.example.ts.net",
+		"FAIL_REMOVE_CLI": "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(f.dir, "state", "stratum", "t3-mcp-endpoint", "entries.tsv")
+	before, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(before), "codex\tt3\t") {
+		t.Fatalf("marker does not record the codex entry: %q", before)
+	}
+
+	// Point the component at a different server, so the old entry is no
+	// longer wanted and the component tries to remove it.
+	if _, _, err := f.run(t, "install", map[string]string{
+		"ENDPOINT":        "https://other.example.ts.net",
+		"SERVER_NAME":     "other",
+		"FAIL_REMOVE_CLI": "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(after), "codex\tt3\t") {
+		t.Fatalf("a failed removal dropped the ownership row: %q", after)
 	}
 }
