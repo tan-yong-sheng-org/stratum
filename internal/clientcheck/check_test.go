@@ -147,13 +147,30 @@ func TestCheckMinVersionFailsWhenTheBinaryNeverAnswers(t *testing.T) {
 // A bin is a command NAME. A value that carries a path separator would
 // let a plugin point the kit at any file it names, and doctor would run
 // that file, so such a value is refused rather than looked up.
+//
+// The fixtures are made resolvable from the package directory so that a
+// regression which rejected only absolute paths would let ./sneaky and
+// sub/sneaky fall through to the lookup, run the script (which prints a
+// version that passes the check), and fail the test. The assertion names
+// the specific refusal, so the "not on PATH" fallback cannot satisfy it.
 func TestCheckRefusesABinThatIsAPath(t *testing.T) {
 	dir := t.TempDir()
 	// A file that would print a version if it were ever run.
 	script := "#!/bin/sh\necho 9.9.9\n"
-	if err := os.WriteFile(filepath.Join(dir, "sneaky"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	for _, rel := range []string{"sneaky", "sub/sneaky"} {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// Run from the temp dir so ./sneaky and sub/sneaky resolve to the
+	// fixtures; ../sneaky resolves outside it and stays a pure
+	// path-separator case.
+	t.Chdir(dir)
+
 	old := os.Getenv("PATH")
 	os.Setenv("PATH", dir+string(os.PathListSeparator)+old)
 	t.Cleanup(func() { os.Setenv("PATH", old) })
@@ -174,8 +191,8 @@ func TestCheckRefusesABinThatIsAPath(t *testing.T) {
 		if got[0].OK {
 			t.Errorf("Check(%q) passed, want it refused", bin)
 		}
-		if !strings.Contains(got[0].Detail, "PATH") {
-			t.Errorf("Check(%q) detail = %q, want it to say the bin must be looked up on PATH", bin, got[0].Detail)
+		if !strings.Contains(got[0].Detail, "is not a command name") {
+			t.Errorf("Check(%q) detail = %q, want the specific path-separator refusal", bin, got[0].Detail)
 		}
 	}
 }

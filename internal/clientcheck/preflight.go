@@ -189,11 +189,20 @@ func readVersion(path string) (string, error) {
 	select {
 	case res = <-reads:
 	case <-ctx.Done():
-		// The deadline passed. Closing the pipe ends the read, so a
-		// helper that outlives the child cannot hold the kit open.
-		timedOut = true
-		_ = stdout.Close()
-		res = <-reads
+		// The deadline passed. A read that has already completed is
+		// preferred over the deadline: both select cases can be ready
+		// at once and Go picks one at random, so without this drain a
+		// version that arrives as the timeout expires would be
+		// reported as a timeout and fail a working binary.
+		select {
+		case res = <-reads:
+		default:
+			// Closing the pipe ends the read, so a helper that
+			// outlives the child cannot hold the kit open.
+			timedOut = true
+			_ = stdout.Close()
+			res = <-reads
+		}
 	}
 
 	overCap := int64(len(res.out)) > versionOutputCap
