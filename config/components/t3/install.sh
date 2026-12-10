@@ -92,6 +92,14 @@ fi
 # never looked, so T3CODE_HOST and T3CODE_PORT were silently ignored
 # while the apply log printed "[OK] ... in service.env". See issue #72.
 SERVICE_ENV_DIR="${T3CODE_HOME:-$HOME/.t3}"
+# Upstream expands a leading ~ before using the value (its
+# expandHomePath), so T3CODE_HOME=~/t3 means $HOME/t3 there. The script
+# must agree: a literal "~" directory in the working directory would be a
+# different path from the one upstream reads.
+case "$SERVICE_ENV_DIR" in
+  "~") SERVICE_ENV_DIR="$HOME" ;;
+  "~/"*) SERVICE_ENV_DIR="$HOME/${SERVICE_ENV_DIR#\~/}" ;;
+esac
 SERVICE_ENV="$SERVICE_ENV_DIR/service.env"
 # The ownership list: the keys this kit wrote into service.env. A key the
 # operator already had is not on it, so the uninstall never removes it.

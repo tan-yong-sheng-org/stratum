@@ -61,10 +61,13 @@ func readScript(t *testing.T, path string) string {
 	return string(data)
 }
 
-// runShell runs a shell snippet with HOME pointed at home.
+// runShell runs a shell snippet with HOME pointed at home. The working
+// directory is a scratch directory, so a script that resolves a path
+// relative to the working directory cannot write into the repository.
 func runShell(t *testing.T, home, script string) (string, error) {
 	t.Helper()
 	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir = t.TempDir()
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -133,6 +136,26 @@ func TestServiceEnvFollowsT3CodeHome(t *testing.T) {
 	}
 	if !exists(t, filepath.Join(base, "service.env")) {
 		t.Fatalf("service.env was not written under T3CODE_HOME")
+	}
+}
+
+// TestServiceEnvExpandsTildeInT3CodeHome checks that T3CODE_HOME=~/t3
+// means the same path in stratum as it does upstream. Upstream expands a
+// leading ~ before resolving its base dir (expandHomePath), so a literal
+// "~" directory in the working directory would be a different path from
+// the one upstream reads.
+func TestServiceEnvExpandsTildeInT3CodeHome(t *testing.T) {
+	home := t.TempDir()
+	block := serviceEnvBlock(t)
+	// The value is quoted so the shell does not expand the tilde itself:
+	// the expansion under test is the script's, not bash's.
+	script := "export T3CODE_HOME='~/custom-t3'\n" + block
+	if out, err := runShell(t, home, script); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+	want := filepath.Join(home, "custom-t3", "service.env")
+	if !exists(t, want) {
+		t.Fatalf("service.env was not written to %s; the tilde was not expanded", want)
 	}
 }
 
@@ -276,6 +299,25 @@ func TestUninstallRemovesLegacyServiceEnvKeys(t *testing.T) {
 	}
 	if exists(t, legacy) {
 		t.Errorf("the legacy service.env survived the uninstall although it held only stratum's keys")
+	}
+}
+
+// TestUninstallKeepsUpstreamManagedKeys checks that the keys upstream
+// writes into service.env survive stratum's uninstall. Upstream writes
+// T3CODE_LAN itself when it creates a service, and stratum's ownership
+// list never names it, so the uninstall must leave it alone.
+func TestUninstallKeepsUpstreamManagedKeys(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(home, ".t3", "service.env")
+	writeEnvFile(t, target, "T3CODE_HOST=127.0.0.1\nT3CODE_LAN=false\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_HOST\n")
+
+	block := uninstallServiceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("uninstall service.env block failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(readEnvFile(t, target), "T3CODE_LAN=false") {
+		t.Errorf("the uninstall removed a key upstream manages")
 	}
 }
 

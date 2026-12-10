@@ -55,6 +55,12 @@ fi
 # provisioned before the fix still has stratum's keys in the old file,
 # so the uninstall has to clean both.
 SERVICE_ENV_DIR="${T3CODE_HOME:-$HOME/.t3}"
+# The same ~ expansion upstream applies to T3CODE_HOME, so the uninstall
+# looks in the same place the install wrote to.
+case "$SERVICE_ENV_DIR" in
+  "~") SERVICE_ENV_DIR="$HOME" ;;
+  "~/"*) SERVICE_ENV_DIR="$HOME/${SERVICE_ENV_DIR#\~/}" ;;
+esac
 LEGACY_SERVICE_ENV="$HOME/.t3/userdata/service.env"
 SERVICE_ENV_KEYS="$HOME/.rb-t3-service-env"
 
