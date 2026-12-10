@@ -35,6 +35,19 @@ func serviceEnvBlock(t *testing.T) string {
 	return script[start+1 : end+len("\nset_service_env T3CODE_PORT 3773")]
 }
 
+// dropinBlock returns the part of install.sh that writes the systemd
+// drop-in. It follows the service.env block, which defines SERVICE_ENV_DIR.
+func dropinBlock(t *testing.T) string {
+	t.Helper()
+	script := readScript(t, t3InstallScript)
+	start := strings.Index(script, "\nDROPIN_DIR=")
+	end := strings.Index(script, "\n# Let upstream install and start the service")
+	if start < 0 || end < 0 || end <= start {
+		t.Fatalf("could not find the drop-in block in %s", t3InstallScript)
+	}
+	return script[start+1 : end]
+}
+
 // uninstallServiceEnvBlock returns the part of uninstall.sh that removes
 // stratum's service.env keys.
 func uninstallServiceEnvBlock(t *testing.T) string {
@@ -139,6 +152,48 @@ func TestServiceEnvFollowsT3CodeHome(t *testing.T) {
 	}
 }
 
+// TestDropinCarriesT3CodeHome checks that the systemd unit sees the same
+// T3CODE_HOME the deploy shell had. The unit does not inherit the
+// deploying shell's environment, and upstream resolves its base dir from
+// T3CODE_HOME in its own process: a unit without it reads ~/.t3/service.env
+// while install.sh wrote $T3CODE_HOME/service.env, so T3CODE_HOST and
+// T3CODE_PORT are silently ignored - issue #72 through the fixed path.
+func TestDropinCarriesT3CodeHome(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "custom-t3")
+	// serviceEnvBlock defines SERVICE_ENV_DIR; the drop-in block reads it.
+	script := "export T3CODE_HOME=" + shellQuote(base) + "\n" +
+		serviceEnvBlock(t) + "\n" + dropinBlock(t)
+	if out, err := runShell(t, home, script); err != nil {
+		t.Fatalf("drop-in block failed: %v\n%s", err, out)
+	}
+	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "stratum.conf")
+	content := readEnvFile(t, dropin)
+	if !strings.Contains(content, `Environment="T3CODE_HOME=`+base+`"`) {
+		t.Errorf("the drop-in does not carry T3CODE_HOME=%s\n%s", base, content)
+	}
+	if !strings.Contains(content, "Environment=PATH=") {
+		t.Errorf("the drop-in lost its PATH line\n%s", content)
+	}
+}
+
+// TestDropinOmitsT3CodeHomeWhenUnset checks the other half: with no
+// T3CODE_HOME in the deploy shell, the unit must not be given one. An
+// empty value would make upstream resolve its base dir to the empty
+// string rather than ~/.t3.
+func TestDropinOmitsT3CodeHomeWhenUnset(t *testing.T) {
+	home := t.TempDir()
+	script := serviceEnvBlock(t) + "\n" + dropinBlock(t)
+	if out, err := runShell(t, home, script); err != nil {
+		t.Fatalf("drop-in block failed: %v\n%s", err, out)
+	}
+	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "stratum.conf")
+	content := readEnvFile(t, dropin)
+	if strings.Contains(content, "T3CODE_HOME") {
+		t.Errorf("the drop-in carries a T3CODE_HOME the deploy shell did not have\n%s", content)
+	}
+}
+
 // TestServiceEnvExpandsTildeInT3CodeHome checks that T3CODE_HOME=~/t3
 // means the same path in stratum as it does upstream. Upstream expands a
 // leading ~ before resolving its base dir (expandHomePath), so a literal
@@ -239,15 +294,31 @@ func TestLegacyMigrationDoesNotDuplicateKeys(t *testing.T) {
 // does not lose the record of which keys are ours: without it a later
 // uninstall could not remove them, and a later install could overwrite
 // operator values as if stratum still owned them.
+//
+// The legacy file's own state is what distinguishes a migrated host from
+// a rebuilt one. The values here are the same ones set_service_env writes,
+// so the new file looks identical either way: with the migration deleted,
+// the marker-consistency check removes the ownership list (the new file
+// is absent) and set_service_env then recreates service.env and re-adds
+// both keys to the marker. The assertions below would pass. What differs
+// is the legacy file: the migration's sed removes our keys from it and
+// its rm takes the file once nothing but whitespace is left, while a
+// rebuild never touches it. Asserting the legacy file is gone is what
+// makes this test fail when the migration is removed or runs after the
+// marker check.
 func TestServiceEnvOwnershipListSurvivesMigration(t *testing.T) {
 	home := t.TempDir()
-	writeEnvFile(t, filepath.Join(home, ".t3", "userdata", "service.env"), "T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\n")
+	legacy := filepath.Join(home, ".t3", "userdata", "service.env")
+	writeEnvFile(t, legacy, "T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\n")
 	marker := filepath.Join(home, ".rb-t3-service-env")
 	writeEnvFile(t, marker, "T3CODE_HOST\nT3CODE_PORT\n")
 
 	block := serviceEnvBlock(t)
 	if out, err := runShell(t, home, block); err != nil {
 		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+	if exists(t, legacy) {
+		t.Errorf("the legacy file survived; the ownership list was rebuilt instead of migrated")
 	}
 	if !exists(t, marker) {
 		t.Fatalf("the ownership list was removed by the migration")
@@ -257,6 +328,32 @@ func TestServiceEnvOwnershipListSurvivesMigration(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("the ownership list lost %q\n%s", want, got)
 		}
+	}
+}
+
+// TestLegacyMigrationStartsOnANewLine checks that a migrated key is not
+// glued onto the operator's last line when service.env does not end with
+// a newline. A hand-edited file often lacks the trailing newline; without
+// the separator the key lands mid-line, set_service_env cannot see it at
+// the start of a line, and it appends a second copy.
+func TestLegacyMigrationStartsOnANewLine(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".t3", "userdata", "service.env")
+	// No trailing newline on the existing file.
+	writeEnvFile(t, filepath.Join(home, ".t3", "service.env"), "T3CODE_EXTRA=kept")
+	writeEnvFile(t, legacy, "T3CODE_PORT=3773\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_PORT\n")
+
+	block := serviceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+	content := readEnvFile(t, filepath.Join(home, ".t3", "service.env"))
+	if !strings.Contains(content, "T3CODE_EXTRA=kept\n") {
+		t.Errorf("the operator's line was not preserved on its own line\n%s", content)
+	}
+	if n := strings.Count(content, "T3CODE_PORT="); n != 1 {
+		t.Errorf("T3CODE_PORT appears %d times, want 1\n%s", n, content)
 	}
 }
 

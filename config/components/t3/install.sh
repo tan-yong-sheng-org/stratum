@@ -132,6 +132,15 @@ if [ -f "$LEGACY_SERVICE_ENV" ] && [ -f "$SERVICE_ENV_KEYS" ]; then
       # newer file is the one upstream reads, and its value is the
       # effective one.
       if ! { [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; }; then
+        # The new file may end without a newline - a hand-edited file
+        # often does - and appending onto that line would glue the
+        # migrated key onto the operator's last value. The key would
+        # then not be at the start of a line, so set_service_env would
+        # not see it and would append a second copy. A newline goes in
+        # first when the file does not end with one.
+        if [ -s "$SERVICE_ENV" ] && [ "$(tail -c 1 "$SERVICE_ENV" | wc -l)" -eq 0 ]; then
+          printf '\n' >> "$SERVICE_ENV"
+        fi
         grep -m1 "^${key}=" "$LEGACY_SERVICE_ENV" >> "$SERVICE_ENV"
       fi
       sed -i "/^${key}=/d" "$LEGACY_SERVICE_ENV"
@@ -189,13 +198,26 @@ set_service_env T3CODE_PORT 3773
 # (pi, node) under the user's home would be invisible to the T3 server it
 # launches. Upstream's unit does not set PATH and refuses it in
 # service.env, so this is the only place it can go.
+#
+# T3CODE_HOME goes in the same drop-in, and only when the deploy shell
+# had one. The unit does not inherit the deploying shell's environment,
+# and upstream resolves its base dir from T3CODE_HOME in its own
+# process environment: a unit that does not see the T3CODE_HOME the
+# deploy shell had reads ~/.t3/service.env, while the script writes
+# $T3CODE_HOME/service.env - the same silent loss of the bind config
+# that issue #72 was about. With the value in the drop-in, the unit
+# reads the file the script wrote.
 DROPIN_DIR="$HOME/.config/systemd/user/t3code.service.d"
 DROPIN="$DROPIN_DIR/stratum.conf"
 mkdir -p "$DROPIN_DIR"
-cat <<EOF > "$DROPIN"
-[Service]
-Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
-EOF
+{
+  echo "[Service]"
+  echo "Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+  if [ -n "${T3CODE_HOME:-}" ]; then
+    # systemd quotes the value, so a path with a space in it survives.
+    printf 'Environment="T3CODE_HOME=%s"\n' "$SERVICE_ENV_DIR"
+  fi
+} > "$DROPIN"
 echo "    [OK] PATH drop-in at $DROPIN"
 
 # Let upstream install and start the service. This renders the unit from
