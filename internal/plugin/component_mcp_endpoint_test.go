@@ -280,10 +280,25 @@ func TestMCPEndpointSkipsAnAgentWithAnUnreadableList(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is required by the component")
 	}
-	// pi's list command fails; codex's works.
+	// pi's list command fails, but its add works and writes the state file,
+	// so a registration would really show up.
 	broken := `#!/usr/bin/env bash
-echo "cannot list" >&2
-exit 3
+set -uo pipefail
+STATE="` + f.state["pi"] + `"
+case "$1 $2" in
+  "mcp list")
+    echo "cannot list" >&2
+    exit 3
+    ;;
+  "mcp add")
+    name="$3"; url=""
+    while [ $# -gt 0 ]; do [ "$1" = "--url" ] && { url="$2"; break; }; shift; done
+    printf '%s\t%s\n' "$name" "$url" >> "$STATE"
+    ;;
+  "mcp remove") exit 0 ;;
+  "mcp login") exit 0 ;;
+esac
+exit 2
 `
 	if err := os.WriteFile(filepath.Join(f.bin, "pi"), []byte(broken), 0o755); err != nil {
 		t.Fatal(err)
@@ -294,6 +309,13 @@ exit 3
 	}
 	if got := f.servers(t, "pi"); len(got) != 0 {
 		t.Fatalf("pi was registered even though its list was unreadable: %v", got)
+	}
+	// The skip is what the assertion above relies on: say so in the log.
+	if !strings.Contains(out, "could not read its current MCP servers; leaving them alone") {
+		t.Fatalf("the skip was not reported: %s", out)
+	}
+	if strings.Contains(out, "registering without checking") {
+		t.Fatalf("pi was registered without checking its list: %s", out)
 	}
 	if got := f.servers(t, "codex"); got["t3"] != "https://env.example.ts.net/mcp" {
 		t.Fatalf("codex servers = %v", got)
@@ -338,6 +360,24 @@ func TestMCPEndpointKeepsOwnershipWhenRemovalFails(t *testing.T) {
 	}
 	if !strings.Contains(string(after), "codex\tt3\t") {
 		t.Fatalf("a failed removal dropped the ownership row: %q", after)
+	}
+
+	// The converse: when the removal works, the row has to go. A marker
+	// that keeps it would grow stale and re-attempt a removal that already
+	// succeeded on every later run.
+	if _, _, err := f.run(t, "install", map[string]string{
+		"ENDPOINT":        "https://other.example.ts.net",
+		"SERVER_NAME":     "other",
+		"FAIL_REMOVE_CLI": "",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err = os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), "codex\tt3\t") {
+		t.Fatalf("a successful removal kept the ownership row: %q", after)
 	}
 }
 
@@ -396,5 +436,45 @@ func TestMCPEndpointResolvesTheLiveEnvironmentList(t *testing.T) {
 				t.Fatalf("%s registered %q, want the name built from the label", cli, name)
 			}
 		}
+	}
+}
+
+// A sign-in prints an authorization URL the operator has to open, but the
+// same stream can carry a device code or a token. The apply log is
+// retained and sometimes pasted into a bug report, so only the URL may
+// reach it.
+func TestMCPEndpointSignInLogsTheURLAndNothingElse(t *testing.T) {
+	f := newMCPFixture(t)
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required by the component")
+	}
+	// pi's sign-in prints the URL and a secret.
+	login := `#!/usr/bin/env bash
+case "$1 $2" in
+  "mcp list") printf '{"servers":[]}\n'; exit 0 ;;
+  "mcp add") exit 0 ;;
+  "mcp remove") exit 0 ;;
+  "mcp login")
+    echo "open https://auth.example.test/device to sign in"
+    echo "device-code=super-secret-token"
+    ;;
+esac
+exit 2
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "pi"), []byte(login), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := f.run(t, "install", map[string]string{
+		"ENDPOINT": "https://env.example.ts.net",
+		"LOGIN":    "true",
+	})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "https://auth.example.test/device") {
+		t.Fatalf("the authorization URL did not reach the log: %s", out)
+	}
+	if strings.Contains(out, "super-secret-token") {
+		t.Fatalf("the sign-in stream leaked into the log: %s", out)
 	}
 }

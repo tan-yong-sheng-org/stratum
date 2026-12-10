@@ -28,6 +28,7 @@ import fcntl
 import json
 import os
 import re
+import re
 import shlex
 import shutil
 import subprocess
@@ -243,20 +244,35 @@ def render(template, name, url):
 def sh(command, timeout=None, capture=True):
     """Run one command template. `exec` makes the shell replace itself, so a
     timeout kills the agent's CLI and not just the shell around it.
-
-    With capture=False the command's output goes to the apply log, which is
-    what a sign-in needs: an agent CLI that prints an authorization URL for
-    a human to open has to reach the operator, not a buffer.
     """
     try:
         return subprocess.run(
             ["exec " + command], shell=True,
-            stdin=subprocess.DEVNULL if capture else None,
-            capture_output=capture, text=True,
+            stdin=subprocess.DEVNULL, capture_output=capture, text=True,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return None
+
+
+AUTH_URL = re.compile(r"https?://[^\s'\"<>)\]]+")
+
+
+def auth_url(text):
+    """The authorization URL an agent CLI printed, or None.
+
+    A sign-in through a browser prints the URL the operator has to open.
+    The CLI's stream can also carry a device code or a token, so only the
+    URL is re-emitted: the apply log is retained, and it is sometimes
+    pasted into a bug report or a support bundle.
+    """
+    if not text:
+        return None
+    for line in text.splitlines():
+        match = AUTH_URL.search(line)
+        if match:
+            return match.group(0)
+    return None
 
 
 def entries(agent):
@@ -476,19 +492,23 @@ def install_locked():
             if not template:
                 continue
             command = render(template, name, url)
-            # Not captured: an agent CLI that signs in through a browser
-            # prints the authorization URL for the operator to open, and
-            # capturing it would throw that URL away. It goes to the apply
-            # log instead.
-            r = sh(command, timeout=LOGIN_TIMEOUT, capture=False)
+            # Captured, and only the authorization URL is re-emitted: the
+            # CLI's stream can also carry a device code or a token, and the
+            # apply log is retained and sometimes pasted into a bug report.
+            r = sh(command, timeout=LOGIN_TIMEOUT)
             if r is None:
                 warn("%s: sign-in for %s did not finish within %ds; run it "
                      "by hand: %s" % (name_of(agent), name, LOGIN_TIMEOUT, command))
-            elif r.returncode != 0:
+                continue
+            url_hint = auth_url(r.stdout)
+            if r.returncode != 0:
                 warn("%s: sign-in for %s failed; run it by hand: %s"
                      % (name_of(agent), name, command))
             else:
                 log("%s: signed in to %s" % (name_of(agent), name))
+            if url_hint:
+                log("%s: open this to finish signing in to %s: %s"
+                    % (name_of(agent), name, url_hint))
 
     write_marker(owned)
 
