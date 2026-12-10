@@ -88,11 +88,29 @@ esac
 	  {"name":"pi","cli":"pi","add":"pi mcp add {name} --url {url}","remove":"pi mcp remove {name}","login":"pi mcp login {name}","list":"pi mcp list --json"},
 	  {"name":"codex","cli":"codex","add":"codex mcp add {name} --url {url}","remove":"codex mcp remove {name}","login":"codex mcp login {name} --no-browser","list":"codex mcp list --json"}
 	]`
+
+	// A fake t3 CLI that reports no linked environment. The tests that
+	// need an address set the endpoint explicitly, so the environment list
+	// only has to answer, not describe anything.
+	envs := filepath.Join(f.dir, "envs.json")
+	if err := os.WriteFile(envs, []byte("[]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t3 := `#!/usr/bin/env bash
+if [ "$1" = "environment" ] && [ "$2" = "list" ]; then
+  cat "` + envs + `"
+  exit 0
+fi
+exit 2
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "t3"), []byte(t3), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
 // run executes endpoint.py with the fixture's environment. Extra settings
-// are passed as STRATUM_CONFIG_* pairs.
+// are passed as STRATUM_COMPONENT_* pairs, the prefix the kit uses.
 func (f *mcpFixture) run(t *testing.T, command string, settings map[string]string) (string, string, error) {
 	t.Helper()
 	env := []string{
@@ -100,11 +118,10 @@ func (f *mcpFixture) run(t *testing.T, command string, settings map[string]strin
 		"PATH=" + f.bin + ":/usr/bin:/bin",
 		"XDG_STATE_HOME=" + filepath.Join(f.dir, "state"),
 		"STRATUM_COMPONENT_AGENT_MCP=" + f.agents,
-		"STRATUM_CONFIG_ENDPOINT=https://env.example.ts.net",
-		"STRATUM_CONFIG_LOGIN=false",
+		"STRATUM_COMPONENT_LOGIN=false",
 	}
 	for k, v := range settings {
-		env = append(env, "STRATUM_CONFIG_"+k+"="+v)
+		env = append(env, "STRATUM_COMPONENT_"+k+"="+v)
 	}
 	cmd := exec.Command("python3", f.script, command)
 	cmd.Env = append(os.Environ(), env...)
@@ -140,7 +157,7 @@ func TestMCPFixtureIsPresent(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is required by the component")
 	}
-	out, _, err := f.run(t, "install", nil)
+	out, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net"})
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
@@ -152,14 +169,14 @@ func TestMCPFixtureIsPresent(t *testing.T) {
 
 func TestMCPEndpointIsIdempotent(t *testing.T) {
 	f := newMCPFixture(t)
-	if _, _, err := f.run(t, "install", nil); err != nil {
+	if _, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net"}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.Stat(f.state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := f.run(t, "install", nil)
+	out, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net"})
 	if err != nil {
 		t.Fatalf("second install failed: %v\n%s", err, out)
 	}
@@ -179,7 +196,7 @@ func TestMCPUninstallRemovesOnlyItsOwnEntry(t *testing.T) {
 	if err := os.WriteFile(f.state, []byte("t3\thttps://user-owned.invalid/mcp\nother\thttps://other.invalid/mcp\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.run(t, "install", map[string]string{"OVERWRITE": "true"}); err != nil {
+	if _, _, err := f.run(t, "install", map[string]string{"ENDPOINT": "https://env.example.ts.net", "OVERWRITE": "true"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := f.run(t, "uninstall", nil); err != nil {
@@ -191,5 +208,35 @@ func TestMCPUninstallRemovesOnlyItsOwnEntry(t *testing.T) {
 	}
 	if got["other"] != "https://other.invalid/mcp" {
 		t.Fatalf("unrelated entry was removed: %v", got)
+	}
+}
+
+// The kit passes the merged component config as STRATUM_COMPONENT_*, the
+// prefix every other component script reads. A script that reads a
+// different prefix silently gets the defaults, and every setting in the
+// manifest looks ignored - so the prefix is pinned here.
+func TestMCPEndpointReadsTheKitEnvPrefix(t *testing.T) {
+	f := newMCPFixture(t)
+	// No endpoint setting at all: without a resolved environment the
+	// script has nothing to register and says so.
+	out, _, err := f.run(t, "install", map[string]string{})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	if got := f.servers(t); len(got) != 0 {
+		t.Fatalf("no endpoint was configured, but servers = %v", got)
+	}
+
+	// With the setting under the kit's prefix, it is honoured.
+	out, _, err = f.run(t, "install", map[string]string{
+		"ENDPOINT":    "https://env.example.ts.net",
+		"SERVER_NAME": "myt3",
+	})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	got := f.servers(t)
+	if got["myt3"] != "https://env.example.ts.net/mcp" {
+		t.Fatalf("servers = %v, want myt3 at the configured endpoint", got)
 	}
 }

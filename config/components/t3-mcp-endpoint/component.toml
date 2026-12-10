@@ -37,7 +37,7 @@ program = "t3"
 # installed agent is not left without the endpoint until the next apply.
 after_optional = ["pi", "codex"]
 
-per_machine = ["endpoint", "environment", "server_name", "login", "overwrite"]
+per_machine = ["endpoint", "environment", "server_name", "login", "login_timeout", "overwrite"]
 
 install = "install.sh"
 uninstall = "uninstall.sh"

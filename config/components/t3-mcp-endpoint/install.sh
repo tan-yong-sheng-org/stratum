@@ -4,7 +4,7 @@
 #
 # The logic lives in endpoint.py so install and uninstall converge the same
 # state the same way. Everything the script needs arrives in the environment:
-# STRATUM_CONFIG_* for the component's settings and STRATUM_COMPONENT_AGENT_MCP
+# STRATUM_COMPONENT_* for the component's settings and STRATUM_COMPONENT_AGENT_MCP
 # for the agents' command templates.
 set -uo pipefail
 

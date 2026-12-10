@@ -50,7 +50,13 @@ def env(key, default=""):
 
 
 def config(key, default=""):
-    return env("STRATUM_CONFIG_" + key, default)
+    """One of this component's settings.
+
+    The kit passes the merged component config as STRATUM_COMPONENT_*, the
+    same prefix every other component script reads, so a setting named in
+    the manifest arrives here under its own name.
+    """
+    return env("STRATUM_COMPONENT_" + key.upper(), default)
 
 
 def log(msg):
