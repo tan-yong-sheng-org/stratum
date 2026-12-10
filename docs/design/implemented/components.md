@@ -240,14 +240,29 @@ Two writers, two different templates, and `t3 service status` reported
 upstream's template.
 
 The component now lets upstream install the service. The bind address and
-port go in `~/.t3/userdata/service.env` (`T3CODE_HOST=127.0.0.1`,
-`T3CODE_PORT=3773`), which upstream's `readServiceEnvironment` reads. PATH
-cannot go there (it is a managed name upstream refuses), so provider CLI
-visibility comes from a systemd drop-in at
-`~/.config/systemd/user/t3code.service.d/stratum.conf`.
+port go in `{T3CODE_HOME}/service.env` (`T3CODE_HOST=127.0.0.1`,
+`T3CODE_PORT=3773`), which upstream's `readServiceEnvironment` reads. That
+path is the BASE directory, not the state directory: upstream joins its
+base dir with `SERVICE_ENV_FILE`, and the base dir is `T3CODE_HOME` when
+the operator set it, else `~/.t3`. `~/.t3/userdata` is a different thing -
+it holds `settings.json` and the database - and upstream never looks for
+`service.env` there. PATH cannot go into `service.env` either (it is a
+managed name upstream refuses), so provider CLI visibility comes from a
+systemd drop-in at `~/.config/systemd/user/t3code.service.d/stratum.conf`.
+
+A host provisioned before the path was corrected has stratum's keys in the
+old `~/.t3/userdata/service.env`, where upstream ignored them while the
+apply log printed `[OK] ... in service.env`. The next deploy migrates
+them: only the keys on the ownership list move, because only those are
+stratum's, and a key the operator wrote by hand stays in the old file
+where upstream will not read it. The migration runs before the
+ownership-list consistency check, because that check drops the list when
+the new file is absent - and on a legacy host the new file is exactly
+what is absent.
 
 The uninstall script removes the drop-in and the stratum keys from
-`service.env`. Which keys are stratum's is decided by an ownership list
+`service.env`, in both the current and the legacy location. Which keys
+are stratum's is decided by an ownership list
 (`~/.rb-t3-service-env`), not by the value: install.sh appends a key to
 that list only when it wrote the key itself, so a host that already had
 `T3CODE_HOST=127.0.0.1` keeps it through the uninstall even though the

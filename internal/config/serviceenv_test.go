@@ -1,0 +1,284 @@
+package config
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The t3 component's service.env handling is shell, not Go, so these
+// tests drive the shipped script directly: they extract the block that
+// manages service.env and run it against a temporary HOME, so a change
+// to the real script is what is under test.
+//
+// The path matters: upstream t3code reads {baseDir}/service.env, where
+// baseDir is T3CODE_HOME when set and ~/.t3 otherwise. stratum used to
+// write ~/.t3/userdata/service.env, which upstream never read, so
+// T3CODE_HOST and T3CODE_PORT were silently ignored. See issue #72.
+
+const t3InstallScript = "../../config/components/t3/install.sh"
+const t3UninstallScript = "../../config/components/t3/uninstall.sh"
+
+// serviceEnvBlock returns the part of install.sh that manages
+// service.env: from the SERVICE_ENV_DIR assignment through the two
+// set_service_env calls.
+func serviceEnvBlock(t *testing.T) string {
+	t.Helper()
+	script := readScript(t, t3InstallScript)
+	start := strings.Index(script, "\nSERVICE_ENV_DIR=")
+	end := strings.Index(script, "\nset_service_env T3CODE_PORT")
+	if start < 0 || end < 0 || end <= start {
+		t.Fatalf("could not find the service.env block in %s", t3InstallScript)
+	}
+	return script[start+1 : end+len("\nset_service_env T3CODE_PORT 3773")]
+}
+
+// uninstallServiceEnvBlock returns the part of uninstall.sh that removes
+// stratum's service.env keys.
+func uninstallServiceEnvBlock(t *testing.T) string {
+	t.Helper()
+	script := readScript(t, t3UninstallScript)
+	start := strings.Index(script, "\nSERVICE_ENV_DIR=")
+	if start < 0 {
+		t.Fatalf("could not find the service.env block in %s", t3UninstallScript)
+	}
+	rest := script[start+1:]
+	end := strings.Index(rest, "\nfi\n")
+	if end < 0 {
+		t.Fatalf("could not find the end of the service.env block in %s", t3UninstallScript)
+	}
+	return rest[:end+len("\nfi\n")]
+}
+
+func readScript(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(data)
+}
+
+// runShell runs a shell snippet with HOME pointed at home.
+func runShell(t *testing.T, home, script string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func writeEnvFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readEnvFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(data)
+}
+
+func exists(t *testing.T, path string) bool {
+	t.Helper()
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// TestServiceEnvGoesToThePathUpstreamReads pins the fix for issue #72:
+// the file must land where upstream's readServiceEnvironment looks,
+// which is {T3CODE_HOME}/service.env and not ~/.t3/userdata/service.env.
+func TestServiceEnvGoesToThePathUpstreamReads(t *testing.T) {
+	home := t.TempDir()
+	block := serviceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+	correct := filepath.Join(home, ".t3", "service.env")
+	if !exists(t, correct) {
+		t.Fatalf("service.env was not written to %s", correct)
+	}
+	wrong := filepath.Join(home, ".t3", "userdata", "service.env")
+	if exists(t, wrong) {
+		t.Errorf("service.env was also written to %s; upstream never reads that path", wrong)
+	}
+	content := readEnvFile(t, correct)
+	for _, want := range []string{"T3CODE_HOST=127.0.0.1", "T3CODE_PORT=3773"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("service.env is missing %q\n%s", want, content)
+		}
+	}
+}
+
+// TestServiceEnvFollowsT3CodeHome checks that an operator who set
+// T3CODE_HOME gets the file where upstream will look for it: upstream's
+// base dir is T3CODE_HOME when set.
+func TestServiceEnvFollowsT3CodeHome(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "custom-t3")
+	block := serviceEnvBlock(t)
+	script := "export T3CODE_HOME=" + shellQuote(base) + "\n" + block
+	if out, err := runShell(t, home, script); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+	if !exists(t, filepath.Join(base, "service.env")) {
+		t.Fatalf("service.env was not written under T3CODE_HOME")
+	}
+}
+
+// TestLegacyServiceEnvKeysMigrate covers a host provisioned before the
+// path fix: its stratum-owned keys live in the old file and must move,
+// because upstream ignored them where they sat.
+func TestLegacyServiceEnvKeysMigrate(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".t3", "userdata", "service.env")
+	writeEnvFile(t, legacy, "T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_HOST\nT3CODE_PORT\n")
+
+	block := serviceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+
+	migrated := filepath.Join(home, ".t3", "service.env")
+	if !exists(t, migrated) {
+		t.Fatalf("the legacy keys were not migrated to %s", migrated)
+	}
+	content := readEnvFile(t, migrated)
+	for _, want := range []string{"T3CODE_HOST=127.0.0.1", "T3CODE_PORT=3773"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("migrated service.env is missing %q\n%s", want, content)
+		}
+	}
+	if exists(t, legacy) {
+		t.Errorf("the legacy file survived although it held only stratum's keys")
+	}
+}
+
+// TestLegacyServiceEnvKeepsOperatorKeys checks that the migration moves
+// only the keys stratum owns: a key the operator wrote by hand stays in
+// the legacy file, because it was never ours to move or delete.
+func TestLegacyServiceEnvKeepsOperatorKeys(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".t3", "userdata", "service.env")
+	writeEnvFile(t, legacy, "T3CODE_PORT=3773\nT3CODE_LAN=true\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_PORT\n")
+
+	block := serviceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+
+	if !strings.Contains(readEnvFile(t, filepath.Join(home, ".t3", "service.env")), "T3CODE_PORT=3773") {
+		t.Errorf("our key was not migrated")
+	}
+	if !exists(t, legacy) {
+		t.Fatalf("the legacy file was removed although it held the operator's key")
+	}
+	if !strings.Contains(readEnvFile(t, legacy), "T3CODE_LAN=true") {
+		t.Errorf("the operator's key was removed from the legacy file")
+	}
+	if strings.Contains(readEnvFile(t, legacy), "T3CODE_PORT=") {
+		t.Errorf("our key was left in the legacy file")
+	}
+}
+
+// TestLegacyMigrationDoesNotDuplicateKeys checks that a host already
+// running the corrected path does not end up with the same key twice,
+// and that the value in the file upstream reads is the effective one.
+func TestLegacyMigrationDoesNotDuplicateKeys(t *testing.T) {
+	home := t.TempDir()
+	writeEnvFile(t, filepath.Join(home, ".t3", "userdata", "service.env"), "T3CODE_PORT=3773\n")
+	writeEnvFile(t, filepath.Join(home, ".t3", "service.env"), "T3CODE_PORT=3773\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_PORT\n")
+
+	block := serviceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+	content := readEnvFile(t, filepath.Join(home, ".t3", "service.env"))
+	if n := strings.Count(content, "T3CODE_PORT="); n != 1 {
+		t.Errorf("T3CODE_PORT appears %d times in service.env, want 1\n%s", n, content)
+	}
+}
+
+// TestServiceEnvOwnershipListSurvivesMigration checks that the migration
+// does not lose the record of which keys are ours: without it a later
+// uninstall could not remove them, and a later install could overwrite
+// operator values as if stratum still owned them.
+func TestServiceEnvOwnershipListSurvivesMigration(t *testing.T) {
+	home := t.TempDir()
+	writeEnvFile(t, filepath.Join(home, ".t3", "userdata", "service.env"), "T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\n")
+	marker := filepath.Join(home, ".rb-t3-service-env")
+	writeEnvFile(t, marker, "T3CODE_HOST\nT3CODE_PORT\n")
+
+	block := serviceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("service.env block failed: %v\n%s", err, out)
+	}
+	if !exists(t, marker) {
+		t.Fatalf("the ownership list was removed by the migration")
+	}
+	got := readEnvFile(t, marker)
+	for _, want := range []string{"T3CODE_HOST", "T3CODE_PORT"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the ownership list lost %q\n%s", want, got)
+		}
+	}
+}
+
+// TestUninstallRemovesServiceEnvKeys checks that the uninstall still
+// removes stratum's keys from the file upstream reads.
+func TestUninstallRemovesServiceEnvKeys(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(home, ".t3", "service.env")
+	writeEnvFile(t, target, "T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\nT3CODE_LAN=true\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_HOST\nT3CODE_PORT\n")
+
+	block := uninstallServiceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("uninstall service.env block failed: %v\n%s", err, out)
+	}
+	if !exists(t, target) {
+		t.Fatalf("service.env was removed although the operator's key was in it")
+	}
+	content := readEnvFile(t, target)
+	if strings.Contains(content, "T3CODE_HOST=") || strings.Contains(content, "T3CODE_PORT=") {
+		t.Errorf("stratum's keys survived the uninstall\n%s", content)
+	}
+	if !strings.Contains(content, "T3CODE_LAN=true") {
+		t.Errorf("the operator's key did not survive the uninstall\n%s", content)
+	}
+}
+
+// TestUninstallRemovesLegacyServiceEnvKeys checks that the uninstall
+// cleans the old path too, so a host provisioned before the fix does not
+// keep a stale copy of stratum's keys.
+func TestUninstallRemovesLegacyServiceEnvKeys(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".t3", "userdata", "service.env")
+	writeEnvFile(t, legacy, "T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_HOST\nT3CODE_PORT\n")
+
+	block := uninstallServiceEnvBlock(t)
+	if out, err := runShell(t, home, block); err != nil {
+		t.Fatalf("uninstall service.env block failed: %v\n%s", err, out)
+	}
+	if exists(t, legacy) {
+		t.Errorf("the legacy service.env survived the uninstall although it held only stratum's keys")
+	}
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

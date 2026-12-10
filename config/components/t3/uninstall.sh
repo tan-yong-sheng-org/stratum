@@ -48,28 +48,43 @@ fi
 # The ownership list is what makes that safe: install.sh records a key
 # there only when it wrote the key itself. A key the operator already had
 # with the same value is not on the list, so it survives the uninstall.
-SERVICE_ENV="$HOME/.t3/userdata/service.env"
+#
+# Two paths, because the file moved (issue #72). Upstream reads
+# {T3CODE_HOME}/service.env, and stratum used to write
+# ~/.t3/userdata/service.env, which upstream never read. A host
+# provisioned before the fix still has stratum's keys in the old file,
+# so the uninstall has to clean both.
+SERVICE_ENV_DIR="${T3CODE_HOME:-$HOME/.t3}"
+LEGACY_SERVICE_ENV="$HOME/.t3/userdata/service.env"
 SERVICE_ENV_KEYS="$HOME/.rb-t3-service-env"
-if [ -f "$SERVICE_ENV_KEYS" ]; then
-  removed=0
-  if [ -f "$SERVICE_ENV" ]; then
-    while IFS= read -r key; do
-      [ -n "$key" ] || continue
-      if grep -q "^${key}=" "$SERVICE_ENV" 2>/dev/null; then
-        sed -i "/^${key}=/d" "$SERVICE_ENV"
-        removed=$((removed + 1))
-      fi
-    done < "$SERVICE_ENV_KEYS"
-    if [ "$removed" -gt 0 ]; then
-      # The file is upstream's, so it stays; only an empty one goes.
-      if ! grep -q '[^[:space:]]' "$SERVICE_ENV" 2>/dev/null; then
-        rm -f "$SERVICE_ENV"
-        echo "    [OK] removed service.env (only stratum's keys were present)"
-      else
-        echo "    [OK] removed stratum's keys from service.env"
-      fi
+
+remove_owned_service_env_keys() {
+  local service_env="$1"
+  [ -f "$SERVICE_ENV_KEYS" ] || return 0
+  [ -f "$service_env" ] || return 0
+  local removed=0
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    if grep -q "^${key}=" "$service_env" 2>/dev/null; then
+      sed -i "/^${key}=/d" "$service_env"
+      removed=$((removed + 1))
+    fi
+  done < "$SERVICE_ENV_KEYS"
+  if [ "$removed" -gt 0 ]; then
+    # The file is upstream's, so it stays; only an empty one goes.
+    if ! grep -q '[^[:space:]]' "$service_env" 2>/dev/null; then
+      rm -f "$service_env"
+      echo "    [OK] removed service.env (only stratum's keys were present)"
+    else
+      echo "    [OK] removed stratum's keys from service.env"
     fi
   fi
+}
+
+remove_owned_service_env_keys "$SERVICE_ENV_DIR/service.env"
+remove_owned_service_env_keys "$LEGACY_SERVICE_ENV"
+
+if [ -f "$SERVICE_ENV_KEYS" ]; then
   # The marker goes whether or not service.env survived: it is what says
   # stratum owns those keys. Leaving it behind makes a later install
   # overwrite operator values as if stratum still owned them.
