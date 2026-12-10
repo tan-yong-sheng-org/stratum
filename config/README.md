@@ -383,6 +383,7 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
 | `container` | component.toml | Image, command, volumes, ports, env |
 | `scripts` / `local_bin` / `per_machine` | client.toml | Local/remote link scripts, operator CLI, overridable keys |
+| `[[preflight]]` | client.toml | Read-only checks run before the link and by doctor: `binary` (on PATH) or `min_version` (reports at least `min_version`), `severity` blocking or warning |
 
 ## Dropped fields (and why)
 

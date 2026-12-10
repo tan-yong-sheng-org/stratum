@@ -69,6 +69,13 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		return nil
 	}
 
+	// The client's declared checks run before anything is pushed or
+	// minted: a missing or too-old binary is found here, not inside the
+	// link script after a pairing code has been spent.
+	if err := checkClientPreflight(c); err != nil {
+		return fmt.Errorf("client %s preflight failed: %w", name, err)
+	}
+
 	remoteDir := runDir + "/clients/" + name
 	if err := pushClient(mc, localDir, remoteDir); err != nil {
 		return err

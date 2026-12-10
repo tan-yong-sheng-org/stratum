@@ -158,22 +158,36 @@ func (a *AgentContract) CLIName(component string) string {
 
 // ClientPlugin is clients/<name>/client.toml.
 type ClientPlugin struct {
-	Name          string         `toml:"name"`
-	Description   string         `toml:"description"`
-	Homepage      string         `toml:"homepage"`
-	Version       string         `toml:"version"`
-	MinKitVersion int            `toml:"min_kit_version"`
-	LocalBin      string         `toml:"local_bin"`
-	Verbs         []string       `toml:"verbs"`
-	Requires      []string       `toml:"requires"`
-	Scripts       ClientScripts  `toml:"scripts"`
-	PerMachine    []string       `toml:"per_machine"`
-	Config        map[string]any `toml:"config"`
+	Name          string            `toml:"name"`
+	Description   string            `toml:"description"`
+	Homepage      string            `toml:"homepage"`
+	Version       string            `toml:"version"`
+	MinKitVersion int               `toml:"min_kit_version"`
+	LocalBin      string            `toml:"local_bin"`
+	Verbs         []string          `toml:"verbs"`
+	Requires      []string          `toml:"requires"`
+	Scripts       ClientScripts     `toml:"scripts"`
+	PerMachine    []string          `toml:"per_machine"`
+	Config        map[string]any    `toml:"config"`
+	Preflight     []ClientPreflight `toml:"preflight"`
 
 	// key is the map key this client was registered under (e.g. "t3" or
 	// "user/t3"). It may differ from Name when the client is namespaced
 	// under the user plugin home.
 	key string
+}
+
+// ClientPreflight is one read-only check a client declares to run before
+// it is linked. Kind is "binary" (the binary is on PATH) or "min_version"
+// (the binary reports a version at least MinVersion). Severity is
+// "blocking" (the default) or "warning".
+type ClientPreflight struct {
+	ID         string `toml:"id"`
+	Kind       string `toml:"kind"`
+	Bin        string `toml:"bin"`
+	MinVersion string `toml:"min_version"`
+	Severity   string `toml:"severity"`
+	Reason     string `toml:"reason"`
 }
 
 // Key returns the registration key for this client plugin. It falls back
