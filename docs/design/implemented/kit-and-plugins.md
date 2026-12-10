@@ -58,7 +58,7 @@ Three additions landed in one session, all verified live:
   id, falling back to matching the machine name. A stale record is dropped
   after a successful unlink; a record for a still-linked id survives.
   Closes the "record linked environment id for delete unlink" item from
-  headless-pairing.md. `--from` batch linking stays deferred (it does not
+  docs/design/proposals/headless-pairing.md. `--from` batch linking stays deferred (it does not
   fit the per-machine pairing-token flow).
 
 - **client record directories are per client source**: the record

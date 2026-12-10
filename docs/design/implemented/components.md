@@ -185,7 +185,7 @@ upgrade logic. tailscale and agent-browser are deferred.
 
 Version tracking is deferred: `update --dry-run` says "would update", not
 "0.1.5538 -> latest". Two candidate designs (a `version_probe` field vs an
-on-host state file) are documented in `docs/design/component-update.md` and
+on-host state file) are documented in `docs/design/proposals/component-update.md` and
 settle after "would update" proves annoying in practice.
 
 `stratum update [dir] [--host NAME] [--component NAME] [--dry-run]` shares
