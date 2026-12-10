@@ -47,6 +47,13 @@ route = "magpie codex {group}"
 # codex installs plugins with `codex plugin`, which is its own installer.
 package = "codex plugin install {source}"
 package_remove = "codex plugin remove {source}"
+# MCP servers are registered through codex's own CLI. `codex mcp add`
+# replaces an entry of the same name, and `codex mcp login --no-browser`
+# prints the authorization URL for a headless host instead of opening one.
+mcp_add = "codex mcp add {name} --url {url}"
+mcp_remove = "codex mcp remove {name}"
+mcp_login = "codex mcp login {name} --no-browser"
+mcp_list = "codex mcp list --json"
 capabilities = ["route", "packages", "mcp"]
 
 [config]

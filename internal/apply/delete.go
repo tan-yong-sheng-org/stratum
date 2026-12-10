@@ -303,19 +303,20 @@ func uninstallComponents(mc *ctx, d *config.Doc, m config.Machine, purge bool) e
 			"export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n" +
 			"cd '" + compDir + "'\n" +
 			"bash '" + c.Uninstall + "'\n"
-		// STRATUM_PURGE tells the script to remove the state it created,
-		// not only the program. It is passed the same way as any other
-		// kit variable: in the environment, never in argv.
-		var env map[string]string
-		if purge {
-			env = map[string]string{"STRATUM_PURGE": "true"}
+		// Uninstall reads the same merged configuration install did: a script
+		// that only removes what its config named needs the config to know
+		// what that was. STRATUM_PURGE is added on top, and a package's source
+		// reaches the script the same way it reaches install.sh.
+		merged, err := componentConfig(mc.d, mc.m, c)
+		if err != nil {
+			return fmt.Errorf("component config %s: %w", c.Name, err)
 		}
-		// A package's source reaches its uninstall script the same way it
-		// reaches install.sh, so the script removes exactly what was added.
+		extras := map[string]string{}
+		if purge {
+			extras["STRATUM_PURGE"] = "true"
+		}
+		env := componentEnv(mc.d, merged, extras)
 		if c.Kind == config.KindPackage && c.Source != "" {
-			if env == nil {
-				env = map[string]string{}
-			}
 			applyPackageEnv(env, mc.d, mc.m, c, "remove")
 		}
 		if err := mc.exec(script, env); err != nil {

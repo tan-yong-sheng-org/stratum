@@ -1,0 +1,85 @@
+# component.toml - manifest for the T3 MCP endpoint registration.
+#
+# kind = "configure": it installs nothing. It registers a linked T3
+# environment as an MCP server inside each agent's own configuration, so an
+# agent on the machine can drive threads on the linked host.
+#
+# Upstream's own surface for this is a human running `claude mcp add` or
+# `codex mcp add` by hand on every machine. That is exactly the step
+# stratum exists to remove.
+#
+# Distinct from "the environment is linked": the client plugin links the
+# environment and records the address. This is the one setting that points
+# an AGENT at that address.
+#
+# The address comes from this machine's own `t3 environment list`, never
+# from a record on another machine. See docs/design/t3-mcp-endpoint.md for
+# why: the control plane's link record does not exist yet when a component
+# runs, and a peer link is owned by the machine whose agents use it.
+
+name = "t3-mcp-endpoint"
+description = "Registers a linked T3 environment as an MCP server for the agents on the machine."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "configure"
+
+# The program being configured: each agent is pointed at the endpoint
+# through its own CLI, which writes that agent's own config file in that
+# agent's own format.
+program = "t3"
+
+# No `after`: the component needs the `t3` CLI, which the operator's T3 app
+# provides as well as the `t3` component, so it checks for the CLI itself
+# rather than depending on one install path. The agents are optional - a
+# machine with no agent that can read an MCP server is normal, not a
+# failure - but when present they are configured first, so a freshly
+# installed agent is not left without the endpoint until the next apply.
+after_optional = ["pi", "codex"]
+
+per_machine = ["endpoint", "environment", "server_name", "login", "overwrite"]
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+[config]
+# Which agent components get the endpoint. "*" expands to every agent
+# installed on the machine; `agent_capability` then keeps only the ones
+# whose contract declares the `mcp` capability, so the component asks the
+# contract instead of naming pi and codex.
+agents = ["*"]
+agent_capability = "mcp"
+
+# Which linked environment to register. Empty means every linked environment
+# on this machine; a label or an environment id narrows it to one. With
+# several environments and no `environment`, each is registered under
+# `t3-<label>` so they cannot collide; with exactly one, it is `t3`.
+environment = ""
+
+# The name the endpoint is registered under when `environment` selects one
+# environment (or when there is only one). The name is how a later apply
+# updates the entry in place, and how the uninstall finds the entry it owns
+# - and only that entry.
+server_name = "t3"
+
+# The MCP endpoint URL. Empty means "resolve it from this machine's linked
+# T3 environments", which is the normal case: the address is whatever the
+# live environment list says, and the one that answers as the expected
+# environment. Set it only when the live list cannot be trusted - a
+# firewall that blocks the probe, say - and the value must still be
+# https:// or loopback, because MCP OAuth cannot complete over plain http.
+endpoint = ""
+
+# Sign the agent in after registering. The login is the agent's own command
+# and blocks until a human approves the sign-in page, so it is bounded by
+# `login_timeout` and only runs when the entry changed; a failure is a
+# warning, never a failed apply. Set false on a machine where the operator
+# prefers to run the login by hand.
+login = true
+login_timeout = 20
+
+# Replace an entry this component did not write. False (the default) leaves
+# a pre-existing entry of the same name alone and says so; true lets the
+# component take it over. Either way the uninstall removes only an entry
+# whose URL is the one this component registered.
+overwrite = false

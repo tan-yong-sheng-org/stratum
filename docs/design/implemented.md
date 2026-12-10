@@ -20,6 +20,9 @@ responsibility so each part can grow on its own:
   snapshot verbs and how the origin's capabilities become visible.
 - [`implemented/kit-and-plugins.md`](implemented/kit-and-plugins.md) - kit
   drift and sync, plugin eject/diff/reset, agent capabilities.
+- [`implemented/t3-host.md`](implemented/t3-host.md) - what a machine that
+  serves a T3 environment runs: the host browser and the MCP endpoint its
+  agents reach.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
@@ -49,6 +52,8 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Agent homes and T3 isolation | [agent-homes](implemented/agent-homes.md) | `doctor`/`plan` report when T3 isolates an agent whose user-home paths stratum configures |
 | Machine environment reaches systemd services | [systemd-env](implemented/systemd-env.md) | `machine.env` reaches a `systemd --user` unit, with an opt-in per machine (issue #57) |
 | Kit status/sync, plugin eject/diff/reset | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | the kit can drift from its source, and a plugin can be ejected and edited |
+| T3 browser host setup | [t3-host](implemented/t3-host.md#t3-browser-host-setup-2026-12) | the built-in browser needs an AppArmor profile the host must install |
+| MCP endpoint registration for agents | [t3-host](implemented/t3-host.md#mcp-endpoint-registration-for-agents-2026-12) | an agent on a linked machine reaches its environment's MCP server |
 
 ## What ships now
 
