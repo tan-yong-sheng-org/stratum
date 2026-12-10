@@ -198,15 +198,37 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
   # alone: the pid is written right after mkdir, so a missing pid means
   # either a run that is mid-acquire or an older lock, and neither is
   # proof that the owner is gone.
+  #
+  # The owner's user id is written next to the pid. A lock held by
+  # ANOTHER user is never taken over: that lock belongs to somebody
+  # else's run, and the process table cannot be asked about it (a
+  # /proc mounted with hidepid hides another user's processes, so the
+  # pid looks gone). Without the uid there is no way to tell that
+  # apart from a dead process, and taking such a lock over is how one
+  # machine ends up with two environments and a spent pairing code.
   local ld="$LINKS_DIR/.$key.lock"
   lock_acquire() {
-    local pid moved moved_pid
+    local pid moved moved_pid owner_uid
     if mkdir "$ld" 2>/dev/null; then
       echo $$ >"$ld/pid" 2>/dev/null
+      echo "${UID:-$(id -u 2>/dev/null || echo 0)}" >"$ld/uid" 2>/dev/null
       return 0
     fi
     pid="$(cat "$ld/pid" 2>/dev/null)"
     [ -n "$pid" ] || return 1
+    # A lock held by another user is left alone. The owner wrote its
+    # user id next to the pid, so this is decidable without the
+    # process table - which is the point: a /proc mounted with hidepid
+    # hides another user's processes, so asking ps about such a pid
+    # answers "no such process" for a process that is very much
+    # alive. A lock with no uid is an older lock, written before the
+    # uid was recorded; it falls through to the process-table check
+    # below, which is the conservative branch.
+    owner_uid="$(cat "$ld/uid" 2>/dev/null)"
+    if [ -n "$owner_uid" ] && [ "$owner_uid" != "${UID:-$(id -u 2>/dev/null || echo 0)}" ]; then
+      echo "LINK_FAIL: the lock $ld is held by pid $pid of another user, so it is left alone; remove $ld if that run is gone" >&2
+      exit 6
+    fi
     # kill -0 fails with EPERM for a live process owned by another user,
     # so ask the process table. Without ps the owner cannot be judged
     # gone, so the lock is left alone and the operator is told which
@@ -217,9 +239,13 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     # hidepid hides other users' processes. Asking about our own pid
     # separates the two, because this process is certainly alive - a
     # non-zero answer here would call a live process dead. So the owner
-    # cannot be judged gone, and the lock is left alone. (hidepid can
-    # still hide a foreign pid from a ps that answers for our own; that
-    # remainder is not distinguishable and is left alone as well.)
+    # cannot be judged gone, and the lock is left alone.
+    #
+    # The hidepid remainder is the case of a lock with no uid: an older
+    # lock, written before the uid was recorded. A foreign pid hidden
+    # from this ps looks gone, and its lock is treated as stale. The
+    # uid is what makes that remainder reachable at all - a lock with a
+    # uid of another user was already refused above.
     if ! command -v ps >/dev/null 2>&1 || ! ps -p $$ >/dev/null 2>&1; then
       echo "LINK_FAIL: the lock $ld is held by pid $pid and the process table cannot be read, so the owner cannot be judged gone; remove $ld if that process is gone" >&2
       exit 6
@@ -241,6 +267,7 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
     rm -rf "$moved" 2>/dev/null
     mkdir "$ld" 2>/dev/null || return 1
     echo $$ >"$ld/pid" 2>/dev/null
+    echo "${UID:-$(id -u 2>/dev/null || echo 0)}" >"$ld/uid" 2>/dev/null
     return 0
   }
   lock_acquire || {

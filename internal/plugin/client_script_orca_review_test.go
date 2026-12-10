@@ -370,6 +370,81 @@ func TestOrcaLinkKeepsALockWhenPsCannotAnswerForAProcess(t *testing.T) {
 	}
 }
 
+// A lock held by ANOTHER user is left alone even when the process table
+// cannot see that user's processes.
+//
+// A /proc mounted with hidepid hides another user's processes from ps,
+// so `ps -p <foreign pid>` answers "no such process" for a process that
+// is very much alive. The lock records the owner's user id next to the
+// pid, so this case is decidable without asking ps at all.
+func TestOrcaLinkKeepsALockHeldByAnotherUserUnderHidepid(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".machine-m1.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A pid that is certainly gone as far as ps is concerned: the
+	// maximum pid is far below this.
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte("4194304"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The lock belongs to another user, so it is not ours to take.
+	otherUID := strconv.Itoa(os.Getuid() + 1)
+	if err := os.WriteFile(filepath.Join(lockDir, "uid"), []byte(otherUID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", f.pathWithHidingPs(t))
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "another user") {
+		t.Fatalf("the lock held by another user was taken over: %q", errb)
+	}
+	// The lock is still there: it was left alone, not renamed away.
+	if _, err := os.Stat(filepath.Join(lockDir, "pid")); err != nil {
+		t.Fatalf("the lock held by another user was taken over: %v", err)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment add") {
+			t.Fatalf("link.sh registered an environment while the lock was held: %q", call)
+		}
+	}
+}
+
+// A lock held by another user is left alone even when the process table
+// cannot see that user's processes.
+//
+// A /proc mounted with hidepid hides another user's processes from ps,
+// so `ps -p <foreign pid>` answers "no such process" for a process that
+// is very much alive. The lock records the owner's user id next to the
+// pid, so this case is decidable without asking ps at all.
+func TestOrcaUnlinkKeepsALockHeldByAnotherUserUnderHidepid(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".machine-m1.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte("4194304"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherUID := strconv.Itoa(os.Getuid() + 1)
+	if err := os.WriteFile(filepath.Join(lockDir, "uid"), []byte(otherUID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runUnlinkWithPath(t, "m1", "box", f.pathWithHidingPs(t))
+	if code != 6 {
+		t.Fatalf("unlink.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "another user") {
+		t.Fatalf("the lock held by another user was taken over: %q", errb)
+	}
+	if _, err := os.Stat(filepath.Join(lockDir, "pid")); err != nil {
+		t.Fatalf("the lock held by another user was taken over: %v", err)
+	}
+}
+
 func TestOrcaUnlinkKeepsTheRecordWhenTheRemovalErrorMerelyMentionsThePhrase(t *testing.T) {
 	// The CLI answers `Unknown environment: <selector>` when the selector
 	// names nothing, and that is the one failure that means the

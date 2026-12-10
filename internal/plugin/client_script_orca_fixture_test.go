@@ -235,6 +235,72 @@ func (f *orcaFixture) runUnlink(t *testing.T, machine string) (string, string, i
 	return out.String(), errb.String(), exit
 }
 
+// runUnlinkWithPath executes unlink.sh for the given machine with a
+// specific PATH.
+func (f *orcaFixture) runUnlinkWithPath(t *testing.T, machine, label, path string) (string, string, int) {
+	t.Helper()
+	script, err := filepath.Abs("../../config/clients/orca/unlink.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", script, machine, label)
+	cmd.Env = append(os.Environ(),
+		"PATH="+path,
+		"HOME="+f.home,
+		"STRATUM_STATE_DIR="+f.state,
+	)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	exit := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			exit = ee.ExitCode()
+		} else {
+			t.Fatalf("running unlink.sh: %v", err)
+		}
+	}
+	return out.String(), errb.String(), exit
+}
+
+// pathWithHidingPs returns a PATH whose ps answers for the calling
+// shell's own pid but hides every other process - the way a /proc
+// mounted with hidepid hides another user's processes.
+func (f *orcaFixture) pathWithHidingPs(t *testing.T) string {
+	t.Helper()
+	shim := filepath.Join(f.dir, "shimbin-hiding-ps")
+	if err := os.MkdirAll(shim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"bash", "cat", "chmod", "cksum", "cut", "id", "mkdir", "mv", "python3", "rm"} {
+		found, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+		if err := os.Symlink(found, filepath.Join(shim, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ps answers for its OWN pid and for no other, which is what a
+	// hidepid /proc looks like to a process that is not root.
+	hiding := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  -p)\n" +
+		"    shift\n" +
+		"    [ \"$1\" = \"$$\" ] && exit 0\n" +
+		"    exit 1\n" +
+		"esac\n" +
+		"exit 0\n"
+	if err := os.WriteFile(filepath.Join(shim, "ps"), []byte(hiding), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.bin, "orca-ide"), filepath.Join(shim, "orca-ide")); err != nil {
+		t.Fatal(err)
+	}
+	return shim
+}
+
 // callsMade returns the orca-ide invocations the script made.
 func (f *orcaFixture) callsMade(t *testing.T) []string {
 	t.Helper()
