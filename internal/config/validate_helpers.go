@@ -79,3 +79,26 @@ func validEnvName(s string) bool {
 	}
 	return true
 }
+
+// ValidSystemdUnitName reports whether s is a plain systemd unit name.
+//
+// The name becomes a path the kit builds and a word it passes to
+// systemctl, so it may hold only the characters a unit name may hold:
+// letters, digits, and the separators systemd allows. A name with a
+// slash could name a directory outside the unit directory.
+func ValidSystemdUnitName(s string) bool {
+	if s == "" || len(s) > 200 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}

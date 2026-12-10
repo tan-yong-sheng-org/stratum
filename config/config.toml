@@ -169,6 +169,19 @@ MAGPIE_LOG_LEVEL = "debug"
 allow = []
 deny = ["*_TOKEN", "*_SECRET", "AWS_*"]
 
+# Variables that may reach a systemd user service. Opt-in: a secret_env
+# var reaches a service only when named here, and env_policy still
+# applies on top. The kit writes them to ~/.config/stratum/systemd.env
+# (systemd format, mode 0600) and points each unit's stratum-env.conf
+# drop-in at it, then reloads and restarts the units the kit owns.
+# systemd_env = ["GH_TOKEN"]
+
+# systemd user units this machine runs that stratum does NOT own (the
+# magpie daemon, herdr). The kit writes the drop-in but never restarts
+# them: a unit stratum owns declares itself with `service_unit` in its
+# component manifest instead.
+# service_units = ["magpie.service", "herdr-core.service"]
+
 # Origin settings for THIS machine; they override the instance defaults
 # and reach the adapter as STRATUM_ORIGIN_<KEY>. instabox: template is
 # the sandbox image (agent-browser = universal + desktop; minimal =

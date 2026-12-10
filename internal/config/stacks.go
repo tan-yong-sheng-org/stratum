@@ -328,6 +328,12 @@ func mergeMachine(base, over Machine) Machine {
 	if over.Secrets != nil {
 		out.Secrets = over.Secrets
 	}
+	if over.ServiceUnits != nil {
+		out.ServiceUnits = over.ServiceUnits
+	}
+	if over.SystemdEnv != nil {
+		out.SystemdEnv = over.SystemdEnv
+	}
 	if over.EnvPolicy != nil {
 		out.EnvPolicy = over.EnvPolicy
 	}

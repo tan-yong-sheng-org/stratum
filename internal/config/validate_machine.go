@@ -152,6 +152,29 @@ func (d *Doc) machineRefs() []Problem {
 			}
 		}
 
+		// A variable the operator wants a systemd service to see must be
+		// a real variable name, and the machine must actually have its
+		// value. A name with no value would leave the service running
+		// without it, silently.
+		for _, envName := range m.SystemdEnv {
+			if !validEnvName(envName) {
+				problems = append(problems, Problem{"config.toml",
+					fmt.Sprintf("%s.systemd_env names %q which is not a valid environment variable name", at, envName)})
+				continue
+			}
+			if _, ok := m.SecretEnv[envName]; !ok {
+				problems = append(problems, Problem{"config.toml",
+					fmt.Sprintf("%s.systemd_env names %q but the machine has no value for it; declare it in secret_env", at, envName)})
+			}
+		}
+
+		for _, unit := range m.ServiceUnits {
+			if !ValidSystemdUnitName(unit) {
+				problems = append(problems, Problem{"config.toml",
+					fmt.Sprintf("%s.service_units names %q which is not a plain systemd unit name", at, unit)})
+			}
+		}
+
 		for _, client := range m.Clients {
 			if _, ok := d.Clients[client]; !ok {
 				problems = append(problems, Problem{"config.toml",

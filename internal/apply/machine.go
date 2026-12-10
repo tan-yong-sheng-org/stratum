@@ -220,6 +220,13 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 		}
 		recordApplied(mc, lock, c, captureInstall())
 	}
+	// The systemd environment is wired in after the components run, so the
+	// units the drop-ins name exist by then. It runs before the lockfile
+	// is written: a failed wiring must not be recorded as an applied
+	// machine, so the next apply retries it.
+	if err := applySystemdEnv(mc, comps, runDir); err != nil {
+		return fmt.Errorf("systemd environment: %w", err)
+	}
 	// The lockfile is written as soon as the components are done, before
 	// the clients run. A client link is a separate concern from what is on
 	// the host: if the link fails, the components ARE installed, and a

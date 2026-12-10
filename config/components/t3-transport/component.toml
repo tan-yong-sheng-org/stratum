@@ -44,6 +44,10 @@ per_machine = ["listen_port", "backend_port"]
 
 daemon = true
 
+# The systemd user unit this component owns. The kit wires the machine's
+# environment into it and restarts it when the values change.
+service_unit = "t3-transport.service"
+
 probe = "ss -ltn 2>/dev/null | grep -q ':3774 '"
 
 install = "install.sh"
