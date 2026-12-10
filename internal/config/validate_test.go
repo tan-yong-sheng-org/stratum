@@ -657,6 +657,26 @@ install_version = "0.1.0"
 	}
 }
 
+// A sync with no target agent uses its destination as written, so a
+// directory whose name happens to contain the config_path placeholder is
+// a directory like any other. The refusal is only for a sync that would
+// actually substitute the placeholder.
+func TestValidateAllowsATargetlessSyncDestinationNamedAfterAConfigFile(t *testing.T) {
+	dir := fixture(t)
+	writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+destination = "/srv/{target.config_path}"
+mode = "mirror"
+`)
+	if problems := Validate(dir); len(problems) != 0 {
+		t.Fatalf("expected no problems, got %v", problems)
+	}
+}
+
 func TestValidateCatchesUnknownKey(t *testing.T) {
 	dir := fixture(t)
 	path := filepath.Join(dir, "config.toml")

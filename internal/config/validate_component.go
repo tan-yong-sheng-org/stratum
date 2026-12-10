@@ -90,7 +90,14 @@ func (d *Doc) componentRefs() []Problem {
 			// because the advice has to be followable: an agent that
 			// declares only config_path has no config_dir to fall back
 			// on, and the operator is told to use config_dir.
-			if strings.Contains(c.Destination, "{target.config_path}") {
+			//
+			// A sync with no target agent uses its destination
+			// literally, so a directory that happens to be named
+			// "{target.config_path}" is a perfectly good directory
+			// name. The check applies only where the placeholder would
+			// actually be substituted.
+			if c.Targets != "" && c.Targets != TargetAllAgents &&
+				strings.Contains(c.Destination, "{target.config_path}") {
 				// Every agent declares a config_dir (the schema
 				// requires it), so the advice is always followable.
 				problems = append(problems, Problem{at,
