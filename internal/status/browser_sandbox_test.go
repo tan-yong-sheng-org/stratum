@@ -10,39 +10,84 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-// browserCheckExit runs the browser sandbox check with stub uname and cat
-// binaries, so each host state is reproducible on any machine. The stub cat
-// maps the two absolute paths the check reads onto files under a fake root;
-// a missing file makes cat fail, which is the "absent" case. The opt-out is
-// read by the real grep from $HOME/.t3/userdata/service.env.
-func browserCheckExit(t *testing.T, uname, restriction, profile, serviceEnv string) int {
+// browserHost is one reproducible host state for the browser sandbox check.
+// Every field is a file the check reads, so a test states the host's
+// condition as data instead of as a shell invocation.
+type browserHost struct {
+	// OS is what uname reports.
+	OS string
+	// Restriction is the content of the kernel's
+	// apparmor_restrict_unprivileged_userns flag. Empty means the flag is
+	// absent, which is the case upstream treats as unrestricted.
+	Restriction string
+	// Profile is the content of the AppArmor profile. Empty means the
+	// profile is absent.
+	Profile string
+	// ServiceEnv is written to upstream's {T3CODE_HOME}/service.env.
+	ServiceEnv string
+	// UserdataServiceEnv is written to the userdata/service.env stratum's
+	// own install script uses.
+	UserdataServiceEnv string
+	// Dropin is written to a systemd drop-in under the unit's .d
+	// directory.
+	Dropin string
+	// T3CodeHome overrides T3CODE_HOME. Empty means unset.
+	T3CodeHome string
+}
+
+// browserCheckExit runs the browser sandbox check against a host state.
+// The check is run exactly as production runs it - `bash -lc` with the
+// script - so the test exercises the real invocation, including the login
+// shell's environment.
+//
+// The stub uname and cat make the host-dependent reads reproducible on any
+// machine: the stub cat maps the two absolute paths the check reads onto
+// files under a fake root, and a missing file makes cat fail, which is the
+// "absent" case.
+func browserCheckExit(t *testing.T, host browserHost) int {
 	t.Helper()
 	bin := t.TempDir()
 	fakeRoot := t.TempDir()
 	home := t.TempDir()
 
-	write(t, filepath.Join(bin, "uname"), "#!/bin/sh\necho '"+uname+"'\n")
+	write(t, filepath.Join(bin, "uname"), "#!/bin/sh\necho '"+host.OS+"'\n")
 	write(t, filepath.Join(bin, "cat"), "#!/bin/sh\ncase \"$1\" in\n/proc/sys/kernel/apparmor_restrict_unprivileged_userns) exec /bin/cat \""+fakeRoot+"/restriction\" ;;\n/etc/apparmor.d/t3-chrome-headless-shell) exec /bin/cat \""+fakeRoot+"/profile\" ;;\n*) exec /bin/cat \"$@\" ;;\nesac\n")
 	for _, stub := range []string{"uname", "cat"} {
 		if err := os.Chmod(filepath.Join(bin, stub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if restriction != "" {
-		write(t, filepath.Join(fakeRoot, "restriction"), restriction)
+	if host.Restriction != "" {
+		write(t, filepath.Join(fakeRoot, "restriction"), host.Restriction)
 	}
-	if profile != "" {
-		write(t, filepath.Join(fakeRoot, "profile"), profile)
+	if host.Profile != "" {
+		write(t, filepath.Join(fakeRoot, "profile"), host.Profile)
 	}
-	if serviceEnv != "" {
-		write(t, filepath.Join(home, ".t3", "userdata", "service.env"), serviceEnv)
+	if host.ServiceEnv != "" {
+		// Upstream reads {T3CODE_HOME}/service.env, and T3CODE_HOME defaults
+		// to ~/.t3. The fake HOME is the home of the run, so the file lands
+		// where the check will look for it.
+		serviceHome := filepath.Join(home, ".t3")
+		if host.T3CodeHome != "" {
+			serviceHome = host.T3CodeHome
+		}
+		write(t, filepath.Join(serviceHome, "service.env"), host.ServiceEnv)
+	}
+	if host.UserdataServiceEnv != "" {
+		write(t, filepath.Join(home, ".t3", "userdata", "service.env"), host.UserdataServiceEnv)
+	}
+	if host.Dropin != "" {
+		write(t, filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "sandbox.conf"), host.Dropin)
 	}
 
-	cmd := exec.Command("bash", "-c", t3BrowserSandboxCheck)
+	cmd := exec.Command("bash", "-lc", t3BrowserSandboxCheck)
 	cmd.Env = append(os.Environ(),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"HOME="+home,
 	)
+	if host.T3CodeHome != "" {
+		cmd.Env = append(cmd.Env, "T3CODE_HOME="+host.T3CodeHome)
+	}
 	if err := cmd.Run(); err == nil {
 		return 0
 	} else if ee, ok := err.(*exec.ExitError); ok {
@@ -55,28 +100,40 @@ func browserCheckExit(t *testing.T, uname, restriction, profile, serviceEnv stri
 
 func TestT3BrowserSandboxCheckStates(t *testing.T) {
 	cases := []struct {
-		name        string
-		uname       string
-		restriction string
-		profile     string
-		serviceEnv  string
-		want        int
+		name string
+		host browserHost
+		want int
 	}{
-		{name: "non-linux host", uname: "Darwin", restriction: "1", want: 0},
-		{name: "userns unrestricted", uname: "Linux", restriction: "0", want: 0},
-		{name: "restriction flag absent", uname: "Linux", restriction: "", want: 0},
-		{name: "profile present", uname: "Linux", restriction: "1", profile: "profile t3-chrome-headless-shell {}\n", want: 0},
-		{name: "sandbox disabled by operator", uname: "Linux", restriction: "1", serviceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=0\n", want: 0},
-		{name: "sandbox enabled is not an opt-out", uname: "Linux", restriction: "1", serviceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=1\n", want: 1},
-		{name: "opt-out commented out", uname: "Linux", restriction: "1", serviceEnv: "# T3CODE_SERVER_BROWSER_SANDBOX=0\n", want: 1},
-		{name: "blocked", uname: "Linux", restriction: "1", want: 1},
+		{name: "non-linux host", host: browserHost{OS: "Darwin", Restriction: "1"}, want: 0},
+		{name: "userns unrestricted", host: browserHost{OS: "Linux", Restriction: "0"}, want: 0},
+		{name: "restriction flag absent", host: browserHost{OS: "Linux"}, want: 0},
+		{name: "profile present", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n"}, want: 0},
+		{name: "sandbox disabled in upstream service env", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 0},
+		{name: "sandbox disabled in the userdata service env", host: browserHost{OS: "Linux", Restriction: "1", UserdataServiceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 0},
+		{name: "sandbox disabled by a systemd drop-in", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 0},
+		{name: "sandbox disabled with a quoted value", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=\"0\"\n"}, want: 0},
+		{name: "sandbox disabled with an export prefix", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "export T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 0},
+		{name: "sandbox disabled with leading whitespace", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "  T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 0},
+		{name: "sandbox enabled is not an opt-out", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=1\n"}, want: 1},
+		{name: "opt-out commented out", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "# T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 1},
+		{name: "blocked", host: browserHost{OS: "Linux", Restriction: "1"}, want: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := browserCheckExit(t, tc.uname, tc.restriction, tc.profile, tc.serviceEnv); got != tc.want {
+			if got := browserCheckExit(t, tc.host); got != tc.want {
 				t.Errorf("exit = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestT3BrowserSandboxCheckReadsACustomT3CodeHome pins that the opt-out is
+// read from the home upstream reads, which is T3CODE_HOME when it is set.
+func TestT3BrowserSandboxCheckReadsACustomT3CodeHome(t *testing.T) {
+	host := browserHost{OS: "Linux", Restriction: "1", T3CodeHome: t.TempDir(), ServiceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=0\n"}
+	// The check reads {T3CODE_HOME}/service.env, so this host is opted out.
+	if got := browserCheckExit(t, host); got != 0 {
+		t.Errorf("exit = %d, want 0 for an opted-out host under a custom T3CODE_HOME", got)
 	}
 }
 

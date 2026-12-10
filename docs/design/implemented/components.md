@@ -344,13 +344,23 @@ and the script says so with a `[WARN]` rather than failing the apply. The
 `env "PATH=$PATH"` prefix keeps the user's PATH so the setup finds the t3
 the kit installed rather than a different one in root's PATH.
 
+The step is bounded. `t3 browser setup` runs `apt-get update` and
+`apt-get install` for the browser's libraries and fonts, which on a fresh
+host with a slow mirror can outlive the origin exec timeout
+(STRATUM_ORIGIN_EXEC_TIMEOUT, 600s by default); a timeout there kills the
+exec and the whole apply with it. The command therefore gets its own
+300-second ceiling, so a slow host loses the browser and not the deploy.
+The step is idempotent, so an operator can re-run it.
+
 `stratum status --live` reports the state per machine. The component's own
 probe covers `t3 --version`; a second probe, `t3 browser sandbox`, mirrors
 upstream's detection - blocked only when the kernel restricts unprivileged
-user namespaces AND `/etc/apparmor.d/t3-chrome-headless-shell` is missing -
-and passes when the operator has opted out with
-`T3CODE_SERVER_BROWSER_SANDBOX=0` in `~/.t3/userdata/service.env`. A blocked
-sandbox fails the probe and names the remedy, so the gap is visible before
-a user opens a browser tab. `stratum doctor` stays config-level and does not
-reach the host; the kit-version check already flags a host applied before
-this step existed as behind.
+user namespaces AND `/etc/apparmor.d/t3-chrome-headless-shell` is missing.
+The opt-out is read from every place an operator may have put it:
+upstream's `{T3CODE_HOME}/service.env` (which upstream reads as
+`~/.t3/service.env`), the `~/.t3/userdata/service.env` this kit's install
+script writes, and a systemd drop-in under the unit's `.d` directory. A
+blocked sandbox fails the probe and names the remedy, so the gap is visible
+before a user opens a browser tab. `stratum doctor` stays config-level and
+does not reach the host; the kit-version check already flags a host applied
+before this step existed as behind.

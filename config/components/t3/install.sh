@@ -165,17 +165,33 @@ fi
 # without passwordless sudo still gets a working T3 server, just without
 # the browser. The warning is loud because the failure is invisible
 # otherwise.
-if command -v t3 >/dev/null 2>&1; then
-  # `sudo env "PATH=$PATH"` keeps the user's PATH, so the setup finds the
-  # t3 the kit installed rather than a different one in root's PATH.
-  # This is what upstream itself prints when the CLI is not in a root
-  # directory.
-  if browser_out="$(sudo -n env "PATH=$PATH" t3 browser setup 2>&1)"; then
-    echo "    [OK] browser host setup done"
-  else
-    echo "    [WARN] could not run 'sudo t3 browser setup' on this host: $browser_out" >&2
-    echo "    [WARN] the server's built-in browser will fail to start until it is run" >&2
-  fi
+#
+# The step is bounded. `t3 browser setup` runs `apt-get update` and
+# `apt-get install` for the browser's libraries and fonts, which on a
+# fresh host with a slow mirror can outlive the origin exec timeout
+# (STRATUM_ORIGIN_EXEC_TIMEOUT, 600s by default). A timeout kills the
+# exec and the whole apply with it, so the command gets its own ceiling
+# and the apply carries on without the browser. The step is idempotent,
+# so an operator can re-run it, and the probe reports the outcome.
+#
+# `timeout` is GNU coreutils. The host is Linux in practice, but a host
+# without it runs the step unbounded rather than not at all - the exec
+# timeout is still the outer bound.
+#
+# `sudo env "PATH=$PATH"` keeps the user's PATH, so the setup finds the
+# t3 the kit installed rather than a different one in root's PATH. This is
+# what upstream itself prints when the CLI is not in a root directory.
+if command -v timeout >/dev/null 2>&1; then
+  browser_cmd=(timeout 300 sudo -n env "PATH=$PATH" t3 browser setup)
+else
+  browser_cmd=(sudo -n env "PATH=$PATH" t3 browser setup)
+fi
+if browser_out="$("${browser_cmd[@]}" 2>&1)"; then
+  echo "    [OK] browser host setup done"
+else
+  browser_rc=$?
+  echo "    [WARN] 'sudo t3 browser setup' did not complete on this host (exit $browser_rc): $browser_out" >&2
+  echo "    [WARN] the server's built-in browser will fail to start until it is run" >&2
 fi
 
 # Lingering lets user services run without a login session. The marker
