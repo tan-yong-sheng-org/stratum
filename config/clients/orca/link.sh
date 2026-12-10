@@ -43,52 +43,20 @@ fi
 
 export PATH="$HOME/.local/bin:$PATH"
 
-# --- 1. read the pairing offer ---------------------------------------------
-#
-# The remote half prints diagnostics plus one tab-separated line: the
-# pairing URL, a tab, the endpoint. Scan for the line that has a tab, the
-# way the t3 client does, so a diagnostic is never mistaken for the offer.
-LINE=""
-INPUT=""
-while IFS= read -r l || [ -n "$l" ]; do
-  case "$l" in
-    *"$(printf '\t')"*) LINE="$l"; break ;;
-  esac
-  INPUT="$INPUT$l
-"
-done
-[ -n "$LINE" ] || LINE="$INPUT"
-
-if [ -z "$LINE" ]; then
-  echo "LINK_FAIL: the remote half produced no pairing line" >&2
-  exit 6
-fi
-
-IFS="$(printf '\t')" read -r PAIR_URL ENDPOINT <<EOF
-$LINE
-EOF
-
-if [ -z "$PAIR_URL" ]; then
-  echo "LINK_FAIL: could not read the pairing URL" >&2
-  exit 6
-fi
-
-case "$PAIR_URL" in
-  orca://pair\?code=*)
-    # The code is everything after "code=". It is what the CLI quotes
-    # when it rejects a code, so it is what has to be kept out of any
-    # message. It is never printed.
-    PAIR_CODE="${PAIR_URL#orca://pair?code=}"
-    if [ -z "$PAIR_CODE" ]; then
-      echo "LINK_FAIL: the pairing URL carries no pairing code" >&2
-      exit 6
-    fi
-    ;;
-  *)
-    echo "LINK_FAIL: the pairing URL is not an Orca pairing code" >&2
-    exit 6
-    ;;
+# The record helpers live in a sibling so this script stays under the
+# file-size gate. They are pushed with the rest of the client directory.
+LOCK_LIB_DIR="${BASH_SOURCE[0]%/*}"
+case "$LOCK_LIB_DIR" in
+  "$0"|"") LOCK_LIB_DIR="." ;;
 esac
+ORCA_JSON="$LOCK_LIB_DIR/orca_json.py"
+# shellcheck source=config/clients/orca/record.sh
+. "$LOCK_LIB_DIR/record.sh"
+
+# --- 1. read the pairing offer ---------------------------------------------
+if ! read_pairing_offer; then
+  exit 6
+fi
 
 # The name the environment is registered under. An empty label means
 # "name it after the machine", and a machine with no name cannot be
@@ -195,63 +163,22 @@ case "$LABEL" in
 esac
 lock_one "$LABEL_KEY" dir "the label '$LABEL'"
 
-RECORDED_ID=""
-RECORDED_NAME=""
-if [ -n "$MACHINE" ] && [ -f "$LINKS_DIR/$MACHINE.json" ]; then
-  # The record path is keyed by the machine name, but on a case
-  # insensitive filesystem "Web-01" and "web-01" share one file. The
-  # record therefore also carries the machine name it was written for,
-  # and a record written for a different machine is not trusted.
-  RECORDED_ID="$(python3 "$ORCA_JSON" record-field "$LINKS_DIR/$MACHINE.json" "$MACHINE" environment_id 2>/dev/null)"
-  RECORDED_NAME="$(python3 "$ORCA_JSON" record-field "$LINKS_DIR/$MACHINE.json" "$MACHINE" name 2>/dev/null)"
-fi
+read_link_record "$MACHINE"
 
-LIST_JSON="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null)"
-LIST_RC=$?
-if [ "$LIST_RC" -ne 0 ] || ! printf '%s' "$LIST_JSON" | python3 "$ORCA_JSON" list-ok 2>/dev/null; then
-  echo "LINK_FAIL: could not read the local Orca environment list; the pairing code was not used" >&2
+# Decide, in one place, what the environment list says. decide_link
+# sets ACTION, EXISTING_ID and EXISTING_NAME; see record.sh.
+if ! decide_link; then
   exit 6
 fi
-
-# The list is passed to python as a FILE, not on stdin and not through the
-# environment. A heredoc would replace stdin, so the python would read the
-# script instead of the list; and an environment variable has a size limit
-# that a long environment list could exceed. A file has neither problem.
-LIST_FILE="$LINKS_DIR/.list.$$"
-LIST_OK=0
-if printf '%s' "$LIST_JSON" > "$LIST_FILE" 2>/dev/null; then
-  LIST_OK=1
-  trap 'rm -f "$LIST_FILE" 2>/dev/null; for d in "${LOCK_DIRS[@]}"; do rm -rf "$d" 2>/dev/null; done' EXIT
-fi
-
-# Decide, in one place, what the environment list says. Print:
-#   <action> <existing-id> <existing-name>
-# where action is one of:
-#   add       - no matching saved environment; register the offer
-#   already   - this host is already linked; keep it and ask for an explicit unlink
-#   conflict  - the requested label belongs to another host; change nothing
-DECISION=""
-# The decision is three fields: the action, the environment id, and the
-# environment name. The separator is a US character (0x1f), not a tab:
-# tab is an IFS whitespace character, so bash collapses a run of tabs and
-# drops the leading and trailing ones. A decision with an empty id would
-# then read as id=<the name>, and the link record would carry the name as
-# if it were the id.
-DECISION_SEP="$(printf '\037')"
-if [ "$LIST_OK" -eq 1 ]; then
-  DECISION="$(LABEL="$LABEL" RECORDED_ID="$RECORDED_ID" \
-              RECORDED_NAME="$RECORDED_NAME" python3 "$ORCA_JSON" decide "$LIST_FILE")"
-fi
-rm -f "$LIST_FILE" 2>/dev/null
-
-IFS="$DECISION_SEP" read -r ACTION EXISTING_ID EXISTING_NAME <<EOF
-$DECISION
-EOF
 
 # Set when the host is already linked: the environment is kept and only
 # the record is written. The add is skipped, so the pairing code is not
 # spent.
 RECORD_ONLY=0
+# The name recorded for the link. The already-linked branch replaces it
+# with the name Orca actually gave the environment; every other branch
+# registers the environment under the requested label.
+LINK_NAME="$LABEL"
 
 case "$ACTION" in
   conflict)
@@ -259,10 +186,17 @@ case "$ACTION" in
     exit 6
     ;;
   conflict-self)
-    if [ -n "$RECORDED_ID$RECORDED_NAME" ]; then
+    if [ -n "$RECORDED_ID" ]; then
       # Say which environment is gone and which holds the name.
-      echo "LINK_FAIL: this host was linked to Orca environment '${RECORDED_ID:-$RECORDED_NAME}', which is gone, and the name '$LABEL' is now used by environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}')." >&2
+      echo "LINK_FAIL: this host was linked to Orca environment '$RECORDED_ID', which is gone, and the name '$LABEL' is now used by environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}')." >&2
       echo "    That other environment was left alone. Remove it in Orca if it is this host's, or choose another label." >&2
+    elif [ -n "$RECORDED_NAME" ]; then
+      # The record names the environment but carries no id, and the
+      # endpoint in it does not match the environment that now holds the
+      # name: another host has taken it. The name alone is not proof,
+      # so the environment is not adopted.
+      echo "LINK_FAIL: this host's link record names Orca environment '$RECORDED_NAME' but carries no id, and the environment now using that name ('${EXISTING_NAME:-unnamed}', id '${EXISTING_ID:-unknown}') is not the one that record describes." >&2
+      echo "    That other environment was left alone. If it is this host's, remove it in Orca and link the host again; otherwise choose another label." >&2
     else
       echo "LINK_FAIL: the name '$LABEL' is already used by Orca environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}'), and this host has no link record for it." >&2
       echo "    If that environment is this host's, remove it in Orca and retry; otherwise choose another label." >&2
@@ -288,6 +222,23 @@ case "$ACTION" in
       echo "    Remove the Orca environment '$LABEL' by hand, or give it an id in Orca, then link the host again." >&2
       exit 6
     fi
+    # The environment keeps the pairing it was created with. A host whose
+    # address changed is still paired to the old address in Orca, and the
+    # kit folds the public URL into the link hash precisely so a rotated
+    # pairing cannot keep the old one. Recording this run's endpoint
+    # would claim an address Orca was never given, so the relink is
+    # refused and the operator is told how to change it.
+    if [ -n "$RECORDED_ENDPOINT" ] && [ "$RECORDED_ENDPOINT" != "$ENDPOINT" ]; then
+      echo "LINK_FAIL: this host is already linked in Orca as '$EXISTING_NAME', but that link points at '$RECORDED_ENDPOINT' and this run offers '$ENDPOINT'; the pairing code was not used" >&2
+      echo "    [warn] Orca still holds the old address, so recording the new one would claim a pairing that does not exist." >&2
+      echo "    Unlink the host first (stratum unlink), then link it again, so Orca is given the new address." >&2
+      exit 6
+    fi
+    # The environment keeps the name Orca gave it. The operator may have
+    # changed the machine's label since the link was made, and the
+    # record must keep pointing at the environment it actually names.
+    LINK_NAME="$EXISTING_NAME"
+    [ -n "$LINK_NAME" ] || LINK_NAME="$LABEL"
     ;;
   add) ;;
   *)
@@ -327,7 +278,7 @@ if [ "$RECORD_ONLY" -eq 1 ]; then
   # the add is skipped entirely. Calling it would spend a second
   # pairing code on a host the CLI refuses anyway, and the refusal
   # costs the code.
-  echo "    [ok] this host is already linked in Orca as '$LABEL' ($ENV_ID); the pairing code was not used"
+  echo "    [ok] this host is already linked in Orca as '$LINK_NAME' ($ENV_ID); the pairing code was not used"
 else
 
 ADD_OUT="$("$ORCA_BIN" 9>&- environment add --name "$LABEL" --pairing-code "$PAIR_URL" --json 2>/dev/null)"
@@ -410,7 +361,7 @@ if [ -n "$MACHINE" ]; then
     # The temp file is created and written by python itself, on a file
     # descriptor it holds open. It is never reopened by name, so nothing
     # can be swapped in between the create and the write.
-    TMP="$(LINKS_DIR="$LINKS_DIR" python3 "$ORCA_JSON" write-record "$ENV_ID" "$LABEL" "$ENDPOINT" "$MACHINE")"
+    TMP="$(LINKS_DIR="$LINKS_DIR" python3 "$ORCA_JSON" write-record "$ENV_ID" "$LINK_NAME" "$ENDPOINT" "$MACHINE")"
     if [ -n "$TMP" ]; then
       if mv "$TMP" "$LINKS_DIR/$MACHINE.json"; then
         RECORD_OK=1
@@ -438,9 +389,19 @@ if [ -n "$MACHINE" ]; then
       # The host was already linked. The environment was NOT registered
       # by this run, so it is not this run's to remove: removing it
       # would break a link the operator did not ask to break. The
-      # environment stays; only the record is missing.
-      echo "LINK_FAIL: this host is linked in Orca as '$LABEL', but its link record could not be saved; the existing environment was left in place" >&2
-      echo "    [warn] unlink will match the environment by name; save the record by hand if you can" >&2
+      # environment stays; only the record write failed.
+      #
+      # What the surviving record can do decides the advice. unlink.sh
+      # acts on a record that names an environment id and refuses one
+      # that does not, so the message must not promise a name-based
+      # unlink either way.
+      echo "LINK_FAIL: this host is linked in Orca as '$LINK_NAME', but its link record could not be saved; the existing environment was left in place" >&2
+      if [ -n "$RECORDED_ID" ]; then
+        echo "    [warn] the record on disk still names environment '$RECORDED_ID', so unlink can act on it; re-run the link to refresh the record." >&2
+      else
+        echo "    [warn] the record on disk names no Orca environment id, so unlink cannot act on it." >&2
+        echo "    Remove the Orca environment '$LINK_NAME' by hand, or give it an id in Orca, then link the host again." >&2
+      fi
     else
       echo "LINK_FAIL: the environment was registered, but its link record could not be saved; it was left in place" >&2
       echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2

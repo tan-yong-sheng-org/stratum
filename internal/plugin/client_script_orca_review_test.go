@@ -303,3 +303,34 @@ func TestOrcaUnlinkKeepsTheRecordWhenTheRemovalErrorMerelyMentionsThePhrase(t *t
 		t.Fatalf("the record was dropped for an environment that is still there: %v", err)
 	}
 }
+
+func TestOrcaLinkDoesNotAdoptANameOnlyRecordAcrossEndpoints(t *testing.T) {
+	// The record names the environment but carries no id, and the
+	// endpoint in it does not match the environment now holding the
+	// name: another host took the label after this one lost its
+	// environment. A name alone is not proof, so the environment is
+	// left alone and the link refuses rather than adopting a stranger's
+	// entry, spending the code, or recording an id unlink would then
+	// remove from the wrong host.
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-B","name":"box","endpoints":[{"id":"ep-B","kind":"websocket","label":"WebSocket","endpoint":"ws://other:9"}],"preferredEndpointId":"ep-B"}]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec := `{"name":"box","endpoint":"ws://host:1","machine":"m1"}`
+	if err := os.WriteFile(filepath.Join(dir, "m1.json"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.run(t, "m1", "box", "ABC")
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "carries no id") {
+		t.Fatalf("the uncorroborated name match was not reported: %q", errb)
+	}
+	for _, c := range f.callsMade(t) {
+		if strings.Contains(c, "environment add") {
+			t.Fatalf("the pairing code was spent adopting a foreign environment: %q", c)
+		}
+	}
+}

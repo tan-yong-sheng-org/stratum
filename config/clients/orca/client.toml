@@ -47,7 +47,7 @@ remote_unlink = "remote-unlink.sh"
 # lock library link.sh and unlink.sh both take; orca_json.py parses the
 # orca-ide envelopes. They are hashed with the scripts, so an edit to one
 # of them re-links the client instead of waiting for --force.
-aux = ["lock.sh", "orca_json.py"]
+aux = ["lock.sh", "orca_json.py", "record.sh"]
 
 [config]
 # Label shown for the linked environment in Orca's Remote Orca Servers list.

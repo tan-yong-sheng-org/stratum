@@ -68,12 +68,37 @@ def _list_ok(_argv):
         raise SystemExit(1)
 
 
+def _env_endpoint(env):
+    # An environment's endpoints are a list of {id, kind, label,
+    # endpoint}; the one Orca prefers is named by preferredEndpointId.
+    # A scalar "endpoint" is accepted too, for an older envelope. With
+    # neither, the environment has no endpoint to corroborate a record.
+    ep = env.get("endpoint")
+    if isinstance(ep, str) and ep:
+        return ep
+    eps = env.get("endpoints") or []
+    pref = env.get("preferredEndpointId")
+    fallback = ""
+    for e in eps:
+        if not isinstance(e, dict):
+            continue
+        url = e.get("endpoint") or ""
+        if not url:
+            continue
+        if not fallback:
+            fallback = url
+        if e.get("id") == pref:
+            return url
+    return fallback
+
 def _decide(argv):
-    # decide <list-file>; LABEL, RECORDED_ID, RECORDED_NAME in the env.
+    # decide <list-file>; LABEL, RECORDED_ID, RECORDED_NAME,
+    # RECORDED_ENDPOINT in the env.
     # Prints "<action>\x1f<existing-id>\x1f<existing-name>".
     label = os.environ.get("LABEL", "")
     recorded_id = os.environ.get("RECORDED_ID", "")
     recorded_name = os.environ.get("RECORDED_NAME", "")
+    recorded_endpoint = os.environ.get("RECORDED_ENDPOINT", "")
     # A tab is an IFS whitespace character, so bash would collapse a run
     # of tabs and drop the leading and trailing ones, and a decision with
     # an empty id would read as id=<the name>. Use a unit separator.
@@ -93,8 +118,20 @@ def _decide(argv):
     # The entry this run is about: the one the record points at.
     mine = by_id.get(recorded_id) if recorded_id else None
     if mine is None and not recorded_id and recorded_name:
-        # No id recorded, but we know the name we used last time.
-        mine = by_name.get(recorded_name)
+        # No id recorded, but we know the name we used last time. A name
+        # alone is not proof this is our entry: another host may have
+        # taken the label since, and adopting that entry would report the
+        # machine as linked when it is not, and leave a later unlink
+        # pointed at the other host's environment. The endpoint in the
+        # record corroborates an environment with that name, so only that
+        # match is adopted. With no endpoint to compare against, nothing
+        # is adopted and the label's holder is reported as a conflict.
+        matches = [e for e in envs
+                   if e.get("id") and e.get("name") == recorded_name
+                   and recorded_endpoint
+                   and _env_endpoint(e) == recorded_endpoint]
+        if len(matches) == 1:
+            mine = matches[0]
 
     holder = by_name.get(label)
 
