@@ -677,6 +677,32 @@ mode = "mirror"
 	}
 }
 
+// A wildcard sync resolves to the agents installed on the machine at
+// apply time, so it does substitute the placeholder and must be refused.
+func TestValidateCatchesAWildcardSyncDestinationNamedAfterAConfigFile(t *testing.T) {
+	dir := fixture(t)
+	writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "*"
+destination = "{target.config_path}"
+mode = "mirror"
+`)
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "{target.config_path}, which is a file") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a problem about {target.config_path}, got %v", problems)
+	}
+}
+
 func TestValidateCatchesUnknownKey(t *testing.T) {
 	dir := fixture(t)
 	path := filepath.Join(dir, "config.toml")

@@ -95,8 +95,10 @@ func (d *Doc) componentRefs() []Problem {
 			// literally, so a directory that happens to be named
 			// "{target.config_path}" is a perfectly good directory
 			// name. The check applies only where the placeholder would
-			// actually be substituted.
-			if c.Targets != "" && c.Targets != TargetAllAgents &&
+			// actually be substituted - which includes the "*"
+			// wildcard, because a wildcard resolves to the agents
+			// installed on the machine at apply time.
+			if c.Targets != "" &&
 				strings.Contains(c.Destination, "{target.config_path}") {
 				// Every agent declares a config_dir (the schema
 				// requires it), so the advice is always followable.
