@@ -80,17 +80,42 @@ urlencode() {
 # {"data": [...], "has_more": true|false, "next_cursor": null|string}.
 # next_cursor is the only continuation signal the API sends; a null or
 # empty cursor is the end of the fleet.
+#
+# A cursor the API repeats is a server fault, not a page to read again:
+# following it would loop over the same page forever and grow the
+# temporary file without bound. Each cursor is therefore seen at most
+# once, and the walk stops after a page cap that is far above any real
+# fleet. Both failures end the walk rather than hang it, and say so on
+# stderr, because a partial list is worse than none for the create
+# guard (ADR-011).
+_SANDSCALE_MAX_PAGES=200
 fetch_all_sandboxes() {
   need_py
-  local out="$1" cursor="" page more
+  local out="$1" cursor="" page more seen
   : > "$out"
+  seen="$(mktemp)"
+  local n=0
   while : ; do
+    n=$((n + 1))
+    if [ "$n" -gt "$_SANDSCALE_MAX_PAGES" ]; then
+      rm -f "$seen"
+      echo "sandscale: sandbox list exceeded $_SANDSCALE_MAX_PAGES pages; the API is not advancing its cursor" >&2
+      rm -f "$out"
+      return 1
+    fi
     if [ -n "$cursor" ]; then
+      if grep -qxF -- "$cursor" "$seen"; then
+        rm -f "$seen"
+        echo "sandscale: sandbox list repeated cursor '$cursor'; the API is not advancing its cursor" >&2
+        rm -f "$out"
+        return 1
+      fi
+      printf '%s\n' "$cursor" >> "$seen"
       api GET "/sandbox/instances?limit=100&cursor=$(urlencode "$cursor")"
     else
       api GET "/sandbox/instances?limit=100"
     fi
-    [ "$API_CODE" = "200" ] || api_fail "list sandboxes"
+    [ "$API_CODE" = "200" ] || { rm -f "$seen"; api_fail "list sandboxes"; }
     page="$(python3 - "$API_BODY_FILE" <<'PY'
 import json, sys
 try:
@@ -104,7 +129,7 @@ print(json.dumps({"items": items,
                   "more": bool(d.get("has_more")),
                   "cursor": d.get("next_cursor") or ""}))
 PY
-)" || { rm -f "$API_BODY_FILE"; fail "cannot read the sandbox list the API returned"; }
+)" || { rm -f "$seen" "$API_BODY_FILE"; fail "cannot read the sandbox list the API returned"; }
     rm -f "$API_BODY_FILE"
     python3 - "$out" "$page" <<'PY'
 import json, sys
@@ -117,6 +142,7 @@ PY
     cursor="$(printf '%s' "$page" | python3 -c 'import json,sys; print(json.load(sys.stdin)["cursor"])')"
     [ -n "$cursor" ] || break
   done
+  rm -f "$seen"
   python3 - "$out" <<'PY'
 import json, sys
 out = []

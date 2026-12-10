@@ -238,6 +238,11 @@ def main():
     import select
 
     pending = b""
+    # Bytes of a frame the API has not finished sending. They are kept
+    # between reads: discarding them would drop the tail of every frame
+    # that arrived split across two recv calls, which is how SSH output
+    # quietly loses bytes.
+    carry = b""
     stdin_open = True
     sock_open = True
     while stdin_open or sock_open:
@@ -273,7 +278,7 @@ def main():
             if not chunk:
                 sock_open = False
                 break
-            messages, leftover = unframe(chunk)
+            messages, carry = unframe(carry + chunk)
             for opcode, payload in messages:
                 if opcode == 0x8:  # close
                     sock_open = False

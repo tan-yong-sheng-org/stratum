@@ -12,10 +12,10 @@
 # expires with the tunnel.
 #
 # The kit uses this URL as the public endpoint of the machine it links
-# a client to, so the link is created with the "public" visibility
-# where the vendor allows it and falls back to "team" where it does
-# not. A team link is not open to the world, and the plugin says so
-# rather than pretending otherwise.
+# a client to. A preview link is therefore team-scoped unless the
+# operator asks for public reachability with SANDSCALE_PREVIEW_PUBLIC=1.
+# Public is a deliberate choice: anyone with the link can reach the
+# sandbox, with no account and no sign-in.
 verb_url() {
   need_py
   local name="${1:?usage: url <name> <port>}"
@@ -32,9 +32,8 @@ verb_url() {
       *) api_fail "expose port $port in sandbox $name" ;;
     esac
   fi
-  # A preview link is created for the port. The visibility the vendor
-  # allows is read from the port exposure policy, so the plugin does
-  # not guess a visibility the account cannot use.
+  # A preview link is created for the port. It is team-scoped by
+  # default; public reachability is an explicit opt-in.
   local visibility
   visibility="$(preview_visibility "$id" "$port")"
   local body
@@ -85,16 +84,19 @@ PY
 # preview_visibility ID PORT - print the visibility a preview link may
 # use on this account.
 #
-# The vendor refuses a visibility the plan does not offer, and it
-# answers with the list it allows. The most open of those is used, so
-# the URL the kit hands out is as reachable as the account allows.
+# Team is the default. The vendor refuses a visibility the plan does
+# not offer, and it answers with the list it allows. Public is used
+# only when the operator sets SANDSCALE_PREVIEW_PUBLIC=1 AND the vendor
+# offers it: a preview link is the only way to reach a published port
+# without the sandbox API, so making it public is a deliberate,
+# visible choice rather than a default the kit inherits.
 preview_visibility() {
   need_py
   local id="$1" port="$2" out
-  out="$(python3 -c 'print("team")')"
+  out="team"
   api GET "/sandbox/instances/$id/preview-links"
   if [ "$API_CODE" = "200" ]; then
-    out="$(python3 - "$API_BODY_FILE" <<'PY'
+    out="$(python3 - "$API_BODY_FILE" "$SANDSCALE_PREVIEW_PUBLIC" <<'PY'
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -103,7 +105,10 @@ except Exception:
 vis = d.get("visibilities")
 if not isinstance(vis, list):
     sys.exit(0)
+want_public = sys.argv[2] == "1"
 for v in ("public", "team"):
+    if v == "public" and not want_public:
+        continue
     if v in vis:
         print(v)
         break

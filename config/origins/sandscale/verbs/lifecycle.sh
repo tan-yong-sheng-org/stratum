@@ -96,6 +96,7 @@ verb_create() {
   local disk="${STRATUM_ORIGIN_DISK_MB:-}"
   local vcpus="${STRATUM_ORIGIN_VCPUS:-}"
   local mem="${STRATUM_ORIGIN_MEM_MIB:-}"
+  local snapshot="${STRATUM_ORIGIN_SNAPSHOT:-}"
   local autosuspend=""
   local meta=()
   while [ $# -gt 0 ]; do
@@ -106,6 +107,7 @@ verb_create() {
       --disk-mb)      disk="${2:?}"; shift 2 ;;
       --vcpus)        vcpus="${2:?}"; shift 2 ;;
       --mem-mib)      mem="${2:?}"; shift 2 ;;
+      --snapshot)     snapshot="${2:?}"; shift 2 ;;
       --auto-suspend) autosuspend="${2:?}"; shift 2 ;;
       --meta)         meta+=("${2:?}"); shift 2 ;;
       *) fail "unknown create option: $1" ;;
@@ -119,12 +121,19 @@ verb_create() {
   # quietly mapped onto something else.
   [ -z "$autosuspend" ] || fail "--auto-suspend has no Sandscale equivalent: ttl_seconds is a maximum lifetime, not an idle timer. Use the ttl_seconds setting instead, and stop to pause."
   local body
-  body="$(python3 - "$name" "$template" "$ttl" "$network" "$disk" "$vcpus" "$mem" ${meta[@]+"${meta[@]}"} <<'PY'
+  body="$(python3 - "$name" "$template" "$ttl" "$network" "$disk" "$vcpus" "$mem" "$snapshot" ${meta[@]+"${meta[@]}"} <<'PY'
 import json, sys
-name, template, ttl, network, disk, vcpus, mem = sys.argv[1:8]
-meta_args = sys.argv[8:]
+name, template, ttl, network, disk, vcpus, mem, snapshot = sys.argv[1:9]
+meta_args = sys.argv[9:]
 d = {"name": name}
-if template: d["template_id"] = template
+if snapshot:
+    # A sandbox created from a snapshot takes its disk and image
+    # from the snapshot, not from a template. The vendor accepts
+    # snapshot_id on the create body; template_id is not needed, and
+    # sending both would be ambiguous about which one wins.
+    d["snapshot_id"] = snapshot
+elif template:
+    d["template_id"] = template
 if ttl:
     try: d["ttl_seconds"] = int(ttl)
     except ValueError: sys.exit("ttl_seconds must be a number")
@@ -147,7 +156,13 @@ print(json.dumps(d))
 PY
 )" || fail "cannot build the create request"
   api POST "/sandbox/instances" -H 'Content-Type: application/json' --data "$body"
-  [ "$API_CODE" = "201" ] || api_fail "create sandbox"
+  # The vendor answers 200 with the created sandbox, not 201. Both are
+  # accepted so a vendor that starts returning 201 does not break the
+  # create path.
+  case "$API_CODE" in
+    200|201) ;;
+    *) api_fail "create sandbox" ;;
+  esac
   # The id is what the kit records as the machine id.
   api_body | python3 -c '
 import json, sys
