@@ -709,6 +709,11 @@ func TestMergeOriginSettingsMachineWins(t *testing.T) {
 // A manifest that declares a skills_dir must validate against the schema:
 // the agent block sets additionalProperties false, so a field the schema
 // does not know is a hard error, not an ignored extra.
+//
+// The check is on the WHOLE result, not on a message that mentions
+// skills_dir: a problem the schema words differently, or an unrelated
+// problem in the same fixture, would pass a substring check without
+// ever exercising the acceptance of the field.
 func TestValidateAcceptsSkillsDirInAgentContract(t *testing.T) {
 	dir := fixture(t)
 	appendTOML(t, filepath.Join(dir, "components", "pi", "component.toml"), `
@@ -717,9 +722,7 @@ skills_dir = "~/.pi/agent/skills"
 	// The appended line lands inside the [agent] block, since the fixture
 	// ends there.
 	problems := Validate(dir)
-	for _, p := range problems {
-		if strings.Contains(p.Msg, "skills_dir") {
-			t.Fatalf("schema rejected skills_dir: %v", problems)
-		}
+	if len(problems) != 0 {
+		t.Fatalf("expected no problems, got %d: %v", len(problems), problems)
 	}
 }

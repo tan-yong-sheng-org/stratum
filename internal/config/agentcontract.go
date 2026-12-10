@@ -259,7 +259,7 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 			// config file, or in a config directory that holds one.
 			if c.Agent.ConfigPath == "" && c.Agent.ConfigDir == "" {
 				problems = append(problems, Problem{at,
-					fmt.Sprintf("agent declares the %q capability but has no config_path", CapabilityHooks)})
+					fmt.Sprintf("agent declares the %q capability but has neither a config_path nor a config_dir", CapabilityHooks)})
 			}
 		}
 	}

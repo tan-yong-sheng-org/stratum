@@ -153,6 +153,10 @@ func TestValidateAgentContractSkillsAcceptsSkillsDir(t *testing.T) {
 	}
 }
 
+// The hooks check accepts a config_path OR a config_dir, so the
+// message has to name both. An agent that resolves its hooks from a
+// config directory is told otherwise that the only fix is a
+// config_path, which the check does not actually require.
 func TestValidateAgentContractHooksRequiresConfigPath(t *testing.T) {
 	c := &Component{
 		Name: "bad", Kind: KindAgent,
@@ -162,8 +166,10 @@ func TestValidateAgentContractHooksRequiresConfigPath(t *testing.T) {
 	if len(problems) != 1 {
 		t.Fatalf("got %d problems, want 1: %+v", len(problems), problems)
 	}
-	if !strings.Contains(problems[0].Msg, "config_path") {
-		t.Errorf("problem = %q, want it to name config_path", problems[0].Msg)
+	for _, want := range []string{"config_path", "config_dir"} {
+		if !strings.Contains(problems[0].Msg, want) {
+			t.Errorf("problem = %q, want it to name %s", problems[0].Msg, want)
+		}
 	}
 }
 
@@ -177,5 +183,20 @@ func TestValidateAgentContractHooksAcceptsConfigPath(t *testing.T) {
 	}
 	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
 		t.Errorf("hooks with a config_path must validate, got %+v", problems)
+	}
+}
+
+// A config directory holds a config file, so it is as good as a config
+// path for the hooks capability.
+func TestValidateAgentContractHooksAcceptsConfigDir(t *testing.T) {
+	c := &Component{
+		Name: "ok", Kind: KindAgent,
+		Agent: &AgentContract{
+			Capabilities: []string{"hooks"},
+			ConfigDir:    "~/.pi/agent",
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("hooks with a config_dir must validate, got %+v", problems)
 	}
 }

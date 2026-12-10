@@ -55,6 +55,24 @@ func TestSyncDestinationResolvesSkillsDir(t *testing.T) {
 	}
 }
 
+// A component that ships hooks content syncs into the agent's config
+// file, which the contract names as config_path. The field has to
+// resolve: the hooks capability tells the agent to declare a config
+// path, so a component that writes to it must be able to name it.
+func TestSyncDestinationResolvesConfigPath(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigPath: "~/.pi/agent/hooks.json"}},
+	}}
+	c := &config.Component{Name: "pi-hooks", Targets: "pi", Destination: "{target.config_path}"}
+	got, err := syncDestination(d, c, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "~/.pi/agent/hooks.json" {
+		t.Fatalf("got %q, want ~/.pi/agent/hooks.json", got)
+	}
+}
+
 func TestSplitGitSource(t *testing.T) {
 	cases := []struct{ in, url, ref string }{
 		{"https://example.com/repo.git", "https://example.com/repo.git", ""},
