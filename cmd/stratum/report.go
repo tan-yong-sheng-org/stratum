@@ -369,6 +369,12 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		if !p.OK {
 			verdict = "FAILED"
 			label = "probe"
+			if p.Advisory {
+				// An advisory check that failed reports a degraded
+				// capability, not a broken component.
+				verdict = "DEGRADED"
+				label = "degraded"
+			}
 		}
 		out = append(out, fact{label, p.Component + " " + verdict + " (" + p.Command + ")"})
 	}

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,9 +57,19 @@ func Live(d *config.Doc, host string) (*Report, error) {
 		}
 		r.Machines[idx].Probes = probes
 		for _, p := range probes {
-			if !p.OK {
-				r.Problems = append(r.Problems, name+": probe "+p.Component+" failed")
+			if p.OK {
+				continue
 			}
+			if p.Advisory {
+				// An advisory check reports a degraded capability, not a
+				// broken component: the host is up and everything on it
+				// works, it just cannot do one extra thing. Note it and
+				// leave the machine's state alone.
+				r.Machines[idx].Notes = append(r.Machines[idx].Notes,
+					"degraded: "+p.Component+" ("+p.Command+")")
+				continue
+			}
+			r.Problems = append(r.Problems, name+": probe "+p.Component+" failed")
 		}
 		r.Machines[idx].settle()
 	}
@@ -107,6 +118,23 @@ func probeMachine(d *config.Doc, name string, m config.Machine) ([]Probe, error)
 			continue
 		}
 		out = append(out, Probe{Component: compName, OK: code == 0, Command: c.Probe})
+	}
+	// The t3 component's built-in browser needs a one-time host setup that
+	// its own probe does not cover: on hosts that restrict unprivileged user
+	// namespaces, Chrome's sandbox cannot start until `sudo t3 browser setup`
+	// installs the AppArmor profile. The install script runs it best-effort,
+	// but a host without passwordless sudo - or one applied before that step
+	// existed - still has the gap, and the gap is invisible until a user
+	// opens a browser tab. Report it so status --live names it.
+	//
+	// The check is advisory. The setup is best-effort by contract - a host
+	// without passwordless sudo still gets a working T3 server, just not
+	// the built-in browser - so a missing browser is a degraded capability,
+	// not a broken component. Failing the machine would report a
+	// successfully-deployed host as broken, and the operator could not
+	// clear it without passwordless sudo.
+	if slices.Contains(ordered, "t3") {
+		out = append(out, t3BrowserSandboxProbe(script, name, env))
 	}
 	return out, nil
 }
