@@ -1,4 +1,4 @@
-# verbs/access.sh - file transfer and access verbs for
+# verbs/transfer.sh - file transfer verbs for
 # origins/sandscale/origin.sh. Sourced by origin.sh; not executable on
 # its own.
 
@@ -62,14 +62,25 @@ verb_pull() {
   # refused rather than written out as an empty file.
   python3 - "$API_BODY_FILE" "$local_path" <<'PY' || exit 2
 import base64, json, sys
-with open(sys.argv[1]) as f: d = json.load(f)
+try:
+    with open(sys.argv[1]) as f: d = json.load(f)
+except Exception as e:
+    sys.stderr.write("the API sent a body that is not json: %s\n" % e)
+    sys.exit(1)
 if d.get("type") == "dir":
-    sys.exit("the vendor's file API copies one file at a time; %s is a directory" % d.get("path"))
+    sys.stderr.write("the vendor's file API copies one file at a time; %s is a directory\n" % d.get("path"))
+    sys.exit(1)
 content = d.get("content")
 if not isinstance(content, str):
-    sys.exit("the API sent no content for %s" % d.get("path"))
+    sys.stderr.write("the API sent no content for %s\n" % d.get("path"))
+    sys.exit(1)
+try:
+    raw = base64.b64decode(content)
+except Exception as e:
+    sys.stderr.write("the API sent content that is not base64: %s\n" % e)
+    sys.exit(1)
 with open(sys.argv[2], "wb") as f:
-    f.write(base64.b64decode(content))
+    f.write(raw)
 PY
   rm -f "$API_BODY_FILE"
   exit 0

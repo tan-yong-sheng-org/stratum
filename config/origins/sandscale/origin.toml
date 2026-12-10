@@ -72,6 +72,11 @@ template = ""
 # The sandbox's time to live, in seconds. This is a maximum lifetime,
 # not an idle timer: the sandbox ends when it runs out. The vendor's
 # plan allows 900, 3600 and 14400 seconds.
+#
+# The account's own limits are readable with
+# GET /api/v1/sandbox/policy: max_concurrent, max_cpu, max_mem_mb,
+# max_disk_mb and max_exec_time_sec. A value above a limit is refused
+# by the vendor at create time.
 ttl_seconds = "3600"
 
 # The network mode. "none" means the sandbox reaches nothing at all;

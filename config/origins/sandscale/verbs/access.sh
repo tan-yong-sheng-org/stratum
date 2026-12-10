@@ -23,7 +23,7 @@ verb_url() {
   local id
   id="$(sandbox_id "$name")" || exit $?
   # The port has to be published before it can be previewed.
-  if ! sandbox_has_port "$id" "$port"; then
+  if ! port_is_published "$id" "$port"; then
     api POST "/sandbox/instances/$id/ports" -H 'Content-Type: application/json' \
       --data "$(python3 -c 'import json,sys; print(json.dumps({"port": int(sys.argv[1])}))' "$port")" \
       || api_fail "expose port $port in sandbox $name"
@@ -55,9 +55,9 @@ print(u)
   fail "cannot open a preview link for port $port of sandbox $name"
 }
 
-# sandbox_has_port ID PORT - exit 0 when the sandbox already publishes
+# port_is_published ID PORT - exit 0 when the sandbox already publishes
 # that port.
-sandbox_has_port() {
+port_is_published() {
   need_py
   local id="$1" port="$2" found
   api GET "/sandbox/instances/$id/ports"
