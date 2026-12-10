@@ -82,15 +82,21 @@ EOF
 # if it were the id.
 decide_link() {
   local list_json list_rc list_ok decision sep
-  # DECIDE_LIST_FILE is global, not local: the EXIT trap reads it after
-  # this function has returned, and a local would be unset under set -u.
+  # DECIDE_LIST_FILE and BEFORE_IDS are global, not local: the EXIT trap
+  # reads the first after this function has returned, and a local would be
+  # unset under set -u.
   DECIDE_LIST_FILE=""
+  BEFORE_IDS=""
   list_json="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null)"
   list_rc=$?
   if [ "$list_rc" -ne 0 ] || ! printf '%s' "$list_json" | python3 "$ORCA_JSON" list-ok 2>/dev/null; then
     echo "LINK_FAIL: could not read the local Orca environment list; the pairing code was not used" >&2
     return 1
   fi
+
+  # The ids the list carried before this run. A suspect is an environment
+  # that appeared since, so the ids are read from the list as it was.
+  BEFORE_IDS="$(printf '%s' "$list_json" | python3 "$ORCA_JSON" env-ids 2>/dev/null)"
 
   # The list is passed to python as a FILE, not on stdin and not through
   # the environment. A heredoc would replace stdin, so the python would

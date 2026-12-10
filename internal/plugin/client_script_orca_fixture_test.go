@@ -367,3 +367,30 @@ func (f *orcaFixture) pathWithBrokenPs(t *testing.T) string {
 	}
 	return shim
 }
+
+// TestOrcaAuxHelpersExist: link.sh sources its siblings, so a helper
+// that is not in the client directory fails the link on the operator's
+// machine, after the pairing code has been spent. The manifest names
+// them in scripts.aux, and the kit checks that, but the check is only
+// as good as the list: a helper that is written but not named would
+// not be caught.
+func TestOrcaAuxHelpersExist(t *testing.T) {
+	dir := filepath.Join("..", "..", "config", "clients", "orca")
+	for _, name := range []string{"lock.sh", "orca_json.py", "record.sh", "register.sh"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("the orca client is missing %s: %v", name, err)
+		}
+	}
+	// The manifest must name every helper the scripts source, so the
+	// hash covers them and the validator sees them.
+	data, err := os.ReadFile(filepath.Join(dir, "client.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := string(data)
+	for _, name := range []string{"lock.sh", "orca_json.py", "record.sh", "register.sh"} {
+		if !strings.Contains(manifest, name) {
+			t.Errorf("client.toml does not name the helper %s: %q", name, manifest)
+		}
+	}
+}

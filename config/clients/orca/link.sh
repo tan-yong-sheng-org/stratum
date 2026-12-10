@@ -257,98 +257,13 @@ esac
 # the operator's own machine and is never echoed. The add is skipped when
 # the host is already linked (RECORD_ONLY), which would spend a second
 # single-use code the CLI refuses anyway.
-env_id() {  # $1 = JSON envelope
-  printf '%s' "$1" | python3 "$ORCA_JSON" env-id 2>/dev/null
-}
+#
+# The step lives in a sibling so this script stays under the file-size
+# gate. It is pushed with the rest of the client directory.
+# shellcheck source=config/clients/orca/register.sh
+. "$LOCK_LIB_DIR/register.sh"
 
-env_ok() {  # $1 = JSON envelope -> yes | no | unknown
-  printf '%s' "$1" | python3 "$ORCA_JSON" env-ok 2>/dev/null
-}
-
-env_ids() {  # $1 = JSON envelope -> space-separated environment ids
-  printf '%s' "$1" | python3 "$ORCA_JSON" env-ids 2>/dev/null
-}
-
-err_msg() {  # $1 = JSON envelope
-  printf '%s' "$1" | python3 "$ORCA_JSON" err-msg 2>/dev/null
-}
-
-if [ "$RECORD_ONLY" -eq 1 ]; then
-  # Already linked: the environment exists and points at this host, so
-  # the add is skipped entirely. Calling it would spend a second
-  # pairing code on a host the CLI refuses anyway, and the refusal
-  # costs the code.
-  echo "    [ok] this host is already linked in Orca as '$LINK_NAME' ($ENV_ID); the pairing code was not used"
-else
-
-ADD_OUT="$("$ORCA_BIN" 9>&- environment add --name "$LABEL" --pairing-code "$PAIR_URL" --json 2>/dev/null)"
-ADD_RC=$?
-ADD_OK="$(env_ok "$ADD_OUT")"
-
-if [ "$ADD_RC" -ne 0 ] || [ "$ADD_OK" != "yes" ]; then
-  ERR="$(err_msg "$ADD_OUT")"
-  # A CLI error can quote the rejected credential, either as the whole
-  # URL or as the bare code. Neither may reach the operator's logs (the
-  # kit captures this script's stderr and puts it in the apply log), so
-  # both are replaced before the message is printed. The replacement is
-  # done in the shell, not in a child process, so the code does not
-  # land on a second command line either.
-  ERR="${ERR//"$PAIR_URL"/[redacted]}"
-  ERR="${ERR//"$PAIR_CODE"/[redacted]}"
-  EXTRA=""
-  if [ "$ADD_OK" = "yes" ]; then
-    # The envelope says the add succeeded but the CLI exited non-zero. The
-    # environment exists and its id is in the envelope, so it can be removed
-    # safely, exactly as the record-write path does below.
-    ENV_ID="$(env_id "$ADD_OUT")"
-    if [ -n "$ENV_ID" ]; then
-      if "$ORCA_BIN" 9>&- environment rm --environment "$ENV_ID" --json >/dev/null 2>&1; then
-        echo "    [warn] the add reported success but exited $ADD_RC; removed the Orca environment $ENV_ID it registered" >&2
-      else
-        echo "    [warn] the add reported success but exited $ADD_RC; remove the Orca environment $ENV_ID by hand" >&2
-      fi
-    else
-      EXTRA="; the add reported success but carried no environment id, so an Orca environment named '$LABEL' may exist that no record points at"
-    fi
-  elif [ "$ADD_OK" != "no" ]; then
-    # ok:false is an explicit refusal, so Orca registered nothing. Any other
-    # outcome is unknown: the CLI may have registered the environment and
-    # then failed to report it. Re-list and name a suspect, so an environment
-    # no record points at is visible instead of silent. It is not removed
-    # here: an id found by a name lookup cannot be proven to be this run's,
-    # and removing another writer's environment would break a link the
-    # operator did not ask to break.
-    SUSPECT="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null | python3 "$ORCA_JSON" suspect "$LABEL" "$(env_ids "$LIST_JSON")" 2>/dev/null)"
-    if [ -n "$SUSPECT" ]; then
-      EXTRA="; Orca may hold environment $SUSPECT named '$LABEL' that no Stratum record points at - check Orca and remove it if it is unwanted"
-    fi
-  fi
-  echo "LINK_FAIL: could not register the Orca environment as '$LABEL': ${ERR:-orca-ide environment add failed}${EXTRA}" >&2
-  exit 6
-fi
-
-ENV_ID="$(env_id "$ADD_OUT")"
-ENV_ID_FROM_ENVELOPE=1
-if [ -z "$ENV_ID" ]; then
-  ENV_ID_FROM_ENVELOPE=0
-  # The add succeeded but the envelope carried no id. The environment
-  # exists in Orca, so it has to be found there: an entry that was not
-  # registered would leave an Orca entry that no later unlink can target.
-  ENV_ID="$("$ORCA_BIN" 9>&- environment list --json 2>/dev/null | python3 "$ORCA_JSON" find-env-id "$LABEL" 2>/dev/null)"
-fi
-if [ -z "$ENV_ID" ]; then
-  # Neither the envelope nor the list names it. The environment cannot
-  # be identified, so it cannot be removed safely: a name-keyed remove
-  # could delete an entry another writer (the Orca app, another link)
-  # created in the meantime. Report it and leave it to the operator.
-  echo "LINK_FAIL: the environment was registered as '$LABEL' but could not be identified" >&2
-  echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2
-  exit 6
-fi
-
-echo "    [ok] registered Orca environment '$LABEL' ($ENV_ID)"
-
-fi
+register_environment "$BEFORE_IDS"
 
 # --- 5. record the link ------------------------------------------------------
 #
