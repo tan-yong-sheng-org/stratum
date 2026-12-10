@@ -236,7 +236,7 @@ func TestValidateAgentContractMCPTemplates(t *testing.T) {
 		},
 		{
 			name:  "templates without the capability",
-			agent: &AgentContract{Capabilities: []string{"skills"}, MCPAdd: "a {name} {url}", MCPRemove: "r {name}", MCPList: "ls"},
+			agent: &AgentContract{Capabilities: []string{"route"}, Route: "r {name}", MCPAdd: "a {name} {url}", MCPRemove: "r {name}", MCPList: "ls"},
 			want:  1,
 		},
 		{
