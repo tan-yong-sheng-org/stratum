@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 )
 
 // Tests for what the link hash is made of: the public URL the origin
@@ -178,5 +179,73 @@ func TestClientSSHConfigHonoursTheDeclaredVerbs(t *testing.T) {
 	}
 	if _, err := os.Stat(called); err != nil {
 		t.Fatal("the ssh-config verb was not called although the origin declares it")
+	}
+}
+
+// The override table for a name that is both a component and a client
+// feeds both sides, so the client has to ACCEPT the component's keys.
+// But the client never reads them, so they must stay out of the merged
+// config that the link hash is made of: otherwise a component-only
+// change - a new project_path - forces the environment to pair again.
+func TestClientConfigDropsTheIgnoredOverrides(t *testing.T) {
+	dir := t.TempDir()
+	d := &config.Doc{Dir: dir, Clients: map[string]*config.ClientPlugin{
+		"t3": {
+			Name: "t3",
+			PerMachine: []string{
+				"access", "ttl", "label", "port", "public_url",
+				"project_path", "project_title", "project_tracks",
+			},
+			IgnoredOverrides: []string{"project_path", "project_title", "project_tracks"},
+		},
+	}}
+	m := config.Machine{
+		Overrides: map[string]map[string]any{
+			"t3": {
+				"port":          "3774",
+				"project_path":  "/srv/app",
+				"project_title": "app",
+			},
+		},
+	}
+
+	merged, err := clientConfig(d, m, d.Clients["t3"])
+	if err != nil {
+		t.Fatalf("clientConfig: %v", err)
+	}
+	if _, ok := merged["project_path"]; ok {
+		t.Errorf("the ignored override project_path reached the merged config")
+	}
+	if _, ok := merged["project_title"]; ok {
+		t.Errorf("the ignored override project_title reached the merged config")
+	}
+	// A key the client does use stays.
+	if got := merged["port"]; got != "3774" {
+		t.Errorf("merged[port] = %v, want 3774", got)
+	}
+}
+
+// The hash is what decides whether the environment has to pair again,
+// so a component-only change must not move it.
+func TestClientLinkHashIgnoresTheComponentOnlyOverrides(t *testing.T) {
+	d := &config.Doc{Dir: t.TempDir(), Clients: map[string]*config.ClientPlugin{
+		"t3": {
+			Name:             "t3",
+			PerMachine:       []string{"project_path", "project_title"},
+			IgnoredOverrides: []string{"project_path", "project_title"},
+		},
+	}}
+	m := config.Machine{
+		Overrides: map[string]map[string]any{
+			"t3": {"project_path": "/srv/app", "project_title": "app"},
+		},
+	}
+	merged, err := clientConfig(d, m, d.Clients["t3"])
+	if err != nil {
+		t.Fatalf("clientConfig: %v", err)
+	}
+	hash := lockfile.ConfigHash(merged)
+	if hash != lockfile.ConfigHash(map[string]any{}) {
+		t.Errorf("the component-only overrides moved the config hash: %s", hash)
 	}
 }

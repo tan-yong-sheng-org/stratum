@@ -42,6 +42,12 @@
       "default": [],
       "description": "[config] keys a machine may override. Anything else in overrides is a config error."
     },
+    "ignored_overrides": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "[config] keys this client accepts but does not use. A name that is both a component and a client shares one override table, so the component's keys have to be accepted here - but they must stay out of the link hash, or a component-only change would force the environment to pair again."
+    },
     "config": {
       "type": "object",
       "description": "Setting defaults. Merged: these <- clients/<name>/config.toml <- per-machine overrides."

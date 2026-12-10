@@ -313,3 +313,9 @@ PY
 elif [ -n "$enable_providers" ]; then
   echo "    [WARN] $SETTINGS_DIR does not exist; skipping enable_providers" >&2
 fi
+
+# Register the declared project. project.sh no-ops when the machine does
+# not declare project_path, and converges idempotently when it does:
+# upstream `t3 serve` never auto-bootstraps a project, so without this a
+# provisioned host serves nothing.
+bash project.sh

@@ -30,7 +30,22 @@ verbs = ["link", "unlink", "status"]
 
 # [config] keys a machine may override via
 # [machines.<name>.overrides.t3]. Anything else is a config error.
-per_machine = ["access", "ttl", "label", "port", "public_url"]
+#
+# The t3 COMPONENT also takes overrides, and a name can be both a
+# component and a client: the override table for "t3" feeds both. The
+# client's own keys are here; the component's project keys
+# (project_path, project_title, project_tracks) are the component's
+# business and are listed in the component manifest, but the client
+# linker rejects an override key that is not in ITS list, so a table
+# that config.toml accepts has to be accepted here too. The client
+# ignores them.
+per_machine = ["access", "ttl", "label", "port", "public_url",
+  "project_path", "project_title", "project_tracks"]
+
+# The three project keys are the component's business - the client never
+# reads them. They stay out of the link hash, or a change to the
+# project's path would force the environment to pair again.
+ignored_overrides = ["project_path", "project_title", "project_tracks"]
 
 [scripts]
 link = "link.sh"

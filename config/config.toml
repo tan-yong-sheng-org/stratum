@@ -212,6 +212,15 @@ daemon = true                 # run `magpie serve` as a user service (gateway + 
 # the port and returns its public URL.
 port = "3774"
 
+# The workspace root the T3 server serves as a project. Upstream `t3
+# serve` never auto-bootstraps one, so without this the host has no
+# project and its agents have nothing to work on. The path must exist on
+# the machine. project_title and project_tracks (comma-separated) are
+# optional.
+# project_path = "~/code/app"
+# project_title = "app"
+# project_tracks = "~/shared-libs"
+
 # The operator's own machine, managed like any other.
 #
 # The laptop is not just the control plane: it is also an environment

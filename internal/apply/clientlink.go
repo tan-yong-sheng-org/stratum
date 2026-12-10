@@ -189,6 +189,15 @@ func clientConfig(d *config.Doc, m config.Machine, c *config.ClientPlugin) (map[
 		}
 		merged[k] = v
 	}
+	// A key the client accepts but does not use must not reach the link
+	// hash. The override table for a name that is both a component and
+	// a client feeds both, so a component-only change - a new
+	// project_path, say - would otherwise change the client's hash and
+	// force the environment to pair again for a value the client never
+	// reads.
+	for _, k := range c.IgnoredOverrides {
+		delete(merged, k)
+	}
 	return merged, nil
 }
 
