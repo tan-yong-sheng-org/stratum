@@ -41,6 +41,12 @@ func TestSchemaPatternAgreesWithTheGrammar(t *testing.T) {
 		"1.2.3-rc.1", "1.2.3-0", "1.2.3+build.7", "1.2.3-rc.1+build.7",
 		"1.2.3.4", "1.2", "banana", "", "v1.2.3", "1.2.3-", "1.2.3 rc",
 		"1.2.3-rc..1", "1.2.3+a..b",
+		// A number part of any length is a version: a timestamp-shaped
+		// build number is the usual one, and the schema accepts it.
+		"1.2026120912.0",
+		// A prerelease identifier must not be empty, so a trailing dot
+		// is not part of the version.
+		"1.2.3-rc.",
 	}
 	for _, c := range cases {
 		want := re.MatchString(c)
