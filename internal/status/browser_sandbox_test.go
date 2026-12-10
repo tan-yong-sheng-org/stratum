@@ -1,6 +1,7 @@
 package status
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,8 +38,7 @@ type browserHost struct {
 
 // browserCheckExit runs the browser sandbox check against a host state.
 // The check is run exactly as production runs it - `bash -lc` with the
-// script - so the test exercises the real invocation, including the login
-// shell's environment.
+// script - so the test exercises the real invocation.
 //
 // The stub uname and cat make the host-dependent reads reproducible on any
 // machine: the stub cat maps the two absolute paths the check reads onto
@@ -80,7 +80,12 @@ func browserCheckExit(t *testing.T, host browserHost) int {
 		write(t, filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "sandbox.conf"), host.Dropin)
 	}
 
-	cmd := exec.Command("bash", "-lc", t3BrowserSandboxCheck)
+	// The check runs with --noprofile and with PATH set inside the command,
+	// so a login shell's startup files cannot reset PATH and make the test
+	// read the host's real /proc and /etc instead of the stubs. The stubs
+	// are then the code path under test on any machine.
+	cmd := exec.Command("bash", "--noprofile", "-c",
+		"export PATH='"+bin+"':\"$PATH\"; "+t3BrowserSandboxCheck)
 	cmd.Env = append(os.Environ(),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"HOME="+home,
@@ -117,6 +122,12 @@ func TestT3BrowserSandboxCheckStates(t *testing.T) {
 		{name: "sandbox enabled is not an opt-out", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=1\n"}, want: 1},
 		{name: "opt-out commented out", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "# T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 1},
 		{name: "blocked", host: browserHost{OS: "Linux", Restriction: "1"}, want: 1},
+		// systemd allows several assignments on one Environment= line.
+		{name: "drop-in with several assignments", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=T3CODE_SERVER_BROWSER_SANDBOX=0 PATH=/x\n"}, want: 0},
+		{name: "drop-in with the opt-out quoted and grouped", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=\"PATH=/x\" \"T3CODE_SERVER_BROWSER_SANDBOX=0\"\n"}, want: 0},
+		{name: "drop-in with the opt-out last", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=PATH=/x T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 0},
+		{name: "drop-in with a different variable is not an opt-out", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=OTHER_T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 1},
+		{name: "drop-in with the sandbox enabled is not an opt-out", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=T3CODE_SERVER_BROWSER_SANDBOX=1\n"}, want: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,17 +212,25 @@ func TestLiveReportsT3BrowserSandboxBlocked(t *testing.T) {
 	if !strings.Contains(p.Command, "sudo t3 browser setup") {
 		t.Errorf("probe command = %q, want it to name the remedy", p.Command)
 	}
-	foundProblem := false
+	// The setup is best-effort by contract: a host without passwordless
+	// sudo still gets a working T3 server, just not the built-in browser.
+	// A blocked sandbox is therefore a degraded capability, not a broken
+	// host: it must not become a Problem, and it must not block the
+	// machine.
+	if !p.Advisory {
+		t.Errorf("probe Advisory = false, want true for a blocked sandbox")
+	}
 	for _, problem := range r.Problems {
-		if strings.Contains(problem, "probe t3 browser sandbox failed") {
-			foundProblem = true
+		if strings.Contains(problem, "browser sandbox") {
+			t.Errorf("problems = %v, want none for a blocked sandbox", r.Problems)
 		}
 	}
-	if !foundProblem {
-		t.Errorf("problems = %v, want the browser sandbox failure named", r.Problems)
+	if r.Machines[0].State == StateBlocked {
+		t.Errorf("state = %q, want not blocked for a degraded capability", r.Machines[0].State)
 	}
-	if r.Machines[0].State != StateBlocked {
-		t.Errorf("state = %q, want blocked", r.Machines[0].State)
+	joined := strings.Join(r.Machines[0].Notes, "\n")
+	if !strings.Contains(joined, "browser sandbox") {
+		t.Errorf("notes = %q, want the degraded capability named", joined)
 	}
 }
 
@@ -251,5 +270,37 @@ func TestLiveOmitsBrowserSandboxProbeWithoutT3(t *testing.T) {
 	}
 	if _, found := browserProbe(t, r); found {
 		t.Errorf("browser sandbox probe present for a machine with no t3 component: %+v", r.Machines[0].Probes)
+	}
+}
+
+// The check must survive an origin adapter's argv -> shell-command join.
+// The instabox adapter joins argv with bash's `printf ' %q'`, which renders
+// an argument containing a newline as `$'...\n...'` ANSI-C quoting. A POSIX
+// shell on the far side does not understand that form and collapses the
+// newline, so a multi-line script arrives as one mangled word.
+//
+// This test runs the check through the same join a POSIX shell would see.
+func TestT3BrowserSandboxCheckSurvivesTheAdapterArgvJoin(t *testing.T) {
+	if strings.ContainsAny(t3BrowserSandboxCheck, "\n") {
+		t.Fatalf("the check must be a single line: a newline becomes ANSI-C quoting that a POSIX shell mangles")
+	}
+	// Reproduce the adapter's join, then run the result the way a remote
+	// shell would.
+	joined := ""
+	for _, a := range []string{"bash", "-lc", t3BrowserSandboxCheck} {
+		joined += " " + fmt.Sprintf("%q", a)
+	}
+	joined = strings.TrimPrefix(joined, " ")
+	cmd := exec.Command("sh", "-c", joined)
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	// The check exits 0 on a host that is not a restricted Linux host, and
+	// the fake HOME has no profile and no opt-out, so the only thing that
+	// can make it exit 1 is the join mangling the script.
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+			return // the check ran and reported "not Linux" or "not restricted"
+		}
+		t.Fatalf("the joined command did not run: %v\n%s", err, out)
 	}
 }

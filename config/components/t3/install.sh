@@ -174,6 +174,12 @@ fi
 # and the apply carries on without the browser. The step is idempotent,
 # so an operator can re-run it, and the probe reports the outcome.
 #
+# The ceiling is derived from the run's own exec timeout rather than
+# hard-coded: STRATUM_ORIGIN_EXEC_TIMEOUT is operator-configurable, and a
+# fixed 300 above it would let the outer exec fire first and kill the
+# whole apply, which is exactly what this ceiling exists to prevent.
+# Half the budget leaves room for the rest of the apply.
+#
 # `timeout` is GNU coreutils. The host is Linux in practice, but a host
 # without it runs the step unbounded rather than not at all - the exec
 # timeout is still the outer bound.
@@ -181,8 +187,19 @@ fi
 # `sudo env "PATH=$PATH"` keeps the user's PATH, so the setup finds the
 # t3 the kit installed rather than a different one in root's PATH. This is
 # what upstream itself prints when the CLI is not in a root directory.
+browser_budget="${STRATUM_ORIGIN_EXEC_TIMEOUT:-600}"
+case "$browser_budget" in
+  ''|*[!0-9]*) browser_budget=600 ;;
+esac
+# Half the budget, and never more than 300: a long apt run is a mirror
+# problem, not something to wait out inside a deploy. The 10# prefix
+# forces base 10: a value like 08 is a valid decimal timeout but an
+# invalid octal one, and $(( )) would refuse it and abort the script.
+browser_budget=$((10#$browser_budget / 2))
+[ "$browser_budget" -gt 300 ] && browser_budget=300
+[ "$browser_budget" -lt 1 ] && browser_budget=1
 if command -v timeout >/dev/null 2>&1; then
-  browser_cmd=(timeout 300 sudo -n env "PATH=$PATH" t3 browser setup)
+  browser_cmd=(timeout "$browser_budget" sudo -n env "PATH=$PATH" t3 browser setup)
 else
   browser_cmd=(sudo -n env "PATH=$PATH" t3 browser setup)
 fi

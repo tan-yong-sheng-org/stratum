@@ -349,8 +349,19 @@ The step is bounded. `t3 browser setup` runs `apt-get update` and
 host with a slow mirror can outlive the origin exec timeout
 (STRATUM_ORIGIN_EXEC_TIMEOUT, 600s by default); a timeout there kills the
 exec and the whole apply with it. The command therefore gets its own
-300-second ceiling, so a slow host loses the browser and not the deploy.
-The step is idempotent, so an operator can re-run it.
+ceiling, derived from that timeout rather than hard-coded: half the
+configured budget, capped at 300 seconds, so a fixed ceiling can never sit
+above the exec timeout and let the outer timeout fire first. A slow host
+loses the browser and not the deploy. The step is idempotent, so an
+operator can re-run it.
+
+`config/components/t3/uninstall.sh` undoes the security-relevant part of
+the setup: it removes the AppArmor profile at
+`/etc/apparmor.d/t3-chrome-headless-shell` and unloads it, because the
+profile relaxes the host's user-namespace restriction and leaving it
+behind means an uninstalled host is not the host the operator had before
+the deploy. The apt packages the setup installed are shared system
+libraries that other software may use, so they are left in place.
 
 `stratum status --live` reports the state per machine. The component's own
 probe covers `t3 --version`; a second probe, `t3 browser sandbox`, mirrors
@@ -359,8 +370,26 @@ user namespaces AND `/etc/apparmor.d/t3-chrome-headless-shell` is missing.
 The opt-out is read from every place an operator may have put it:
 upstream's `{T3CODE_HOME}/service.env` (which upstream reads as
 `~/.t3/service.env`), the `~/.t3/userdata/service.env` this kit's install
-script writes, and a systemd drop-in under the unit's `.d` directory. A
-blocked sandbox fails the probe and names the remedy, so the gap is visible
-before a user opens a browser tab. `stratum doctor` stays config-level and
+script writes, and a systemd drop-in under the unit's `.d` directory - the
+user, system and vendor directories systemd itself reads, matching the
+opt-out anywhere on an `Environment=` line, because systemd allows several
+assignments on one line.
+
+The check's script is ONE line, by requirement rather than by taste. An
+origin adapter joins argv into one shell command with bash's
+`printf ' %q'`, which renders an argument containing a newline as
+`$'...\n...'` ANSI-C quoting; a POSIX shell on the far side does not
+understand that form and collapses the newline, so a multi-line script
+arrives as one mangled word and every host reads as blocked. A single line
+survives the join under every shell.
+
+The sandbox probe is ADVISORY, not a mandatory probe. The setup is
+best-effort by contract, so a host without passwordless sudo still gets a
+working T3 server, just without the browser: reporting that as a failed
+probe would call a successfully-deployed host broken, and the operator
+could not clear it without passwordless sudo. A blocked sandbox is a Note
+("degraded: t3 browser sandbox ...") that names the remedy, so the gap is
+visible before a user opens a browser tab, and the machine's own state and
+the report's Problems stay clean. `stratum doctor` stays config-level and
 does not reach the host; the kit-version check already flags a host applied
 before this step existed as behind.

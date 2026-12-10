@@ -20,6 +20,11 @@ type Probe struct {
 	Component string `json:"component"`
 	OK        bool   `json:"ok"`
 	Command   string `json:"command,omitempty"`
+	// Advisory marks a check that reports a degraded capability rather
+	// than a broken component. An advisory check that fails is a Note,
+	// not a Problem: the machine is up and its components are healthy,
+	// it just cannot do one extra thing.
+	Advisory bool `json:"advisory,omitempty"`
 }
 
 // ClientLinkState describes whether a recorded client link is reflected in
@@ -205,7 +210,7 @@ func (m *MachineRow) settleLinks(live bool) {
 
 func hasFailedProbe(probes []Probe) bool {
 	for _, p := range probes {
-		if !p.OK {
+		if !p.OK && !p.Advisory {
 			return true
 		}
 	}
