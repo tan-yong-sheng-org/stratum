@@ -457,6 +457,7 @@ case "$1 $2" in
   "mcp login")
     echo "open https://auth.example.test/device to sign in"
     echo "device-code=super-secret-token"
+    exit 0
     ;;
 esac
 exit 2
@@ -476,5 +477,41 @@ exit 2
 	}
 	if strings.Contains(out, "super-secret-token") {
 		t.Fatalf("the sign-in stream leaked into the log: %s", out)
+	}
+	if !strings.Contains(out, "signed in to t3") {
+		t.Fatalf("the success log line is missing: %s", out)
+	}
+}
+
+// An agent whose MCP server list already has an entry under the target
+// name that this component did not write must keep it when OVERWRITE is
+// unset. The marker is what proves ownership; without one, the entry is
+// foreign and the component leaves it alone.
+func TestMCPNeverClobbersAForeignEntry(t *testing.T) {
+	f := newMCPFixture(t)
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required by the component")
+	}
+	// Seed a hand-configured "t3" entry in both agents.
+	for _, cli := range []string{"pi", "codex"} {
+		body := "t3\thttps://user-owned.invalid/mcp\n"
+		if err := os.WriteFile(f.state[cli], []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _, err := f.run(t, "install", map[string]string{
+		"ENDPOINT": "https://env.example.ts.net",
+	})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	for _, cli := range []string{"pi", "codex"} {
+		got := f.servers(t, cli)
+		if got["t3"] != "https://user-owned.invalid/mcp" {
+			t.Fatalf("%s clobbered the foreign entry: %v", cli, got)
+		}
+	}
+	if !strings.Contains(out, "which this component did not write; leaving it") {
+		t.Fatalf("the never-clobber warning was not reported: %s", out)
 	}
 }

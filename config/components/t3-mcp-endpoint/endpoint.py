@@ -24,7 +24,6 @@ entries this component wrote, so a later apply updates them in place and the
 uninstall removes exactly those and nothing else.
 """
 
-import fcntl
 import json
 import os
 import re
@@ -35,6 +34,8 @@ import subprocess
 import sys
 import urllib.parse
 import urllib.request
+
+import marker
 
 COMPONENT = "t3-mcp-endpoint"
 
@@ -118,7 +119,10 @@ def usable(url):
     starts with "localhost" is not mistaken for one.
     """
     u = url.strip()
-    parsed = urllib.parse.urlparse(u)
+    try:
+        parsed = urllib.parse.urlparse(u)
+    except ValueError:
+        return False
     if not parsed.netloc:
         return False
     if parsed.scheme == "https":
@@ -132,21 +136,17 @@ def slug(text):
     out = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return out or "environment"
 
-def unique_name(base, taken):
-    """A server name not used by an environment already in `taken`.
+def eid_suffix(eid, label):
+    """A short stable suffix derived from the environment id.
 
-    Two labels can slug to the same string ("Box A" and "box-a"), and a
-    second entry of the same name replaces the first in the agent's config,
-    which would leave one environment unregistered. The second one gets a
-    suffix instead.
+    When two labels slug to the same server-name base, the suffix must
+    come from the environment's identity, not its position in the list:
+    a reorder of `t3 environment list` would otherwise swap which
+    environment owns which name.
     """
-    used = {name for name, _, _ in taken}
-    if base not in used:
-        return base
-    n = 2
-    while "%s-%d" % (base, n) in used:
-        n += 1
-    return "%s-%d" % (base, n)
+    if eid:
+        return eid[-6:]
+    return slug(label)[-6:]
 
 
 def probe(base):
@@ -206,8 +206,21 @@ def resolve():
     # One environment gets the configured name; several get one name each, so
     # they cannot collide in the same agent config.
     single = bool(ENVIRONMENT) or len(envs) == 1
-    out = []
+
+    # Pre-compute base names so a collision is known before any name is
+    # assigned. When two labels slug alike, every colliding environment
+    # gets a suffix derived from its id, so the name is stable regardless
+    # of the order `t3 environment list` returns them in.
+    from collections import Counter
+    bases = []
     for e in envs:
+        label = str(e.get("label") or e.get("environmentId") or "environment")
+        base = SERVER_NAME if single else SERVER_NAME + "-" + slug(label)
+        bases.append(base)
+    counts = Counter(bases)
+
+    out = []
+    for i, e in enumerate(envs):
         eid = e.get("environmentId")
         eid = eid if isinstance(eid, str) and eid else ""
         label = str(e.get("label") or eid or "environment")
@@ -228,7 +241,11 @@ def resolve():
             warn("no address for %r confirmed itself as environment %s; "
                  "leaving it unregistered" % (label, eid or "<no id>"))
             continue
-        name = SERVER_NAME if single else unique_name(SERVER_NAME + "-" + slug(label), out)
+        base = bases[i]
+        if counts[base] > 1:
+            name = "%s-%s" % (base, eid_suffix(eid, label))
+        else:
+            name = base
         out.append((name, chosen.rstrip("/") + "/mcp", label))
     return out
 
@@ -311,100 +328,12 @@ def entries(agent):
     return out
 
 
-# --- what this component owns ----------------------------------------------
-
-def marker_path():
-    base = env("XDG_STATE_HOME") or os.path.join(env("HOME", ""), ".local", "state")
-    return os.path.join(base, "stratum", COMPONENT, "entries.tsv")
-
-
-def marker_lock_path():
-    return marker_path() + ".lock"
-
-
-class marker_lock:
-    """Serialize the marker read-modify-write across invocations.
-
-    Two runs of this component at the same time - an apply and a purge, or
-    two applies - would otherwise read the same marker, each decide what it
-    owns, and each write the file back: the second write loses the first
-    one's ownership changes, and an entry it recorded becomes unowned and
-    leaked in the agent's config.
-
-    The lock is an exclusive file lock, so it is released even if the
-    process is killed, and it does not leave a stale lock file behind.
-    """
-
-    def __enter__(self):
-        self.handle = None
-        try:
-            os.makedirs(os.path.dirname(marker_lock_path()), exist_ok=True)
-            self.handle = open(marker_lock_path(), "a+", encoding="utf-8")
-            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
-        except OSError:
-            # A lock that cannot be taken must not stop the work: the
-            # component still converges the agent configs, which is the
-            # part that matters. It only risks the marker.
-            if self.handle is not None:
-                self.handle.close()
-                self.handle = None
-        return self
-
-    def __exit__(self, *exc):
-        if self.handle is not None:
-            try:
-                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
-            finally:
-                self.handle.close()
-        return False
-
-
-def read_marker():
-    """{(agent, server_name): url} for the entries this component wrote."""
-    out = {}
-    try:
-        with open(marker_path(), encoding="utf-8") as handle:
-            for line in handle:
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) == 3:
-                    out[(parts[0], parts[1])] = parts[2]
-    except OSError:
-        pass
-    return out
-
-
-def write_marker(owned):
-    path = marker_path()
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        # Written to a temporary file and moved into place, so a reader
-        # never sees a half-written marker.
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            for (agent, name), url in sorted(owned.items()):
-                handle.write("%s\t%s\t%s\n" % (agent, name, url))
-        os.replace(tmp, path)
-    except OSError as exc:
-        warn("could not write %s: %s" % (path, exc))
-
-
-def remove_entry(agent, name, url):
-    template = agent.get("remove")
-    if not template:
-        warn("%s: no mcp_remove command; left %s in place" % (name_of(agent), name))
-        return False
-    r = sh(render(template, name, url), timeout=60)
-    if r is not None and r.returncode == 0:
-        log("%s: removed %s" % (name_of(agent), name))
-        return True
-    warn("%s: could not remove %s" % (name_of(agent), name))
-    return False
-
-
 # --- install ---------------------------------------------------------------
 
+marker.configure(env, COMPONENT, log, warn, sh, render, name_of)
+
 def install():
-    with marker_lock():
+    with marker.marker_lock():
         return install_locked()
 
 
@@ -427,7 +356,7 @@ def install_locked():
     if not targets:
         skip("no linked T3 environment has a confirmed address")
 
-    owned = read_marker()
+    owned = marker.read_marker()
     changed = []
 
     for agent in present:
@@ -456,7 +385,7 @@ def install_locked():
                 # Keep the marker row when the removal did not happen: it is
                 # the only record that the entry is ours, and dropping it
                 # would leak the entry in the agent config forever.
-                if not remove_entry(agent, mn, murl):
+                if not marker.remove_entry(agent, mn, murl):
                     continue
             del owned[(ma, mn)]
 
@@ -510,13 +439,13 @@ def install_locked():
                 log("%s: open this to finish signing in to %s: %s"
                     % (name_of(agent), name, url_hint))
 
-    write_marker(owned)
+    marker.write_marker(owned)
 
 
 # --- uninstall -------------------------------------------------------------
 
 def uninstall():
-    with marker_lock():
+    with marker.marker_lock():
         return uninstall_locked()
 
 
@@ -525,7 +454,7 @@ def uninstall_locked():
     if not agents:
         skip("no agent on this machine declares an mcp_remove command")
 
-    owned = read_marker()
+    owned = marker.read_marker()
     try:
         targets = resolve()
     except (Skip, Fatal) as exc:
@@ -556,7 +485,7 @@ def uninstall_locked():
                 continue
             handled.add(mn)
             if current.get(mn) == murl:
-                if not remove_entry(agent, mn, murl):
+                if not marker.remove_entry(agent, mn, murl):
                     # The removal did not happen. Keep the marker row: it is
                     # the only record that the entry is ours, and dropping it
                     # would leave the entry in the agent config with nobody
@@ -570,9 +499,9 @@ def uninstall_locked():
             if name in handled:
                 continue
             if current.get(name) == url:
-                remove_entry(agent, name, url)
+                marker.remove_entry(agent, name, url)
 
-    write_marker(owned)
+    marker.write_marker(owned)
 
 
 def main():
