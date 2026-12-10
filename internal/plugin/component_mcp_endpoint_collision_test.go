@@ -98,6 +98,12 @@ func TestMCPEndpointKeepsCollidingNamesWithTheirOwnEnvironment(t *testing.T) {
 		t.Fatalf("the second install failed: %v\n%s", err, out)
 	}
 	for _, cli := range []string{"pi", "codex"} {
+		// The count is asserted before the names: a leftover entry
+		// pointing at the same address would otherwise hide behind
+		// the name lookup, which takes the first match.
+		if got := f.servers(t, cli); len(got) != 2 {
+			t.Fatalf("%s servers = %v after the list order changed, want both colliding environments", cli, got)
+		}
 		if got := nameOf(t, cli, "env-aaaaaa"); got != firstNames[cli] {
 			t.Errorf("%s renamed %s to %s when the list order changed", cli, firstNames[cli], got)
 		}
