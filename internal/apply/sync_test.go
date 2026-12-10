@@ -55,21 +55,40 @@ func TestSyncDestinationResolvesSkillsDir(t *testing.T) {
 	}
 }
 
-// A component that ships hooks content syncs into the agent's config
-// file, which the contract names as config_path. The field has to
-// resolve: the hooks capability tells the agent to declare a config
-// path, so a component that writes to it must be able to name it.
-func TestSyncDestinationResolvesConfigPath(t *testing.T) {
+// A component that ships hooks content syncs into a directory under the
+// agent's config directory. The config_path field names the agent's own
+// configuration FILE, so it cannot be the destination: the sync unpacks
+// a tree into a directory, and naming the file would have the sync
+// treat that file as a directory.
+func TestSyncDestinationRejectsConfigPath(t *testing.T) {
 	d := &config.Doc{Components: map[string]*config.Component{
 		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigPath: "~/.pi/agent/hooks.json"}},
 	}}
 	c := &config.Component{Name: "pi-hooks", Targets: "pi", Destination: "{target.config_path}"}
-	got, err := syncDestination(d, c, "pi")
-	if err != nil {
-		t.Fatal(err)
+	_, err := syncDestination(d, c, "pi")
+	if err == nil {
+		t.Fatal("a config_path destination was accepted, but the destination must be a directory")
 	}
-	if got != "~/.pi/agent/hooks.json" {
-		t.Fatalf("got %q, want ~/.pi/agent/hooks.json", got)
+	if !strings.Contains(err.Error(), "must be a directory") {
+		t.Errorf("error = %v, want it to say the destination must be a directory", err)
+	}
+}
+
+// A config_dir destination is the directory an agent's files live in, so
+// it is a valid sync destination, and so is a path under it.
+func TestSyncDestinationResolvesConfigDir(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigDir: "~/.pi/agent"}},
+	}}
+	for _, dest := range []string{"{target.config_dir}", "{target.config_dir}/hooks"} {
+		c := &config.Component{Name: "pi-hooks", Targets: "pi", Destination: dest}
+		got, err := syncDestination(d, c, "pi")
+		if err != nil {
+			t.Fatalf("%s: %v", dest, err)
+		}
+		if !strings.HasPrefix(got, "~/.pi/agent") {
+			t.Errorf("%s resolved to %q, want a path under ~/.pi/agent", dest, got)
+		}
 	}
 }
 

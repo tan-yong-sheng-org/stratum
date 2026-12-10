@@ -152,6 +152,14 @@ func syncDestination(d *config.Doc, c *config.Component, targetName string) (str
 		if !ok {
 			return "", fmt.Errorf("sync destination %q references unknown target field %q", c.Destination, field)
 		}
+		// A sync destination is a directory: the remote script makes it
+		// one and unpacks a tree into it. config_path is the agent's own
+		// configuration FILE, so naming it here would have the sync
+		// treat that file as a directory - and in mirror mode delete
+		// what it finds inside it.
+		if field == "config_path" {
+			return "", fmt.Errorf("sync destination %q uses %q, which is a file; the destination must be a directory (use config_dir, or a path under it)", c.Destination, field)
+		}
 		dest = dest[:start] + value + dest[end+1:]
 	}
 	return dest, nil
