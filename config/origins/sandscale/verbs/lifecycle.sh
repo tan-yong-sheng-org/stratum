@@ -9,6 +9,12 @@
 # every sandbox of the account and each entry carries a name. The guard
 # refuses an entry with no name rather than skipping it, so a sandbox
 # the API did not name is given a name here: its id.
+#
+# A terminated sandbox is left out. It holds no disk and cannot be
+# acted on, and on Sandscale every sandbox ends by its own time to
+# live, so a terminated one is a normal leftover rather than a machine
+# the guard should protect. Counting them would make the account look
+# permanently full and refuse every create.
 verb_list() {
   need_py
   local all
@@ -22,6 +28,8 @@ import json, sys
 with open(sys.argv[1]) as f: items = json.load(f)
 out = []
 for s in items:
+    if s.get("status") == "terminated":
+        continue
     name = s.get("name") or s.get("display_name") or s.get("id") or ""
     out.append({
         "name": name,

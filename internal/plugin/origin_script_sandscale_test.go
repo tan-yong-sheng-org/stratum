@@ -80,6 +80,35 @@ func TestSandscaleListPrintsTheFleet(t *testing.T) {
 	}
 }
 
+func TestSandscaleListLeavesOutTerminatedSandboxes(t *testing.T) {
+	// Every Sandscale sandbox ends by its own time to live, so a
+	// terminated one is a normal leftover. It holds no disk and cannot
+	// be acted on. If list reported it, the create guard would count
+	// it as a machine the config does not name and refuse every
+	// create on the account.
+	body := `{"data":[{"id":"abc","name":"live","status":"running"},{"id":"def","name":"old","status":"terminated"}],"has_more":false}`
+	out, _, code := runSandscale(t, "list", nil, body, 200)
+	if code != 0 {
+		t.Fatalf("list exited %d", code)
+	}
+	if !strings.Contains(out, `"name": "live"`) {
+		t.Fatalf("list did not print the live sandbox: %s", out)
+	}
+	if strings.Contains(out, `"name": "old"`) {
+		t.Fatalf("list reported a terminated sandbox: %s", out)
+	}
+}
+
+func TestSandscaleExistsIgnoresATerminatedSandbox(t *testing.T) {
+	// A terminated sandbox is gone: the machine it names does not
+	// exist, so exists must say no (exit 1) rather than yes.
+	body := `{"data":[{"id":"abc","name":"old","status":"terminated"}],"has_more":false}`
+	_, _, code := runSandscale(t, "exists", []string{"old"}, body, 200)
+	if code != 1 {
+		t.Fatalf("exists exited %d for a terminated sandbox, want 1", code)
+	}
+}
+
 func TestSandscaleListFollowsTheCursor(t *testing.T) {
 	// The first page says there is more and gives a cursor; the second
 	// page is the rest. The shim answers the same body for both, so
