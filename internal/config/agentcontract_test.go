@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -122,5 +123,59 @@ func TestValidateAgentContractIgnoresNilAgent(t *testing.T) {
 	c := &Component{Name: "x", Kind: KindAgent}
 	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
 		t.Errorf("an agent with no contract has nothing to check, got %+v", problems)
+	}
+}
+
+func TestValidateAgentContractSkillsRequiresSkillsDir(t *testing.T) {
+	c := &Component{
+		Name: "bad", Kind: KindAgent,
+		Agent: &AgentContract{Capabilities: []string{"skills"}},
+	}
+	problems := ValidateAgentContract("at", c)
+	if len(problems) != 1 {
+		t.Fatalf("got %d problems, want 1: %+v", len(problems), problems)
+	}
+	if !strings.Contains(problems[0].Msg, "skills_dir") {
+		t.Errorf("problem = %q, want it to name skills_dir", problems[0].Msg)
+	}
+}
+
+func TestValidateAgentContractSkillsAcceptsSkillsDir(t *testing.T) {
+	c := &Component{
+		Name: "ok", Kind: KindAgent,
+		Agent: &AgentContract{
+			Capabilities: []string{"skills"},
+			SkillsDir:    "~/.pi/agent/skills",
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("skills with a skills_dir must validate, got %+v", problems)
+	}
+}
+
+func TestValidateAgentContractHooksRequiresConfigPath(t *testing.T) {
+	c := &Component{
+		Name: "bad", Kind: KindAgent,
+		Agent: &AgentContract{Capabilities: []string{"hooks"}},
+	}
+	problems := ValidateAgentContract("at", c)
+	if len(problems) != 1 {
+		t.Fatalf("got %d problems, want 1: %+v", len(problems), problems)
+	}
+	if !strings.Contains(problems[0].Msg, "config_path") {
+		t.Errorf("problem = %q, want it to name config_path", problems[0].Msg)
+	}
+}
+
+func TestValidateAgentContractHooksAcceptsConfigPath(t *testing.T) {
+	c := &Component{
+		Name: "ok", Kind: KindAgent,
+		Agent: &AgentContract{
+			Capabilities: []string{"hooks"},
+			ConfigPath:   "~/.pi/agent/config.json",
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("hooks with a config_path must validate, got %+v", problems)
 	}
 }

@@ -13,7 +13,7 @@ import (
 
 func TestSyncDestinationResolvesTargetFields(t *testing.T) {
 	d := &config.Doc{Components: map[string]*config.Component{
-		"pi": {Name: "pi", Agent: &config.AgentContract{ExtensionsDir: "~/.pi/agent/extensions", DotfilesDir: "~/.pi/agent/dotfiles"}},
+		"pi": {Name: "pi", Agent: &config.AgentContract{ExtensionsDir: "~/.pi/agent/extensions", DotfilesDir: "~/.pi/agent/dotfiles", SkillsDir: "~/.pi/agent/skills"}},
 	}}
 	c := &config.Component{Name: "pi-extensions", Targets: "pi", Destination: "{target.extensions_dir}"}
 	got, err := syncDestination(d, c, "pi")
@@ -38,6 +38,20 @@ func TestSyncDestinationResolvesTargetFields(t *testing.T) {
 	c.Destination = "{target.missing}"
 	if _, err := syncDestination(d, c, "pi"); err == nil || !strings.Contains(err.Error(), "unknown target field") {
 		t.Fatalf("expected unknown field error, got %v", err)
+	}
+}
+
+func TestSyncDestinationResolvesSkillsDir(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{SkillsDir: "~/.pi/agent/skills"}},
+	}}
+	c := &config.Component{Name: "pi-skills", Targets: "pi", Destination: "{target.skills_dir}"}
+	got, err := syncDestination(d, c, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "~/.pi/agent/skills" {
+		t.Fatalf("got %q, want ~/.pi/agent/skills", got)
 	}
 }
 

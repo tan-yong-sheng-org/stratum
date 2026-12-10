@@ -705,3 +705,21 @@ func TestMergeOriginSettingsMachineWins(t *testing.T) {
 		t.Errorf("machine-only key missing: got %q", got["size"])
 	}
 }
+
+// A manifest that declares a skills_dir must validate against the schema:
+// the agent block sets additionalProperties false, so a field the schema
+// does not know is a hard error, not an ignored extra.
+func TestValidateAcceptsSkillsDirInAgentContract(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "components", "pi", "component.toml"), `
+skills_dir = "~/.pi/agent/skills"
+`)
+	// The appended line lands inside the [agent] block, since the fixture
+	// ends there.
+	problems := Validate(dir)
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "skills_dir") {
+			t.Fatalf("schema rejected skills_dir: %v", problems)
+		}
+	}
+}

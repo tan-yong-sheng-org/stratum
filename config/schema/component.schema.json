@@ -121,6 +121,7 @@
         "config_path": { "type": "string", "description": "The agent's own configuration file, when it has one, e.g. ~/.codex/config.toml." },
         "extensions_dir": { "type": "string", "description": "Where this agent loads extensions from." },
         "dotfiles_dir": { "type": "string", "description": "Where this agent's tracked dotfiles tree lives." },
+        "skills_dir": { "type": "string", "description": "Where this agent loads skills from." },
         "route": {
           "type": "string",
           "description": "Command template that points this agent at a gateway group. {group} is substituted."

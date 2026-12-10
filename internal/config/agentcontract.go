@@ -45,13 +45,17 @@ const (
 	// The agent's `dotfiles_dir` says where.
 	CapabilityDotfiles = "dotfiles"
 
-	// CapabilitySkills: the agent reads skills from a directory.
+	// CapabilitySkills: the agent reads skills from a directory it
+	// watches, so a tree can be synced into it. The agent's
+	// `skills_dir` says where.
 	CapabilitySkills = "skills"
 
 	// CapabilityMCP: the agent reads MCP servers from a config file.
 	CapabilityMCP = "mcp"
 
-	// CapabilityHooks: the agent runs hooks declared in its config.
+	// CapabilityHooks: the agent runs hooks declared in its config
+	// file. The agent's `config_path` says where, so hooks are
+	// config-file-shaped, not a directory of their own.
 	CapabilityHooks = "hooks"
 )
 
@@ -79,6 +83,9 @@ type AgentContract struct {
 
 	// DotfilesDir is where this agent's tracked dotfiles tree lives.
 	DotfilesDir string `toml:"dotfiles_dir"`
+
+	// SkillsDir is where this agent loads skills from.
+	SkillsDir string `toml:"skills_dir"`
 
 	// Route is the command template that points this agent at a gateway
 	// group. {group} is substituted.
@@ -240,6 +247,19 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 			if c.Agent.DotfilesDir == "" {
 				problems = append(problems, Problem{at,
 					fmt.Sprintf("agent declares the %q capability but has no dotfiles_dir", CapabilityDotfiles)})
+			}
+		case CapabilitySkills:
+			if c.Agent.SkillsDir == "" {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent declares the %q capability but has no skills_dir", CapabilitySkills)})
+			}
+		case CapabilityHooks:
+			// Hooks are declared inside the agent's own configuration, so
+			// there is no hooks_dir to point at: the agent looks in its
+			// config file, or in a config directory that holds one.
+			if c.Agent.ConfigPath == "" && c.Agent.ConfigDir == "" {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent declares the %q capability but has no config_path", CapabilityHooks)})
 			}
 		}
 	}

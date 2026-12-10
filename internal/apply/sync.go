@@ -124,6 +124,9 @@ func syncDestination(d *config.Doc, c *config.Component, targetName string) (str
 	if target.Agent.DotfilesDir != "" {
 		fields["dotfiles_dir"] = target.Agent.DotfilesDir
 	}
+	if target.Agent.SkillsDir != "" {
+		fields["skills_dir"] = target.Agent.SkillsDir
+	}
 	if target.Agent.Route != "" {
 		fields["route"] = target.Agent.Route
 	}
