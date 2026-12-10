@@ -230,7 +230,12 @@ func readVersion(path string) (string, error) {
 		// kill is a consequence of the cap, not the fault.
 		return "", fmt.Errorf("%s --version printed more than %d bytes; a version line is expected", path, versionOutputCap)
 	}
-	if waitErr != nil {
+	// A read that completed as the deadline expired is authoritative:
+	// the context killed the child only because the answer arrived at
+	// the boundary, so the wait error is a consequence of that race,
+	// not a fault in the binary. A wait error from a child the deadline
+	// did not kill - a non-zero exit, a crash - is still a failure.
+	if waitErr != nil && ctx.Err() == nil {
 		return "", waitErr
 	}
 	p, err := version.Parse(string(res.out))

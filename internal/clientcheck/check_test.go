@@ -144,6 +144,31 @@ func TestCheckMinVersionFailsWhenTheBinaryNeverAnswers(t *testing.T) {
 	}
 }
 
+// A CLI that prints its version and then hangs must still be read: the
+// deadline kills the child, so Wait reports an error even though the
+// version was fully read. The read is authoritative over that kill.
+func TestCheckMinVersionReadsAVersionThatLandsAsTheDeadlineKills(t *testing.T) {
+	dir := t.TempDir()
+	// Print the version, close stdout so the read completes, then hang.
+	script := "#!/bin/sh\necho \"edge 1.2.3\"\nexec 1>&-\nsleep 30\n"
+	p := filepath.Join(dir, "fakebin-edge")
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	prev := versionTimeout
+	versionTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { versionTimeout = prev })
+
+	v, err := readVersion(p)
+	if err != nil {
+		t.Fatalf("readVersion errored despite a complete read: %v", err)
+	}
+	if v != "1.2.3" {
+		t.Fatalf("readVersion = %q, want 1.2.3", v)
+	}
+}
+
 // A bin is a command NAME. A value that carries a path separator would
 // let a plugin point the kit at any file it names, and doctor would run
 // that file, so such a value is refused rather than looked up.
