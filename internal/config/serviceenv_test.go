@@ -65,6 +65,23 @@ func uninstallServiceEnvBlock(t *testing.T) string {
 	return rest[:end+len("\nfi\n")]
 }
 
+// uninstallDropinBlock returns the part of uninstall.sh that reads the
+// persisted T3CODE_HOME out of the systemd drop-in before removing it.
+func uninstallDropinBlock(t *testing.T) string {
+	t.Helper()
+	script := readScript(t, t3UninstallScript)
+	start := strings.Index(script, "\nDROPIN=")
+	if start < 0 {
+		t.Fatalf("could not find the drop-in block in %s", t3UninstallScript)
+	}
+	rest := script[start+1:]
+	end := strings.Index(rest, "\nfi\n")
+	if end < 0 {
+		t.Fatalf("could not find the end of the drop-in block in %s", t3UninstallScript)
+	}
+	return rest[:end+len("\nfi\n")]
+}
+
 func readScript(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -415,6 +432,105 @@ func TestUninstallKeepsUpstreamManagedKeys(t *testing.T) {
 	}
 	if !strings.Contains(readEnvFile(t, target), "T3CODE_LAN=false") {
 		t.Errorf("the uninstall removed a key upstream manages")
+	}
+}
+
+// TestUninstallUsesThePersistedT3CodeHome checks that the uninstall
+// cleans the service.env the install wrote, when the install-time
+// T3CODE_HOME was a custom one.
+//
+// The uninstalling shell normally has no T3CODE_HOME: the service reads
+// it from the systemd drop-in, not from the shell that deployed it. The
+// install persists the resolved path in that drop-in, so it is the only
+// record of where service.env went. Without reading it, the uninstall
+// looks in ~/.t3, finds nothing, removes the ownership marker, and
+// leaves stratum's keys behind in the custom directory.
+func TestUninstallUsesThePersistedT3CodeHome(t *testing.T) {
+	home := t.TempDir()
+	custom := filepath.Join(home, "custom-t3")
+	target := filepath.Join(custom, "service.env")
+	writeEnvFile(t, target, "T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_HOST\nT3CODE_PORT\n")
+
+	// The drop-in the install wrote, with the resolved custom path.
+	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "stratum.conf")
+	writeEnvFile(t, dropin, "[Service]\nEnvironment=PATH=/usr/bin\nEnvironment=\"T3CODE_HOME="+custom+"\"\n")
+
+	// One shell, so the path the drop-in block reads is still set when
+	// the service.env block runs. The uninstall runs them in one
+	// process; running them apart would not test that.
+	script := uninstallDropinBlock(t) + "\n" + uninstallServiceEnvBlock(t)
+	if out, err := runShell(t, home, script); err != nil {
+		t.Fatalf("uninstall failed: %v\n%s", err, out)
+	}
+
+	if exists(t, target) {
+		content := readEnvFile(t, target)
+		if strings.Contains(content, "T3CODE_HOST=") || strings.Contains(content, "T3CODE_PORT=") {
+			t.Errorf("stratum's keys survived the uninstall in the custom directory\n%s", content)
+		}
+	}
+}
+
+// TestUninstallPrefersThePersistedT3CodeHomeOverTheShell checks that
+// the drop-in wins over a T3CODE_HOME the uninstalling shell happens
+// to carry. The drop-in is what the service actually reads, so it is
+// the directory the install wrote to; a shell value that disagrees
+// would point the uninstall at the wrong service.env.
+func TestUninstallPrefersThePersistedT3CodeHomeOverTheShell(t *testing.T) {
+	home := t.TempDir()
+	custom := filepath.Join(home, "custom-t3")
+	target := filepath.Join(custom, "service.env")
+	writeEnvFile(t, target, "T3CODE_HOST=127.0.0.1\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_HOST\n")
+
+	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "stratum.conf")
+	writeEnvFile(t, dropin, "[Service]\nEnvironment=\"T3CODE_HOME="+custom+"\"\n")
+
+	dropinBlock := uninstallDropinBlock(t)
+	serviceBlock := uninstallServiceEnvBlock(t)
+	script := dropinBlock + "\n" + serviceBlock
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "T3CODE_HOME=" + filepath.Join(home, "other-t3")}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("uninstall failed: %v\n%s", err, out)
+	}
+
+	if exists(t, target) {
+		content := readEnvFile(t, target)
+		if strings.Contains(content, "T3CODE_HOST=") {
+			t.Errorf("the uninstall used the shell's T3CODE_HOME rather than the persisted one\n%s", content)
+		}
+	}
+}
+
+// TestUninstallExpandsTildeInThePersistedT3CodeHome checks that a
+// drop-in holding a ~-prefixed path is expanded the way upstream
+// expands it. The install writes the resolved path, but a hand-edited
+// drop-in can hold the ~ form, and a literal "~" directory in the
+// working directory would be a different path from the one upstream
+// reads.
+func TestUninstallExpandsTildeInThePersistedT3CodeHome(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(home, "t3", "service.env")
+	writeEnvFile(t, target, "T3CODE_HOST=127.0.0.1\n")
+	writeEnvFile(t, filepath.Join(home, ".rb-t3-service-env"), "T3CODE_HOST\n")
+
+	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "stratum.conf")
+	writeEnvFile(t, dropin, "[Service]\nEnvironment=\"T3CODE_HOME=~/t3\"\n")
+
+	script := uninstallDropinBlock(t) + "\n" + uninstallServiceEnvBlock(t)
+	if out, err := runShell(t, home, script); err != nil {
+		t.Fatalf("uninstall failed: %v\n%s", err, out)
+	}
+
+	if exists(t, target) {
+		content := readEnvFile(t, target)
+		if strings.Contains(content, "T3CODE_HOST=") {
+			t.Errorf("the uninstall did not expand ~ in the persisted T3CODE_HOME\n%s", content)
+		}
 	}
 }
 

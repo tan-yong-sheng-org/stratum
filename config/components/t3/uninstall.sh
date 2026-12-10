@@ -35,8 +35,24 @@ fi
 # The PATH drop-in is stratum's, at a stratum-specific path. Remove it
 # whether or not stratum installed t3, since a pre-existing t3 would have
 # gotten the drop-in on the next apply.
+#
+# The drop-in also carries the T3CODE_HOME the install resolved, which
+# is the only record of where service.env went. Read it before the
+# drop-in is deleted: the uninstall below has to clean the file the
+# install wrote, and the uninstalling shell usually has no T3CODE_HOME
+# of its own, because the service reads it from the drop-in rather than
+# from the shell that deployed it.
 DROPIN="$HOME/.config/systemd/user/t3code.service.d/stratum.conf"
+PERSISTED_T3CODE_HOME=""
 if [ -f "$DROPIN" ]; then
+  # The value is systemd-quoted, e.g. Environment="T3CODE_HOME=/path".
+  # The quotes are stripped, and the trailing one is not left on the
+  # path, because a directory name with a quote in it would then not
+  # match the file the install wrote.
+  PERSISTED_T3CODE_HOME="$(sed -n 's/^Environment="T3CODE_HOME=\(.*\)"$/\1/p' "$DROPIN" | head -1)"
+  if [ -z "$PERSISTED_T3CODE_HOME" ]; then
+    PERSISTED_T3CODE_HOME="$(sed -n 's/^Environment=T3CODE_HOME=\(.*\)$/\1/p' "$DROPIN" | head -1)"
+  fi
   rm -f "$DROPIN"
   systemctl --user daemon-reload >/dev/null 2>&1 || true
   echo "    [OK] removed the PATH drop-in"
@@ -54,7 +70,15 @@ fi
 # ~/.t3/userdata/service.env, which upstream never read. A host
 # provisioned before the fix still has stratum's keys in the old file,
 # so the uninstall has to clean both.
-SERVICE_ENV_DIR="${T3CODE_HOME:-$HOME/.t3}"
+#
+# The install-time directory is the one to clean. The drop-in's value
+# wins: it is what the install resolved and what the service reads, and
+# the uninstalling shell usually has no T3CODE_HOME of its own.
+#
+# When the drop-in carries none - an install with the default base dir,
+# or a host whose drop-in was already removed - the fallback is the
+# same rule install.sh uses, so the two agree on where the file is.
+SERVICE_ENV_DIR="${PERSISTED_T3CODE_HOME:-${T3CODE_HOME:-$HOME/.t3}}"
 # The same ~ expansion upstream applies to T3CODE_HOME, so the uninstall
 # looks in the same place the install wrote to.
 case "$SERVICE_ENV_DIR" in
