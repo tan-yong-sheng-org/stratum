@@ -146,6 +146,28 @@ func TestClientScriptHashUsesDefaultScriptNames(t *testing.T) {
 	}
 }
 
+// TestClientScriptHashCoversAuxHelpers: a client script may source a
+// helper (a lock library, a JSON parser). The link behaviour is then in
+// the helper, so an edit to it must change the hash - otherwise the
+// changed helper reaches the host only on --force.
+func TestClientScriptHashCoversAuxHelpers(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"link.sh", "remote-link.sh", "helper.sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("echo original\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &config.ClientPlugin{Name: "with-helper",
+		Scripts: config.ClientScripts{Aux: []string{"helper.sh"}}}
+	prev := clientScriptHash(dir, c)
+	if err := os.WriteFile(filepath.Join(dir, "helper.sh"), []byte("echo edited\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := clientScriptHash(dir, c); got == prev {
+		t.Fatal("editing the helper did not change the hash")
+	}
+}
+
 // TestClientSSHConfigHonoursTheDeclaredVerbs: the kit refuses a verb an
 // origin does not declare rather than calling a script that fails, and
 // an origin without ssh-config links without a block. A declared verb

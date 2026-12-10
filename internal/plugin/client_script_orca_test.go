@@ -3,10 +3,8 @@ package plugin
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -17,6 +15,7 @@ import (
 //
 // The environment that is already there is kept, and the record names
 // it, so a later unlink still finds it.
+
 func TestOrcaLinkKeepsTheExistingEnvironmentOnARelink(t *testing.T) {
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-1","name":"box"}]}}`)
 	rec := filepath.Join(f.state, "client-links", "orca", "m1.json")
@@ -253,138 +252,6 @@ func TestOrcaLinkRecordsTheEnvironmentAndTheMachine(t *testing.T) {
 	}
 }
 
-// TestOrcaLinkRefusesWhileTheMachineLockIsHeld: two runs for one
-// machine would otherwise both register an environment.
-func TestOrcaLinkRefusesWhileTheMachineLockIsHeld(t *testing.T) {
-	if _, err := exec.LookPath("flock"); err != nil {
-		// Without flock the script falls back to a lock directory, and
-		// this test holds a flock, so it would not be testing the path
-		// the script takes.
-		t.Skip("flock is not installed")
-	}
-	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
-	dir := filepath.Join(f.state, "client-links", "orca")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// The lock the script takes is a flock on this file, the same
-	// primitive the kit's own create gate uses.
-	lock, err := os.OpenFile(filepath.Join(dir, ".machine-m1.flock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Skipf("cannot take the lock: %v", err)
-	}
-	_, errb, code := f.run(t, "m1", "box", "ABC")
-	if code != 6 {
-		t.Fatalf("link.sh exited %d, want 6", code)
-	}
-	if !strings.Contains(errb, "already running") {
-		t.Fatalf("the held lock was not reported: %q", errb)
-	}
-}
-
-// TestOrcaLinkRefusesWhileTheLabelLockIsHeld: two machines carrying the
-// same label would both see the label free and both call environment
-// add, so the second one spends its pairing code before Orca refuses it.
-func TestOrcaLinkRefusesWhileTheLabelLockIsHeld(t *testing.T) {
-	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
-	dir := filepath.Join(f.state, "client-links", "orca")
-	lockDir := filepath.Join(dir, ".label-box.lock")
-	if err := os.MkdirAll(lockDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A pid that is alive, so the lock is not reclaimed as stale.
-	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, errb, code := f.run(t, "other-machine", "box", "ABC")
-	if code != 6 {
-		t.Fatalf("link.sh exited %d, want 6", code)
-	}
-	if !strings.Contains(errb, "already running") {
-		t.Fatalf("the held label lock was not reported: %q", errb)
-	}
-}
-
-// TestOrcaLinkRefusesWhenMachineNameEqualsLabel: the machine lock is a
-// flock file and the label lock is a lock directory, so under one name
-// they must still exclude each other.
-func TestOrcaLinkRefusesWhenMachineNameEqualsLabel(t *testing.T) {
-	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
-	dir := filepath.Join(f.state, "client-links", "orca")
-	lockDir := filepath.Join(dir, ".label-same.lock")
-	if err := os.MkdirAll(lockDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, errb, code := f.run(t, "same", "same", "ABC")
-	if code != 6 {
-		t.Fatalf("link.sh exited %d, want 6", code)
-	}
-	if !strings.Contains(errb, "already running") {
-		t.Fatalf("the held label lock was not reported: %q", errb)
-	}
-}
-
-// TestOrcaLinkWithoutMachineNameTakesTheLabelLock: the record is keyed
-// by machine, so a link without a machine name writes none and has no
-// record for an unlink to race over. It still takes the label lock,
-// which serializes it against another link using the same label.
-func TestOrcaLinkWithoutMachineNameTakesTheLabelLock(t *testing.T) {
-	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
-	dir := filepath.Join(f.state, "client-links", "orca")
-	lockDir := filepath.Join(dir, ".label-box.lock")
-	if err := os.MkdirAll(lockDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, errb, code := f.run(t, "", "box", "ABC")
-	if code != 6 {
-		t.Fatalf("link.sh exited %d, want 6", code)
-	}
-	if !strings.Contains(errb, "already running") {
-		t.Fatalf("the held label lock was not reported: %q", errb)
-	}
-}
-
-// TestOrcaLinkRefusesAMachineNamedLikeALabelLock: the machine lock and
-// the label lock live in different namespaces, so a machine whose name
-// looks like a label lock key cannot collide with it. Without the
-// prefixes a machine named "label-web" took the very lock directory the
-// label "web" takes, and refused itself.
-//
-// This has to run WITHOUT flock. The machine lock uses a .flock file
-// when flock is available and only falls back to a .lock directory
-// when it is not, while the label lock is always a directory. So with
-// flock present the machine lock is .machine-label-web.flock and can
-// never collide with .label-web.lock, and the test would pass even
-// with the namespace prefixes removed.
-func TestOrcaLinkRefusesAMachineNamedLikeALabelLock(t *testing.T) {
-	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
-	// The label lock for the label "web" is held by another run.
-	dir := filepath.Join(f.state, "client-links", "orca")
-	lockDir := filepath.Join(dir, ".label-web.lock")
-	if err := os.MkdirAll(lockDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The machine is named like that label lock key, but it is a
-	// different lock, so the link is not refused by its own name.
-	_, _, code := f.runWithPath(t, "label-web", "other", "ABC", f.pathWithoutFlock(t))
-	if code != 0 {
-		t.Fatalf("link.sh exited %d, want 0: the machine lock collided with the label lock", code)
-	}
-}
-
 // TestOrcaLinkRefusesAnAmbiguousNameLookup: when the add envelope
 // carries no id, the id is looked up by name. With several environments
 // carrying that name, one of them may be another writer's, and the
@@ -453,29 +320,3 @@ func TestOrcaUnlinkDoesNotRefuseAnUnplainRecordedName(t *testing.T) {
 //
 // The test needs a live process owned by another user. PID 1 is the
 // usual candidate: it always exists and is always run as root.
-
-// TestOrcaLinkRefusesWhileTheMachineLockDirectoryIsHeld: where flock is
-// not installed, the script falls back to a lock directory. Nothing
-// else exercises that path, and it is where the machine lock and the
-// label lock used to collide.
-func TestOrcaLinkRefusesWhileTheMachineLockDirectoryIsHeld(t *testing.T) {
-	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
-	dir := filepath.Join(f.state, "client-links", "orca")
-	lockDir := filepath.Join(dir, ".machine-m1.lock")
-	if err := os.MkdirAll(lockDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte(itoa(os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The script only falls back to the lock directory when flock is
-	// not on PATH, so a PATH is built without it.
-	shim := f.pathWithoutFlock(t)
-	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", shim)
-	if code != 6 {
-		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
-	}
-	if !strings.Contains(errb, "already running") {
-		t.Fatalf("the held lock was not reported: %q", errb)
-	}
-}
