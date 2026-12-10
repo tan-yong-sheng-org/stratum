@@ -76,18 +76,27 @@ func TestSyncDestinationRejectsConfigPath(t *testing.T) {
 
 // A config_dir destination is the directory an agent's files live in, so
 // it is a valid sync destination, and so is a path under it.
+//
+// The expected value is spelled out for each input, because a prefix
+// check would pass even if the resolution dropped the suffix - which
+// would send the content to the agent's config directory instead of the
+// subdirectory it belongs in.
 func TestSyncDestinationResolvesConfigDir(t *testing.T) {
 	d := &config.Doc{Components: map[string]*config.Component{
 		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigDir: "~/.pi/agent"}},
 	}}
-	for _, dest := range []string{"{target.config_dir}", "{target.config_dir}/hooks"} {
+	cases := map[string]string{
+		"{target.config_dir}":       "~/.pi/agent",
+		"{target.config_dir}/hooks": "~/.pi/agent/hooks",
+	}
+	for dest, want := range cases {
 		c := &config.Component{Name: "pi-hooks", Targets: "pi", Destination: dest}
 		got, err := syncDestination(d, c, "pi")
 		if err != nil {
 			t.Fatalf("%s: %v", dest, err)
 		}
-		if !strings.HasPrefix(got, "~/.pi/agent") {
-			t.Errorf("%s resolved to %q, want a path under ~/.pi/agent", dest, got)
+		if got != want {
+			t.Errorf("%s resolved to %q, want %q", dest, got, want)
 		}
 	}
 }

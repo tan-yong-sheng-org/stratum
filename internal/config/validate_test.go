@@ -391,6 +391,22 @@ mode = "mirror"
 			wantSub: `is a "install" component, not an agent`,
 		},
 		{
+			name: "sync destination names a config file",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.config_path}"
+mode = "mirror"
+`)
+			},
+			wantSub: `{target.config_path}, which is a file; the destination must be a directory`,
+		},
+		{
 			name: "configure lists an unknown agent",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "routing", "component.toml"), `
