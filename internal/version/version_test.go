@@ -52,10 +52,54 @@ func TestValidMatchesTheGrammarParseReads(t *testing.T) {
 	invalid := []string{
 		"1.2", "1.2.3.4", "1.2.3.4-rc1", "banana", "", "1.2.3-",
 		"v1.2.3", "1.2.3+", "-1.2.3", "1.2.3 rc",
+		// A prerelease that ends in a dot is not one the grammar
+		// accepts, so it must not read as a version either.
+		"1.2.3-rc.", "1.2.3-rc..1", "1.2.3-.",
 	}
 	for _, s := range invalid {
 		if Valid(s) {
 			t.Errorf("Valid(%q) = true, want false", s)
+		}
+	}
+}
+
+// A number part may be as long as the grammar allows, and it is
+// compared by value rather than refused. The grammar a client.toml uses
+// accepts any number of digits, so a part that does not fit in an int
+// must not be a version the kit refuses to compare.
+func TestValidAcceptsANumberPartOfAnyLength(t *testing.T) {
+	for _, s := range []string{"1.2026120912.0", "2026120912.1.0", "1.2.123456789012345678"} {
+		if !Valid(s) {
+			t.Errorf("Valid(%q) = false, want true", s)
+		}
+	}
+}
+
+func TestCompareOrdersNumberPartsByValueNotByText(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		// A longer part is the larger one, even when the text sorts
+		// the other way round.
+		{"1.2.10", "1.2.9", 1},
+		{"1.2.9", "1.2.10", -1},
+		{"1.2026120912.0", "1.2026120911.0", 1},
+		{"1.2026120911.0", "1.2026120912.0", -1},
+		// A part of ten digits is larger than any nine-digit one.
+		{"1.1000000000.0", "1.999999999.0", 1},
+		// Leading zeros are the same value.
+		{"1.2.3", "1.2.03", 0},
+		{"1.2.03", "1.2.3", 0},
+		{"1.02.3", "1.2.3", 0},
+	}
+	for _, c := range cases {
+		got, err := Compare(c.a, c.b)
+		if err != nil {
+			t.Fatalf("Compare(%q, %q): %v", c.a, c.b, err)
+		}
+		if got != c.want {
+			t.Errorf("Compare(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
 		}
 	}
 }

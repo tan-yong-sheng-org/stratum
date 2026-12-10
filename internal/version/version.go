@@ -20,8 +20,17 @@ import (
 
 // Parsed is a version split into its parts.
 type Parsed struct {
-	// Num holds the major, minor and patch numbers.
-	Num [3]int
+	// Num holds the major, minor and patch numbers, as the DIGIT
+	// STRINGS they were written as.
+	//
+	// The numbers are kept as text rather than as ints so that a part
+	// of any length is read correctly. The grammar a client.toml uses
+	// accepts any number of digits, and a part that does not fit in an
+	// int is not a version the kit should refuse to compare - a
+	// timestamp-shaped build number is the usual one. Comparing the
+	// text by length and then lexicographically gives the numeric
+	// order without an overflow.
+	Num [3]string
 	// Pre holds the prerelease identifiers, empty when the version
 	// carries no prerelease.
 	Pre []string
@@ -31,7 +40,7 @@ type Parsed struct {
 
 // String renders the version back to text.
 func (p Parsed) String() string {
-	s := fmt.Sprintf("%d.%d.%d", p.Num[0], p.Num[1], p.Num[2])
+	s := fmt.Sprintf("%s.%s.%s", p.Num[0], p.Num[1], p.Num[2])
 	if len(p.Pre) > 0 {
 		s += "-" + strings.Join(p.Pre, ".")
 	}
@@ -95,17 +104,12 @@ func parseAt(t string) (Parsed, int, bool) {
 		for j < len(t) && isDigit(t[j]) {
 			j++
 		}
-		if j == i || j-i > 9 {
-			// A number part longer than nine digits cannot be read
-			// as a number, so the version is not one this package
-			// understands.
+		if j == i {
 			return Parsed{}, 0, false
 		}
-		n := 0
-		for _, c := range t[i:j] {
-			n = n*10 + int(c-'0')
-		}
-		p.Num[k] = n
+		// The part is kept as the digits it was written as, so a part
+		// of any length is read correctly and compared by value.
+		p.Num[k] = t[i:j]
 		i = j
 		if k < 2 {
 			if i >= len(t) || t[i] != '.' {
@@ -127,6 +131,13 @@ func parseAt(t string) (Parsed, int, bool) {
 			p.Pre = append(p.Pre, t[j:k])
 			j = k
 			if j < len(t) && t[j] == '.' {
+				// A dot continues the prerelease only when another
+				// identifier follows it. A trailing dot would make the
+				// version one this package accepts and the grammar a
+				// client.toml uses rejects.
+				if j+1 >= len(t) || !preChar(t[j+1]) {
+					return Parsed{}, 0, false
+				}
 				j++
 				continue
 			}
@@ -174,10 +185,24 @@ func Compare(a, b string) (int, error) {
 	}
 	for i := range pa.Num {
 		if pa.Num[i] != pb.Num[i] {
-			if pa.Num[i] < pb.Num[i] {
-				return -1, nil
+			// The parts are digit strings, so the numeric order is
+			// the longer one first, and equal lengths compare
+			// lexicographically. Leading zeros make the texts differ
+			// while the values match, so they are compared as
+			// numbers: strip them, and treat an empty part as zero.
+			a, b := strings.TrimLeft(pa.Num[i], "0"), strings.TrimLeft(pb.Num[i], "0")
+			if len(a) != len(b) {
+				if len(a) < len(b) {
+					return -1, nil
+				}
+				return 1, nil
 			}
-			return 1, nil
+			if a != b {
+				if a < b {
+					return -1, nil
+				}
+				return 1, nil
+			}
 		}
 	}
 	switch {

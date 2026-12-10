@@ -143,3 +143,113 @@ func TestCheckMinVersionFailsWhenTheBinaryNeverAnswers(t *testing.T) {
 		t.Errorf("detail = %q, want it to say the binary did not answer", got[0].Detail)
 	}
 }
+
+// A bin is a command NAME. A value that carries a path separator would
+// let a plugin point the kit at any file it names, and doctor would run
+// that file, so such a value is refused rather than looked up.
+func TestCheckRefusesABinThatIsAPath(t *testing.T) {
+	dir := t.TempDir()
+	// A file that would print a version if it were ever run.
+	script := "#!/bin/sh\necho 9.9.9\n"
+	if err := os.WriteFile(filepath.Join(dir, "sneaky"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Getenv("PATH")
+	os.Setenv("PATH", dir+string(os.PathListSeparator)+old)
+	t.Cleanup(func() { os.Setenv("PATH", old) })
+
+	for _, bin := range []string{
+		filepath.Join(dir, "sneaky"),
+		"./sneaky",
+		"../sneaky",
+		"sub/sneaky",
+	} {
+		c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+			{ID: "ver", Kind: "min_version", Bin: bin, MinVersion: "1.0.0"},
+		}}
+		got := Check(c)
+		if len(got) != 1 {
+			t.Fatalf("Check(%q) = %+v, want one finding", bin, got)
+		}
+		if got[0].OK {
+			t.Errorf("Check(%q) passed, want it refused", bin)
+		}
+		if !strings.Contains(got[0].Detail, "PATH") {
+			t.Errorf("Check(%q) detail = %q, want it to say the bin must be looked up on PATH", bin, got[0].Detail)
+		}
+	}
+}
+
+// A CLI that prints far more than its version must not make the kit
+// hold the output in memory without a bound, and must fail the check.
+func TestCheckMinVersionFailsWhenTheBinaryPrintsMoreThanTheCap(t *testing.T) {
+	dir := t.TempDir()
+	// The fake prints more than the cap of bytes.
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then head -c 200000 /dev/zero | tr '\\0' 'x'; echo; exit 0; fi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "fakebin-loud"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Getenv("PATH")
+	os.Setenv("PATH", dir+string(os.PathListSeparator)+old)
+	t.Cleanup(func() { os.Setenv("PATH", old) })
+
+	// Shorten the cap so the test does not need a huge output.
+	prev := versionOutputCap
+	versionOutputCap = 1024
+	t.Cleanup(func() { versionOutputCap = prev })
+
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "ver", Kind: "min_version", Bin: "fakebin-loud", MinVersion: "1.0.0"},
+	}}
+	got := Check(c)
+	if len(got) != 1 {
+		t.Fatalf("Check = %+v, want one finding", got)
+	}
+	if got[0].OK {
+		t.Error("a binary that prints more than the cap must fail the check")
+	}
+	if !strings.Contains(got[0].Detail, "more than") {
+		t.Errorf("detail = %q, want it to say the output was over the cap", got[0].Detail)
+	}
+}
+
+// A CLI that leaves a helper holding stdout open must still fail the
+// check within the bound. The direct child is killed at the deadline,
+// but the helper keeps the pipe open, so the wait must not depend on
+// the pipe reaching EOF.
+func TestCheckMinVersionFailsWhenAHelperHoldsStdoutOpen(t *testing.T) {
+	dir := t.TempDir()
+	// The fake starts a helper that holds stdout open for a long time
+	// and then exits, leaving the pipe held by the helper.
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n" +
+		"  (sleep 120) &\n" +
+		"  exit 0\n" +
+		"fi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "fakebin-helper"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Getenv("PATH")
+	os.Setenv("PATH", dir+string(os.PathListSeparator)+old)
+	t.Cleanup(func() { os.Setenv("PATH", old) })
+
+	prev := versionTimeout
+	versionTimeout = 2 * time.Second
+	t.Cleanup(func() { versionTimeout = prev })
+
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "ver", Kind: "min_version", Bin: "fakebin-helper", MinVersion: "1.0.0"},
+	}}
+	done := make(chan []Finding, 1)
+	go func() { done <- Check(c) }()
+	select {
+	case got := <-done:
+		if len(got) != 1 {
+			t.Fatalf("Check = %+v, want one finding", got)
+		}
+		if got[0].OK {
+			t.Error("a binary whose helper holds stdout open must fail the check")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Check did not return: the deadline was not enforced")
+	}
+}

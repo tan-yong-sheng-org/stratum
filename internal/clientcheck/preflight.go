@@ -17,6 +17,8 @@ package clientcheck
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -30,6 +32,15 @@ import (
 //
 // It is a variable so a test can shorten it; nothing else changes it.
 var versionTimeout = 30 * time.Second
+
+// versionOutputCap bounds how much of a --version output the kit reads.
+// A version line is a few bytes, so this is far above any of them: it
+// exists so that a CLI which prints far more than its version - a help
+// dump, a debug log - cannot make the kit hold an unbounded amount of
+// output in memory.
+//
+// It is a variable so a test can shorten it; nothing else changes it.
+var versionOutputCap int64 = 64 * 1024
 
 // Severity of a finding. A blocking finding stops apply; a warning is
 // reported and the link continues.
@@ -72,6 +83,20 @@ func checkOne(p config.ClientPreflight) Finding {
 		severity = Blocking
 	}
 	f := Finding{ID: p.ID, Kind: p.Kind, Severity: severity, OK: true}
+
+	// A bin is a NAME to look up on PATH, not a path to run. A value
+	// that carries a path separator would let a plugin point the kit
+	// at any file it can name, and the file would then be executed by
+	// apply and doctor. Such a value is refused here rather than
+	// passed to the lookup.
+	if strings.ContainsRune(p.Bin, '/') || strings.ContainsRune(p.Bin, os.PathSeparator) {
+		f.OK = false
+		f.Detail = fmt.Sprintf("%s is not a command name; a bin must be looked up on PATH", p.Bin)
+		if p.Reason != "" {
+			f.Detail += " (" + p.Reason + ")"
+		}
+		return f
+	}
 
 	path, err := exec.LookPath(p.Bin)
 	if err != nil {
@@ -116,21 +141,92 @@ func checkOne(p config.ClientPreflight) Finding {
 // prints. The output is read from stdout only: a CLI that prints its
 // version on stderr is not one of the three this kit ships.
 //
-// The call is bounded, so a CLI that never answers fails the check
-// instead of hanging the link or the doctor.
+// The call is bounded in both directions. The output is read through a
+// capped reader, so a CLI that prints far more than its version cannot
+// make the kit hold an unbounded amount of it in memory, and the
+// deadline is enforced against the child AND against a process that
+// outlives it: CommandContext kills only the direct child, so a CLI
+// that leaves a helper holding stdout open would otherwise block the
+// wait forever. The pipe is closed once the deadline passes, which ends
+// the read, and WaitDelay bounds the wait for the child to be reaped.
 func readVersion(path string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), versionTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
+
+	cmd := exec.CommandContext(ctx, path, "--version")
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("%s --version did not answer within %s", path, versionTimeout)
-		}
 		return "", err
 	}
-	p, err := version.Parse(string(out))
+	// A grace period for the child to be reaped after the deadline: the
+	// context kills the child when it ends, and this bounds how long the
+	// wait for it may take afterwards.
+	cmd.WaitDelay = versionTimeout
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+
+	// The read is capped. One byte past the cap is enough to know the
+	// output was over it, and the cap is far above any version line, so
+	// a CLI that prints its version is never affected by it.
+	//
+	// The read runs in its own goroutine because it has to end on its
+	// own: the child may leave a helper holding stdout open, in which
+	// case the read never reaches EOF on its own and only the deadline
+	// can end it.
+	type readResult struct {
+		out []byte
+		err error
+	}
+	reads := make(chan readResult, 1)
+	go func() {
+		out, rerr := io.ReadAll(io.LimitReader(stdout, versionOutputCap+1))
+		reads <- readResult{out: out, err: rerr}
+	}()
+
+	var res readResult
+	timedOut := false
+	select {
+	case res = <-reads:
+	case <-ctx.Done():
+		// The deadline passed. Closing the pipe ends the read, so a
+		// helper that outlives the child cannot hold the kit open.
+		timedOut = true
+		_ = stdout.Close()
+		res = <-reads
+	}
+
+	overCap := int64(len(res.out)) > versionOutputCap
+	if overCap {
+		// The output is over the cap, so the rest of it is not read.
+		// Closing the pipe releases the child, which would otherwise
+		// stay blocked writing into a pipe nobody reads.
+		cancel()
+		_ = stdout.Close()
+	}
+	// Wait runs only after the read has finished: Wait closes the pipe
+	// when the child exits, and a read that is still running would be
+	// cut short by it.
+	waitErr := cmd.Wait()
+
+	if timedOut {
+		return "", fmt.Errorf("%s --version did not answer within %s", path, versionTimeout)
+	}
+	if res.err != nil {
+		return "", res.err
+	}
+	if overCap {
+		// The over-cap case is reported ahead of the wait error: the
+		// child was killed to stop it writing more output, so the
+		// kill is a consequence of the cap, not the fault.
+		return "", fmt.Errorf("%s --version printed more than %d bytes; a version line is expected", path, versionOutputCap)
+	}
+	if waitErr != nil {
+		return "", waitErr
+	}
+	p, err := version.Parse(string(res.out))
 	if err != nil {
-		return "", fmt.Errorf("no X.Y.Z version in %q", strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("no X.Y.Z version in %q", strings.TrimSpace(string(res.out)))
 	}
 	return p.String(), nil
 }
