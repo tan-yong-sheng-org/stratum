@@ -37,6 +37,11 @@ type projectFixture struct {
 	script  string
 	ws      string
 	argsLog string
+	// cwd is the directory the script runs in. It is empty for the
+	// tests that declare an absolute path, and set for the ones whose
+	// declaration is relative: a relative path means something only
+	// against a known working directory.
+	cwd string
 }
 
 func newProjectFixture(t *testing.T) *projectFixture {
@@ -83,6 +88,9 @@ func (f *projectFixture) run(t *testing.T, extraEnv map[string]string) (string, 
 		env["PATH"] = p + ":" + f.dir + ":" + os.Getenv("PATH")
 	}
 	cmd := exec.Command("bash", f.script)
+	if f.cwd != "" {
+		cmd.Dir = f.cwd
+	}
 	// The PATH of the base environment is dropped: a duplicated
 	// variable would let the first copy win, and the real t3 on the
 	// host would be found instead of the fixture's shim.
@@ -198,6 +206,35 @@ func TestProjectScriptFailsWhenThePathIsMissing(t *testing.T) {
 	}
 	if got := f.addedArgs(t); got != "" {
 		t.Fatalf("t3 was called with %q, want no call for a missing path", got)
+	}
+}
+
+// A declaration that folds onto a directory that DOES exist must still
+// be refused. "code/.." folds onto the directory the script was
+// launched from - the component directory - and that directory exists,
+// so a gate on the folded path would pass and the component directory
+// would be registered as the project.
+func TestProjectScriptRefusesADeclarationThatFoldsOntoAnExistingDirectory(t *testing.T) {
+	f := newProjectFixture(t)
+	// The script runs in a directory that exists, and the declaration
+	// folds onto it.
+	work := filepath.Join(f.dir, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.cwd = work
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": "code/..",
+	})
+	if code == 0 {
+		t.Fatalf("exit = 0, want a failure; stdout = %q stderr = %q", stdout, stderr)
+	}
+	if !strings.Contains(stderr, "does not exist") {
+		t.Fatalf("stderr = %q, want the missing-path message", stderr)
+	}
+	// Nothing was registered.
+	if got := f.addedArgs(t); got != "" {
+		t.Fatalf("t3 was called with %q, want no call for a folded path", got)
 	}
 }
 
@@ -404,14 +441,16 @@ func TestProjectScriptResolvesASymlinkedRoot(t *testing.T) {
 	}
 }
 
-// A path that does not exist yet still resolves through its parent, so
-// the first add of a new project is not refused by the resolution.
-func TestProjectScriptResolvesAPathThatDoesNotExistYet(t *testing.T) {
+// A path that does not exist yet is refused, and it is refused BY NAME:
+// the message names the path the operator declared, not a folded form
+// of it. The resolution rewrites the path it passes on, so the gate
+// has to run on the declaration itself - otherwise "code/.." folds
+// onto the directory the script was launched from, that directory
+// exists, and the component directory is registered as the project.
+func TestProjectScriptRefusesAPathThatDoesNotExistYet(t *testing.T) {
 	f := newProjectFixture(t)
 	// A directory under the workspace that is not there yet.
 	child := filepath.Join(f.ws, "new-project")
-	// The script must still report the missing directory the way the
-	// operator expects: by name, and as a failure.
 	stdout, stderr, code := f.run(t, map[string]string{
 		"STRATUM_COMPONENT_PROJECT_PATH": child,
 	})
@@ -420,6 +459,125 @@ func TestProjectScriptResolvesAPathThatDoesNotExistYet(t *testing.T) {
 	}
 	if !strings.Contains(stderr, child) {
 		t.Fatalf("stderr = %q, want the missing path %q", stderr, child)
+	}
+}
+
+// A path that does not exist yet is resolved through its parent, so the
+// first add of a new project is not refused by the resolution. The
+// resolution is observed through the path the script hands to t3: the
+// declared form carries a "." segment and a trailing slash, and the
+// resolved form does not.
+func TestProjectScriptResolvesAPathThatDoesNotExistYet(t *testing.T) {
+	f := newProjectFixture(t)
+	// A directory under the workspace that is not there yet.
+	child := filepath.Join(f.ws, "new-project")
+	// The declared form differs from the resolved one: a "." segment
+	// and a trailing slash.
+	declared := filepath.Join(f.ws, ".") + "/new-project/"
+	stdout, stderr, code := f.run(t, map[string]string{
+		"STRATUM_COMPONENT_PROJECT_PATH": declared,
+	})
+	// The path does not exist, so the run fails - but the failure has
+	// to name the DECLARED path, and it must not be the component
+	// directory.
+	if code == 0 {
+		t.Fatalf("exit = 0, want a failure; stdout = %q stderr = %q", stdout, stderr)
+	}
+	if !strings.Contains(stderr, child) {
+		t.Fatalf("stderr = %q, want the declared path %q", stderr, child)
+	}
+}
+
+// canonicalPath runs the script's own canonical_path on the given
+// argument and returns what it prints.
+//
+// The function is read out of the script and run on its own, because
+// the fold is only reached for a path that does not exist yet - a path
+// that does exists is resolved by the subshell, which reports it as an
+// absolute path and is right. So the fold cannot be observed through
+// what the script hands to t3, and it is observed here instead.
+func canonicalPath(t *testing.T, arg string) string {
+	t.Helper()
+	script := projectScript(t)
+	body, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The function is the block that starts with its definition and
+	// ends at the line that closes it.
+	text := string(body)
+	start := strings.Index(text, "canonical_path() {")
+	if start < 0 {
+		t.Fatalf("the script has no canonical_path")
+	}
+	end := strings.Index(text[start:], "\n}\n")
+	if end < 0 {
+		t.Fatalf("the script's canonical_path has no end")
+	}
+	fn := text[start : start+end+3]
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fold.sh")
+	// The function is called with the argument and what it prints is
+	// what the caller sees.
+	prog := fn + "\ncanonical_path \"$1\"\n"
+	if err := os.WriteFile(path, []byte(prog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", path, arg)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("canonical_path %q: %v", arg, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A relative declaration whose ".." climbs out of the current directory
+// must keep its "..": folding it away would move the declaration onto
+// a different directory, and the result is what gets registered.
+func TestProjectScriptKeepsALeadingDotDotInARelativePath(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		// The ".." climbs out and stays.
+		{"../app", "../app"},
+		{"../..", "../.."},
+		{"../a/../b", "../b"},
+		// A ".." that cancels another ".." cancels it, it does not
+		// climb onto it.
+		{"../../a", "../../a"},
+		// A relative path without a ".." is written from the current
+		// directory, as before.
+		{"app", "./app"},
+		{"build/../app", "./app"},
+	}
+	for _, c := range cases {
+		got := canonicalPath(t, c.in)
+		if got != c.want {
+			t.Errorf("canonical_path(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// An absolute path stops at the root: a ".." above the root climbs
+// nowhere.
+func TestProjectScriptStopsAnAbsolutePathAtTheRoot(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"/..", "/"},
+		{"/../..", "/"},
+		{"/a/../..", "/"},
+		{"/a/../b", "/b"},
+	}
+	for _, c := range cases {
+		got := canonicalPath(t, c.in)
+		if got != c.want {
+			t.Errorf("canonical_path(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

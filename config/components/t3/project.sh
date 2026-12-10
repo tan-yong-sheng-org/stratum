@@ -57,15 +57,32 @@ canonical_path() {
     case "$seg" in
       ""|".") continue ;;
       "..")
-        if [ ${#kept[@]} -gt 0 ]; then
+        if [ ${#kept[@]} -gt 0 ] && [ "${kept[${#kept[@]}-1]}" != ".." ]; then
+          # The ".." climbs onto the segment below it. A segment that
+          # is itself a ".." is not climbed onto: ".." cancels another
+          # "..", it does not cancel it.
           kept=("${kept[@]:0:${#kept[@]}-1}")
+        elif [ "$abs" -eq 1 ]; then
+          # An absolute path stops at the root: a ".." above the root
+          # climbs nowhere.
+          :
+        else
+          # A relative path keeps the "..". Folding it away would move
+          # the declaration onto a different directory - "../app"
+          # would become "./app" - and the path is registered and
+          # reported verbatim, so the wrong project would be named.
+          kept+=("..")
         fi
         ;;
       *) kept+=("$seg") ;;
     esac
   done
   for part in "${kept[@]}"; do
-    res="$res/$part"
+    if [ -z "$res" ]; then
+      res="$part"
+    else
+      res="$res/$part"
+    fi
   done
   if [ -z "$res" ]; then
     # The root, when the path was absolute; the current directory, when
@@ -75,8 +92,15 @@ canonical_path() {
     else
       res="."
     fi
-  elif [ "$abs" -eq 0 ]; then
-    res=".${res}"
+  elif [ "$abs" -eq 1 ]; then
+    # An absolute path is written from the root.
+    res="/$res"
+  elif [ "${kept[0]:-}" != ".." ]; then
+    # A relative path that does not start with ".." is written from the
+    # current directory, so it says so. One that DOES start with ".."
+    # is left alone: "./../app" and "../app" name the same place, and
+    # the shorter one is the declared one.
+    res="./$res"
   fi
   printf '%s\n' "$res"
 }
@@ -134,8 +158,15 @@ esac
 # not. Both give the same answer for a path that has no symlink in it,
 # and the path is checked for existence right after - a project the
 # machine does not have is refused before anything is registered.
+# The path is checked for existence AS DECLARED, before the resolution
+# below rewrites it. The resolution folds "." and ".." segments, and a
+# declaration like "code/.." folds onto the directory the script was
+# launched from - the component directory - which exists. The gate on
+# the folded path would pass and the component directory would be
+# registered as the project, in place of the declared one.
+declared_project_path="$project_path"
 project_path="$(resolve_project_path "$project_path")"
-[ -d "$project_path" ] || fail "project path $project_path does not exist on this machine; create it or drop the project_path declaration"
+[ -d "$declared_project_path" ] || fail "project path $declared_project_path does not exist on this machine; create it or drop the project_path declaration"
 
 add_args=(project add "$project_path")
 if [ -n "${STRATUM_COMPONENT_PROJECT_TITLE:-}" ]; then
