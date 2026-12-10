@@ -412,6 +412,93 @@ func TestOrcaLinkKeepsALockHeldByAnotherUserUnderHidepid(t *testing.T) {
 	}
 }
 
+// A lock with NO user id - an older lock, written before the uid was
+// recorded - is the one case hidepid reaches: the foreign pid is hidden
+// from ps, so it looks gone and the lock is taken over as stale.
+//
+// This is the case the hiding ps shim exists for, so the shim has to
+// answer for the caller's own pid. A shim that compared against its own
+// $$ failed every -p, including `ps -p $$` inside link.sh, and the script
+// then took the "process table cannot be read" branch: the hidepid case
+// was never simulated, and this test passed without any ps shim at all.
+func TestOrcaLinkTakesOverAnOlderLockUnderHidepid(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".machine-m1.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A pid that is certainly gone as far as ps is concerned: the
+	// maximum pid is far below this. No uid file: this is an older lock.
+	if err := os.WriteFile(filepath.Join(lockDir, "pid"), []byte("4194304"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", f.pathWithHidingPs(t))
+	if code != 0 {
+		t.Fatalf("link.sh exited %d, want 0: %q", code, errb)
+	}
+	if strings.Contains(errb, "process table cannot be read") {
+		t.Fatalf("the hiding ps was read as a process table that cannot answer: %q", errb)
+	}
+	if strings.Contains(errb, "already running") {
+		t.Fatalf("the stale lock was left alone: %q", errb)
+	}
+	// The lock is gone: the stale one was renamed away, a fresh one was
+	// written in its place, and the script released it on the way out.
+	// A lock left alone would still be there.
+	if _, err := os.Stat(lockDir); !os.IsNotExist(err) {
+		t.Fatalf("the stale lock was not taken over: %v", err)
+	}
+	// The pairing code was spent on a fresh registration, which is the
+	// point of taking the stale lock over.
+	sawAdd := false
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment add") {
+			sawAdd = true
+		}
+	}
+	if !sawAdd {
+		t.Fatal("link.sh did not register an environment after taking the stale lock over")
+	}
+}
+
+// A lock with no pid is left alone, and the operator is told which
+// directory to look at.
+//
+// The pid is written right after mkdir, so a missing pid means either a
+// run that is mid-acquire or an older lock - neither is proof that the
+// owner is gone. The message must not say "wait for it to finish":
+// there is no pid to wait for, so the run may never finish, and the
+// operator has to look at the directory.
+func TestOrcaLinkNamesALockThatHasNoPid(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[]}}`)
+	dir := filepath.Join(f.state, "client-links", "orca")
+	lockDir := filepath.Join(dir, ".machine-m1.lock")
+	if err := os.MkdirAll(lockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// No pid file at all: the lock was made by a run that died before
+	// it wrote one, or by an older lock format.
+	_, errb, code := f.runWithPath(t, "m1", "box", "ABC", f.pathWithoutFlock(t))
+	if code != 6 {
+		t.Fatalf("link.sh exited %d, want 6: %q", code, errb)
+	}
+	if !strings.Contains(errb, "has no pid") {
+		t.Fatalf("the pid-less lock was not reported as such: %q", errb)
+	}
+	if !strings.Contains(errb, lockDir) {
+		t.Fatalf("the message does not name the lock directory: %q", errb)
+	}
+	if strings.Contains(errb, "wait for it to finish") {
+		t.Fatalf("the failure told the operator to wait for a lock with no owner: %q", errb)
+	}
+	for _, call := range f.callsMade(t) {
+		if strings.Contains(call, "environment add") {
+			t.Fatalf("link.sh registered an environment against a held lock: %q", call)
+		}
+	}
+}
+
 // A lock held by another user is left alone even when the process table
 // cannot see that user's processes.
 //

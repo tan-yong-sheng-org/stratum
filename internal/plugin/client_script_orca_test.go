@@ -10,11 +10,48 @@ import (
 	"testing"
 )
 
-// TestOrcaLinkRefusesARelinkWithoutSpendingTheCode: the pairing code is
+// TestOrcaLinkKeepsTheExistingEnvironmentOnARelink checks that a
+// relink does not register a second environment. The pairing code is
+// single use, and the CLI refuses a second add against a host that is
+// already paired - so the add would spend the code and get nothing.
+//
+// The environment that is already there is kept, and the record names
+// it, so a later unlink still finds it.
+func TestOrcaLinkKeepsTheExistingEnvironmentOnARelink(t *testing.T) {
+	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-1","name":"box"}]}}`)
+	rec := filepath.Join(f.state, "client-links", "orca", "m1.json")
+	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A record with no id: the environment was found by name. The relink
+	// still succeeds, and the record it writes names the environment.
+	if err := os.WriteFile(rec, []byte(`{"name":"box","machine":"m1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := f.run(t, "m1", "box", "SECRETCODE")
+	if code != 0 {
+		t.Fatalf("link.sh exited %d, want 0: %q", code, errb)
+	}
+	for _, c := range f.callsMade(t) {
+		if strings.Contains(c, "environment add") {
+			t.Fatalf("the pairing code was spent on an already-linked host: %q", c)
+		}
+	}
+	got := f.record(t, "m1")
+	if !strings.Contains(got, "env-1") {
+		t.Fatalf("the record does not name the linked environment: %q", got)
+	}
+}
+
+// TestOrcaLinkAcceptsARelinkWithoutSpendingTheCode: the pairing code is
 // single use, and `environment add` spends it even when the host
-// refuses. A host that is already linked must be refused before the
-// add, so the code survives and the environment is kept.
-func TestOrcaLinkRefusesARelinkWithoutSpendingTheCode(t *testing.T) {
+// refuses. A host that is already linked must not spend it.
+//
+// The relink is a SUCCESS, not a failure. The kit folds the client's
+// link script into the link hash, so an edited link.sh invalidates the
+// link and runs this script again for every already-linked host. Failing
+// there would break the apply of a host whose link is in fact fine.
+func TestOrcaLinkAcceptsARelinkWithoutSpendingTheCode(t *testing.T) {
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-1","name":"box"}]}}`)
 	rec := filepath.Join(f.state, "client-links", "orca", "m1.json")
 	if err := os.MkdirAll(filepath.Dir(rec), 0o755); err != nil {
@@ -23,17 +60,21 @@ func TestOrcaLinkRefusesARelinkWithoutSpendingTheCode(t *testing.T) {
 	if err := os.WriteFile(rec, []byte(`{"environment_id":"env-1","name":"box","machine":"m1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, errb, code := f.run(t, "m1", "box", "SECRETCODE")
-	if code != 6 {
-		t.Fatalf("link.sh exited %d, want 6", code)
+	out, errb, code := f.run(t, "m1", "box", "SECRETCODE")
+	if code != 0 {
+		t.Fatalf("link.sh exited %d, want 0: %q", code, errb)
 	}
-	if !strings.Contains(errb, "already linked") {
-		t.Fatalf("the refusal does not say the host is already linked: %q", errb)
+	if !strings.Contains(out, "already linked") {
+		t.Fatalf("the relink did not say the host was already linked: %q", out)
 	}
 	for _, c := range f.callsMade(t) {
 		if strings.Contains(c, "environment add") {
 			t.Fatalf("the pairing code was spent on an already-linked host: %q", c)
 		}
+	}
+	// The record still names the environment, so unlink.sh can find it.
+	if got := f.record(t, "m1"); !strings.Contains(got, "env-1") {
+		t.Fatalf("the record does not name the linked environment: %q", got)
 	}
 }
 

@@ -215,7 +215,16 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
       return 0
     fi
     pid="$(cat "$ld/pid" 2>/dev/null)"
-    [ -n "$pid" ] || return 1
+    if [ -z "$pid" ]; then
+      # A lock with no pid is left alone: the pid is written right after
+      # mkdir, so a missing pid means either a run that is mid-acquire or
+      # an older lock, and neither is proof that the owner is gone. The
+      # directory is named, because "wait for it to finish" would be a
+      # lie here: there is no pid to wait for, so the run may never
+      # finish. The operator has to look at the directory.
+      echo "LINK_FAIL: the lock $ld has no pid, so its owner cannot be judged gone; it is left alone. Remove $ld if that run is gone." >&2
+      exit 6
+    fi
     # A lock held by another user is left alone. The owner wrote its
     # user id next to the pid, so this is decidable without the
     # process table - which is the point: a /proc mounted with hidepid
@@ -433,6 +442,11 @@ IFS="$(printf '\t')" read -r ACTION EXISTING_ID EXISTING_NAME <<EOF
 $DECISION
 EOF
 
+# Set when the host is already linked: the environment is kept and only
+# the record is written. The add is skipped, so the pairing code is not
+# spent.
+RECORD_ONLY=0
+
 case "$ACTION" in
   conflict)
     echo "LINK_FAIL: the name '$LABEL' is already used by another Orca server (environment '${EXISTING_NAME:-unnamed}', id '${EXISTING_ID:-unknown}'); choose another label" >&2
@@ -450,9 +464,32 @@ case "$ACTION" in
     exit 6
     ;;
   already)
-    echo "LINK_FAIL: this host is already linked in Orca as '${EXISTING_NAME:-$EXISTING_ID}'. Its environment was kept, and the pairing code was not used." >&2
-    echo "    Remove the existing environment in Orca, then retry the Stratum link." >&2
-    exit 6
+    # This host is already linked in Orca. That is a SUCCESS, not a
+    # failure: the link the operator asked for exists, and the pairing
+    # code was not spent - the environment already points at this host.
+    #
+    # It has to be a success because the link is re-run whenever the
+    # client's link script changes: the kit folds the script into the
+    # link hash, so an edited link.sh invalidates the link and runs this
+    # script again. Refusing here would make every such edit fail the
+    # apply of every already-linked host, over a link that is in fact
+    # fine.
+    #
+    # The environment is kept as it is. Re-registering it would spend a
+    # second pairing code on a host that is already paired, which the
+    # CLI refuses anyway - and the refusal costs the code.
+    ENV_ID="$EXISTING_ID"
+    ENV_ID_FROM_ENVELOPE=0
+    RECORD_ONLY=1
+    if [ -z "$ENV_ID" ]; then
+      # The environment was found by name, and it carries no id. The
+      # link is fine - it points at this host - but a record without an
+      # id cannot be selected for removal, so unlink.sh would have to
+      # match by name. That is a weaker guarantee: the name is unique
+      # in Orca today, but it is the operator's to reuse. Say so
+      # rather than writing a record that pretends to be precise.
+      echo "    [note] the linked Orca environment carries no id; the record will name it, and unlink will match it by name" >&2
+    fi
     ;;
   add) ;;
   *)
@@ -470,6 +507,10 @@ esac
 # variable or stdin form. The code is therefore visible in the process list
 # for the moment the command runs. That is accepted: the command runs on
 # the operator's own machine, and the code is never echoed into the output.
+#
+# The add itself is skipped when the host is already linked: the
+# environment exists and points at this host, so registering it again
+# would spend a second pairing code on a host the CLI refuses anyway.
 env_id() {  # $1 = JSON envelope
   printf '%s' "$1" | python3 -c '
 import json, sys
@@ -520,6 +561,14 @@ except Exception:
 print(((d.get("error") or {}).get("message")) or "")
 ' 2>/dev/null
 }
+
+if [ "$RECORD_ONLY" -eq 1 ]; then
+  # Already linked: the environment exists and points at this host, so
+  # the add is skipped entirely. Calling it would spend a second
+  # pairing code on a host the CLI refuses anyway, and the refusal
+  # costs the code.
+  echo "    [ok] this host is already linked in Orca as '$LABEL' ($ENV_ID); the pairing code was not used"
+else
 
 ADD_OUT="$("$ORCA_BIN" 9>&- environment add --name "$LABEL" --pairing-code "$PAIR_URL" --json 2>/dev/null)"
 ADD_RC=$?
@@ -617,6 +666,8 @@ fi
 
 echo "    [ok] registered Orca environment '$LABEL' ($ENV_ID)"
 
+fi
+
 # --- 5. record the link ------------------------------------------------------
 #
 # Write-then-rename: a crash mid-write must not leave a truncated record
@@ -673,6 +724,13 @@ PY
         echo "LINK_FAIL: the environment was registered, but its link record could not be saved; the new environment was left in place" >&2
         echo "    [warn] remove the Orca environment $ENV_ID by hand" >&2
       fi
+    elif [ "$RECORD_ONLY" -eq 1 ]; then
+      # The host was already linked. The environment was NOT registered
+      # by this run, so it is not this run's to remove: removing it
+      # would break a link the operator did not ask to break. The
+      # environment stays; only the record is missing.
+      echo "LINK_FAIL: this host is linked in Orca as '$LABEL', but its link record could not be saved; the existing environment was left in place" >&2
+      echo "    [warn] unlink will match the environment by name; save the record by hand if you can" >&2
     else
       echo "LINK_FAIL: the environment was registered, but its link record could not be saved; it was left in place" >&2
       echo "    [warn] remove the Orca environment '$LABEL' by hand" >&2

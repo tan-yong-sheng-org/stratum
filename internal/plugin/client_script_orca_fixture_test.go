@@ -282,13 +282,20 @@ func (f *orcaFixture) pathWithHidingPs(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	// ps answers for its OWN pid and for no other, which is what a
-	// hidepid /proc looks like to a process that is not root.
+	// ps answers for the CALLING shell's own pid and for no other, which
+	// is what a hidepid /proc looks like to a process that is not root.
+	//
+	// The caller's pid is $PPID, not $$: $$ in this shim is the shim's
+	// own pid, so comparing against it made every -p answer "no such
+	// process" - including `ps -p $$` inside link.sh, which is how the
+	// scripts tell "the process is gone" from "the process table cannot
+	// answer". With the shim always failing, the scripts took the
+	// cannot-answer branch and the hidepid case was never simulated.
 	hiding := "#!/bin/sh\n" +
 		"case \"$1\" in\n" +
 		"  -p)\n" +
 		"    shift\n" +
-		"    [ \"$1\" = \"$$\" ] && exit 0\n" +
+		"    [ \"$1\" = \"$PPID\" ] && exit 0\n" +
 		"    exit 1\n" +
 		"esac\n" +
 		"exit 0\n"

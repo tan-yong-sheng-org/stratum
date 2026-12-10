@@ -87,7 +87,16 @@ lock_one() {  # $1 = key, $2 = "flock" or "dir", $3 = name shown in messages
       return 0
     fi
     pid="$(cat "$ld/pid" 2>/dev/null)"
-    [ -n "$pid" ] || return 1
+    if [ -z "$pid" ]; then
+      # A lock with no pid is left alone: the pid is written right after
+      # mkdir, so a missing pid means either a run that is mid-acquire or
+      # an older lock, and neither is proof that the owner is gone. The
+      # directory is named, because "wait for it to finish" would be a
+      # lie here: there is no pid to wait for, so the run may never
+      # finish. The operator has to look at the directory.
+      echo "UNLINK_FAIL: the lock $ld has no pid, so its owner cannot be judged gone; it is left alone. Remove $ld if that run is gone." >&2
+      exit 6
+    fi
     # A lock held by another user is left alone. The owner wrote its
     # user id next to the pid, so this is decidable without the
     # process table - which is the point: a /proc mounted with hidepid
