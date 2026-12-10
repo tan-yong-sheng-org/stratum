@@ -238,11 +238,22 @@ func systemdRemoveStaleDropinsScript(units []systemdUnit) string {
 	// A prior unit that is not in the current set loses its drop-in.
 	// The names come from the state file, which a local user can edit,
 	// so each is checked before it is spliced into a command.
+	//
+	// The comparison is by whole name, line by line. A substring test
+	// would keep the drop-in of a removed unit whose name is part of a
+	// current one - "app.service" is part of "myapp.service" - and that
+	// drop-in keeps injecting a fresh secret through EnvironmentFile.
 	sb.WriteString("for name in $prior; do\n")
-	sb.WriteString("  case \"$current\" in\n")
-	sb.WriteString("    *\"$name\"*) continue ;;\n")
-	sb.WriteString("  esac\n")
-	sb.WriteString("  if printf '%s' \"$name\" | grep -Eq '^[A-Za-z0-9_.@-]+\\\\.service$'; then\n")
+	sb.WriteString("  wired=\"\"\n")
+	sb.WriteString("  for cur in $current; do\n")
+	sb.WriteString("    if [ \"$cur\" = \"$name\" ]; then wired=\"1\"; break; fi\n")
+	sb.WriteString("  done\n")
+	sb.WriteString("  if [ -n \"$wired\" ]; then continue; fi\n")
+	// The name is checked against the unit-name grammar before it is
+	// used. The pattern is written for the shell's ERE, so the dot is
+	// escaped ONCE: a doubled backslash would put a literal backslash
+	// in the pattern, and the pattern would then match nothing.
+	sb.WriteString("  if printf '%s' \"$name\" | grep -Eq '^[A-Za-z0-9_.-]*\\.service$'; then\n")
 	sb.WriteString("    rm -f \"$HOME/.config/systemd/user/$name.d/stratum-env.conf\"\n")
 	sb.WriteString("    rmdir \"$HOME/.config/systemd/user/$name.d\" 2>/dev/null || true\n")
 	sb.WriteString("  fi\n")

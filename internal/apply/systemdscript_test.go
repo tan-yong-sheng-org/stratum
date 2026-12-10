@@ -573,3 +573,54 @@ exit 0
 	m := config.Machine{Origin: &instance}
 	return d, m, calls
 }
+
+// The stale-unit removal is a script that runs on the target, so the
+// test runs it there too: it reads the prior record from the state
+// file and removes the drop-ins of the units the config no longer names.
+//
+// A removed unit whose name is part of a wired one must still lose its
+// drop-in. A substring test would keep it, and the drop-in keeps
+// injecting a fresh secret through EnvironmentFile.
+func TestSystemdRemoveStaleDropinsScriptRemovesOnlyTheUnwiredUnits(t *testing.T) {
+	home := t.TempDir()
+	// The prior record names three units: one that stays wired, one
+	// that is removed, and one whose name is PART OF the wired unit's
+	// name.
+	prior := []systemdUnit{
+		{name: "myapp.service"},
+		{name: "gone.service"},
+		{name: "app.service"},
+	}
+	prepareSystemdMachine(t, home, "TOKEN=\"v\"\n", prior)
+	stateDir := filepath.Join(home, kitLandingDir)
+	if err := os.WriteFile(filepath.Join(stateDir, kitSystemdStateFile),
+		[]byte(`{"units":["myapp.service","gone.service","app.service"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The apply wires only myapp.service.
+	script := systemdRemoveStaleDropinsScript([]systemdUnit{{name: "myapp.service"}})
+	if script == "" {
+		t.Fatal("the removal script is empty")
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the removal script failed: %v:\n%s", err, out)
+	}
+
+	// The wired unit keeps its drop-in.
+	if _, err := os.Stat(filepath.Join(home, systemdDropinPath("myapp.service"))); err != nil {
+		t.Errorf("the wired unit lost its drop-in: %v", err)
+	}
+	// The removed unit loses its drop-in.
+	if _, err := os.Stat(filepath.Join(home, systemdDropinPath("gone.service"))); !os.IsNotExist(err) {
+		t.Errorf("the stale unit kept its drop-in: %v", err)
+	}
+	// The unit whose name is part of the wired unit's name also loses
+	// its drop-in: the comparison is by whole name, so "app.service"
+	// is not the same unit as "myapp.service".
+	if _, err := os.Stat(filepath.Join(home, systemdDropinPath("app.service"))); !os.IsNotExist(err) {
+		t.Errorf("the stale unit kept its drop-in: %v", err)
+	}
+}
