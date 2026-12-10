@@ -70,12 +70,12 @@ func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 		return fmt.Errorf("push %s: %w", kitSystemdEnvFile, err)
 	}
 
-	// Units the kit wired before that the config no longer names. Their
-	// drop-ins go, or they would point at an env file this apply does
-	// not write.
-	prior := readSystemdState(mc)
-
-	script := systemdApplyScript(prior, units, remoteTmp)
+	// The prior state is read ON THE TARGET, inside the same script
+	// that writes it. Reading it here, over a separate round trip,
+	// would leave a window: two applies that overlap can both read
+	// the same record and then each write its own, so a unit the
+	// first one wired is forgotten and its drop-in is never removed.
+	script := systemdApplyScript(units, remoteTmp)
 	if err := mc.exec(script, nil); err != nil {
 		return fmt.Errorf("install systemd environment: %w", err)
 	}
@@ -95,11 +95,14 @@ func applySystemdEnv(mc *ctx, comps []*config.Component, runDir string) error {
 // same apply just wrote with fresh secret values - which is exactly
 // what dropping the unit was meant to stop.
 //
-// The prior state is what the kit wired last time; the units it names
-// but this apply does not are the stale ones.
-func systemdApplyScript(prior systemdState, units []systemdUnit, remoteTmp string) string {
+// The prior state is read by the script itself, from the state file
+// the kit keeps on the machine, so the read, the removal of stale
+// drop-ins, the install, and the write of the new record are one
+// sequence on the target. Two applies that overlap on the machine can
+// no longer interleave a read with another apply's write.
+func systemdApplyScript(units []systemdUnit, remoteTmp string) string {
 	return systemdEnvInstallScript(remoteTmp) +
-		systemdRemoveDropinsScript(unitsNotIn(prior.Units, units)) +
+		systemdRemoveStaleDropinsScript(units) +
 		systemdInstallScript(units) +
 		systemdStateWriteScript(units)
 }
@@ -205,6 +208,46 @@ func systemdStateWriteScript(units []systemdUnit) string {
 		"cat > \"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\" <<'STRATUM_EOF'\n" +
 		string(data) + "\nSTRATUM_EOF\n" +
 		"chmod 600 \"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\"\n"
+}
+
+// systemdRemoveStaleDropinsScript renders the script that removes the
+// drop-ins of units the config no longer names. The prior units are
+// read from the state file ON THE TARGET, in the same script that
+// installs the new drop-ins and writes the new record, so the whole
+// read-decide-write sequence is one sequence on the machine.
+//
+// A concurrent apply that runs the same sequence at the same time can
+// still interleave, but the window is one script, not a round trip:
+// the state file is read and written by the same process.
+func systemdRemoveStaleDropinsScript(units []systemdUnit) string {
+	if len(units) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("state=\"$HOME/" + kitLandingDir + "/" + kitSystemdStateFile + "\"\n")
+	// The prior unit names, one per line. The state file is the kit's
+	// own record: a single JSON object with a "units" array of plain
+	// names, which this script wrote itself.
+	sb.WriteString("prior=\"$(sed -n 's/.*\"units\":\\[\\(.*\\)\\].*/\\1/p' \"$state\" 2>/dev/null | tr ',' '\\n' | sed 's/[\" ]//g')\"\n")
+	// The units this apply wires, one per line, from the plan.
+	sb.WriteString("current=\"$(cat <<'STRATUM_UNITS'\n")
+	for _, u := range units {
+		sb.WriteString(u.name + "\n")
+	}
+	sb.WriteString("STRATUM_UNITS\n)\"\n")
+	// A prior unit that is not in the current set loses its drop-in.
+	// The names come from the state file, which a local user can edit,
+	// so each is checked before it is spliced into a command.
+	sb.WriteString("for name in $prior; do\n")
+	sb.WriteString("  case \"$current\" in\n")
+	sb.WriteString("    *\"$name\"*) continue ;;\n")
+	sb.WriteString("  esac\n")
+	sb.WriteString("  if printf '%s' \"$name\" | grep -Eq '^[A-Za-z0-9_.@-]+\\\\.service$'; then\n")
+	sb.WriteString("    rm -f \"$HOME/.config/systemd/user/$name.d/stratum-env.conf\"\n")
+	sb.WriteString("    rmdir \"$HOME/.config/systemd/user/$name.d\" 2>/dev/null || true\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("done\n")
+	return sb.String()
 }
 
 // unitsNotIn returns the units in all that are not in keep.

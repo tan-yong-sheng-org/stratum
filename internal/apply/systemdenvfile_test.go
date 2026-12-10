@@ -42,16 +42,24 @@ func TestSystemdEnvFileQuotesSpecialValues(t *testing.T) {
 	}
 	names := []string{"PLAIN", "SPACED", "QUOTED", "DOLLAR", "BACK", "EMPTY", "SEMI", "HASH"}
 	content := systemdEnvFile(values, names)
-	for _, name := range names {
-		if !strings.Contains(content, name+"=") {
-			t.Errorf("systemd env file is missing %s:\n%s", name, content)
-		}
+	// Every value is double-quoted, with a backslash, a double quote,
+	// and a dollar sign escaped inside the quotes. The encoding is
+	// checked for EVERY variable, not only the ones that look
+	// special: a regression that corrupts BACK, EMPTY, SEMI, HASH, or
+	// PLAIN must fail here too.
+	want := map[string]string{
+		"PLAIN":  `PLAIN="value"` + "\n",
+		"SPACED": `SPACED="has space"` + "\n",
+		"QUOTED": `QUOTED="has\"quote"` + "\n",
+		"DOLLAR": `DOLLAR="has\$dollar"` + "\n",
+		"BACK":   `BACK="has\\backslash"` + "\n",
+		"EMPTY":  `EMPTY=""` + "\n",
+		"SEMI":   `SEMI="a;b"` + "\n",
+		"HASH":   `HASH="a#b"` + "\n",
 	}
-	// Every value is single-quoted, so a value with a space or a quote is
-	// one value and not two.
-	for _, want := range []string{`SPACED="has space"`, `QUOTED="has\"quote"`, `DOLLAR="has\$dollar"`} {
-		if !strings.Contains(content, want) {
-			t.Errorf("systemd env file missing %q:\n%s", want, content)
+	for _, name := range names {
+		if !strings.Contains(content, want[name]) {
+			t.Errorf("systemd env file missing the assignment for %s:\nwant %q\nin:\n%s", name, want[name], content)
 		}
 	}
 }
@@ -86,10 +94,16 @@ func TestSystemdEnvFileKeepsANewlineInTheValue(t *testing.T) {
 	}
 }
 
-func TestSystemdEnvFileIsSortedByName(t *testing.T) {
+// systemdEnvFile writes the names in the order it is given; the
+// caller sorts them. The test passes them UNSORTED, so it proves the
+// file follows the given order rather than the map's.
+func TestSystemdEnvFileWritesTheGivenOrder(t *testing.T) {
 	values := map[string]string{"B": "2", "A": "1", "C": "3"}
-	content := systemdEnvFile(values, []string{"A", "B", "C"})
-	want := "A=\"1\"\nB=\"2\"\nC=\"3\"\n"
+	// The names are given UNSORTED: the test is that systemdEnvFile
+	// writes them in the order it is given, and the caller sorts.
+	// Passing them already sorted would prove nothing.
+	content := systemdEnvFile(values, []string{"C", "A", "B"})
+	want := "C=\"3\"\nA=\"1\"\nB=\"2\"\n"
 	if content != want {
 		t.Errorf("systemd env file = %q, want %q", content, want)
 	}

@@ -158,6 +158,47 @@ func TestSystemdInstallScriptRestartsOnlyWhenTheDropinChanged(t *testing.T) {
 	assertShellSyntax(t, script)
 }
 
+// A drop-in that changed on disk is a change, and the unit restarts.
+//
+// The text-inspection test above proves the script HAS the comparison;
+// this one runs it. The env file is unchanged (the env-file step is not
+// part of this script), but the drop-in on disk differs from what the
+// script writes, so `changed` must become 1 and the owned unit must
+// restart. A regression that stops treating a drop-in-only change as
+// changed would pass the text test and fail here.
+func TestSystemdInstallScriptRestartsOnAChangedDropin(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	// The env file is already the NEW one, so only the drop-in on disk
+	// differs from what the script writes.
+	prepareSystemdMachine(t, home, "TOKEN=\"same\"\n", units)
+	// A differing drop-in: the comparison must see a change.
+	dropin := filepath.Join(home, systemdDropinPath("a.service"))
+	if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := systemdInstallScript(units)
+
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("script failed: %v:\n%s", err, out)
+	}
+	b, _ := os.ReadFile(logPath)
+	if !strings.Contains(string(b), "restart a.service") {
+		t.Errorf("a changed drop-in did not restart the unit; systemctl log:\n%s", b)
+	}
+}
+
 // A restart that failed has to be tried again by the next apply. The
 // restart only runs when a file changed, so a failure swallowed here
 // would never be retried: the service would keep its old environment
@@ -287,13 +328,19 @@ func TestTeardownRemovesDropinsAndFiles(t *testing.T) {
 // A unit the kit wired before but the config no longer names keeps a
 // drop-in pointing at an env file the kit no longer writes. That
 // drop-in fails the unit on its next start, so the apply removes it.
+//
+// The prior record is read ON THE TARGET, inside the same script that
+// installs the new drop-ins and writes the new record: two applies
+// that overlap can no longer interleave a read with another apply's
+// write.
 func TestSystemdApplyScriptRemovesStaleUnits(t *testing.T) {
 	script := systemdApplyScript(
-		systemdState{Units: []string{"kept.service", "gone.service"}},
 		[]systemdUnit{{name: "kept.service", restart: true}},
 		"/tmp/stratum-x/secrets/systemd.env")
-	if !strings.Contains(script, systemdDropinPath("gone.service")) {
-		t.Errorf("the script does not remove the stale drop-in:\n%s", script)
+	// The script reads the prior record from the state file on the
+	// target, not from a value the plan captured earlier.
+	if !strings.Contains(script, kitSystemdStateFile) {
+		t.Errorf("the script does not read the state file:\n%s", script)
 	}
 	// The unit that is still wired keeps its drop-in.
 	if !strings.Contains(script, systemdDropinPath("kept.service")) {
@@ -308,7 +355,7 @@ func TestSystemdApplyScriptRemovesStaleUnits(t *testing.T) {
 	// stays in the manager's memory: the unit keeps its old
 	// EnvironmentFile= and, on its next start, reads the env file this
 	// same apply just wrote with fresh secret values.
-	removal := strings.Index(script, systemdDropinPath("gone.service"))
+	removal := strings.Index(script, "rm -f \"$HOME/.config/systemd/user/$name.d/stratum-env.conf\"")
 	reload := strings.Index(script, "daemon-reload")
 	if removal < 0 || reload < 0 || removal > reload {
 		t.Errorf("the stale drop-in is not removed before the manager reload:\n%s", script)
