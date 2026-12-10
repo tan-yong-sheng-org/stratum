@@ -96,7 +96,7 @@ preview_visibility() {
   out="team"
   api GET "/sandbox/instances/$id/preview-links"
   if [ "$API_CODE" = "200" ]; then
-    out="$(python3 - "$API_BODY_FILE" "$SANDSCALE_PREVIEW_PUBLIC" <<'PY'
+    out="$(python3 - "$API_BODY_FILE" "${SANDSCALE_PREVIEW_PUBLIC:-}" <<'PY'
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
