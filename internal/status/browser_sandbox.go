@@ -48,10 +48,17 @@ const t3BrowserSandboxCheck = `[ "$(uname -s)" = Linux ] || exit 0; [ "$(cat /pr
 // remedy. The install script treats the setup as best-effort, so the
 // status side must not call the same condition a broken host - a host
 // without passwordless sudo could never clear the failure.
+//
+// An ADVISORY probe is a claim about a HOST THAT IS HEALTHY: the note it
+// produces says everything on the host works and one extra thing is
+// missing. A probe that could not RUN proves no such thing - the host
+// might be unreachable, the origin might be misconfigured, the command
+// might be missing. So an execution error is an ordinary failure, and
+// only the confirmed blocked result is advisory.
 func t3BrowserSandboxProbe(script, machine string, env map[string]string) Probe {
 	code, err := runOrigin(script, []string{"exec", machine, "--", "bash", "-lc", t3BrowserSandboxCheck}, env)
 	if err != nil {
-		return Probe{Component: "t3 browser sandbox", OK: false, Advisory: true,
+		return Probe{Component: "t3 browser sandbox", OK: false,
 			Command: "browser sandbox check (" + err.Error() + ")"}
 	}
 	command := "browser sandbox configured"

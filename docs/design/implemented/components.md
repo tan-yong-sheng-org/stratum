@@ -383,13 +383,18 @@ understand that form and collapses the newline, so a multi-line script
 arrives as one mangled word and every host reads as blocked. A single line
 survives the join under every shell.
 
-The sandbox probe is ADVISORY, not a mandatory probe. The setup is
-best-effort by contract, so a host without passwordless sudo still gets a
-working T3 server, just without the browser: reporting that as a failed
-probe would call a successfully-deployed host broken, and the operator
-could not clear it without passwordless sudo. A blocked sandbox is a Note
+The sandbox probe is ADVISORY when it CONFIRMS the sandbox is blocked, not
+when it fails to run. The setup is best-effort by contract, so a host
+without passwordless sudo still gets a working T3 server, just without
+the browser: reporting that as a failed probe would call a
+successfully-deployed host broken, and the operator could not clear it
+without passwordless sudo. A blocked sandbox is a Note
 ("degraded: t3 browser sandbox ...") that names the remedy, so the gap is
 visible before a user opens a browser tab, and the machine's own state and
-the report's Problems stay clean. `stratum doctor` stays config-level and
-does not reach the host; the kit-version check already flags a host applied
-before this step existed as behind.
+the report's Problems stay clean. An advisory note is a claim that the
+host is healthy and one capability is missing, so a probe that could not
+RUN at all (the host unreachable, the origin misconfigured) is an
+ordinary failure instead - it proves no such thing about the host.
+`stratum doctor` stays config-level and does not reach the host; the
+kit-version check already flags a host applied before this step existed as
+behind.

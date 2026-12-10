@@ -57,11 +57,15 @@ fi
 # security-relevant state is reverted.
 APPARMOR_PROFILE="/etc/apparmor.d/t3-chrome-headless-shell"
 if [ -f "$APPARMOR_PROFILE" ]; then
+  # Unload BEFORE removing the file: apparmor_parser -R reads the
+  # profile out of that path to know which profiles to remove, so with
+  # the file already gone it exits non-zero with "file not found" and
+  # the loaded policy stays in the kernel. A host would keep the
+  # relaxed restriction until reboot.
+  if ! sudo apparmor_parser -R "$APPARMOR_PROFILE" >/dev/null 2>&1; then
+    echo "    [WARN] could not unload $APPARMOR_PROFILE; the kernel may keep the relaxed user-namespace restriction until reboot" >&2
+  fi
   if sudo rm -f "$APPARMOR_PROFILE" 2>/dev/null; then
-    # Unload the profile too: removing the file leaves the loaded policy
-    # in the kernel until the next reload, so a host would keep the relaxed
-    # restriction until reboot.
-    sudo apparmor_parser -R "$APPARMOR_PROFILE" >/dev/null 2>&1 || true
     echo "    [OK] removed the t3 browser AppArmor profile"
   else
     echo "    [WARN] could not remove $APPARMOR_PROFILE; the host keeps the relaxed user-namespace restriction" >&2

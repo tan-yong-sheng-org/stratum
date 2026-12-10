@@ -1,7 +1,6 @@
 package status
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,9 +45,38 @@ type browserHost struct {
 // "absent" case.
 func browserCheckExit(t *testing.T, host browserHost) int {
 	t.Helper()
-	bin := t.TempDir()
+	bin, home, env := browserHostEnv(t, host)
+
+	// The check runs with --noprofile and with PATH set inside the command,
+	// so a login shell's startup files cannot reset PATH and make the test
+	// read the host's real /proc and /etc instead of the stubs. The stubs
+	// are then the code path under test on any machine.
+	cmd := exec.Command("bash", "--noprofile", "-c",
+		"export PATH='"+bin+"':\"$PATH\"; "+t3BrowserSandboxCheck)
+	cmd.Env = append(os.Environ(),
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"HOME="+home,
+	)
+	cmd.Env = append(cmd.Env, env...)
+	if err := cmd.Run(); err == nil {
+		return 0
+	} else if ee, ok := err.(*exec.ExitError); ok {
+		return ee.ExitCode()
+	} else {
+		t.Fatal(err)
+		return -1
+	}
+}
+
+// browserHostEnv builds the stubbed host: the bin directory holding the
+// stub uname and cat, the fake HOME, and the extra environment the host
+// state asks for. The check test and the argv-join test share it, so both
+// run against the same stubs.
+func browserHostEnv(t *testing.T, host browserHost) (bin string, home string, env []string) {
+	t.Helper()
+	bin = t.TempDir()
 	fakeRoot := t.TempDir()
-	home := t.TempDir()
+	home = t.TempDir()
 
 	write(t, filepath.Join(bin, "uname"), "#!/bin/sh\necho '"+host.OS+"'\n")
 	write(t, filepath.Join(bin, "cat"), "#!/bin/sh\ncase \"$1\" in\n/proc/sys/kernel/apparmor_restrict_unprivileged_userns) exec /bin/cat \""+fakeRoot+"/restriction\" ;;\n/etc/apparmor.d/t3-chrome-headless-shell) exec /bin/cat \""+fakeRoot+"/profile\" ;;\n*) exec /bin/cat \"$@\" ;;\nesac\n")
@@ -79,28 +107,10 @@ func browserCheckExit(t *testing.T, host browserHost) int {
 	if host.Dropin != "" {
 		write(t, filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "sandbox.conf"), host.Dropin)
 	}
-
-	// The check runs with --noprofile and with PATH set inside the command,
-	// so a login shell's startup files cannot reset PATH and make the test
-	// read the host's real /proc and /etc instead of the stubs. The stubs
-	// are then the code path under test on any machine.
-	cmd := exec.Command("bash", "--noprofile", "-c",
-		"export PATH='"+bin+"':\"$PATH\"; "+t3BrowserSandboxCheck)
-	cmd.Env = append(os.Environ(),
-		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"HOME="+home,
-	)
 	if host.T3CodeHome != "" {
-		cmd.Env = append(cmd.Env, "T3CODE_HOME="+host.T3CodeHome)
+		env = append(env, "T3CODE_HOME="+host.T3CodeHome)
 	}
-	if err := cmd.Run(); err == nil {
-		return 0
-	} else if ee, ok := err.(*exec.ExitError); ok {
-		return ee.ExitCode()
-	} else {
-		t.Fatal(err)
-		return -1
-	}
+	return bin, home, env
 }
 
 func TestT3BrowserSandboxCheckStates(t *testing.T) {
@@ -279,28 +289,59 @@ func TestLiveOmitsBrowserSandboxProbeWithoutT3(t *testing.T) {
 // shell on the far side does not understand that form and collapses the
 // newline, so a multi-line script arrives as one mangled word.
 //
-// This test runs the check through the same join a POSIX shell would see.
+// The join is reproduced with bash's OWN printf, not with Go's %q: Go's
+// quoting is not what the adapter sends, and a difference between the two
+// (Go expands nothing, bash renders the ANSI-C form) would let a quoting
+// regression in the adapter pass this test while the real probe breaks.
+// The command is then run the way a remote shell runs it, under `sh`.
+//
+// The result is asserted against a stubbed host, so a mangled join cannot
+// pass by landing on exit 1: the blocked host is expected to exit 1 and
+// the unrestricted host is expected to exit 0, and each has to come out
+// the way the HOST says, not the way a broken command happens to exit.
 func TestT3BrowserSandboxCheckSurvivesTheAdapterArgvJoin(t *testing.T) {
 	if strings.ContainsAny(t3BrowserSandboxCheck, "\n") {
 		t.Fatalf("the check must be a single line: a newline becomes ANSI-C quoting that a POSIX shell mangles")
 	}
-	// Reproduce the adapter's join, then run the result the way a remote
-	// shell would.
-	joined := ""
-	for _, a := range []string{"bash", "-lc", t3BrowserSandboxCheck} {
-		joined += " " + fmt.Sprintf("%q", a)
+	cases := []struct {
+		name string
+		host browserHost
+		want int
+	}{
+		{name: "unrestricted host", host: browserHost{OS: "Linux", Restriction: "0"}, want: 0},
+		{name: "blocked host", host: browserHost{OS: "Linux", Restriction: "1"}, want: 1},
 	}
-	joined = strings.TrimPrefix(joined, " ")
-	cmd := exec.Command("sh", "-c", joined)
-	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
-	// The check exits 0 on a host that is not a restricted Linux host, and
-	// the fake HOME has no profile and no opt-out, so the only thing that
-	// can make it exit 1 is the join mangling the script.
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
-			return // the check ran and reported "not Linux" or "not restricted"
-		}
-		t.Fatalf("the joined command did not run: %v\n%s", err, out)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bin, home, env := browserHostEnv(t, c.host)
+			// Reproduce the adapter's join with bash's own printf, so the
+			// transmitted string is byte-identical to what the adapter
+			// sends.
+			joinedOut, err := exec.Command("bash", "-c", `printf ' %q' "$@"`, "join",
+				"bash", "-lc", t3BrowserSandboxCheck).Output()
+			if err != nil {
+				t.Fatalf("joining argv the way the adapter does: %v", err)
+			}
+			joined := strings.TrimPrefix(string(joinedOut), " ")
+			cmd := exec.Command("sh", "-c", joined)
+			cmd.Env = append(os.Environ(),
+				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"HOME="+home,
+			)
+			cmd.Env = append(cmd.Env, env...)
+			out, err := cmd.CombinedOutput()
+			code := 0
+			if err != nil {
+				ee, ok := err.(*exec.ExitError)
+				if !ok {
+					t.Fatalf("the joined command did not run: %v\n%s", err, out)
+				}
+				code = ee.ExitCode()
+			}
+			if code != c.want {
+				t.Fatalf("the joined command exited %d, want %d; the host is %+v\ncommand:\n%s\noutput:\n%s",
+					code, c.want, c.host, joined, out)
+			}
+		})
 	}
 }
