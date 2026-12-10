@@ -39,6 +39,14 @@ changes nothing about how components are deployed.
 A plugin lists the verbs it implements in `origin.toml`. The kit
 refuses a verb that is absent rather than calling a script that fails.
 
+Sandscale's lifecycle is not the usual one. A sandbox is created
+running and ends on its own when its time to live runs out; there is
+no `start` and `stop` destroys the disk. The adapter maps `start` to
+resume and `stop` to pause, so a stopped machine keeps its disk and
+memory. `delete` is the verb that ends the sandbox and destroys its
+disk. `--auto-suspend` is refused: the vendor has no idle timer, and
+`ttl_seconds` is a maximum lifetime, not an idle timeout.
+
 ## Resolution order
 
 Bare plugin names resolve to built-ins shipped with the kit. `source/name`
@@ -77,6 +85,7 @@ from argv, where they would show in the process table.
 |---|---|---|---|
 | `instabox` | `instabox` CLI 0.8.x | all | snapshots, secrets, gpu, metrics |
 | `altare` | `altr` CLI 0.8.x | most | no push/pull, no secrets; manages `server`, not `go` |
+| `sandscale` | Sandscale REST API | all | no CLI; pause/resume not stop/start; delete destroys disk |
 | `ssh` | nothing | exists, exec, push, pull, ssh-config | the default; no lifecycle |
 
 ## Adding an origin
