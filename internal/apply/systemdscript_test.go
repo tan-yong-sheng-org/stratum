@@ -624,3 +624,61 @@ func TestSystemdRemoveStaleDropinsScriptRemovesOnlyTheUnwiredUnits(t *testing.T)
 		t.Errorf("the stale unit kept its drop-in: %v", err)
 	}
 }
+
+// The unit-name check that guards the removal has to accept every name
+// the grammar allows and refuse every name it does not.
+//
+// An underscore is allowed, so a unit named "my_app.service" is a unit
+// and its stale drop-in must go. A traversal is not allowed: the name
+// is spliced into a path, so "../../etc/evil.service" must not be
+// turned into a removal outside the systemd user directory.
+//
+// The two are checked against the same pattern, so they are checked
+// together: a pattern that refused underscores would keep a stale
+// drop-in, and a pattern that allowed a slash would remove something
+// outside the directory.
+func TestSystemdRemoveStaleDropinsScriptChecksTheUnitNameGrammar(t *testing.T) {
+	home := t.TempDir()
+	// An underscore is in the grammar. A traversal is not.
+	underscore := "my_app.service"
+	traversal := "../../../evil.service"
+	prior := []systemdUnit{{name: underscore}, {name: traversal}}
+	prepareSystemdMachine(t, home, "TOKEN=\"v\"\n", prior)
+	stateDir := filepath.Join(home, kitLandingDir)
+	state := `{"units":["` + underscore + `","` + traversal + `"]}`
+	if err := os.WriteFile(filepath.Join(stateDir, kitSystemdStateFile),
+		[]byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The apply wires one unrelated unit, so both prior units are
+	// stale.
+	script := systemdRemoveStaleDropinsScript([]systemdUnit{{name: "kept.service"}})
+	if script == "" {
+		t.Fatal("the removal script is empty")
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the removal script failed: %v:\n%s", err, out)
+	}
+
+	// The underscore is a legal unit name, so its drop-in goes.
+	if _, err := os.Stat(filepath.Join(home, systemdDropinPath(underscore))); !os.IsNotExist(err) {
+		t.Errorf("the stale unit with an underscore kept its drop-in: %v", err)
+	}
+	// The traversal names a path outside the systemd user directory, so
+	// nothing outside it may be touched. The drop-in the fixture wrote
+	// for the traversal name is under the unit directory and is left
+	// alone, and so is anything outside it.
+	outside := filepath.Join(home, "..", "..", "..", "evil.service.d", "stratum-env.conf")
+	if _, err := os.Stat(outside); err == nil {
+		t.Errorf("the removal script wrote outside the systemd user directory: %v", outside)
+	}
+	// The drop-in the fixture wrote for the traversal name stays: the
+	// name is not a unit name, so it is not a unit and nothing is
+	// removed for it.
+	if _, err := os.Stat(filepath.Join(home, systemdDropinPath(traversal))); err != nil {
+		t.Errorf("the script removed a drop-in for a name that is not a unit: %v", err)
+	}
+}
