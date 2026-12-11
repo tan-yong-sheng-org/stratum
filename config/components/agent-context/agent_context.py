@@ -76,24 +76,62 @@ def save_receipt(receipt):
     os.replace(tmp, os.path.join(d, "receipt.json"))
 
 
-def copy_tree(src, dst):
-    """Copy src's files into dst, overwriting same-name files, never deleting
-    dst-only files. Hidden files (dot-prefixed) are skipped: the portable
-    source tree uses them for VCS placeholders, not as convergence targets.
-    Returns {relpath: sha256} for the copied files."""
-    owned = {}
-    for root, _dirs, files in os.walk(src):
-        rel_root = os.path.relpath(root, src)
-        for name in files:
-            if name.startswith("."):
+def walk_files(src):
+    """List the files under src as (relpath, abspath) pairs.
+
+    The .gitkeep placeholder is skipped: it only keeps an empty directory in
+    git. Every other file counts, hidden ones included - a dotfiles tree is
+    mostly hidden files by nature.
+
+    Returns (files, errors). An error means a directory could not be read:
+    the caller must not treat the missing files as retired.
+    """
+    files = []
+    errors = []
+
+    def onerror(e):
+        errors.append(str(e))
+
+    for root, _dirs, names in os.walk(src, onerror=onerror):
+        for name in names:
+            if name == ".gitkeep":
                 continue
             s = os.path.join(root, name)
-            rel = name if rel_root == "." else os.path.join(rel_root, name)
-            d = os.path.join(dst, rel)
-            os.makedirs(os.path.dirname(d), exist_ok=True)
-            shutil.copy2(s, d)
-            owned[rel] = sha256_file(d)
-    return owned
+            rel = os.path.relpath(s, src)
+            files.append((rel, s))
+    return sorted(files), errors
+
+
+def copy_tree(src, dst):
+    """Copy src's files into dst, overwriting same-name files, never deleting
+    dst-only files.
+
+    Returns (owned, errors), where owned maps a relative path to the sha256
+    of the copied file. A non-empty errors list means part of the tree could
+    not be read, so the caller must not conclude that the missing files were
+    retired.
+    """
+    owned = {}
+    files, errors = walk_files(src)
+    for rel, s in files:
+        d = os.path.join(dst, rel)
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        shutil.copy2(s, d)
+        owned[rel] = sha256_file(d)
+    return owned, errors
+
+
+def write_atomic(dst, text):
+    """Write text to dst through a temp file and replace it atomically, so an
+    interrupted write never leaves the file empty or half-written."""
+    tmp = dst + ".agent-context.tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.path.exists(dst):
+        shutil.copymode(dst, tmp)
+    os.replace(tmp, dst)
 
 
 def merge_agents_md(dst, block):
@@ -106,6 +144,12 @@ def merge_agents_md(dst, block):
             existing = f.read()
     begin = existing.find(BEGIN)
     end = existing.find(END)
+    if begin != -1 or end != -1:
+        # A half-marked file is not ours to repair: splicing it would delete
+        # the foreign lines that sit around the orphan marker. Fail loudly
+        # and leave the file untouched.
+        if begin == -1 or end == -1 or end <= begin:
+            fail(f"{dst}: malformed agent-context managed block")
     if begin != -1 and end != -1 and end > begin:
         new = existing[:begin] + block + existing[end + len(END):]
         # Trim leading blank lines left by a removed block, keep one newline.
@@ -114,8 +158,9 @@ def merge_agents_md(dst, block):
         new = (existing.rstrip("\n") + "\n\n" + block + "\n") if existing.strip() else (block + "\n")
     if new == existing:
         return False
-    with open(dst, "w") as f:
-        f.write(new)
+    # Write through a temp file and replace atomically: an interrupted write
+    # must never leave the operator's AGENTS.md empty or half-written.
+    write_atomic(dst, new)
     return True
 
 
@@ -166,21 +211,27 @@ def install(src_root):
             if inside(dst, home):
                 print(f"    [skip] {name}: skills dir is inside the isolated home ({dst})")
             else:
-                owned = copy_tree(portable_skills, dst)
+                owned, errors = copy_tree(portable_skills, dst)
                 entry = receipt.setdefault(name, {})
                 merged = entry.get("skills") or {}
-                # A portable skill that was retired upstream leaves its old
-                # copy in the agent's directory; remove it while the receipt
-                # still proves the control plane wrote it, so a stale skill
-                # is not loaded forever.
-                for rel, digest in list(merged.items()):
-                    if rel in owned:
-                        continue
-                    p = os.path.join(dst, rel)
-                    if os.path.isfile(p) and sha256_file(p) == digest:
-                        os.remove(p)
-                        print(f"    [ok] {name}: removed retired skill {rel}")
-                    merged.pop(rel, None)
+                if errors:
+                    # The tree could not be read this run: a missing file is
+                    # not a retired one. Removing them would delete skills the
+                    # control plane still ships, so the retirement is skipped.
+                    print(f"    [warn] {name}: portable skills tree unreadable, retirement skipped: {errors[0]}")
+                else:
+                    # A portable skill that was retired upstream leaves its
+                    # old copy in the agent's directory; remove it while the
+                    # receipt still proves the control plane wrote it, so a
+                    # stale skill is not loaded forever.
+                    for rel, digest in list(merged.items()):
+                        if rel in owned:
+                            continue
+                        p = os.path.join(dst, rel)
+                        if os.path.isfile(p) and sha256_file(p) == digest:
+                            os.remove(p)
+                            print(f"    [ok] {name}: removed retired skill {rel}")
+                        merged.pop(rel, None)
                 merged.update(owned)
                 entry["skills"] = merged
                 save_receipt(receipt)
@@ -192,18 +243,23 @@ def install(src_root):
                 print(f"    [skip] {name}: dotfiles dir is inside the isolated home ({dst})")
             else:
                 owned = {}
-                for fname in sorted(os.listdir(portable_dotfiles)):
-                    if fname.startswith("."):
-                        continue
-                    src = os.path.join(portable_dotfiles, fname)
-                    if not os.path.isfile(src):
+                # The portable dotfiles tree is walked recursively: a
+                # dotfiles tree normally has subdirectories (config/nvim/),
+                # and skipping them would silently converge nothing.
+                files, errors = walk_files(portable_dotfiles)
+                if errors:
+                    print(f"    [warn] {name}: portable dotfiles tree unreadable: {errors[0]}")
+                for fname, src in files:
+                    # Guard the relative path: a walk cannot escape the tree,
+                    # but an absolute or escaping path must never be written.
+                    if os.path.isabs(fname) or fname == ".." or fname.startswith(".." + os.sep):
                         continue
                     target = os.path.join(dst, fname)
                     if fname == "AGENTS.md":
                         block = read_block(src)
                         if merge_agents_md(target, block):
                             print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
-                        owned["AGENTS.md"] = "managed-block"
+                        owned[fname] = "managed-block"
                     else:
                         # Never overwrite a foreign file: only add when
                         # absent. The provenance is computed BEFORE the copy,
@@ -247,10 +303,13 @@ def uninstall(src_root):
                     text = f.read()
                 begin = text.find(BEGIN)
                 end = text.find(END)
+                if begin != -1 or end != -1:
+                    if begin == -1 or end == -1 or end <= begin:
+                        print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
+                        continue
                 if begin != -1 and end != -1 and end > begin:
                     new = (text[:begin] + text[end + len(END):]).strip("\n") + "\n"
-                    with open(agents_md, "w") as f:
-                        f.write(new)
+                    write_atomic(agents_md, new)
                     print(f"    [ok] {name}: removed AGENTS.md managed block")
         # Skills: remove only files whose hash still matches the receipt,
         # proving the control plane wrote them and not the agent.

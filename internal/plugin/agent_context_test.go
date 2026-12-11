@@ -213,6 +213,60 @@ func TestAgentContextInstallConvergesOutsideIsolatedHome(t *testing.T) {
 	}
 }
 
+func TestAgentContextInstallConvergesHiddenAndNestedDotfiles(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// A dotfiles tree is mostly hidden files, and it normally has
+	// subdirectories. Both must converge.
+	writeFixture(t, filepath.Join(f.comp, "portable", "dotfiles", ".editorconfig"), "root = true\n")
+	writeFixture(t, filepath.Join(f.comp, "portable", "dotfiles", "config", "nvim", "init.lua"), "-- nvim\n")
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if readFile(t, filepath.Join(f.dotfiles, ".editorconfig")) != "root = true\n" {
+		t.Fatal("a hidden portable dotfile was not converged")
+	}
+	if readFile(t, filepath.Join(f.dotfiles, "config", "nvim", "init.lua")) != "-- nvim\n" {
+		t.Fatal("a nested portable dotfile was not converged")
+	}
+}
+
+func TestAgentContextInstallRefusesMalformedDestinationBlock(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// A destination AGENTS.md with only one marker must not be spliced: the
+	// foreign lines around the orphan marker would be deleted.
+	writeFixture(t, filepath.Join(f.dotfiles, "AGENTS.md"), "# Mine\n<!-- stratum:agent-context -->\nkeep me\n")
+	_, stderr, err := f.run(t, "install.sh", f.pathsJSON(t, false))
+	if err == nil {
+		t.Fatal("a malformed destination block must fail the install")
+	}
+	if !strings.Contains(stderr, "malformed") {
+		t.Fatalf("stderr should name the malformed block: %s", stderr)
+	}
+	if readFile(t, filepath.Join(f.dotfiles, "AGENTS.md")) != "# Mine\n<!-- stratum:agent-context -->\nkeep me\n" {
+		t.Fatal("the destination file was modified")
+	}
+}
+
+func TestAgentContextInstallKeepsSkillsWhenSourceUnreadable(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The portable skills tree becomes unreadable: a missing file is NOT a
+	// retired one, so the converged skills must stay.
+	skills_dir := filepath.Join(f.comp, "portable", "skills")
+	if err := os.Chmod(skills_dir, 0o000); err != nil {
+		t.Skipf("cannot make the tree unreadable: %v", err)
+	}
+	defer os.Chmod(skills_dir, 0o755)
+	_, _, _ = f.run(t, "install.sh", paths)
+	if readFile(t, filepath.Join(f.skills, "research", "SKILL.md")) != "# research\n" {
+		t.Fatal("skills were removed even though the source tree was unreadable")
+	}
+}
+
 func TestAgentContextInstallRemovesRetiredSkills(t *testing.T) {
 	f := newAgentContextFixture(t)
 	paths := f.pathsJSON(t, false)

@@ -32,12 +32,23 @@ the agent that reads it.
   Foreign content outside the block is preserved; re-running replaces the
   block rather than duplicating it.
 - **dotfiles/other files**: added only when absent. A foreign file of the
-  same name is never overwritten.
+  same name is never overwritten. The portable dotfiles tree is walked
+  recursively, so subdirectories (`config/nvim/`) converge too, and hidden
+  files (`.editorconfig`) are converged as well - only the `.gitkeep`
+  placeholder is skipped.
 
 The receipt (`$XDG_STATE_HOME/stratum/agent-context/receipt.json`) records
 the content hash of every file the control plane wrote, so `uninstall`
 removes only what it can prove it owns: the AGENTS.md managed block and
 the skills whose hash still matches. Foreign content is left alone.
+
+Two failure modes are handled explicitly: the AGENTS.md merge writes
+through a temp file and replaces atomically, so an interrupted apply
+cannot truncate operator-owned text, and a destination file carrying only
+one of the two markers is left untouched (and the apply fails) rather
+than spliced, because splicing it would delete the foreign lines around
+the orphan marker. A portable skills tree that cannot be read this run
+skips the retirement step: a missing file is not a retired one.
 
 ## Deferred
 
