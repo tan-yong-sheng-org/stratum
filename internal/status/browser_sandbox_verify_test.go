@@ -57,6 +57,22 @@ func TestT3BrowserSandboxCheckVerifiesBeforeItReports(t *testing.T) {
 			Profile: "profile t3-chrome-headless-shell {}\n",
 			Browser: "#!/bin/sh\necho 'Running as root without --no-sandbox is not supported' >&2\nexit 1\n",
 		}, want: 3},
+		// A launch that fails for a reason nobody recognised - a missing
+		// shared library, an exec format error, the 15s timeout killing it
+		// - said nothing about the sandbox, but the script fell through to
+		// exit 0 and reported the sandbox as configured. An unrecognised
+		// launch result is unverified, not healthy.
+		{name: "unrecognised launch failure is unverified", host: browserHost{
+			OS: "Linux", Restriction: "1",
+			Profile: "profile t3-chrome-headless-shell {}\n",
+			Browser: "#!/bin/sh\necho 'error while loading shared libraries: libnss3.so' >&2\nexit 127\n",
+		}, want: 3},
+		// A launch that printed nothing and failed is the same case.
+		{name: "silent launch failure is unverified", host: browserHost{
+			OS: "Linux", Restriction: "1",
+			Profile: "profile t3-chrome-headless-shell {}\n",
+			Browser: "#!/bin/sh\nexit 1\n",
+		}, want: 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

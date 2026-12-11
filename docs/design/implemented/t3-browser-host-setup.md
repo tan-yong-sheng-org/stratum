@@ -86,9 +86,13 @@ on the container's HOST with `apparmor_parser -r
 
 Exit 3 is the third state: the check could not verify anything. That is
 a root probe with no `SUDO_USER` to drop to (Chrome refuses to sandbox as
-root and says so instead of "No usable sandbox"), or the browser's own
-root refusal arriving anyway. Nothing was proven either way, so exit 3 is
-an ordinary failure, not an advisory note.
+root and says so instead of "No usable sandbox"), the browser's own
+root refusal arriving anyway, or a launch that failed for a reason
+nobody recognised - a missing shared library, an exec format error, the
+15s timeout killing it. A launch that failed silently proves nothing
+about the sandbox either, so an unrecognised launch result is exit 3
+rather than a fall-through to healthy. Nothing was proven either way, so
+exit 3 is an ordinary failure, not an advisory note.
 
 The T3 home is resolved the way upstream resolves it: `T3CODE_HOME` from
 the environment, then from the systemd drop-in `install.sh` writes

@@ -184,7 +184,10 @@ func TestT3BrowserSandboxCheckStates(t *testing.T) {
 		{name: "browser not installed yet is not blocked", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n"}, want: 0},
 		{name: "browser launches with the sandbox", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho '<html></html>'\nexit 0\n"}, want: 0},
 		{name: "browser refuses with no usable sandbox", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho 'FATAL:zygote_host_impl_linux.cc(130)] No usable sandbox!' >&2\nexit 1\n"}, want: 2},
-		{name: "browser fails for another reason is not a sandbox block", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho 'error while loading shared libraries' >&2\nexit 127\n"}, want: 0},
+		// A launch that fails for another reason proves no sandbox block,
+		// but it also proves no healthy sandbox: an unrecognised failure
+		// is unverified (exit 3), not a block and not healthy.
+		{name: "browser fails for another reason is not a sandbox block", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho 'error while loading shared libraries' >&2\nexit 127\n"}, want: 3},
 		{name: "missing profile still wins over a launching browser", host: browserHost{OS: "Linux", Restriction: "1", Browser: "#!/bin/sh\necho '<html></html>'\nexit 0\n"}, want: 1},
 		// systemd allows several assignments on one Environment= line.
 		{name: "drop-in with several assignments", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=T3CODE_SERVER_BROWSER_SANDBOX=0 PATH=/x\n"}, want: 0},
