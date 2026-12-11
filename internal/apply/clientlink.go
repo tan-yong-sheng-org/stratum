@@ -111,6 +111,15 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		return fmt.Errorf("remote link exited %d; run the client's remote link script on %s for the reason", code, mc.name)
 	}
 
+	// A fresh link joins the fleet batch: the client's link_batch script
+	// links every collected machine in one `environment link --from` call
+	// at the end of the run. A machine that already has a record re-links
+	// through link.sh, so the single path still refreshes access and
+	// expiry. --force always takes the single path.
+	if mc.linking != nil && !force && c.Scripts.LinkBatch != "" && !clientLinked(mc.d, name, mc.name) {
+		return mc.linking.add(name, mc.name, access, label, linkHash, ttl, remoteOut)
+	}
+
 	// Some clients link over SSH rather than a minted token (herdr's
 	// `hc machine add`). The origin's ssh-config verb prints a Host block;
 	// the client script parses the target and key material out of it. The

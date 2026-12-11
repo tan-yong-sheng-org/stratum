@@ -110,6 +110,7 @@ func (d *Doc) clientRefs() []Problem {
 			"unlink":        c.Scripts.Unlink,
 			"remote_link":   c.Scripts.RemoteLink,
 			"remote_unlink": c.Scripts.RemoteUnlink,
+			"link_batch":    c.Scripts.LinkBatch,
 		} {
 			if rel == "" {
 				continue

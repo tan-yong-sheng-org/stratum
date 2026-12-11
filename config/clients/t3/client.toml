@@ -52,6 +52,10 @@ link = "link.sh"
 unlink = "unlink.sh"
 remote_link = "remote-link.sh"
 remote_unlink = "remote-unlink.sh"
+# link_batch links every machine that has no link record yet with one
+# `t3 environment link --from` call. link.sh stays the path for a single
+# machine and for a re-link of an existing record.
+link_batch = "link-batch.sh"
 
 [config]
 # The access level the peer link is created with.

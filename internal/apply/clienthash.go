@@ -43,6 +43,11 @@ func clientScriptHash(dir string, c *config.ClientPlugin) string {
 	// to one of them changes what the link does, so it has to change the
 	// hash too - otherwise a changed helper is applied only on --force.
 	names = append(names, c.Scripts.Aux...)
+	// A client that batches its links has a second control-plane script:
+	// a change to it changes what the link does just as link.sh does.
+	if c.Scripts.LinkBatch != "" {
+		names = append(names, c.Scripts.LinkBatch)
+	}
 	h := sha256.New()
 	for _, rel := range names {
 		data, err := os.ReadFile(filepath.Join(dir, rel))
