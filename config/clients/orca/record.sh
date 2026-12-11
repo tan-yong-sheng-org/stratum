@@ -110,8 +110,23 @@ decide_link() {
   # the list must not be more exposed than the record it is derived from.
   DECIDE_LIST_FILE="$(umask 077; mktemp "$LINKS_DIR/.list.XXXXXX" 2>/dev/null)"
   list_ok=0
-  if [ -n "$DECIDE_LIST_FILE" ] && printf '%s' "$list_json" > "$DECIDE_LIST_FILE" 2>/dev/null; then
+  if [ -n "$DECIDE_LIST_FILE" ] && (umask 077; printf '%s' "$list_json" > "$DECIDE_LIST_FILE") 2>/dev/null; then
     list_ok=1
+  else
+    # mktemp is not on every host, and the previous code needed no
+    # external tool for this step. A $$-suffixed name under the same
+    # restrictive umask keeps the decision running instead of blaming
+    # the Orca list for a missing tool.
+    rm -f "$DECIDE_LIST_FILE" 2>/dev/null
+    DECIDE_LIST_FILE="$LINKS_DIR/.list.$$"
+    if (umask 077; printf '%s' "$list_json" > "$DECIDE_LIST_FILE") 2>/dev/null; then
+      list_ok=1
+    else
+      rm -f "$DECIDE_LIST_FILE" 2>/dev/null
+      DECIDE_LIST_FILE=""
+    fi
+  fi
+  if [ "$list_ok" -eq 1 ]; then
     trap 'rm -f "$DECIDE_LIST_FILE" 2>/dev/null; for d in "${LOCK_DIRS[@]:-}"; do rm -rf "$d" 2>/dev/null; done' EXIT
   fi
 

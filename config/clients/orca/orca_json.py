@@ -68,28 +68,40 @@ def _list_ok(_argv):
         raise SystemExit(1)
 
 
+def _env_endpoints(env):
+    # Every URL this environment answers on. A scalar "endpoint" is
+    # accepted too, for an older envelope. With neither, the
+    # environment has no endpoint to corroborate a record.
+    ep = env.get("endpoint")
+    if isinstance(ep, str) and ep:
+        return [ep]
+    urls = []
+    for e in env.get("endpoints") or []:
+        if not isinstance(e, dict):
+            continue
+        url = e.get("endpoint") or ""
+        if url:
+            urls.append(url)
+    return urls
+
 def _env_endpoint(env):
     # An environment's endpoints are a list of {id, kind, label,
     # endpoint}; the one Orca prefers is named by preferredEndpointId.
     # A scalar "endpoint" is accepted too, for an older envelope. With
     # neither, the environment has no endpoint to corroborate a record.
-    ep = env.get("endpoint")
-    if isinstance(ep, str) and ep:
-        return ep
-    eps = env.get("endpoints") or []
+    urls = _env_endpoints(env)
+    if not urls:
+        return ""
     pref = env.get("preferredEndpointId")
-    fallback = ""
-    for e in eps:
-        if not isinstance(e, dict):
-            continue
-        url = e.get("endpoint") or ""
-        if not url:
-            continue
-        if not fallback:
-            fallback = url
-        if e.get("id") == pref:
-            return url
-    return fallback
+    if pref:
+        for e in env.get("endpoints") or []:
+            if not isinstance(e, dict):
+                continue
+            if e.get("id") == pref:
+                url = e.get("endpoint") or ""
+                if url:
+                    return url
+    return urls[0]
 
 def _decide(argv):
     # decide <list-file>; LABEL, RECORDED_ID, RECORDED_NAME,
@@ -129,7 +141,7 @@ def _decide(argv):
         matches = [e for e in envs
                    if e.get("id") and e.get("name") == recorded_name
                    and recorded_endpoint
-                   and _env_endpoint(e) == recorded_endpoint]
+                   and recorded_endpoint in _env_endpoints(e)]
         if len(matches) == 1:
             mine = matches[0]
 

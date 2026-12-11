@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 // orcaFixture runs the real orca link.sh against a fake orca-ide CLI.
@@ -126,6 +128,36 @@ func (f *orcaFixture) run(t *testing.T, machine, label, code string) (string, st
 		"STRATUM_STATE_DIR="+f.state,
 	)
 	cmd.Stdin = strings.NewReader("orca://pair?code=" + code + "\tws://host:1\n")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	exit := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			exit = ee.ExitCode()
+		} else {
+			t.Fatalf("running link.sh: %v", err)
+		}
+	}
+	return out.String(), errb.String(), exit
+}
+
+// runStdin runs link.sh with the given stdin, so a test can drive an
+// offer that is not the usual tab-separated line.
+func (f *orcaFixture) runStdin(t *testing.T, machine, label, code, stdin string) (string, string, int) {
+	t.Helper()
+	script, err := filepath.Abs("../../config/clients/orca/link.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", script, "full-access", label, "", machine)
+	cmd.Env = append(os.Environ(),
+		"PATH="+f.bin+":"+os.Getenv("PATH"),
+		"HOME="+f.home,
+		"STRATUM_STATE_DIR="+f.state,
+	)
+	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
@@ -343,7 +375,7 @@ func (f *orcaFixture) pathWithBrokenPs(t *testing.T) string {
 	if err := os.MkdirAll(shim, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"bash", "cat", "chmod", "cksum", "cut", "mkdir", "mv", "python3", "rm"} {
+	for _, tool := range []string{"bash", "cat", "chmod", "cksum", "cut", "mktemp", "mkdir", "mv", "python3", "rm"} {
 		found, err := exec.LookPath(tool)
 		if err != nil {
 			t.Skipf("%s is not installed", tool)
@@ -382,15 +414,32 @@ func TestOrcaAuxHelpersExist(t *testing.T) {
 		}
 	}
 	// The manifest must name every helper the scripts source, so the
-	// hash covers them and the validator sees them.
+	// hash covers them and the validator sees them. The names are read
+	// out of scripts.aux itself: the manifest's comments mention these
+	// helpers too, and a substring check over the raw file would pass on
+	// the prose alone.
 	data, err := os.ReadFile(filepath.Join(dir, "client.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := string(data)
+	var manifest struct {
+		Scripts struct {
+			Aux []string `toml:"aux"`
+		} `toml:"scripts"`
+	}
+	if err := toml.Unmarshal(data, &manifest); err != nil {
+		t.Fatalf("client.toml does not parse: %v", err)
+	}
 	for _, name := range []string{"lock.sh", "orca_json.py", "record.sh", "register.sh"} {
-		if !strings.Contains(manifest, name) {
-			t.Errorf("client.toml does not name the helper %s: %q", name, manifest)
+		found := false
+		for _, aux := range manifest.Scripts.Aux {
+			if aux == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("client.toml's scripts.aux does not name the helper %s: %q", name, manifest.Scripts.Aux)
 		}
 	}
 }

@@ -195,7 +195,7 @@ case "$ACTION" in
       # endpoint in it does not match the environment that now holds the
       # name: another host has taken it. The name alone is not proof,
       # so the environment is not adopted.
-      echo "LINK_FAIL: this host's link record names Orca environment '$RECORDED_NAME' but carries no id, and the environment now using that name ('${EXISTING_NAME:-unnamed}', id '${EXISTING_ID:-unknown}') is not the one that record describes." >&2
+      echo "LINK_FAIL: this host's link record names Orca environment '$RECORDED_NAME' but carries no id, and the environment now using the name '$LABEL' ('${EXISTING_NAME:-unnamed}', id '${EXISTING_ID:-unknown}') is not the one that record describes." >&2
       echo "    That other environment was left alone. If it is this host's, remove it in Orca and link the host again; otherwise choose another label." >&2
     else
       echo "LINK_FAIL: the name '$LABEL' is already used by Orca environment '${EXISTING_NAME:-unnamed}' (id '${EXISTING_ID:-unknown}'), and this host has no link record for it." >&2
@@ -228,7 +228,10 @@ case "$ACTION" in
     # pairing cannot keep the old one. Recording this run's endpoint
     # would claim an address Orca was never given, so the relink is
     # refused and the operator is told how to change it.
-    if [ -n "$RECORDED_ENDPOINT" ] && [ "$RECORDED_ENDPOINT" != "$ENDPOINT" ]; then
+    # The comparison needs both sides: an offer with no endpoint leaves
+    # ENDPOINT empty, and an empty ENDPOINT would then differ from every
+    # recorded endpoint and refuse a link that is in fact fine.
+    if [ -n "$RECORDED_ENDPOINT" ] && [ -n "$ENDPOINT" ] && [ "$RECORDED_ENDPOINT" != "$ENDPOINT" ]; then
       echo "LINK_FAIL: this host is already linked in Orca as '$EXISTING_NAME', but that link points at '$RECORDED_ENDPOINT' and this run offers '$ENDPOINT'; the pairing code was not used" >&2
       echo "    [warn] Orca still holds the old address, so recording the new one would claim a pairing that does not exist." >&2
       echo "    Unlink the host first (stratum unlink), then link it again, so Orca is given the new address." >&2
