@@ -110,7 +110,10 @@ nobody recognised - a missing shared library, an exec format error, the
 15s timeout killing it. A launch that failed silently proves nothing
 about the sandbox either, so an unrecognised launch result is exit 3
 rather than a fall-through to healthy. Nothing was proven either way, so
-exit 3 is an ordinary failure, not an advisory note.
+exit 3 is an ordinary failure, not an advisory note. The report names both
+remedies, because the triggers differ: a broken install or a timeout
+needs `sudo t3 browser setup` again on the host, while a root probe needs
+the check run as the machine's user.
 
 The T3 home is resolved the way upstream resolves it: `T3CODE_HOME` from
 the environment, then from the systemd drop-in `install.sh` writes

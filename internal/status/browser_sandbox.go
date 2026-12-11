@@ -26,8 +26,10 @@ import "fmt"
 //	    because the host-level restriction is what denies CLONE_NEWUSER.
 //	    The profile has to be loaded on the container's HOST.
 //	3 - the check could not verify the launch: the probe ran as root
-//	    without a user to drop to, or the browser itself refused to run
-//	    as root. Nothing was proven either way.
+//	    without a user to drop to, the browser itself refused to run as
+//	    root, or the browser was installed but its launch failed or timed
+//	    out for a reason the check does not recognise (a broken install, a
+//	    missing shared library). Nothing was proven either way.
 //
 // Upstream's own check (PreviewBrowserHost.sandboxBlocked) is a
 // file-exists test and has the same gap; upstream PR pingdotgg/t3code#38233
@@ -131,7 +133,7 @@ func t3BrowserSandboxProbe(script, machine string, env map[string]string) Probe 
 		command = "browser sandbox blocked - the AppArmor profile is on disk but the browser still cannot sandbox; if this machine is a container guest, load the profile on the container's HOST (apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell) or set T3CODE_SERVER_BROWSER_SANDBOX=0 in the server's environment"
 	case 3:
 		ok = false
-		command = "browser sandbox check could not verify the launch - the probe ran as root without a user to drop to, or the browser refused to run as root; run the check as the machine's user"
+		command = "browser sandbox check could not verify the launch - the browser was installed but its launch failed or timed out for a reason the check does not recognise (a broken install, a missing shared library); re-run 'sudo t3 browser setup' on the host and then the check as the machine's user (a probe run as root cannot drop to a user and verify the launch)"
 	default:
 		ok = false
 		command = fmt.Sprintf("browser sandbox check failed (exit %d) - the check itself did not complete", code)

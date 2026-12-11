@@ -83,7 +83,32 @@ func TestT3BrowserSandboxCheckVerifiesBeforeItReports(t *testing.T) {
 	}
 }
 
-// TestLiveReportsT3BrowserSandboxCheckFailureAsAProblem pins the Go side:
+// TestT3BrowserSandboxUnverifiedMessageNamesTheLaunchFailure pins the
+// remedy for exit 3. The most common trigger is a broken browser install
+// (a missing shared library) or the 15s timeout firing, and an operator
+// told only to "run the check as the machine's user" cannot fix either
+// one - the message has to name the launch failure and the way to clear
+// it.
+func TestT3BrowserSandboxUnverifiedMessageNamesTheLaunchFailure(t *testing.T) {
+	dir := browserFixture(t, "3")
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Live(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, found := browserProbe(t, r)
+	if !found {
+		t.Fatalf("no t3 browser sandbox probe in %+v", r.Machines[0].Probes)
+	}
+	for _, want := range []string{"launch failed or timed out", "t3 browser setup"} {
+		if !strings.Contains(p.Command, want) {
+			t.Errorf("command = %q, want it to mention %q", p.Command, want)
+		}
+	}
+}
 // only a confirmed block (exit 1 or 2) is advisory. A check that could not
 // complete - exit 3, or any unexpected code - is an ordinary failure and
 // lands in Problems, not in the degraded-capability note.
