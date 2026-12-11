@@ -30,6 +30,7 @@ from agent_context_lib import (
     load_receipt,
     merge_agents_md,
     read_block,
+    remove_owned,
     save_receipt,
     sha256_file,
     state_dir,
@@ -270,7 +271,7 @@ def uninstall(src_root):
                     # later uninstall re-walk it and never clear the receipt.
                     continue
                 if sha256_file(p) == digest:
-                    os.remove(p)
+                    remove_owned(p)
                     removed += 1
                 else:
                     # The agent edited it: the file stays on disk, so its
@@ -317,17 +318,10 @@ def uninstall(src_root):
                     # Gone: there is nothing left to prove ownership of.
                     continue
                 if digest and sha256_file(p) == digest:
-                    if os.path.islink(p):
-                        # The path is a symlink: isfile and sha256_file
-                        # follow it, but remove has link semantics, so
-                        # deleting p would remove the link and leave the
-                        # content we wrote behind in whatever it points at
-                        # (the operator's dotfiles repo, say). Remove the
-                        # resolved target instead, which is the file that
-                        # actually holds our content.
-                        os.remove(os.path.realpath(p))
-                    else:
-                        os.remove(p)
+                    # isfile and sha256_file follow a symlink while remove
+                    # has link semantics; remove_owned resolves it, so the
+                    # file that actually holds our content is removed.
+                    remove_owned(p)
                     removed += 1
                 else:
                     # The agent edited it: the file stays on disk, so its

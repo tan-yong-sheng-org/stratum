@@ -55,6 +55,22 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def remove_owned(path):
+    """Remove a file the receipt proves the control plane wrote.
+
+    A symlinked path is resolved first: isfile and sha256_file follow the
+    link while remove has link semantics, so removing the path would delete
+    the link and leave the content we wrote behind in whatever it points at
+    - the operator's dotfiles repo, say - with its record dropped because
+    the hash matched. Removing the resolved target removes the file that
+    actually holds our content.
+    """
+    if os.path.islink(path):
+        os.remove(os.path.realpath(path))
+    else:
+        os.remove(path)
+
+
 def state_dir():
     base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     return os.path.join(base, "stratum", "agent-context")

@@ -103,3 +103,31 @@ func TestAgentContextUninstallRemovesDotfileSymlinkTarget(t *testing.T) {
 		t.Fatal("the control-plane content survived in the operator's repo: the symlink target was not removed")
 	}
 }
+
+func TestAgentContextUninstallRemovesSkillSymlinkTarget(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// A control-plane skill the agent replaced with a symlink into its own
+	// dotfiles repo. Uninstall must remove the file that holds our content
+	// - the target - not just the link, or the content is orphaned with its
+	// record dropped.
+	repo := t.TempDir()
+	repoFile := filepath.Join(repo, "SKILL.md")
+	installed := filepath.Join(f.skills, "research", "SKILL.md")
+	writeFixture(t, repoFile, readFile(t, installed))
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(repoFile, installed); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if _, err := os.Lstat(repoFile); !os.IsNotExist(err) {
+		t.Fatal("the control-plane skill content survived in the agent's repo: the symlink target was not removed")
+	}
+}
