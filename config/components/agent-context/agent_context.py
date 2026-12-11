@@ -238,7 +238,11 @@ def uninstall(src_root):
                     if not remainder.strip():
                         # The file held only our block: remove it rather than
                         # leave an empty file the agent never asked for.
-                        os.remove(agents_md)
+                        # The resolved target is removed, not the symlink:
+                        # remove has link semantics, so removing the path
+                        # would delete the operator's own link while the
+                        # block we wrote stays behind in the target.
+                        os.remove(os.path.realpath(agents_md))
                     else:
                         write_atomic(agents_md, remainder.strip("\n") + "\n")
                     print(f"    [ok] {name}: removed AGENTS.md managed block")

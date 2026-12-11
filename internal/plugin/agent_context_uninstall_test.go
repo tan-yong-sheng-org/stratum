@@ -243,3 +243,34 @@ func TestAgentContextUninstallKeepsReceiptOfUnremovedSkill(t *testing.T) {
 		t.Fatalf("the receipt lost the record of the skill that stayed on disk: %s", receipt)
 	}
 }
+
+func TestAgentContextUninstallRemovesSymlinkTargetNotTheLink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// A dotfiles-managed AGENTS.md whose target holds only our block: the
+	// uninstall must remove the TARGET and keep the operator's symlink.
+	// Removing the link instead would destroy content this component
+	// promises never to touch and orphan the block in the target.
+	real := filepath.Join(f.home, "repo", "AGENTS.md")
+	writeFixture(t, real, "<!-- stratum:agent-context -->\n# Shared\nBe concise.\n<!-- stratum:agent-context:end -->\n")
+	link := filepath.Join(f.dotfiles, "AGENTS.md")
+	os.Remove(link)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, _, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if _, _, err := f.run(t, "uninstall.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatalf("the symlink was removed: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the symlink was replaced by a regular file")
+	}
+	if _, err := os.Stat(real); !os.IsNotExist(err) {
+		t.Fatal("the resolved target still holds the managed block")
+	}
+}

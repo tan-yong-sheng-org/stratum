@@ -33,11 +33,17 @@ def expand(path):
 
 def inside(path, home):
     """True when path lies inside home. An empty home means the agent is not
-    isolated, so nothing is inside it."""
+    isolated, so nothing is inside it.
+
+    Both sides are resolved first: a skills_dir that is itself a symlink
+    (or has a symlinked parent) pointing into the isolated home would
+    otherwise be judged outside it, and the context would land where the
+    agent never reads it.
+    """
     if not home:
         return False
-    path = os.path.normpath(path)
-    home = os.path.normpath(home)
+    path = os.path.realpath(path)
+    home = os.path.realpath(home)
     return path == home or path.startswith(home + os.sep)
 
 
