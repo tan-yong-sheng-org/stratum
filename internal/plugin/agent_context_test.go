@@ -180,6 +180,45 @@ func TestAgentContextInstallConvergesAndPreservesForeign(t *testing.T) {
 	}
 }
 
+func TestAgentContextInstallRefreshesAddedDotfiles(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The upstream copy changes. The file the control plane wrote is ours
+	// to refresh, so the agent must see the new content.
+	writeFixture(t, filepath.Join(f.comp, "portable", "dotfiles", "extra.txt"), "extra v2\n")
+	out, _, err := f.run(t, "install.sh", paths)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if readFile(t, filepath.Join(f.dotfiles, "extra.txt")) != "extra v2\n" {
+		t.Fatalf("the added dotfile was not refreshed:\n%s", readFile(t, filepath.Join(f.dotfiles, "extra.txt")))
+	}
+	if !strings.Contains(out, "refreshed") {
+		t.Fatalf("the install must report the refresh: %s", out)
+	}
+}
+
+func TestAgentContextInstallKeepsEditedDotfiles(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The agent edits the file the control plane wrote. It is the agent's
+	// now: the upstream change must not overwrite it.
+	writeFixture(t, filepath.Join(f.dotfiles, "extra.txt"), "mine\n")
+	writeFixture(t, filepath.Join(f.comp, "portable", "dotfiles", "extra.txt"), "extra v2\n")
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if readFile(t, filepath.Join(f.dotfiles, "extra.txt")) != "mine\n" {
+		t.Fatal("an edited dotfile was overwritten by the control plane")
+	}
+}
+
 func TestAgentContextInstallSkipsIsolatedHome(t *testing.T) {
 	f := newAgentContextFixture(t)
 	// The agent's directories live INSIDE its isolated home, so nothing
@@ -367,60 +406,5 @@ func TestAgentContextInstallIsIdempotentWithUnmarkedPortableFile(t *testing.T) {
 	}
 	if strings.Count(second, "# Plain portable") != 1 {
 		t.Fatalf("portable content duplicated:\n%s", second)
-	}
-}
-
-func TestAgentContextUninstallKeepsReceiptOfAbsentAgents(t *testing.T) {
-	f := newAgentContextFixture(t)
-	paths := f.pathsJSON(t, false)
-	if _, _, err := f.run(t, "install.sh", paths); err != nil {
-		t.Fatalf("install: %v", err)
-	}
-	// Uninstall with no agent targeted at all: the receipt must survive, so
-	// a later uninstall can still prove ownership of the files.
-	if _, _, err := f.run(t, "uninstall.sh", "[]"); err != nil {
-		t.Fatalf("uninstall: %v", err)
-	}
-	receipt := filepath.Join(f.state, "stratum", "agent-context", "receipt.json")
-	if _, err := os.Stat(receipt); err != nil {
-		t.Fatalf("receipt lost for an absent agent: %v", err)
-	}
-	if readFile(t, receipt) == "{}" {
-		t.Fatal("receipt was wiped for an agent that was not processed")
-	}
-}
-
-func TestAgentContextUninstallRemovesOnlyControlPlaneContent(t *testing.T) {
-	f := newAgentContextFixture(t)
-	paths := f.pathsJSON(t, false)
-	if _, _, err := f.run(t, "install.sh", paths); err != nil {
-		t.Fatalf("install: %v", err)
-	}
-	// Foreign skill added after install must survive uninstall.
-	writeFixture(t, filepath.Join(f.skills, "agent-own", "SKILL.md"), "# agent-own\n")
-
-	_, stderr, err := f.run(t, "uninstall.sh", paths)
-	if err != nil {
-		t.Fatalf("uninstall.sh failed: %v\nstderr=%s", err, stderr)
-	}
-
-	// Managed block removed, foreign AGENTS.md content remains.
-	agents := readFile(t, filepath.Join(f.dotfiles, "AGENTS.md"))
-	if strings.Contains(agents, "stratum:agent-context") {
-		t.Fatalf("managed block not removed:\n%s", agents)
-	}
-	if !strings.Contains(agents, "Do my own thing.") {
-		t.Fatalf("foreign AGENTS.md content lost:\n%s", agents)
-	}
-
-	// Control-plane skills removed, foreign + agent-own skills remain.
-	if _, err := os.Stat(filepath.Join(f.skills, "research", "SKILL.md")); !os.IsNotExist(err) {
-		t.Fatal("control-plane research skill not removed")
-	}
-	if readFile(t, filepath.Join(f.skills, "foreign", "SKILL.md")) != "# foreign\n" {
-		t.Fatal("foreign skill removed by uninstall")
-	}
-	if readFile(t, filepath.Join(f.skills, "agent-own", "SKILL.md")) != "# agent-own\n" {
-		t.Fatal("agent-own skill removed by uninstall")
 	}
 }

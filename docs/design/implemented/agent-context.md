@@ -9,6 +9,11 @@ own dotfiles tree, and nothing copies between them.
 `config/components/agent-context` is a `kind = "configure"` component that
 converges the control plane's portable tree into each targeted agent.
 
+Which agents get the context, and which categories, are per-machine
+settings: `agents`, `skills` and `dotfiles` are declared `per_machine`, so
+a machine can narrow the wildcard or switch a category off through
+`[machines.<name>.overrides.agent-context]` without failing validation.
+
 ## Portable paths come from the agent contract
 
 The component never names an agent or learns a config layout. The kit
@@ -31,16 +36,27 @@ the agent that reads it.
   block (`<!-- stratum:agent-context -->` ... `<!-- stratum:agent-context:end -->`).
   Foreign content outside the block is preserved; re-running replaces the
   block rather than duplicating it.
-- **dotfiles/other files**: added only when absent. A foreign file of the
-  same name is never overwritten. The portable dotfiles tree is walked
-  recursively, so subdirectories (`config/nvim/`) converge too, and hidden
-  files (`.editorconfig`) are converged as well - only the `.gitkeep`
-  placeholder is skipped.
+- **dotfiles/other files**: added when absent, and refreshed when the
+  control plane wrote the file and the agent has not edited it since. A
+  file the agent owns - one it wrote, or one it has since changed - is
+  never overwritten. The portable dotfiles tree is walked recursively, so
+  subdirectories (`config/nvim/`) converge too, and hidden files
+  (`.editorconfig`) are converged as well - only the `.gitkeep` placeholder
+  and a `.git` directory are skipped.
 
 The receipt (`$XDG_STATE_HOME/stratum/agent-context/receipt.json`) records
 the content hash of every file the control plane wrote, so `uninstall`
-removes only what it can prove it owns: the AGENTS.md managed block and
-the skills whose hash still matches. Foreign content is left alone.
+removes only what it can prove it owns: the AGENTS.md managed block, the
+skills whose hash still matches, and the dotfiles the receipt records as
+added whose hash still matches. A dotfile the agent has edited since is
+left on disk and its receipt entry is kept, so the ownership proof is
+never dropped while the file it describes survives. Foreign content is
+left alone.
+
+The dotfile receipt entry is `{"prov": ..., "sha": ...}`: the provenance
+says who wrote the file (`added` or `foreign-preserved`) and the hash says
+whether it still holds what was pushed. That is what makes a refresh
+safe - the control plane refreshes only what it can still prove it wrote.
 
 Two failure modes are handled explicitly: the AGENTS.md merge writes
 through a temp file and replaces atomically, so an interrupted apply
@@ -50,6 +66,12 @@ than spliced, because splicing it would delete the foreign lines around
 the orphan marker. A duplicated managed block is treated the same way: the
 second copy would survive every apply as foreign content, so the block
 would not stay single.
+
+The atomic write resolves a symlinked destination first: rename has link
+semantics, so replacing the path would replace the LINK with a regular
+file and the target would stop receiving the content. A dotfiles-managed
+`AGENTS.md` that points into the operator's dotfiles repo is exactly that
+shape, so the link must survive the write.
 
 A portable skills tree that cannot be read this run skips the retirement
 step: a missing file is not a retired one. The same holds for a tree that

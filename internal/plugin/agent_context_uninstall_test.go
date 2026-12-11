@@ -1,0 +1,176 @@
+// agent-context uninstall and manifest tests.
+//
+// These cover the ownership side of the component: what the uninstall
+// removes, what it deliberately leaves behind, and what the manifest
+// declares. The install side lives in agent_context_test.go.
+
+package plugin
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+func TestAgentContextUninstallRemovesAddedDotfiles(t *testing.T) {
+	f := newAgentContextFixture(t)
+	if _, _, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if _, _, err := f.run(t, "uninstall.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	// The files the control plane wrote must not survive its uninstall.
+	if _, err := os.Stat(filepath.Join(f.dotfiles, "extra.txt")); !os.IsNotExist(err) {
+		t.Fatal("an added dotfile survived the uninstall")
+	}
+	// A foreign file is not ours to remove.
+	if readFile(t, filepath.Join(f.dotfiles, "foreign.txt")) != "mine\n" {
+		t.Fatal("a foreign dotfile was removed by the uninstall")
+	}
+}
+
+func TestAgentContextUninstallKeepsReceiptForEditedDotfile(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The agent edits the file, so the uninstall cannot prove it is ours:
+	// the file stays and the receipt entry must survive with it.
+	writeFixture(t, filepath.Join(f.dotfiles, "extra.txt"), "mine\n")
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if readFile(t, filepath.Join(f.dotfiles, "extra.txt")) != "mine\n" {
+		t.Fatal("an edited dotfile was removed by the uninstall")
+	}
+	receipt := filepath.Join(f.state, "stratum", "agent-context", "receipt.json")
+	if !strings.Contains(readFile(t, receipt), "extra.txt") {
+		t.Fatal("the receipt lost the record of a dotfile that could not be removed")
+	}
+}
+
+func TestAgentContextUninstallKeepsSymlinkedAgentsMd(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// A dotfiles-managed AGENTS.md is normally a symlink into the
+	// operator's dotfiles repo. The uninstall must update the TARGET and
+	// keep the link.
+	real := filepath.Join(f.home, "repo", "AGENTS.md")
+	writeFixture(t, real, "intro\n<!-- stratum:agent-context -->\n# Shared\nBe concise.\n<!-- stratum:agent-context:end -->\noutro\n")
+	link := filepath.Join(f.dotfiles, "AGENTS.md")
+	os.Remove(link)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, _, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if _, _, err := f.run(t, "uninstall.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatalf("the symlink was removed: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the symlink was replaced by a regular file")
+	}
+	if strings.Contains(readFile(t, real), "stratum:agent-context") {
+		t.Fatal("the managed block was not removed from the link target")
+	}
+}
+
+func TestAgentContextManifestDeclaresPerMachineKeys(t *testing.T) {
+	// A machine may narrow the wildcard or switch a category off through
+	// [machines.<name>.overrides.agent-context]. Without the per_machine
+	// list such an override fails validation and the whole machine config
+	// stops applying.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "components", "agent-context", "component.toml"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	var manifest struct {
+		PerMachine []string `toml:"per_machine"`
+		Config     struct {
+			Agents   []string `toml:"agents"`
+			Skills   bool     `toml:"skills"`
+			Dotfiles bool     `toml:"dotfiles"`
+		} `toml:"config"`
+	}
+	if err := toml.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("parse manifest: %v", err)
+	}
+	for _, key := range []string{"agents", "skills", "dotfiles"} {
+		if !containsStr(manifest.PerMachine, key) {
+			t.Fatalf("%q is a declared config key but is not per_machine: %v", key, manifest.PerMachine)
+		}
+	}
+}
+
+func containsStr(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAgentContextUninstallKeepsReceiptOfAbsentAgents(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// Uninstall with no agent targeted at all: the receipt must survive, so
+	// a later uninstall can still prove ownership of the files.
+	if _, _, err := f.run(t, "uninstall.sh", "[]"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	receipt := filepath.Join(f.state, "stratum", "agent-context", "receipt.json")
+	if _, err := os.Stat(receipt); err != nil {
+		t.Fatalf("receipt lost for an absent agent: %v", err)
+	}
+	if readFile(t, receipt) == "{}" {
+		t.Fatal("receipt was wiped for an agent that was not processed")
+	}
+}
+
+func TestAgentContextUninstallRemovesOnlyControlPlaneContent(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// Foreign skill added after install must survive uninstall.
+	writeFixture(t, filepath.Join(f.skills, "agent-own", "SKILL.md"), "# agent-own\n")
+
+	_, stderr, err := f.run(t, "uninstall.sh", paths)
+	if err != nil {
+		t.Fatalf("uninstall.sh failed: %v\nstderr=%s", err, stderr)
+	}
+
+	// Managed block removed, foreign AGENTS.md content remains.
+	agents := readFile(t, filepath.Join(f.dotfiles, "AGENTS.md"))
+	if strings.Contains(agents, "stratum:agent-context") {
+		t.Fatalf("managed block not removed:\n%s", agents)
+	}
+	if !strings.Contains(agents, "Do my own thing.") {
+		t.Fatalf("foreign AGENTS.md content lost:\n%s", agents)
+	}
+
+	// Control-plane skills removed, foreign + agent-own skills remain.
+	if _, err := os.Stat(filepath.Join(f.skills, "research", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatal("control-plane research skill not removed")
+	}
+	if readFile(t, filepath.Join(f.skills, "foreign", "SKILL.md")) != "# foreign\n" {
+		t.Fatal("foreign skill removed by uninstall")
+	}
+	if readFile(t, filepath.Join(f.skills, "agent-own", "SKILL.md")) != "# agent-own\n" {
+		t.Fatal("agent-own skill removed by uninstall")
+	}
+}

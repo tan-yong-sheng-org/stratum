@@ -38,6 +38,12 @@ version = "0.1.0"
 min_kit_version = 1
 kind = "configure"
 
+# These three config keys may be overridden per machine
+# ([machines.<name>.overrides.agent-context]): a machine can narrow the
+# wildcard or switch a category off. Without this list such an override
+# fails validation and the whole machine config stops applying.
+per_machine = ["agents", "skills", "dotfiles"]
+
 # The program being configured: the agents themselves, through their own
 # contract-declared directories.
 program = "stratum"

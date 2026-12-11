@@ -92,7 +92,10 @@ def walk_files(src):
     def onerror(e):
         errors.append(str(e))
 
-    for root, _dirs, names in os.walk(src, onerror=onerror):
+    for root, dirs, names in os.walk(src, onerror=onerror):
+        # A version-control directory is not context: copying it would
+        # bring a whole repository into the agent's directory.
+        dirs[:] = [d for d in dirs if d != ".git"]
         for name in names:
             if name == ".gitkeep":
                 continue
@@ -123,7 +126,14 @@ def copy_tree(src, dst):
 
 def write_atomic(dst, text):
     """Write text to dst through a temp file and replace it atomically, so an
-    interrupted write never leaves the file empty or half-written."""
+    interrupted write never leaves the file empty or half-written.
+
+    A symlinked destination is resolved first: rename has link semantics, so
+    replacing the path would replace the LINK with a regular file and the
+    target would stop receiving the content. That is the normal shape for a
+    dotfiles-managed AGENTS.md that points into the operator's dotfiles repo.
+    """
+    dst = os.path.realpath(dst)
     tmp = dst + ".agent-context.tmp"
     with open(tmp, "w") as f:
         f.write(text)
@@ -291,17 +301,40 @@ def install(src_root):
                         block = read_block(src)
                         if merge_agents_md(target, block):
                             print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
-                        owned[fname] = "managed-block"
+                        owned[fname] = {"prov": "managed-block"}
                     else:
-                        # Never overwrite a foreign file: only add when
-                        # absent. The provenance is computed BEFORE the copy,
-                        # so "added" means the control plane wrote it.
+                        # A file the control plane wrote earlier is ours to
+                        # refresh: the receipt proves we wrote it, and the
+                        # recorded hash proves the agent has not edited it
+                        # since. Any other existing file is foreign and is
+                        # never overwritten - it is only recorded as
+                        # foreign-preserved.
+                        #
+                        # The receipt entry is {"prov": ..., "sha": ...}:
+                        # the provenance says who wrote the file, the hash
+                        # says whether it still holds what we pushed.
+                        prior = (receipt.get(name, {}).get("dotfiles") or {}).get(fname)
                         existed = os.path.exists(target)
-                        if not existed:
+                        ours = False
+                        if existed and os.path.isfile(target):
+                            if isinstance(prior, dict):
+                                if prior.get("prov") == "added":
+                                    ours = prior.get("sha") == sha256_file(target)
+                                elif prior.get("prov") == "foreign-preserved":
+                                    ours = False
+                                else:
+                                    # An older receipt recorded a bare
+                                    # provenance string; a hash proves
+                                    # ownership only when it is present.
+                                    ours = bool(prior.get("sha")) and prior.get("sha") == sha256_file(target)
+                        if not existed or ours:
                             os.makedirs(os.path.dirname(target), exist_ok=True)
                             shutil.copy2(src, target)
-                            print(f"    [ok] {name}: dotfiles/{fname} added")
-                        owned[fname] = "foreign-preserved" if existed else "added"
+                            action = "added" if not existed else "refreshed"
+                            print(f"    [ok] {name}: dotfiles/{fname} {action}")
+                            owned[fname] = {"prov": "added", "sha": sha256_file(target)}
+                        else:
+                            owned[fname] = {"prov": "foreign-preserved", "sha": sha256_file(target)}
                 receipt.setdefault(name, {})["dotfiles"] = owned
                 save_receipt(receipt)
                 print(f"    [ok] {name}: dotfiles -> {dst}")
@@ -324,6 +357,7 @@ def uninstall(src_root):
             agents = []
     paths = {a.get("name"): a for a in agents}
 
+    retained = set()
     for name, cats in receipt.items():
         agent = paths.get(name, {})
         # AGENTS.md managed block: strip it.
@@ -335,9 +369,10 @@ def uninstall(src_root):
                     text = f.read()
                 state = block_state(text)
                 if state == "malformed":
+                    # Leave that one file alone, but keep going: the skills
+                    # and the other dotfiles of this agent are still ours.
                     print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
-                    continue
-                if state == "ok":
+                elif state == "ok":
                     begin = text.find(BEGIN)
                     end = text.find(END)
                     new = (text[:begin] + text[end + len(END):]).strip("\n") + "\n"
@@ -355,12 +390,51 @@ def uninstall(src_root):
                     os.remove(p)
                     removed += 1
             print(f"    [ok] {name}: removed {removed} control-plane skills")
+        # Dotfiles: remove the files the receipt records as added by the
+        # control plane, and only when their content still matches the
+        # recorded hash. A file the agent has edited since is left alone:
+        # it is the agent's now, and the receipt entry is kept so a later
+        # uninstall can still prove what we wrote.
+        dotfiles_root = expand(dotfiles) if dotfiles else ""
+        if dotfiles_root and "dotfiles" in cats:
+            kept = {}
+            removed = 0
+            for rel, entry in cats["dotfiles"].items():
+                prov = entry.get("prov") if isinstance(entry, dict) else entry
+                if prov == "managed-block":
+                    # The AGENTS.md block was stripped above.
+                    continue
+                if prov != "added":
+                    # A foreign file was never ours to remove.
+                    kept[rel] = entry
+                    continue
+                p = os.path.join(dotfiles_root, rel)
+                digest = entry.get("sha") if isinstance(entry, dict) else None
+                if os.path.isfile(p) and digest and sha256_file(p) == digest:
+                    os.remove(p)
+                    removed += 1
+                else:
+                    # Either the agent edited it or we cannot prove it:
+                    # keep the record rather than orphan the file.
+                    kept[rel] = entry
+            if removed:
+                print(f"    [ok] {name}: removed {removed} control-plane dotfiles")
+            if kept:
+                cats = dict(cats)
+                cats["dotfiles"] = kept
+                receipt[name] = cats
+                retained.add(name)
 
     # Only the entries that were processed lose their ownership record. An
     # agent that is no longer in the machine config keeps its record, so a
     # later uninstall can still hash-match its files; wiping the whole
-    # receipt would orphan them forever.
-    save_receipt({name: cats for name, cats in receipt.items() if name not in paths})
+    # receipt would orphan them forever. An agent whose files could not be
+    # removed keeps its record for the same reason.
+    remaining = {}
+    for name, cats in receipt.items():
+        if name in retained or name not in paths:
+            remaining[name] = cats
+    save_receipt(remaining)
     print("    agent-context: uninstalled")
 
 
