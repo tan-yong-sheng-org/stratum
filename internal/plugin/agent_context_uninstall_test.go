@@ -299,3 +299,34 @@ func TestAgentContextUninstallDropsRecordsOfFilesGoneFromDisk(t *testing.T) {
 		t.Fatalf("the receipt kept the record of a dotfile that is gone: %s", receipt)
 	}
 }
+
+func TestAgentContextUninstallKeepsRecordsOfUnprocessedCategories(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The agent no longer carries a skills or a dotfiles directory - its
+	// CLI was renamed or its contract edited. The uninstall cannot process
+	// those categories, so their records must survive: the files are still
+	// on the old path, and the managed-block record is the only proof that
+	// the block in that AGENTS.md is ours.
+	if _, _, err := f.run(t, "uninstall.sh", f.pathsJSONWithoutDirs(t)); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if !strings.Contains(receipt, "research/SKILL.md") {
+		t.Fatalf("the receipt dropped the record of an unprocessed skills category: %s", receipt)
+	}
+	if !strings.Contains(receipt, "AGENTS.md") {
+		t.Fatalf("the receipt dropped the record of the unprocessed managed block: %s", receipt)
+	}
+	if !strings.Contains(receipt, "extra.txt") {
+		t.Fatalf("the receipt dropped the record of an unprocessed dotfiles category: %s", receipt)
+	}
+	// The files themselves are still there: the uninstall could not prove
+	// anything about them.
+	if _, err := os.Stat(filepath.Join(f.skills, "research", "SKILL.md")); err != nil {
+		t.Fatal("the skill was removed although its category was not processed")
+	}
+}

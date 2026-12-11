@@ -129,6 +129,22 @@ func (f *agentContextFixture) pathsJSONWithHome(t *testing.T, isolated bool, hom
 	return string(data)
 }
 
+// pathsJSONWithoutDirs names an agent that carries neither a skills nor a
+// dotfiles directory, so the uninstall cannot process those categories.
+func (f *agentContextFixture) pathsJSONWithoutDirs(t *testing.T) string {
+	t.Helper()
+	type entry struct {
+		Name string `json:"name"`
+		CLI  string `json:"cli"`
+	}
+	entries := []entry{{Name: "pi", CLI: "pi"}}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func (f *agentContextFixture) run(t *testing.T, script, pathsJSON string) (string, string, error) {
 	t.Helper()
 	cmd := exec.Command("bash", filepath.Join(f.comp, script))

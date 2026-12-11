@@ -252,6 +252,13 @@ def uninstall(src_root):
         # proving the control plane wrote them and not the agent.
         skills = agent.get("skills_dir")
         remaining_skills = {}
+        if "skills" in cats and not skills:
+            # The agent no longer carries a skills directory (its CLI was
+            # renamed, its contract edited, its skills_dir moved). The
+            # loop below cannot run, so the records are kept as they are:
+            # the files may still sit on the old path, and dropping the
+            # records would orphan them and lose the ownership proof.
+            remaining_skills = cats["skills"]
         if skills and "skills" in cats:
             root = expand(skills)
             removed = 0
@@ -277,6 +284,12 @@ def uninstall(src_root):
         # uninstall can still prove what we wrote.
         dotfiles_root = expand(dotfiles) if dotfiles else ""
         kept_dotfiles = {}
+        if "dotfiles" in cats and not dotfiles_root:
+            # The agent no longer carries a dotfiles directory, so the loop
+            # below cannot run. The records are kept as they are: the files
+            # may still sit on the old path, and the managed-block record is
+            # the only proof that the block in that AGENTS.md is ours.
+            kept_dotfiles = cats["dotfiles"]
         if dotfiles_root and "dotfiles" in cats:
             kept = {}
             removed = 0
