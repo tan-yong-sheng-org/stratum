@@ -101,13 +101,24 @@ resolved and checked against the resolved target root, so a skills or
 dotfiles entry that points into the operator's own repo is skipped rather
 than overwriting the file it points at. A dangling symlink is refused for
 the same reason: copying into it would create the file outside the agent's
-tree. On the uninstall side the resolved target is removed rather than the
+tree. The `AGENTS.md` merge runs the same check, because it is the one
+destination written without going through `safe_copy`; a link that leaves
+the tree is skipped with a warning and nothing is recorded. On the
+uninstall side the resolved target is removed rather than the
 link, because `remove` has link semantics: removing the link would leave
 the content the component wrote behind in whatever it points at, with its
 ownership record dropped because the hash matched. The link is removed
 with it: a dangling link left in the agent's tree would be judged as
 resolving outside the target by the next install, so the file could never
 be converged again.
+
+The Python is three modules so that each stays small enough to read in one
+sitting: `agent_context_io` holds the path and file primitives (containment,
+atomic write, copy guard, receipt store), `agent_context_block` holds the
+`AGENTS.md` managed-block rules, and `agent_context_lib` holds the
+tree convergence and re-exports the rest for `agent_context.py`, which
+keeps only the install and uninstall flows. Only the last one imports the
+other two, so there is no cycle.
 
 ## Deferred
 

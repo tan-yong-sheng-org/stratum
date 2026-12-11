@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""agent_context_io: the filesystem primitives of the agent-context component.
+
+Every helper here is about one path and one file: expanding it, proving it
+sits inside the agent's own tree, copying it without following a link out of
+that tree, writing it atomically, and keeping the receipt that proves the
+control plane wrote it.
+
+It is a leaf module on purpose - nothing here imports the convergence logic
+or the managed-block rules - so the two modules above it can both use it.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+
+def fail(msg):
+    print(f"    [FAIL] agent-context: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def expand(path):
+    if not path:
+        return path
+    if path == "~" or path.startswith("~/"):
+        return os.path.join(os.path.expanduser("~"), path[2:])
+    return path
+
+
+def inside(path, home):
+    """True when path lies inside home. An empty home means the agent is not
+    isolated, so nothing is inside it.
+
+    Both sides are resolved first: a skills_dir that is itself a symlink
+    (or has a symlinked parent) pointing into the isolated home would
+    otherwise be judged outside it, and the context would land where the
+    agent never reads it.
+    """
+    if not home:
+        return False
+    path = os.path.realpath(path)
+    home = os.path.realpath(home)
+    return path == home or path.startswith(home + os.sep)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def remove_owned(path):
+    """Remove a file the receipt proves the control plane wrote.
+
+    A symlinked path is resolved first: isfile and sha256_file follow the
+    link while remove has link semantics, so removing the path would delete
+    the link and leave the content we wrote behind in whatever it points at
+    - the operator's dotfiles repo, say - with its record dropped because
+    the hash matched. Removing the resolved target removes the file that
+    actually holds our content.
+
+    The link itself is removed too, once its target is gone. A dangling
+    link left behind would be judged as resolving outside the target by
+    the next install, so the file could never be converged again.
+    """
+    if os.path.islink(path):
+        os.remove(os.path.realpath(path))
+        os.remove(path)
+    else:
+        os.remove(path)
+
+
+def state_dir():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "stratum", "agent-context")
+
+
+def load_receipt():
+    path = os.path.join(state_dir(), "receipt.json")
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_receipt(receipt):
+    d = state_dir()
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, "receipt.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(receipt, f, indent=2, sort_keys=True)
+    os.replace(tmp, os.path.join(d, "receipt.json"))
+
+
+def walk_files(src):
+    """List the files under src as (relpath, abspath) pairs.
+
+    The .gitkeep placeholder is skipped: it only keeps an empty directory in
+    git. Every other file counts, hidden ones included - a dotfiles tree is
+    mostly hidden files by nature.
+
+    Returns (files, errors). An error means a directory could not be read:
+    the caller must not treat the missing files as retired.
+    """
+    files = []
+    errors = []
+
+    def onerror(e):
+        errors.append(str(e))
+
+    for root, dirs, names in os.walk(src, onerror=onerror):
+        # A version-control directory is not context: copying it would
+        # bring a whole repository into the agent's directory.
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in names:
+            if name == ".gitkeep":
+                continue
+            s = os.path.join(root, name)
+            rel = os.path.relpath(s, src)
+            files.append((rel, s))
+    return sorted(files), errors
+
+
+def safe_copy(src, dst, root):
+    """Copy src to dst, refusing to write through a link that leaves root.
+
+    Returns None on success, or a reason string explaining the refusal.
+
+    A dotfiles tree is normally a repo the operator symlinks into, and a
+    skills tree is often a symlinked repo as well. Copying blindly would
+    write into the operator's own files: a dangling symlink at the target
+    makes copy2 create the file at whatever the link points at, and a
+    symlinked parent directory sends the whole subtree into the repo. The
+    destination is resolved and checked against the resolved root first, so
+    only content that lands inside the agent's own tree is ever written.
+    """
+    if os.path.islink(dst):
+        resolved = os.path.realpath(dst)
+        if not os.path.exists(resolved):
+            return "the destination is a dangling symlink"
+    if not inside(os.path.realpath(dst), root):
+        return "the destination resolves outside the target"
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+    except OSError as e:
+        return f"could not copy: {e}"
+    return None
+
+
+def write_atomic(dst, text):
+    """Write text to dst through a temp file and replace it atomically, so an
+    interrupted write never leaves the file empty or half-written.
+
+    A symlinked destination is resolved first: rename has link semantics, so
+    replacing the path would replace the LINK with a regular file and the
+    target would stop receiving the content. That is the normal shape for a
+    dotfiles-managed AGENTS.md that points into the operator's dotfiles repo.
+    """
+    dst = os.path.realpath(dst)
+    tmp = dst + ".agent-context.tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.path.exists(dst):
+        shutil.copymode(dst, tmp)
+    os.replace(tmp, dst)

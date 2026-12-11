@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""agent_context_block: the AGENTS.md managed-block rules.
+
+The block is the only thing this component writes into a file the operator
+also writes into, so the rules are exact: one block, markers kept on both
+sides, foreign content preserved, a malformed block refused rather than
+repaired, and never a write through a link that leaves the agent's tree.
+"""
+
+import os
+
+from agent_context_io import fail, inside, write_atomic
+
+BEGIN = "<!-- stratum:agent-context -->"
+END = "<!-- stratum:agent-context:end -->"
+
+def block_state(text):
+    """Classify the managed block in text: "none", "ok", or "malformed".
+
+    "malformed" covers a half-marked file (one marker without the other,
+    or the wrong order) AND a duplicated block. Both are not ours to
+    repair: splicing a half-marked file would delete the foreign lines
+    around the orphan marker, and a duplicated block would be preserved as
+    foreign content and survive every apply, so the managed block would
+    not stay single.
+    """
+    n_begin = text.count(BEGIN)
+    n_end = text.count(END)
+    if n_begin == 0 and n_end == 0:
+        return "none"
+    if n_begin != 1 or n_end != 1:
+        return "malformed"
+    begin = text.find(BEGIN)
+    end = text.find(END)
+    if end <= begin:
+        return "malformed"
+    return "ok"
+
+
+def merge_agents_md(dst, block, root):
+    """Replace the managed block in dst's AGENTS.md, preserving foreign
+    content. Creates the file when absent.
+
+    Returns "changed", "unchanged", or "skipped" when the destination
+    resolves outside root. The guard is the one safe_copy applies: a
+    symlinked AGENTS.md - including a dangling one, which os.path.exists
+    reports as absent - would otherwise have its target created or
+    rewritten outside the agent's own tree.
+    """
+    if os.path.islink(dst) and not os.path.exists(os.path.realpath(dst)):
+        return "skipped"
+    if not inside(os.path.realpath(dst), root):
+        return "skipped"
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    existing = ""
+    if os.path.exists(dst):
+        with open(dst) as f:
+            existing = f.read()
+    state = block_state(existing)
+    if state == "malformed":
+        # Not ours to repair. Fail loudly and leave the file untouched.
+        fail(f"{dst}: malformed agent-context managed block")
+    begin = existing.find(BEGIN)
+    end = existing.find(END)
+    if state == "ok":
+        new = existing[:begin] + block + existing[end + len(END):]
+        # Trim leading blank lines left by a removed block, keep one newline.
+        new = new.rstrip("\n") + "\n"
+    else:
+        new = (existing.rstrip("\n") + "\n\n" + block + "\n") if existing.strip() else (block + "\n")
+    if new == existing:
+        return "unchanged"
+    # Write through a temp file and replace atomically: an interrupted write
+    # must never leave the operator's AGENTS.md empty or half-written.
+    write_atomic(dst, new)
+    return "changed"
+
+
+def strip_block(path):
+    """Remove the managed block from path, leaving foreign content alone.
+
+    Returns "ok" when the block was removed, "malformed" when the file
+    carries only one of the two markers (left untouched), "none" when there
+    was no block, and "gone" when the file does not exist. A file that held
+    only our block is removed; one with foreign content around it is
+    rewritten with the block taken out.
+    """
+    if not os.path.exists(path):
+        return "gone"
+    with open(path) as f:
+        text = f.read()
+    state = block_state(text)
+    if state == "malformed":
+        return "malformed"
+    if state == "none":
+        return "none"
+    begin = text.find(BEGIN)
+    end = text.find(END)
+    remainder = text[:begin] + text[end + len(END):]
+    if not remainder.strip():
+        # The file held only our block: remove it rather than leave an
+        # empty file the agent never asked for. The resolved target is
+        # removed, not the symlink: remove has link semantics, so removing
+        # the path would delete the operator's own link while the block we
+        # wrote stays behind in the target.
+        os.remove(os.path.realpath(path))
+    else:
+        write_atomic(path, remainder.strip("\n") + "\n")
+    return "ok"
+
+
+def read_block(src):
+    """Read a portable file that carries the managed block.
+
+    Returns the block text (BEGIN..END inclusive) when present. A portable
+    file with no markers is wrapped in the markers, so the merge stays
+    idempotent: without markers the appended text could not be recognised
+    on the next apply and the file would grow by one copy every time."""
+    with open(src) as f:
+        text = f.read()
+    state = block_state(text)
+    if state == "ok":
+        begin = text.find(BEGIN)
+        end = text.find(END)
+        return text[begin:end + len(END)]
+    if state == "malformed":
+        fail(f"{src}: malformed agent-context managed block")
+    return f"{BEGIN}\n{text.rstrip()}\n{END}"

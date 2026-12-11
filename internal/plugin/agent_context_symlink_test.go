@@ -341,3 +341,56 @@ func TestAgentContextInstallRetiresBlockRecordWhenMarkersAreGone(t *testing.T) {
 		t.Fatalf("the receipt still holds the record of a block that is not in the file: %s", receipt)
 	}
 }
+
+func TestAgentContextInstallDoesNotWriteAgentsMDThroughSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// A dotfiles tree is normally a repo the operator symlinks into, and a
+	// single file inside it can be a link too. Writing the managed block
+	// through such a link would put our markers in a file outside the
+	// agent's own tree - and the uninstall would then strip them from the
+	// operator's file.
+	outside := filepath.Join(t.TempDir(), "AGENTS.md")
+	writeFixture(t, outside, "# the operator's own rules\n")
+	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
+	if err := os.Remove(agentsMD); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, agentsMD); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	out, stderr, err := f.run(t, "install.sh", paths)
+	if err != nil {
+		t.Fatalf("second install: %v\nstderr=%s", err, stderr)
+	}
+	if got := readFile(t, outside); strings.Contains(got, "stratum:agent-context") {
+		t.Fatalf("the managed block was written through the symlink: %q", got)
+	}
+	if !strings.Contains(out, "AGENTS.md resolves outside the target") {
+		t.Fatalf("the refusal was not reported: %s", out)
+	}
+}
+
+func TestAgentContextInstallDoesNotCreateAgentsMDThroughDanglingSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
+	// A dangling link is reported as absent by os.path.exists, so without
+	// the guard the block would be written at whatever path the link names.
+	outside := filepath.Join(t.TempDir(), "nested", "AGENTS.md")
+	if err := os.Remove(agentsMD); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, agentsMD); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, stderr, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v\nstderr=%s", err, stderr)
+	}
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+		t.Fatal("the managed block was created through a dangling symlink")
+	}
+}
