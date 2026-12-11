@@ -33,6 +33,7 @@ from agent_context_lib import (
     save_receipt,
     sha256_file,
     state_dir,
+    strip_block,
     write_atomic,
 )
 
@@ -67,8 +68,8 @@ def install(src_root):
                 print(f"    [skip] {name}: skills dir is inside the isolated home ({dst})")
             else:
                 owned, errors, skipped = copy_tree(portable_skills, dst)
-                for reason in skipped:
-                    print(f"    [warn] {name}: skills/{reason}")
+                for rel, reason in skipped:
+                    print(f"    [warn] {name}: skills/{rel}: {reason}")
                 entry = receipt.setdefault(name, {})
                 merged = entry.get("skills") or {}
                 if errors:
@@ -91,12 +92,20 @@ def install(src_root):
                     if not owned and merged:
                         print(f"    [warn] {name}: portable skills tree is empty, retirement skipped")
                     else:
+                        skipped_paths = {rel for rel, _ in skipped}
                         for rel, digest in list(merged.items()):
                             if rel in owned:
                                 continue
+                            if rel in skipped_paths:
+                                # The copy refused to write this file, so it
+                                # was not retired upstream either. Its record
+                                # stays, and the file stays: retiring it here
+                                # would delete through the very link the copy
+                                # refused to follow.
+                                continue
                             p = os.path.join(dst, rel)
                             if os.path.isfile(p) and sha256_file(p) == digest:
-                                os.remove(p)
+                                remove_owned(p)
                                 print(f"    [ok] {name}: removed retired skill {rel}")
                             merged.pop(rel, None)
                 merged.update(owned)
@@ -136,33 +145,17 @@ def uninstall(src_root):
         dotfiles = agent.get("dotfiles_dir")
         agents_md = os.path.join(expand(dotfiles), "AGENTS.md") if dotfiles else ""
         if dotfiles and "dotfiles" in cats:
-            if os.path.exists(agents_md):
-                with open(agents_md) as f:
-                    text = f.read()
-                state = block_state(text)
-                if state == "malformed":
-                    # Leave that one file alone, but keep going: the skills
-                    # and the other dotfiles of this agent are still ours.
-                    # The record of the block is kept too: the file still
-                    # carries our markers, so dropping the receipt would
-                    # lose the only proof of what we put there.
-                    print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
-                    malformed_block = True
-                elif state == "ok":
-                    begin = text.find(BEGIN)
-                    end = text.find(END)
-                    remainder = text[:begin] + text[end + len(END):]
-                    if not remainder.strip():
-                        # The file held only our block: remove it rather than
-                        # leave an empty file the agent never asked for.
-                        # The resolved target is removed, not the symlink:
-                        # remove has link semantics, so removing the path
-                        # would delete the operator's own link while the
-                        # block we wrote stays behind in the target.
-                        os.remove(os.path.realpath(agents_md))
-                    else:
-                        write_atomic(agents_md, remainder.strip("\n") + "\n")
-                    print(f"    [ok] {name}: removed AGENTS.md managed block")
+            state = strip_block(agents_md)
+            if state == "malformed":
+                # Leave that one file alone, but keep going: the skills
+                # and the other dotfiles of this agent are still ours.
+                # The record of the block is kept too: the file still
+                # carries our markers, so dropping the receipt would
+                # lose the only proof of what we put there.
+                print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
+                malformed_block = True
+            elif state == "ok":
+                print(f"    [ok] {name}: removed AGENTS.md managed block")
         # Skills: remove only files whose hash still matches the receipt,
         # proving the control plane wrote them and not the agent.
         skills = agent.get("skills_dir")

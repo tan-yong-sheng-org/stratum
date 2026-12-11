@@ -162,10 +162,12 @@ def copy_tree(src, dst):
     Returns (owned, errors, skipped). owned maps a relative path to the
     sha256 of the copied file. errors holds walk failures: a non-empty list
     means part of the tree could not be read, so the caller must not
-    conclude that the missing files were retired. skipped holds files that
-    were found but not written - a destination resolving outside the target,
-    or a copy that failed. A skipped file is a property of one destination,
-    not of the tree, so it must not suppress retirement for the rest.
+    conclude that the missing files were retired. skipped holds (relative
+    path, reason) pairs for files that were found but not written - a
+    destination resolving outside the target, or a copy that failed. A
+    skipped file is a property of one destination, not of the tree, so it
+    must not suppress retirement for the rest; and it was not retired
+    upstream either, so the caller must not retire it.
     """
     owned = {}
     errors = []
@@ -177,7 +179,7 @@ def copy_tree(src, dst):
         d = os.path.join(dst, rel)
         reason = safe_copy(s, d, root)
         if reason:
-            skipped.append(f"{rel}: {reason}")
+            skipped.append((rel, reason))
             continue
         owned[rel] = sha256_file(d)
     return owned, errors, skipped
@@ -252,6 +254,39 @@ def merge_agents_md(dst, block):
     # must never leave the operator's AGENTS.md empty or half-written.
     write_atomic(dst, new)
     return True
+
+
+def strip_block(path):
+    """Remove the managed block from path, leaving foreign content alone.
+
+    Returns "ok" when the block was removed, "malformed" when the file
+    carries only one of the two markers (left untouched), "none" when there
+    was no block, and "gone" when the file does not exist. A file that held
+    only our block is removed; one with foreign content around it is
+    rewritten with the block taken out.
+    """
+    if not os.path.exists(path):
+        return "gone"
+    with open(path) as f:
+        text = f.read()
+    state = block_state(text)
+    if state == "malformed":
+        return "malformed"
+    if state == "none":
+        return "none"
+    begin = text.find(BEGIN)
+    end = text.find(END)
+    remainder = text[:begin] + text[end + len(END):]
+    if not remainder.strip():
+        # The file held only our block: remove it rather than leave an
+        # empty file the agent never asked for. The resolved target is
+        # removed, not the symlink: remove has link semantics, so removing
+        # the path would delete the operator's own link while the block we
+        # wrote stays behind in the target.
+        os.remove(os.path.realpath(path))
+    else:
+        write_atomic(path, remainder.strip("\n") + "\n")
+    return "ok"
 
 
 def read_block(src):
@@ -379,17 +414,46 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
         # dotfile is not left behind forever. A file the agent
         # edited since keeps its record, because the content is
         # the agent's now and must not be removed.
+        kept = {}
         for rel, entry in list(prior_dotfiles.items()):
             if rel in owned:
                 continue
-            if not isinstance(entry, dict) or entry.get("prov") != "added":
+            if not isinstance(entry, dict):
+                continue
+            prov = entry.get("prov")
+            p = os.path.join(dst, rel)
+            if prov == "managed-block":
+                # The managed block was retired upstream: the AGENTS.md in
+                # the agent's tree still carries it, so the block is
+                # stripped, the way the uninstall does it. Dropping the
+                # record alone would leave the agent with instructions the
+                # control plane no longer ships, and lose the only proof
+                # that the block was ours.
+                state = strip_block(p)
+                if state in ("malformed", "none"):
+                    # The block could not be removed, so the record of it
+                    # stays: the file still carries our markers.
+                    kept[rel] = entry
+                    continue
+                print(f"    [ok] {name}: removed retired managed block {rel}")
+                continue
+            if prov != "added":
+                # A foreign file was never ours to remove. Its record is
+                # only worth keeping while the file survives.
+                if os.path.isfile(p):
+                    kept[rel] = entry
                 continue
             digest = entry.get("sha")
-            p = os.path.join(dst, rel)
             if digest and os.path.isfile(p) and sha256_file(p) == digest:
                 remove_owned(p)
                 print(f"    [ok] {name}: removed retired dotfile {rel}")
-            prior_dotfiles.pop(rel, None)
+            elif os.path.isfile(p):
+                # The agent edited it: the file stays on disk, so its
+                # record must stay too.
+                kept[rel] = entry
+        merged = dict(owned)
+        merged.update(kept)
+        owned = merged
     receipt.setdefault(name, {})["dotfiles"] = owned
     save_receipt(receipt)
     print(f"    [ok] {name}: dotfiles -> {dst}")

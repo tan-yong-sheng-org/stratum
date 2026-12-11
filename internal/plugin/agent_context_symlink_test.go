@@ -241,3 +241,67 @@ func TestAgentContextUninstallLeavesNoDanglingSymlink(t *testing.T) {
 		t.Fatalf("the skill was not re-converged after the uninstall: %v", err)
 	}
 }
+
+func TestAgentContextInstallDoesNotRetireSkippedSkill(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The agent's skills tree holds a symlink where the component wants to
+	// write, so the copy refuses to write through it. The refusal must not
+	// be mistaken for an upstream retirement: the file is still ours and
+	// still on disk, and retiring it would delete through the very link
+	// the copy refused to follow.
+	repo := t.TempDir()
+	repoFile := filepath.Join(repo, "SKILL.md")
+	installed := filepath.Join(f.skills, "research", "SKILL.md")
+	writeFixture(t, repoFile, readFile(t, installed))
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(repoFile, installed); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	// A second install sees the destination resolving outside the target
+	// and skips it. The file must survive.
+	if _, stderr, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v\nstderr=%s", err, stderr)
+	}
+	if _, err := os.Lstat(repoFile); err != nil {
+		t.Fatalf("the file the copy refused to write through was deleted anyway: %v", err)
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if !strings.Contains(receipt, "research/SKILL.md") {
+		t.Fatalf("the receipt lost the record of the skipped skill: %s", receipt)
+	}
+}
+
+func TestAgentContextInstallStripsRetiredManagedBlock(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
+	if !strings.Contains(readFile(t, agentsMD), "stratum:agent-context") {
+		t.Fatal("the managed block was not installed")
+	}
+	// The managed block is retired upstream: the portable AGENTS.md is gone.
+	// The block must be stripped from the agent's copy - the agent must not
+	// keep instructions the control plane no longer ships - and its record
+	// goes with it.
+	if err := os.Remove(filepath.Join(f.comp, "portable", "dotfiles", "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	if got := readFile(t, agentsMD); strings.Contains(got, "stratum:agent-context") {
+		t.Fatalf("the retired managed block is still in the agent's AGENTS.md: %q", got)
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "managed-block") {
+		t.Fatalf("the receipt still holds the record of the retired managed block: %s", receipt)
+	}
+}

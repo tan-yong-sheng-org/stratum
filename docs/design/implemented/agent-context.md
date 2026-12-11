@@ -84,10 +84,17 @@ A file that was found but not written - a destination that resolves outside
 the agent's own tree, or a copy that failed - is a property of that one
 destination, not of the tree. It is recorded as a skip and does not
 suppress retirement for the rest of the tree; only a genuine walk failure
-does. The dotfiles tree has the same retirement rule: a dotfile removed
-from the portable tree has its copy in the agent's tree removed while the
-receipt still proves the control plane wrote it, so a stale dotfile is not
-left behind forever.
+does. A skipped file was not retired upstream either, so its record is
+kept and the file is left alone: the copy refused to write through that
+link, so the retirement must not delete through it either.
+
+The dotfiles tree has the same retirement rule: a dotfile removed from the
+portable tree has its copy in the agent's tree removed while the receipt
+still proves the control plane wrote it, so a stale dotfile is not left
+behind forever. A retired managed block is stripped from the agent's
+`AGENTS.md` rather than merely forgotten - the agent must not keep
+instructions the control plane no longer ships, and the record is the only
+proof that the block was ours.
 
 A symlinked destination is never written through. The destination is
 resolved and checked against the resolved target root, so a skills or
