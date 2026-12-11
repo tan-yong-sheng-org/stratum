@@ -56,8 +56,8 @@ libraries that other software may use, so they are left in place.
 `stratum status --live` reports the state per machine. The component's own
 probe covers `t3 --version`; a second probe, `t3 browser sandbox`, reports
 whether the browser can actually start its sandbox. It is blocked only
-when the kernel restricts unprivileged user namespaces AND the browser
-cannot start: with the AppArmor profile missing, or - the container case -
+when the browser was launched and printed Chrome's own "No usable
+sandbox": with the AppArmor profile missing, or - the container case -
 with the profile on disk inside a guest whose HOST still denies user
 namespaces. A profile on disk is not proof, because upstream's own check is
 a file-exists test and has the same gap; upstream PR pingdotgg/t3code#38233
@@ -69,13 +69,32 @@ reason (a missing library, say) is not a sandbox block. A host with no
 browser installed yet is not blocked either: "not installed yet" is a
 different state from "installed and cannot start".
 
-The two blocked states carry different remedies, so the probe exits 1 for
-a missing profile and 2 for a profile that is on disk but ineffective, and
-the report names the right one. Exit 2 tells the operator to load the
-profile on the container's HOST (`apparmor_parser -r
-/etc/apparmor.d/t3-chrome-headless-shell` there) or to set
+The launch runs whenever the browser is installed, NOT only when the
+kernel's `apparmor_restrict_unprivileged_userns` flag reads 1. That flag
+covers one denial mechanism; a host can deny user namespaces another way
+(`kernel.unprivileged_userns_clone=0`, `user.max_user_namespaces=0`, a
+seccomp policy), and the flag reads 0 there while the sandbox is just as
+blocked. Gating the launch on the flag reported those hosts healthy
+without ever testing them. The flag now only picks the remedy after a
+failed launch: exit 1 when the profile is missing (the remedy is
+`sudo t3 browser setup` on the host) and exit 2 when the profile is on
+disk but the launch still failed (the container case - load the profile
+on the container's HOST with `apparmor_parser -r
+/etc/apparmor.d/t3-chrome-headless-shell` there, or set
 `T3CODE_SERVER_BROWSER_SANDBOX=0` in the server's environment; running
-`sudo t3 browser setup` inside the guest is what already failed.
+`sudo t3 browser setup` inside the guest is what already failed).
+
+Exit 3 is the third state: the check could not verify anything. That is
+a root probe with no `SUDO_USER` to drop to (Chrome refuses to sandbox as
+root and says so instead of "No usable sandbox"), or the browser's own
+root refusal arriving anyway. Nothing was proven either way, so exit 3 is
+an ordinary failure, not an advisory note.
+
+The T3 home is resolved the way upstream resolves it: `T3CODE_HOME` from
+the environment, then from the systemd drop-in `install.sh` writes
+(`Environment="T3CODE_HOME=..."`), then `~/.t3`. A probe that runs without
+the unit's environment would otherwise look under `~/.t3`, find no
+browser, and report healthy while the real home holds one.
 
 The opt-out is read from every place an operator may have put it:
 upstream's `{T3CODE_HOME}/service.env` (which upstream reads as
@@ -83,7 +102,9 @@ upstream's `{T3CODE_HOME}/service.env` (which upstream reads as
 script writes, and a systemd drop-in under the unit's `.d` directory - the
 user, system and vendor directories systemd itself reads, matching the
 opt-out anywhere on an `Environment=` line, because systemd allows several
-assignments on one line.
+assignments on one line. The same drop-in scan resolves `T3CODE_HOME` for
+the browser and service.env lookups, in the quoted, unquoted and
+whole-assignment-quoted forms systemd accepts.
 
 The check's script is ONE line, by requirement rather than by taste. An
 origin adapter joins argv into one shell command with bash's
@@ -103,8 +124,9 @@ without passwordless sudo. A blocked sandbox is a Note
 visible before a user opens a browser tab, and the machine's own state and
 the report's Problems stay clean. An advisory note is a claim that the
 host is healthy and one capability is missing, so a probe that could not
-RUN at all (the host unreachable, the origin misconfigured) is an
-ordinary failure instead - it proves no such thing about the host.
+VERIFY anything - the host unreachable, the origin misconfigured, the
+check itself incomplete (exit 3 or any unexpected code) - is an ordinary
+failure instead: it proves no such thing about the host.
 `stratum doctor` stays config-level and does not reach the host; the
 kit-version check already flags a host applied before this step existed as
 behind.

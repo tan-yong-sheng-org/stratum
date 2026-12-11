@@ -33,6 +33,17 @@ type browserHost struct {
 	Dropin string
 	// T3CodeHome overrides T3CODE_HOME. Empty means unset.
 	T3CodeHome string
+	// DropinHome is a T3 home that only the systemd drop-in names: the
+	// browser and service.env are installed under it, the drop-in carries
+	// Environment="T3CODE_HOME=<dir>", and the variable itself is NOT
+	// exported, which is the shape of a probe that runs without the
+	// unit's environment.
+	DropinHome string
+	// UID is what `id -u` reports. Empty means a non-root user.
+	UID string
+	// SudoUser is SUDO_USER. Empty means unset, which clears any value
+	// the test process inherited.
+	SudoUser string
 	// Browser is the content of the installed chrome-headless-shell
 	// executable. Empty means the browser is not installed yet, which the
 	// check reports as "not blocked" rather than guessing.
@@ -84,7 +95,16 @@ func browserHostEnv(t *testing.T, host browserHost) (bin string, home string, en
 
 	write(t, filepath.Join(bin, "uname"), "#!/bin/sh\necho '"+host.OS+"'\n")
 	write(t, filepath.Join(bin, "cat"), "#!/bin/sh\ncase \"$1\" in\n/proc/sys/kernel/apparmor_restrict_unprivileged_userns) exec /bin/cat \""+fakeRoot+"/restriction\" ;;\n/etc/apparmor.d/t3-chrome-headless-shell) exec /bin/cat \""+fakeRoot+"/profile\" ;;\n*) exec /bin/cat \"$@\" ;;\nesac\n")
-	for _, stub := range []string{"uname", "cat"} {
+	// The check calls `id -u` to decide whether it must drop privileges
+	// before launching the browser. A stub keeps that decision a property
+	// of the host state instead of of the user running the test: without
+	// it a root-run suite would take the exit-3 path on every launch case.
+	uid := host.UID
+	if uid == "" {
+		uid = "1000"
+	}
+	write(t, filepath.Join(bin, "id"), "#!/bin/sh\necho '"+uid+"'\n")
+	for _, stub := range []string{"uname", "cat", "id"} {
 		if err := os.Chmod(filepath.Join(bin, stub), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -95,33 +115,42 @@ func browserHostEnv(t *testing.T, host browserHost) (bin string, home string, en
 	if host.Profile != "" {
 		write(t, filepath.Join(fakeRoot, "profile"), host.Profile)
 	}
+	// The T3 home the check resolves: T3CODE_HOME when exported, the
+	// drop-in's value when only that names it, ~/.t3 otherwise.
+	base := filepath.Join(home, ".t3")
+	if host.T3CodeHome != "" {
+		base = host.T3CodeHome
+	} else if host.DropinHome != "" {
+		base = host.DropinHome
+	}
 	if host.ServiceEnv != "" {
 		// Upstream reads {T3CODE_HOME}/service.env, and T3CODE_HOME defaults
 		// to ~/.t3. The fake HOME is the home of the run, so the file lands
 		// where the check will look for it.
-		serviceHome := filepath.Join(home, ".t3")
-		if host.T3CodeHome != "" {
-			serviceHome = host.T3CodeHome
-		}
-		write(t, filepath.Join(serviceHome, "service.env"), host.ServiceEnv)
+		write(t, filepath.Join(base, "service.env"), host.ServiceEnv)
 	}
 	if host.UserdataServiceEnv != "" {
 		write(t, filepath.Join(home, ".t3", "userdata", "service.env"), host.UserdataServiceEnv)
 	}
-	if host.Dropin != "" {
-		write(t, filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "sandbox.conf"), host.Dropin)
+	dropin := host.Dropin
+	if host.DropinHome != "" {
+		// The shape install.sh writes: the home in the drop-in, not in
+		// the probing shell's environment.
+		dropin = "[Service]\nEnvironment=\"T3CODE_HOME=" + host.DropinHome + "\"\n" + dropin
+	}
+	if dropin != "" {
+		write(t, filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "sandbox.conf"), dropin)
 	}
 	if host.T3CodeHome != "" {
 		env = append(env, "T3CODE_HOME="+host.T3CodeHome)
 	}
+	// Appended unconditionally so a SUDO_USER the test process inherited
+	// cannot leak into a case that means it unset.
+	env = append(env, "SUDO_USER="+host.SudoUser)
 	if host.Browser != "" {
-		// The check looks for the browser under the T3 base dir, which is
-		// T3CODE_HOME when set and ~/.t3 otherwise - the same rule upstream's
-		// resolveBaseDir uses.
-		base := filepath.Join(home, ".t3")
-		if host.T3CodeHome != "" {
-			base = host.T3CodeHome
-		}
+		// The check looks for the browser under the resolved T3 base
+		// dir, which is T3CODE_HOME when exported, the drop-in's value
+		// when only that names it, and ~/.t3 otherwise.
 		dir := filepath.Join(base, "tools", "chrome-headless-shell", "linux", "1.0.0")
 		write(t, filepath.Join(dir, "chrome-headless-shell"), host.Browser)
 		if err := os.Chmod(filepath.Join(dir, "chrome-headless-shell"), 0o755); err != nil {
