@@ -67,11 +67,17 @@ func TestOrcaLinkCorroboratesAgainstAnyOfTheEndpoints(t *testing.T) {
 	}
 }
 
-// TestOrcaLinkDoesNotTreatAnIdlessEndpointAsThePreferredOne: with no
-// preferredEndpointId, an endpoint entry that carries no id must not
-// satisfy the comparison, or the wrong URL reaches the corroboration
-// test.
-func TestOrcaLinkDoesNotTreatAnIdlessEndpointAsThePreferredOne(t *testing.T) {
+// TestOrcaLinkCorroboratesAgainstANonFirstEndpoint: the record's endpoint
+// matches the SECOND entry in the environment's endpoints list, not the
+// first. The first entry carries no id and a different URL, so a
+// corroboration that only looked at the first endpoint (or only at the
+// preferred one) would refuse the link and spend the pairing code.
+//
+// This guards ordering, not id filtering: _env_endpoints returns every
+// endpoint's URL, with or without an id, so an idless entry's URL does
+// satisfy the comparison. What must not happen is the match being tied
+// to one position.
+func TestOrcaLinkCorroboratesAgainstANonFirstEndpoint(t *testing.T) {
 	// The first endpoint has no id and the wrong URL; the second one
 	// has an id and the URL the record carries.
 	f := newOrcaFixture(t, `{"ok":true,"result":{"environments":[{"id":"env-1","name":"box","endpoints":[{"kind":"websocket","label":"WebSocket","endpoint":"ws://other:9"},{"id":"ep-2","kind":"https","label":"HTTPS","endpoint":"ws://host:1"}]}]}}`)
