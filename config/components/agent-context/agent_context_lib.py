@@ -430,11 +430,14 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
                 # control plane no longer ships, and lose the only proof
                 # that the block was ours.
                 state = strip_block(p)
-                if state in ("malformed", "none"):
-                    # The block could not be removed, so the record of it
-                    # stays: the file still carries our markers.
+                if state == "malformed":
+                    # A malformed block cannot be stripped safely, so the
+                    # record stays: the file still carries our markers.
                     kept[rel] = entry
                     continue
+                # "ok" stripped the block; "none" found no markers to strip
+                # and "gone" found no file. In every one of those the file
+                # no longer carries our block, so the record is retired.
                 print(f"    [ok] {name}: removed retired managed block {rel}")
                 continue
             if prov != "added":

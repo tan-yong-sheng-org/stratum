@@ -304,4 +304,40 @@ func TestAgentContextInstallStripsRetiredManagedBlock(t *testing.T) {
 	if strings.Contains(receipt, "managed-block") {
 		t.Fatalf("the receipt still holds the record of the retired managed block: %s", receipt)
 	}
+	// A marker-less AGENTS.md is not a block the control plane owns. When the
+	// block has already been stripped - by hand, or by an earlier run - the
+	// record must still retire, or the agent's receipt would stay alive for
+	// ever on a file the component no longer touches.
+	writeFixture(t, agentsMD, "# the operator's own rules\n")
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("third install: %v", err)
+	}
+	receipt = readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "managed-block") {
+		t.Fatalf("the receipt still holds the record of a block that is not in the file: %s", receipt)
+	}
+}
+
+func TestAgentContextInstallRetiresBlockRecordWhenMarkersAreGone(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
+	// The block is retired upstream while the agent's copy has already lost
+	// its markers - stripped by hand, or by an earlier run. There is nothing
+	// left to strip, but the record must still go, or the receipt would keep
+	// an agent alive for ever on a file the component no longer touches.
+	if err := os.Remove(filepath.Join(f.comp, "portable", "dotfiles", "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, agentsMD, "# the operator's own rules\n")
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "managed-block") {
+		t.Fatalf("the receipt still holds the record of a block that is not in the file: %s", receipt)
+	}
 }
