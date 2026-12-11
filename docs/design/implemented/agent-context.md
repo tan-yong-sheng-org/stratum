@@ -50,8 +50,10 @@ removes only what it can prove it owns: the AGENTS.md managed block, the
 skills whose hash still matches, and the dotfiles the receipt records as
 added whose hash still matches. A dotfile the agent has edited since is
 left on disk and its receipt entry is kept, so the ownership proof is
-never dropped while the file it describes survives. Foreign content is
-left alone.
+never dropped while the file it describes survives. A record whose file
+is gone from disk is dropped instead: there is nothing left to prove
+ownership of, and keeping it would make every later uninstall re-walk
+it and never clear the receipt. Foreign content is left alone.
 
 The dotfile receipt entry is `{"prov": ..., "sha": ...}`: the provenance
 says who wrote the file (`added` or `foreign-preserved`) and the hash says

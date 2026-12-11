@@ -217,8 +217,8 @@ def uninstall(src_root):
         malformed_block = False
         # AGENTS.md managed block: strip it.
         dotfiles = agent.get("dotfiles_dir")
+        agents_md = os.path.join(expand(dotfiles), "AGENTS.md") if dotfiles else ""
         if dotfiles and "dotfiles" in cats:
-            agents_md = os.path.join(expand(dotfiles), "AGENTS.md")
             if os.path.exists(agents_md):
                 with open(agents_md) as f:
                     text = f.read()
@@ -255,12 +255,17 @@ def uninstall(src_root):
             removed = 0
             for rel, digest in cats["skills"].items():
                 p = os.path.join(root, rel)
-                if os.path.isfile(p) and sha256_file(p) == digest:
+                if not os.path.isfile(p):
+                    # The file is gone: nothing of ours is left to protect,
+                    # so the record goes too. Keeping it would make every
+                    # later uninstall re-walk it and never clear the receipt.
+                    continue
+                if sha256_file(p) == digest:
                     os.remove(p)
                     removed += 1
                 else:
-                    # Either the agent edited it or we cannot prove it: the
-                    # file stays on disk, so its record must stay too.
+                    # The agent edited it: the file stays on disk, so its
+                    # record must stay too.
                     remaining_skills[rel] = digest
             print(f"    [ok] {name}: removed {removed} control-plane skills")
         # Dotfiles: remove the files the receipt records as added by the
@@ -276,24 +281,32 @@ def uninstall(src_root):
             for rel, entry in cats["dotfiles"].items():
                 prov = entry.get("prov") if isinstance(entry, dict) else entry
                 if prov == "managed-block":
-                    if malformed_block:
-                        # The block could not be stripped: the file still
+                    if malformed_block and os.path.isfile(agents_md):
+                        # The block could not be stripped and the file still
                         # holds our markers, so the record of it stays.
                         kept[rel] = entry
-                    # Otherwise the AGENTS.md block was stripped above.
+                    # Otherwise the AGENTS.md block was stripped above, or
+                    # the file is gone and there is nothing to keep.
                     continue
                 if prov != "added":
-                    # A foreign file was never ours to remove.
-                    kept[rel] = entry
+                    # A foreign file was never ours to remove. Its record
+                    # is only worth keeping while the file survives: once
+                    # it is gone, the record is noise that would keep the
+                    # receipt alive forever.
+                    if os.path.isfile(os.path.join(dotfiles_root, rel)):
+                        kept[rel] = entry
                     continue
                 p = os.path.join(dotfiles_root, rel)
                 digest = entry.get("sha") if isinstance(entry, dict) else None
-                if os.path.isfile(p) and digest and sha256_file(p) == digest:
+                if not os.path.isfile(p):
+                    # Gone: there is nothing left to prove ownership of.
+                    continue
+                if digest and sha256_file(p) == digest:
                     os.remove(p)
                     removed += 1
                 else:
-                    # Either the agent edited it or we cannot prove it:
-                    # keep the record rather than orphan the file.
+                    # The agent edited it: the file stays on disk, so its
+                    # record must stay too.
                     kept[rel] = entry
             kept_dotfiles = kept
             if removed:

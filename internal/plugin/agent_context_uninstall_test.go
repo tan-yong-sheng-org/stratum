@@ -274,3 +274,28 @@ func TestAgentContextUninstallRemovesSymlinkTargetNotTheLink(t *testing.T) {
 		t.Fatal("the resolved target still holds the managed block")
 	}
 }
+
+func TestAgentContextUninstallDropsRecordsOfFilesGoneFromDisk(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := os.Remove(filepath.Join(f.skills, "research", "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.dotfiles, "extra.txt")); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err := f.run(t, "uninstall.sh", paths)
+	if err != nil {
+		t.Fatalf("uninstall failed: %v\nstderr=%s", err, stderr)
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "research/SKILL.md") {
+		t.Fatalf("the receipt kept the record of a skill that is gone: %s", receipt)
+	}
+	if strings.Contains(receipt, "extra.txt") {
+		t.Fatalf("the receipt kept the record of a dotfile that is gone: %s", receipt)
+	}
+}
