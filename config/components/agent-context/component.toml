@@ -48,7 +48,7 @@ uninstall = "uninstall.sh"
 [config]
 # Which agent components get the portable context. "*" expands to every
 # agent-kind component installed on the machine at apply time.
-agents = "*"
+agents = ["*"]
 
 # Per-category enable flags. A category with no portable source is a no-op.
 skills = true

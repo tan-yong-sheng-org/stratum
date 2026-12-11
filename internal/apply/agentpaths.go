@@ -25,6 +25,7 @@ type agentPaths struct {
 	Name          string `json:"name"`
 	CLI           string `json:"cli"`
 	Isolated      bool   `json:"isolated"`
+	ClientHome    string `json:"client_home,omitempty"`
 	SkillsDir     string `json:"skills_dir,omitempty"`
 	DotfilesDir   string `json:"dotfiles_dir,omitempty"`
 	ExtensionsDir string `json:"extensions_dir,omitempty"`
@@ -34,10 +35,11 @@ type agentPaths struct {
 // agent this component targets, as JSON in STRATUM_COMPONENT_AGENT_PATHS.
 //
 // An agent whose home is isolated (AgentContract.ClientHome) is marked
-// isolated rather than skipped here: the script decides whether a category
-// may still be converged, because some categories (skills) may live outside
-// the isolated home. An agent with no directory-shaped paths is omitted -
-// there is nothing to converge into.
+// isolated and carries the home path, rather than being skipped here: the
+// script decides per category, because a skills_dir OUTSIDE the isolated
+// home is still read by the agent, and only a destination inside it is
+// invisible. An agent with no directory-shaped paths is omitted - there is
+// nothing to converge into.
 func applyAgentPathsEnv(env map[string]string, d *config.Doc, merged map[string]any) {
 	names, _ := merged["agents"].([]string)
 	clis, _ := merged["agent_clis"].([]string)
@@ -52,6 +54,7 @@ func applyAgentPathsEnv(env map[string]string, d *config.Doc, merged map[string]
 			Name:          name,
 			CLI:           a.EffectiveCLI(name),
 			Isolated:      a.IsolatesHome(),
+			ClientHome:    a.ClientHome,
 			SkillsDir:     a.SkillsDir,
 			DotfilesDir:   a.DotfilesDir,
 			ExtensionsDir: a.ExtensionsDir,

@@ -103,16 +103,23 @@ func newAgentContextFixture(t *testing.T) *agentContextFixture {
 }
 
 func (f *agentContextFixture) pathsJSON(t *testing.T, isolated bool) string {
+	return f.pathsJSONWithHome(t, isolated, "")
+}
+
+// pathsJSONWithHome sets the isolated client home, so a test can put the
+// agent's directories inside it (invisible to the agent) or outside it.
+func (f *agentContextFixture) pathsJSONWithHome(t *testing.T, isolated bool, home string) string {
 	t.Helper()
 	type entry struct {
 		Name        string `json:"name"`
 		CLI         string `json:"cli"`
 		Isolated    bool   `json:"isolated"`
+		ClientHome  string `json:"client_home,omitempty"`
 		SkillsDir   string `json:"skills_dir,omitempty"`
 		DotfilesDir string `json:"dotfiles_dir,omitempty"`
 	}
 	entries := []entry{{
-		Name: "pi", CLI: "pi", Isolated: isolated,
+		Name: "pi", CLI: "pi", Isolated: isolated, ClientHome: home,
 		SkillsDir: f.skills, DotfilesDir: f.dotfiles,
 	}}
 	data, err := json.Marshal(entries)
@@ -175,15 +182,57 @@ func TestAgentContextInstallConvergesAndPreservesForeign(t *testing.T) {
 
 func TestAgentContextInstallSkipsIsolatedHome(t *testing.T) {
 	f := newAgentContextFixture(t)
-	_, stderr, err := f.run(t, "install.sh", f.pathsJSON(t, true))
+	// The agent's directories live INSIDE its isolated home, so nothing
+	// written there is visible to the agent.
+	_, stderr, err := f.run(t, "install.sh", f.pathsJSONWithHome(t, true, f.home))
 	if err != nil {
 		t.Fatalf("install.sh failed: %v\nstderr=%s", err, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(f.skills, "research", "SKILL.md")); !os.IsNotExist(err) {
-		t.Fatal("isolated home must not receive skills")
+		t.Fatal("a skills dir inside the isolated home must not receive skills")
 	}
 	if _, err := os.Stat(filepath.Join(f.dotfiles, "extra.txt")); !os.IsNotExist(err) {
-		t.Fatal("isolated home must not receive dotfiles")
+		t.Fatal("a dotfiles dir inside the isolated home must not receive dotfiles")
+	}
+}
+
+func TestAgentContextInstallConvergesOutsideIsolatedHome(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// The agent is isolated, but its skills_dir lives OUTSIDE the isolated
+	// home, so the agent does read it and must receive the shared context.
+	home := filepath.Join(f.home, "client")
+	_, stderr, err := f.run(t, "install.sh", f.pathsJSONWithHome(t, true, home))
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\nstderr=%s", err, stderr)
+	}
+	if readFile(t, filepath.Join(f.skills, "research", "SKILL.md")) != "# research\n" {
+		t.Fatal("a skills dir outside the isolated home must receive skills")
+	}
+	if readFile(t, filepath.Join(f.dotfiles, "extra.txt")) != "extra\n" {
+		t.Fatal("a dotfiles dir outside the isolated home must receive dotfiles")
+	}
+}
+
+func TestAgentContextInstallRemovesRetiredSkills(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The portable tree loses a skill: the old copy must go, or the agent
+	// keeps loading a skill the control plane no longer ships.
+	retired := filepath.Join(f.comp, "portable", "skills", "research", "SKILL.md")
+	if err := os.Remove(retired); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.skills, "research", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatal("a retired portable skill was left behind")
+	}
+	if readFile(t, filepath.Join(f.skills, "shared", "SKILL.md")) != "# shared\n" {
+		t.Fatal("a still-shipped skill was removed")
 	}
 }
 
@@ -198,6 +247,48 @@ func TestAgentContextInstallIsIdempotent(t *testing.T) {
 	agents := readFile(t, filepath.Join(f.dotfiles, "AGENTS.md"))
 	if strings.Count(agents, "<!-- stratum:agent-context -->") != 1 {
 		t.Fatalf("managed block duplicated after re-install:\n%s", agents)
+	}
+}
+
+func TestAgentContextInstallIsIdempotentWithUnmarkedPortableFile(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// A portable AGENTS.md without the managed markers must not make the
+	// agent's AGENTS.md grow by one copy on every apply.
+	writeFixture(t, filepath.Join(f.comp, "portable", "dotfiles", "AGENTS.md"), "# Plain portable\n")
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	first := readFile(t, filepath.Join(f.dotfiles, "AGENTS.md"))
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	second := readFile(t, filepath.Join(f.dotfiles, "AGENTS.md"))
+	if first != second {
+		t.Fatalf("AGENTS.md changed on re-install:\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+	if strings.Count(second, "# Plain portable") != 1 {
+		t.Fatalf("portable content duplicated:\n%s", second)
+	}
+}
+
+func TestAgentContextUninstallKeepsReceiptOfAbsentAgents(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// Uninstall with no agent targeted at all: the receipt must survive, so
+	// a later uninstall can still prove ownership of the files.
+	if _, _, err := f.run(t, "uninstall.sh", "[]"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	receipt := filepath.Join(f.state, "stratum", "agent-context", "receipt.json")
+	if _, err := os.Stat(receipt); err != nil {
+		t.Fatalf("receipt lost for an absent agent: %v", err)
+	}
+	if readFile(t, receipt) == "{}" {
+		t.Fatal("receipt was wiped for an agent that was not processed")
 	}
 }
 

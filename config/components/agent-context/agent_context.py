@@ -35,6 +35,16 @@ def expand(path):
     return path
 
 
+def inside(path, home):
+    """True when path lies inside home. An empty home means the agent is not
+    isolated, so nothing is inside it."""
+    if not home:
+        return False
+    path = os.path.normpath(path)
+    home = os.path.normpath(home)
+    return path == home or path.startswith(home + os.sep)
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -110,15 +120,21 @@ def merge_agents_md(dst, block):
 
 
 def read_block(src):
-    """Read a portable file that carries the managed block. Returns the block
-    text (BEGIN..END inclusive) when present, else the whole file."""
+    """Read a portable file that carries the managed block.
+
+    Returns the block text (BEGIN..END inclusive) when present. A portable
+    file with no markers is wrapped in the markers, so the merge stays
+    idempotent: without markers the appended text could not be recognised
+    on the next apply and the file would grow by one copy every time."""
     with open(src) as f:
         text = f.read()
     begin = text.find(BEGIN)
     end = text.find(END)
     if begin != -1 and end != -1 and end > begin:
         return text[begin:end + len(END)]
-    return text
+    if begin != -1 or end != -1:
+        fail(f"{src}: malformed agent-context managed block")
+    return f"{BEGIN}\n{text.rstrip()}\n{END}"
 
 
 def install(src_root):
@@ -140,40 +156,67 @@ def install(src_root):
 
     for agent in agents:
         name = agent.get("name", "?")
-        if agent.get("isolated"):
-            print(f"    [skip] {name}: isolated home (client_home set)")
-            continue
+        # An isolated home is skipped per category, not per agent: only a
+        # destination INSIDE the isolated home is invisible to the agent.
+        # A skills_dir outside it still receives the shared context.
+        home = expand(agent.get("client_home", ""))
 
         if skills_on and agent.get("skills_dir") and os.path.isdir(portable_skills):
             dst = expand(agent["skills_dir"])
-            owned = copy_tree(portable_skills, dst)
-            receipt.setdefault(name, {})["skills"] = owned
-            print(f"    [ok] {name}: skills -> {dst} ({len(owned)} files)")
+            if inside(dst, home):
+                print(f"    [skip] {name}: skills dir is inside the isolated home ({dst})")
+            else:
+                owned = copy_tree(portable_skills, dst)
+                entry = receipt.setdefault(name, {})
+                merged = entry.get("skills") or {}
+                # A portable skill that was retired upstream leaves its old
+                # copy in the agent's directory; remove it while the receipt
+                # still proves the control plane wrote it, so a stale skill
+                # is not loaded forever.
+                for rel, digest in list(merged.items()):
+                    if rel in owned:
+                        continue
+                    p = os.path.join(dst, rel)
+                    if os.path.isfile(p) and sha256_file(p) == digest:
+                        os.remove(p)
+                        print(f"    [ok] {name}: removed retired skill {rel}")
+                    merged.pop(rel, None)
+                merged.update(owned)
+                entry["skills"] = merged
+                save_receipt(receipt)
+                print(f"    [ok] {name}: skills -> {dst} ({len(owned)} files)")
 
         if dotfiles_on and agent.get("dotfiles_dir") and os.path.isdir(portable_dotfiles):
             dst = expand(agent["dotfiles_dir"])
-            owned = {}
-            for fname in sorted(os.listdir(portable_dotfiles)):
-                if fname.startswith("."):
-                    continue
-                src = os.path.join(portable_dotfiles, fname)
-                if not os.path.isfile(src):
-                    continue
-                target = os.path.join(dst, fname)
-                if fname == "AGENTS.md":
-                    block = read_block(src)
-                    if merge_agents_md(target, block):
-                        print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
-                    owned["AGENTS.md"] = "managed-block"
-                else:
-                    # Never overwrite a foreign file: only add when absent.
-                    if not os.path.exists(target):
-                        os.makedirs(os.path.dirname(target), exist_ok=True)
-                        shutil.copy2(src, target)
-                        print(f"    [ok] {name}: dotfiles/{fname} added")
-                    owned[fname] = "foreign-preserved" if os.path.exists(target) else "added"
-            receipt.setdefault(name, {})["dotfiles"] = owned
-            print(f"    [ok] {name}: dotfiles -> {dst}")
+            if inside(dst, home):
+                print(f"    [skip] {name}: dotfiles dir is inside the isolated home ({dst})")
+            else:
+                owned = {}
+                for fname in sorted(os.listdir(portable_dotfiles)):
+                    if fname.startswith("."):
+                        continue
+                    src = os.path.join(portable_dotfiles, fname)
+                    if not os.path.isfile(src):
+                        continue
+                    target = os.path.join(dst, fname)
+                    if fname == "AGENTS.md":
+                        block = read_block(src)
+                        if merge_agents_md(target, block):
+                            print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
+                        owned["AGENTS.md"] = "managed-block"
+                    else:
+                        # Never overwrite a foreign file: only add when
+                        # absent. The provenance is computed BEFORE the copy,
+                        # so "added" means the control plane wrote it.
+                        existed = os.path.exists(target)
+                        if not existed:
+                            os.makedirs(os.path.dirname(target), exist_ok=True)
+                            shutil.copy2(src, target)
+                            print(f"    [ok] {name}: dotfiles/{fname} added")
+                        owned[fname] = "foreign-preserved" if existed else "added"
+                receipt.setdefault(name, {})["dotfiles"] = owned
+                save_receipt(receipt)
+                print(f"    [ok] {name}: dotfiles -> {dst}")
 
     save_receipt(receipt)
     print("    agent-context: converged")
@@ -222,7 +265,11 @@ def uninstall(src_root):
                     removed += 1
             print(f"    [ok] {name}: removed {removed} control-plane skills")
 
-    save_receipt({})
+    # Only the entries that were processed lose their ownership record. An
+    # agent that is no longer in the machine config keeps its record, so a
+    # later uninstall can still hash-match its files; wiping the whole
+    # receipt would orphan them forever.
+    save_receipt({name: cats for name, cats in receipt.items() if name not in paths})
     print("    agent-context: uninstalled")
 
 
