@@ -157,7 +157,7 @@ done < <(printf '%s\n' "$BATCH_OUT")
 # its neighbour and report a failed machine as linked. A result line is
 # "<origin>: <outcome>" and the origin holds no ": ".
 _URL_RESULTS=0
-for _r in "${RESULTS[@]}"; do
+for _r in ${RESULTS[@]+"${RESULTS[@]}"}; do
   _origin="${_r%%: *}"
   for _u in "${URLS[@]}"; do
     if [ "$_origin" = "$_u" ]; then
@@ -171,7 +171,7 @@ done
 # pairing URL, or returns 1 when no result names it.
 _result_for_url() {
   local _want="$1" _r _origin
-  for _r in "${RESULTS[@]}"; do
+  for _r in ${RESULTS[@]+"${RESULTS[@]}"}; do
     _origin="${_r%%: *}"
     if [ "$_origin" = "$_want" ]; then
       printf '%s' "${_r#*: }"

@@ -48,6 +48,10 @@ type clientLinker struct {
 	d      *config.Doc
 	groups map[string]*clientLinkGroup
 	order  []string
+	// errs collects errors from groups flushed early for token expiry, so
+	// one failed early flush does not abort the fleet or drop the machine
+	// being added; flush reports them at the end of the run.
+	errs []string
 }
 
 func newClientLinker(d *config.Doc) *clientLinker {
@@ -68,9 +72,11 @@ func (l *clientLinker) add(client, machine, access, label, linkHash, ttl, remote
 	if g != nil && time.Since(g.firstAt) > batchLinkMaxAge(g.ttl) {
 		// The group's pairing tokens are about to expire: link what it has
 		// collected now rather than adding a fresh token to a group whose
-		// oldest token is already dead.
+		// oldest token is already dead. A failed early flush is recorded,
+		// not returned: the current machine's request must still be
+		// collected and the fleet must keep running.
 		if err := l.flushGroup(key); err != nil {
-			return err
+			l.errs = append(l.errs, err.Error())
 		}
 		g = nil
 	}
@@ -129,6 +135,7 @@ func linkPairing(out string) (string, string, bool) {
 // not hide the machines that linked.
 func (l *clientLinker) flush() error {
 	var errs []string
+	errs = append(errs, l.errs...)
 	for _, key := range append([]string(nil), l.order...) {
 		if err := l.flushGroup(key); err != nil {
 			errs = append(errs, err.Error())

@@ -244,7 +244,13 @@ func TestLinkBatchRedactsTokens(t *testing.T) {
 	if strings.Contains(out, "tok-b") || strings.Contains(errOut, "tok-b") {
 		t.Fatalf("a pairing token leaked: stdout=%q stderr=%q", out, errOut)
 	}
-	if !strings.Contains(out, "STRATUM_LINK_FAIL\tbox-b") {
-		t.Fatalf("box-b should have failed: %q", out)
+	// Positive assertions: box-a really linked and box-b's reason really
+	// carried the token (now redacted), so the redaction is exercised rather
+	// than passing on an empty "no result" outcome.
+	if !strings.Contains(out, "STRATUM_LINK_OK\tbox-a") {
+		t.Fatalf("box-a should have linked: %q", out)
+	}
+	if !strings.Contains(out, "STRATUM_LINK_FAIL\tbox-b\tunreachable: bad token <redacted>") {
+		t.Fatalf("box-b reason should be redacted, got: %q", out)
 	}
 }
