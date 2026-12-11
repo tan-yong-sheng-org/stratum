@@ -33,6 +33,10 @@ type browserHost struct {
 	Dropin string
 	// T3CodeHome overrides T3CODE_HOME. Empty means unset.
 	T3CodeHome string
+	// Browser is the content of the installed chrome-headless-shell
+	// executable. Empty means the browser is not installed yet, which the
+	// check reports as "not blocked" rather than guessing.
+	Browser string
 }
 
 // browserCheckExit runs the browser sandbox check against a host state.
@@ -110,6 +114,20 @@ func browserHostEnv(t *testing.T, host browserHost) (bin string, home string, en
 	if host.T3CodeHome != "" {
 		env = append(env, "T3CODE_HOME="+host.T3CodeHome)
 	}
+	if host.Browser != "" {
+		// The check looks for the browser under the T3 base dir, which is
+		// T3CODE_HOME when set and ~/.t3 otherwise - the same rule upstream's
+		// resolveBaseDir uses.
+		base := filepath.Join(home, ".t3")
+		if host.T3CodeHome != "" {
+			base = host.T3CodeHome
+		}
+		dir := filepath.Join(base, "tools", "chrome-headless-shell", "linux", "1.0.0")
+		write(t, filepath.Join(dir, "chrome-headless-shell"), host.Browser)
+		if err := os.Chmod(filepath.Join(dir, "chrome-headless-shell"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return bin, home, env
 }
 
@@ -132,6 +150,13 @@ func TestT3BrowserSandboxCheckStates(t *testing.T) {
 		{name: "sandbox enabled is not an opt-out", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "T3CODE_SERVER_BROWSER_SANDBOX=1\n"}, want: 1},
 		{name: "opt-out commented out", host: browserHost{OS: "Linux", Restriction: "1", ServiceEnv: "# T3CODE_SERVER_BROWSER_SANDBOX=0\n"}, want: 1},
 		{name: "blocked", host: browserHost{OS: "Linux", Restriction: "1"}, want: 1},
+		// The launch test: a profile on disk is not proof the sandbox
+		// starts. Only the browser's own "No usable sandbox" answer is.
+		{name: "browser not installed yet is not blocked", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n"}, want: 0},
+		{name: "browser launches with the sandbox", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho '<html></html>'\nexit 0\n"}, want: 0},
+		{name: "browser refuses with no usable sandbox", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho 'FATAL:zygote_host_impl_linux.cc(130)] No usable sandbox!' >&2\nexit 1\n"}, want: 2},
+		{name: "browser fails for another reason is not a sandbox block", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho 'error while loading shared libraries' >&2\nexit 127\n"}, want: 0},
+		{name: "missing profile still wins over a launching browser", host: browserHost{OS: "Linux", Restriction: "1", Browser: "#!/bin/sh\necho '<html></html>'\nexit 0\n"}, want: 1},
 		// systemd allows several assignments on one Environment= line.
 		{name: "drop-in with several assignments", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=T3CODE_SERVER_BROWSER_SANDBOX=0 PATH=/x\n"}, want: 0},
 		{name: "drop-in with the opt-out quoted and grouped", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=\"PATH=/x\" \"T3CODE_SERVER_BROWSER_SANDBOX=0\"\n"}, want: 0},
@@ -241,6 +266,36 @@ func TestLiveReportsT3BrowserSandboxBlocked(t *testing.T) {
 	joined := strings.Join(r.Machines[0].Notes, "\n")
 	if !strings.Contains(joined, "browser sandbox") {
 		t.Errorf("notes = %q, want the degraded capability named", joined)
+	}
+}
+
+func TestLiveReportsT3BrowserSandboxBlockedInAContainerGuest(t *testing.T) {
+	// Exit 2 is the container case: the AppArmor profile is on disk inside
+	// the guest, but the guest's HOST still denies user namespaces, so the
+	// browser cannot sandbox. The remedy is on the host, not in the guest,
+	// and the message has to say so - `sudo t3 browser setup` inside the
+	// guest is what already failed.
+	dir := browserFixture(t, "2")
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Live(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, found := browserProbe(t, r)
+	if !found {
+		t.Fatalf("no t3 browser sandbox probe in %+v", r.Machines[0].Probes)
+	}
+	if p.OK {
+		t.Errorf("probe OK = true, want false when the browser cannot sandbox")
+	}
+	if !strings.Contains(p.Command, "container's HOST") {
+		t.Errorf("probe command = %q, want it to name the container host remedy", p.Command)
+	}
+	if !p.Advisory {
+		t.Errorf("probe Advisory = false, want true: the host is healthy, one capability is missing")
 	}
 }
 
