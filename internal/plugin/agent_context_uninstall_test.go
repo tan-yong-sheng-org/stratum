@@ -15,6 +15,34 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+func TestAgentContextUninstallKeepsReceiptForMalformedBlock(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The AGENTS.md block becomes malformed: it still carries our marker,
+	// so the uninstall must leave the file alone. But the record of it
+	// must stay too, and the skills of that agent must still go - they
+	// are ours, and their only ownership proof is the receipt.
+	writeFixture(t, filepath.Join(f.dotfiles, "AGENTS.md"), "# Mine\n<!-- stratum:agent-context -->\nkeep me\n")
+	out, _, err := f.run(t, "uninstall.sh", paths)
+	if err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if !strings.Contains(out, "malformed") {
+		t.Fatalf("the uninstall must report the malformed block: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(f.skills, "research", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatal("the control-plane skills survived the uninstall")
+	}
+	receipt := filepath.Join(f.state, "stratum", "agent-context", "receipt.json")
+	body := readFile(t, receipt)
+	if !strings.Contains(body, "AGENTS.md") {
+		t.Fatalf("the receipt lost the record of the block it could not strip: %s", body)
+	}
+}
+
 func TestAgentContextUninstallRemovesAddedDotfiles(t *testing.T) {
 	f := newAgentContextFixture(t)
 	if _, _, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err != nil {

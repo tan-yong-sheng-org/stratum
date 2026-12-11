@@ -360,6 +360,7 @@ def uninstall(src_root):
     retained = set()
     for name, cats in receipt.items():
         agent = paths.get(name, {})
+        malformed_block = False
         # AGENTS.md managed block: strip it.
         dotfiles = agent.get("dotfiles_dir")
         if dotfiles and "dotfiles" in cats:
@@ -371,7 +372,11 @@ def uninstall(src_root):
                 if state == "malformed":
                     # Leave that one file alone, but keep going: the skills
                     # and the other dotfiles of this agent are still ours.
+                    # The record of the block is kept too: the file still
+                    # carries our markers, so dropping the receipt would
+                    # lose the only proof of what we put there.
                     print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
+                    malformed_block = True
                 elif state == "ok":
                     begin = text.find(BEGIN)
                     end = text.find(END)
@@ -402,7 +407,11 @@ def uninstall(src_root):
             for rel, entry in cats["dotfiles"].items():
                 prov = entry.get("prov") if isinstance(entry, dict) else entry
                 if prov == "managed-block":
-                    # The AGENTS.md block was stripped above.
+                    if malformed_block:
+                        # The block could not be stripped: the file still
+                        # holds our markers, so the record of it stays.
+                        kept[rel] = entry
+                    # Otherwise the AGENTS.md block was stripped above.
                     continue
                 if prov != "added":
                     # A foreign file was never ours to remove.
