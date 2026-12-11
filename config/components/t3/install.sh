@@ -264,7 +264,7 @@ fi
 # Enable the Labs "Linked environments" gate in the target's settings.
 # Without this, the peer refuses to register a client with "Linked
 # environments is off on that machine" - a settings-file flag, not a human
-# approval. See docs/design/headless-pairing.md section "Two things block
+# approval. See docs/design/proposals/headless-pairing.md section "Two things block
 # the link". Write-then-rename so a crash mid-dump cannot leave a
 # truncated settings.json behind.
 SETTINGS_DIR="$HOME/.t3/userdata"

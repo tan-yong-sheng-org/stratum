@@ -3,7 +3,7 @@
 #
 # A stack contributes machines and the components, clients and settings they
 # carry. It expands into ordinary machine declarations at load time, so
-# plan/apply/status see the same fleet either way. See docs/design/stacks.md.
+# plan/apply/status see the same fleet either way. See docs/design/proposals/stacks.md.
 
 name    = "example"
 version = "1.0.0"

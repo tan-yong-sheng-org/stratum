@@ -346,6 +346,10 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 
 ## Field reference - every key and where it lives
 
+`config/schema/component.schema.json` is the source of truth for what
+each component.toml field means; this table only indexes which file a
+key lives in.
+
 | Key | File | Meaning |
 |---|---|---|
 | `kit.version` | config.toml | Config format version |

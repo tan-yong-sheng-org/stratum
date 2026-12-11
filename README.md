@@ -21,7 +21,7 @@ A stack is a named preset that contributes machines, and the components,
 clients and settings they carry. It is switched on by `[stacks] enabled` in
 `config.toml` and expands into ordinary machine declarations at load time,
 so nothing downstream changes. See
-[docs/design/stacks.md](docs/design/stacks.md).
+[docs/design/proposals/stacks.md](docs/design/proposals/stacks.md).
 
 Four component kinds, discriminated by `kind` in `component.toml`:
 
@@ -31,6 +31,10 @@ Four component kinds, discriminated by `kind` in `component.toml`:
 | `agent` | An install that also declares an agent contract | `pi` |
 | `sync` | Make a tree on the host match a source | `dotfiles` |
 | `configure` | Mutate another program's settings | `magpie-agent-routing` |
+
+Naming trap: `agent` in a component `kind` means a coding-agent
+contract (pi, codex); `agent-browser` is an `install` component that
+happens to have "agent" in its name.
 
 ## Verbs
 
@@ -64,17 +68,18 @@ The kit reads `~/.config/stratum/` by default, or the directory you pass.
 
 ## Design record
 
+Current behavior is recorded under
+[docs/design/implemented/](docs/design/implemented.md); the config
+contract is [config/README.md](config/README.md).
+
 - [docs/design/open-questions.md](docs/design/open-questions.md) - questions
   raised and not yet answered
-- [docs/design/cli-surface.md](docs/design/cli-surface.md) - why the CLI looks
-  the way it does
-- [docs/design/accounts-and-origins.md](docs/design/accounts-and-origins.md) -
-  how a machine resolves to its origin
-- [docs/design/stacks.md](docs/design/stacks.md) - stacks: provenance and
-  expansion built; declarative recipes and `uninstall --stack` not built
-- [docs/design/runtime-secrets.md](docs/design/runtime-secrets.md) - fetching
-  secrets at run time, proposed not built
 - [docs/design/implemented.md](docs/design/implemented.md) - what landed, and why
+
+Proposals and design rationale that are not built behavior live under
+[docs/design/proposals/](docs/design/proposals/): headless pairing,
+stacks, component update, CLI surface, runtime secrets, and
+accounts-and-origins. Decisions live in [docs/adr/](docs/adr/).
 
 ## Verified
 
