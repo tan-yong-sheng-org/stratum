@@ -220,3 +220,26 @@ func TestAgentContextUninstallRemovesAGENTSFileThatHeldOnlyTheBlock(t *testing.T
 		t.Fatal("the AGENTS.md that held only our block was left behind")
 	}
 }
+
+func TestAgentContextUninstallKeepsReceiptOfUnremovedSkill(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The agent edits a control-plane skill: its hash no longer matches the
+	// receipt, so the uninstall must leave the file. The record of it must
+	// stay too, or a later uninstall cannot prove ownership and the file
+	// is orphaned.
+	writeFixture(t, filepath.Join(f.skills, "research", "SKILL.md"), "# mine now\n")
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if readFile(t, filepath.Join(f.skills, "research", "SKILL.md")) != "# mine now\n" {
+		t.Fatal("the edited skill was removed")
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if !strings.Contains(receipt, "research/SKILL.md") {
+		t.Fatalf("the receipt lost the record of the skill that stayed on disk: %s", receipt)
+	}
+}

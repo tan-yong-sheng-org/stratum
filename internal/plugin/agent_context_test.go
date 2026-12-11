@@ -458,3 +458,21 @@ func TestAgentContextNonFileDotfileTargetDoesNotAbortConvergence(t *testing.T) {
 		t.Fatal("the foreign dotfile was not preserved")
 	}
 }
+
+func TestAgentContextMalformedDestinationBlockKeepsCopiedDotfilesRecorded(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// The agent's AGENTS.md holds a half-marked block: the merge must fail
+	// loudly. The dotfiles copied before AGENTS.md in the walk must still be
+	// recorded, or the abort orphans them: the next apply would classify
+	// them as foreign and uninstall could not prove ownership.
+	writeFixture(t, filepath.Join(f.dotfiles, "AGENTS.md"), "# Mine\n<!-- stratum:agent-context -->\nkeep me\n")
+	// ".editorconfig" sorts before "AGENTS.md" in the walk.
+	writeFixture(t, filepath.Join(f.comp, "portable", "dotfiles", ".editorconfig"), "root = true\n")
+	if _, _, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err == nil {
+		t.Fatal("the install must fail on a malformed managed block")
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if !strings.Contains(receipt, ".editorconfig") {
+		t.Fatalf("the abort left the already-copied dotfile unrecorded: %s", receipt)
+	}
+}

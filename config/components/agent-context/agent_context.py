@@ -10,208 +10,32 @@ The portable source tree is portable/skills and portable/dotfiles next to
 this script. Everything here preserves foreign content: skills are copied
 (never mirror-deleted), AGENTS.md is merged by replacing only the managed
 marked block, and any other dotfile is added only when absent.
+
+The primitives live in agent_context_lib.py.
 """
 
-import hashlib
 import json
 import os
 import shutil
 import sys
 
-BEGIN = "<!-- stratum:agent-context -->"
-END = "<!-- stratum:agent-context:end -->"
-
-
-def fail(msg):
-    print(f"    [FAIL] agent-context: {msg}", file=sys.stderr)
-    sys.exit(1)
-
-
-def expand(path):
-    if not path:
-        return path
-    if path == "~" or path.startswith("~/"):
-        return os.path.join(os.path.expanduser("~"), path[2:])
-    return path
-
-
-def inside(path, home):
-    """True when path lies inside home. An empty home means the agent is not
-    isolated, so nothing is inside it."""
-    if not home:
-        return False
-    path = os.path.normpath(path)
-    home = os.path.normpath(home)
-    return path == home or path.startswith(home + os.sep)
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def state_dir():
-    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
-    return os.path.join(base, "stratum", "agent-context")
-
-
-def load_receipt():
-    path = os.path.join(state_dir(), "receipt.json")
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def save_receipt(receipt):
-    d = state_dir()
-    os.makedirs(d, exist_ok=True)
-    tmp = os.path.join(d, "receipt.json.tmp")
-    with open(tmp, "w") as f:
-        json.dump(receipt, f, indent=2, sort_keys=True)
-    os.replace(tmp, os.path.join(d, "receipt.json"))
-
-
-def walk_files(src):
-    """List the files under src as (relpath, abspath) pairs.
-
-    The .gitkeep placeholder is skipped: it only keeps an empty directory in
-    git. Every other file counts, hidden ones included - a dotfiles tree is
-    mostly hidden files by nature.
-
-    Returns (files, errors). An error means a directory could not be read:
-    the caller must not treat the missing files as retired.
-    """
-    files = []
-    errors = []
-
-    def onerror(e):
-        errors.append(str(e))
-
-    for root, dirs, names in os.walk(src, onerror=onerror):
-        # A version-control directory is not context: copying it would
-        # bring a whole repository into the agent's directory.
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for name in names:
-            if name == ".gitkeep":
-                continue
-            s = os.path.join(root, name)
-            rel = os.path.relpath(s, src)
-            files.append((rel, s))
-    return sorted(files), errors
-
-
-def copy_tree(src, dst):
-    """Copy src's files into dst, overwriting same-name files, never deleting
-    dst-only files.
-
-    Returns (owned, errors), where owned maps a relative path to the sha256
-    of the copied file. A non-empty errors list means part of the tree could
-    not be read, so the caller must not conclude that the missing files were
-    retired.
-    """
-    owned = {}
-    files, errors = walk_files(src)
-    for rel, s in files:
-        d = os.path.join(dst, rel)
-        os.makedirs(os.path.dirname(d), exist_ok=True)
-        shutil.copy2(s, d)
-        owned[rel] = sha256_file(d)
-    return owned, errors
-
-
-def write_atomic(dst, text):
-    """Write text to dst through a temp file and replace it atomically, so an
-    interrupted write never leaves the file empty or half-written.
-
-    A symlinked destination is resolved first: rename has link semantics, so
-    replacing the path would replace the LINK with a regular file and the
-    target would stop receiving the content. That is the normal shape for a
-    dotfiles-managed AGENTS.md that points into the operator's dotfiles repo.
-    """
-    dst = os.path.realpath(dst)
-    tmp = dst + ".agent-context.tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    if os.path.exists(dst):
-        shutil.copymode(dst, tmp)
-    os.replace(tmp, dst)
-
-
-def block_state(text):
-    """Classify the managed block in text: "none", "ok", or "malformed".
-
-    "malformed" covers a half-marked file (one marker without the other,
-    or the wrong order) AND a duplicated block. Both are not ours to
-    repair: splicing a half-marked file would delete the foreign lines
-    around the orphan marker, and a duplicated block would be preserved as
-    foreign content and survive every apply, so the managed block would
-    not stay single.
-    """
-    n_begin = text.count(BEGIN)
-    n_end = text.count(END)
-    if n_begin == 0 and n_end == 0:
-        return "none"
-    if n_begin != 1 or n_end != 1:
-        return "malformed"
-    begin = text.find(BEGIN)
-    end = text.find(END)
-    if end <= begin:
-        return "malformed"
-    return "ok"
-
-
-def merge_agents_md(dst, block):
-    """Replace the managed block in dst's AGENTS.md, preserving foreign
-    content. Creates the file when absent. Returns True if changed."""
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    existing = ""
-    if os.path.exists(dst):
-        with open(dst) as f:
-            existing = f.read()
-    state = block_state(existing)
-    if state == "malformed":
-        # Not ours to repair. Fail loudly and leave the file untouched.
-        fail(f"{dst}: malformed agent-context managed block")
-    begin = existing.find(BEGIN)
-    end = existing.find(END)
-    if state == "ok":
-        new = existing[:begin] + block + existing[end + len(END):]
-        # Trim leading blank lines left by a removed block, keep one newline.
-        new = new.rstrip("\n") + "\n"
-    else:
-        new = (existing.rstrip("\n") + "\n\n" + block + "\n") if existing.strip() else (block + "\n")
-    if new == existing:
-        return False
-    # Write through a temp file and replace atomically: an interrupted write
-    # must never leave the operator's AGENTS.md empty or half-written.
-    write_atomic(dst, new)
-    return True
-
-
-def read_block(src):
-    """Read a portable file that carries the managed block.
-
-    Returns the block text (BEGIN..END inclusive) when present. A portable
-    file with no markers is wrapped in the markers, so the merge stays
-    idempotent: without markers the appended text could not be recognised
-    on the next apply and the file would grow by one copy every time."""
-    with open(src) as f:
-        text = f.read()
-    state = block_state(text)
-    if state == "ok":
-        begin = text.find(BEGIN)
-        end = text.find(END)
-        return text[begin:end + len(END)]
-    if state == "malformed":
-        fail(f"{src}: malformed agent-context managed block")
-    return f"{BEGIN}\n{text.rstrip()}\n{END}"
+from agent_context_lib import (
+    BEGIN,
+    END,
+    block_state,
+    copy_tree,
+    expand,
+    fail,
+    inside,
+    load_receipt,
+    merge_agents_md,
+    read_block,
+    save_receipt,
+    sha256_file,
+    state_dir,
+    walk_files,
+    write_atomic,
+)
 
 
 def install(src_root):
@@ -300,6 +124,17 @@ def install(src_root):
                     target = os.path.join(dst, fname)
                     if fname == "AGENTS.md":
                         block = read_block(src)
+                        # A malformed destination block aborts the apply
+                        # from inside merge_agents_md. The files this run
+                        # already copied are then written nowhere, so the
+                        # next apply sees them as foreign and uninstall
+                        # cannot prove ownership. Persist them first.
+                        if owned:
+                            entry = receipt.setdefault(name, {})
+                            recorded = dict(entry.get("dotfiles") or {})
+                            recorded.update(owned)
+                            entry["dotfiles"] = recorded
+                            save_receipt(receipt)
                         if merge_agents_md(target, block):
                             print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
                         owned[fname] = {"prov": "managed-block"}
@@ -410,6 +245,7 @@ def uninstall(src_root):
         # Skills: remove only files whose hash still matches the receipt,
         # proving the control plane wrote them and not the agent.
         skills = agent.get("skills_dir")
+        remaining_skills = {}
         if skills and "skills" in cats:
             root = expand(skills)
             removed = 0
@@ -418,6 +254,10 @@ def uninstall(src_root):
                 if os.path.isfile(p) and sha256_file(p) == digest:
                     os.remove(p)
                     removed += 1
+                else:
+                    # Either the agent edited it or we cannot prove it: the
+                    # file stays on disk, so its record must stay too.
+                    remaining_skills[rel] = digest
             print(f"    [ok] {name}: removed {removed} control-plane skills")
         # Dotfiles: remove the files the receipt records as added by the
         # control plane, and only when their content still matches the
@@ -425,6 +265,7 @@ def uninstall(src_root):
         # it is the agent's now, and the receipt entry is kept so a later
         # uninstall can still prove what we wrote.
         dotfiles_root = expand(dotfiles) if dotfiles else ""
+        kept_dotfiles = {}
         if dotfiles_root and "dotfiles" in cats:
             kept = {}
             removed = 0
@@ -450,13 +291,21 @@ def uninstall(src_root):
                     # Either the agent edited it or we cannot prove it:
                     # keep the record rather than orphan the file.
                     kept[rel] = entry
+            kept_dotfiles = kept
             if removed:
                 print(f"    [ok] {name}: removed {removed} control-plane dotfiles")
-            if kept:
-                cats = dict(cats)
-                cats["dotfiles"] = kept
-                receipt[name] = cats
-                retained.add(name)
+        # The agent keeps its record when something of it is still on disk: a
+        # dotfile the agent edited, or a skill whose hash no longer matches.
+        # Dropping the record would orphan those files and lose the only
+        # proof of what we wrote.
+        if kept_dotfiles or remaining_skills:
+            cats = dict(cats)
+            if "dotfiles" in cats:
+                cats["dotfiles"] = kept_dotfiles
+            if "skills" in cats:
+                cats["skills"] = remaining_skills
+            receipt[name] = cats
+            retained.add(name)
 
     # Only the entries that were processed lose their ownership record. An
     # agent that is no longer in the machine config keeps its record, so a
@@ -482,3 +331,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
