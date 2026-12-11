@@ -1,7 +1,7 @@
 The host side of the T3 server's built-in browser: what stratum runs on
 a machine so Chrome's sandbox can start, and how it proves the sandbox
 actually launches rather than trusting a file. Split out of
-[`components.md`](components.md), which is at the per-file size budget.
+[`t3-host.md`](t3-host.md), which is at the per-file size budget.
 
 Upstream reference: `pingdotgg/t3code` `PreviewBrowserHost` and
 `cli/browser.ts`, verified at
