@@ -34,7 +34,13 @@
         "link": { "type": "string", "minLength": 1 },
         "unlink": { "type": "string", "minLength": 1 },
         "remote_link": { "type": "string", "minLength": 1 },
-        "remote_unlink": { "type": "string", "minLength": 1 }
+        "remote_unlink": { "type": "string", "minLength": 1 },
+        "aux": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": [],
+          "description": "Helper files the control-plane scripts source or call, relative to this directory. They are hashed with the scripts, so an edit to one of them re-links the client."
+        }
       }
     },
     "per_machine": {      "type": "array",

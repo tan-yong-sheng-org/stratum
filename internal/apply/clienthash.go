@@ -39,6 +39,10 @@ func clientScriptHash(dir string, c *config.ClientPlugin) string {
 		remote = "remote-link.sh"
 	}
 	names := []string{link, remote}
+	// The helper files a control-plane script sources or calls. An edit
+	// to one of them changes what the link does, so it has to change the
+	// hash too - otherwise a changed helper is applied only on --force.
+	names = append(names, c.Scripts.Aux...)
 	h := sha256.New()
 	for _, rel := range names {
 		data, err := os.ReadFile(filepath.Join(dir, rel))

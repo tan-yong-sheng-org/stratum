@@ -119,6 +119,15 @@ func (d *Doc) clientRefs() []Problem {
 					fmt.Sprintf("scripts.%s = %q does not exist", script, rel)})
 			}
 		}
+		for _, rel := range c.Scripts.Aux {
+			if rel == "" {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(d.PluginDir("clients", clientName), rel)); err != nil {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("scripts.aux names %q, which does not exist", rel)})
+			}
+		}
 		problems = append(problems, d.clientIgnoredOverrides(c, at)...)
 	}
 

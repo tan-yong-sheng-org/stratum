@@ -221,11 +221,17 @@ func (p *ClientPlugin) Key() string {
 
 // ClientScripts names the four scripts a client may have. The remote_* pair
 // runs on the target; the other pair runs on the control plane.
+//
+// Aux names helper files the control-plane scripts source or call: a
+// shared lock library, a JSON helper. They are hashed with the scripts,
+// because a link that runs a changed helper behaves differently even
+// though the script that calls it did not change.
 type ClientScripts struct {
-	Link         string `toml:"link"`
-	Unlink       string `toml:"unlink"`
-	RemoteLink   string `toml:"remote_link"`
-	RemoteUnlink string `toml:"remote_unlink"`
+	Link         string   `toml:"link"`
+	Unlink       string   `toml:"unlink"`
+	RemoteLink   string   `toml:"remote_link"`
+	RemoteUnlink string   `toml:"remote_unlink"`
+	Aux          []string `toml:"aux"`
 }
 
 // Doc is a fully loaded configuration directory.
