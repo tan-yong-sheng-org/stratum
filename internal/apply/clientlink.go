@@ -117,7 +117,7 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 	// through link.sh, so the single path still refreshes access and
 	// expiry. --force always takes the single path.
 	if mc.linking != nil && !force && c.Scripts.LinkBatch != "" && !clientLinked(mc.d, name, mc.name) {
-		return mc.linking.add(name, mc.name, access, label, linkHash, remoteOut)
+		return mc.linking.add(name, mc.name, access, label, linkHash, ttl, remoteOut)
 	}
 
 	// Some clients link over SSH rather than a minted token (herdr's

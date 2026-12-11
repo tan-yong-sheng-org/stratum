@@ -157,3 +157,94 @@ func TestLinkBatchRejectsAnEmptyBatch(t *testing.T) {
 		t.Fatal("link-batch.sh succeeded on an empty batch")
 	}
 }
+
+// newLinkBatchCustomFixture builds a fixture whose fake t3 `environment link
+// --from -` runs the given case body (with $line, $url and $tok set per
+// pairing line) instead of the standard one.
+func newLinkBatchCustomFixture(t *testing.T, linkCase, listOutput string) *linkBatchFixture {
+	t.Helper()
+	f := &linkBatchFixture{dir: t.TempDir()}
+	f.home = filepath.Join(f.dir, "home")
+	f.state = filepath.Join(f.dir, "state")
+	if err := os.MkdirAll(f.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.state, "client-links", "t3"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(f.dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(bin, "t3")
+	body := `#!/usr/bin/env bash
+case "$1 $2" in
+  "environment link")
+` + linkCase + `
+    ;;
+  "environment list") printf '%s\n' '` + listOutput + `'; exit 0 ;;
+esac
+exit 2
+`
+	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.bin = bin
+	return f
+}
+
+// TestLinkBatchMatchesResultsByURL: a notice line t3 prints before the
+// per-entry results must not shift every machine's outcome onto its
+// neighbour.
+func TestLinkBatchMatchesResultsByURL(t *testing.T) {
+	linkCase := `    echo "NOTICE: a t3 notice that is not a result"
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      url="${line%% *}"
+      echo "$url: linked test (env) with full-access access"
+    done
+    echo ""
+    echo "2 of 2 linked."; exit 0`
+	f := newLinkBatchCustomFixture(t, linkCase, batchList)
+	batch := "box-a\thttps://a.example\ttok-a\tbox-a\nbox-b\thttps://b.example\ttok-b\tbox-b\n"
+	out, _, code := f.run(t, batch)
+	if code != 0 {
+		t.Fatalf("link-batch.sh exited %d", code)
+	}
+	for _, m := range []string{"box-a", "box-b"} {
+		if !strings.Contains(out, "STRATUM_LINK_OK\t"+m) {
+			t.Fatalf("no OK verdict for %s: %q", m, out)
+		}
+	}
+}
+
+// TestLinkBatchRedactsTokens: a pairing token t3 echoes back in a result
+// reason must not reach the terminal.
+func TestLinkBatchRedactsTokens(t *testing.T) {
+	linkCase := `    failed=0
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      url="${line%% *}"
+      tok="${line#* }"
+      if [ "$url" = "https://b.example" ]; then
+        echo "$url: unreachable: bad token $tok did not answer."
+        failed=1
+      else
+        echo "$url: linked test (env) with full-access access"
+      fi
+    done
+    echo ""
+    if [ "$failed" = 0 ]; then echo "2 of 2 linked."; exit 0; else echo "1 of 2 linked."; exit 1; fi`
+	f := newLinkBatchCustomFixture(t, linkCase, batchList)
+	batch := "box-a\thttps://a.example\ttok-a\tbox-a\nbox-b\thttps://b.example\ttok-b\tbox-b\n"
+	out, errOut, code := f.run(t, batch)
+	if code != 1 {
+		t.Fatalf("link-batch.sh exited %d, want 1", code)
+	}
+	if strings.Contains(out, "tok-b") || strings.Contains(errOut, "tok-b") {
+		t.Fatalf("a pairing token leaked: stdout=%q stderr=%q", out, errOut)
+	}
+	if !strings.Contains(out, "STRATUM_LINK_FAIL\tbox-b") {
+		t.Fatalf("box-b should have failed: %q", out)
+	}
+}

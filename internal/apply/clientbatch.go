@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -34,9 +35,11 @@ type clientLinkRequest struct {
 // clientLinkGroup is every machine that links one client at one access
 // level: the batch script takes the access once for the whole group.
 type clientLinkGroup struct {
-	client string
-	access string
-	reqs   []clientLinkRequest
+	client  string
+	access  string
+	ttl     string
+	firstAt time.Time
+	reqs    []clientLinkRequest
 }
 
 // clientLinker collects fresh client links across the fleet and runs them
@@ -53,15 +56,26 @@ func newClientLinker(d *config.Doc) *clientLinker {
 
 // add records one machine's fresh link for the batch. remoteOut is the
 // remote link script's output; its pairing line is `<url>\t<token>\t<expires>`.
-func (l *clientLinker) add(client, machine, access, label, linkHash, remoteOut string) error {
+// ttl is the pairing token's lifetime, used to flush a group before its
+// tokens expire on a long fleet.
+func (l *clientLinker) add(client, machine, access, label, linkHash, ttl, remoteOut string) error {
 	url, token, ok := linkPairing(remoteOut)
 	if !ok {
 		return fmt.Errorf("client %s on %s: remote link produced no pairing line", client, machine)
 	}
 	key := client + "\x00" + access
 	g := l.groups[key]
+	if g != nil && time.Since(g.firstAt) > batchLinkMaxAge(g.ttl) {
+		// The group's pairing tokens are about to expire: link what it has
+		// collected now rather than adding a fresh token to a group whose
+		// oldest token is already dead.
+		if err := l.flushGroup(key); err != nil {
+			return err
+		}
+		g = nil
+	}
 	if g == nil {
-		g = &clientLinkGroup{client: client, access: access}
+		g = &clientLinkGroup{client: client, access: access, ttl: ttl, firstAt: time.Now()}
 		l.groups[key] = g
 		l.order = append(l.order, key)
 	}
@@ -69,6 +83,21 @@ func (l *clientLinker) add(client, machine, access, label, linkHash, remoteOut s
 		machine: machine, label: label, url: url, token: token, linkHash: linkHash,
 	})
 	return nil
+}
+
+// batchLinkMaxAge is how long a group may collect before it is flushed, so
+// the pairing tokens it holds do not expire before the batch link runs. It
+// keeps three quarters of the token TTL as headroom for the link itself.
+func batchLinkMaxAge(ttl string) time.Duration {
+	d, err := time.ParseDuration(ttl)
+	if err != nil || d <= 0 {
+		d = 15 * time.Minute
+	}
+	age := d * 3 / 4
+	if age < time.Minute {
+		age = time.Minute
+	}
+	return age
 }
 
 // linkPairing reads the pairing line of a remote link script's output as
@@ -82,11 +111,13 @@ func linkPairing(out string) (string, string, bool) {
 		}
 		fields := strings.Split(line, "\t")
 		if len(fields) < 2 {
-			return "", "", false
+			// A notice line (the remote script prints SERVE_STATE before
+			// the pairing line) is not the pairing line; keep scanning.
+			continue
 		}
 		url, token := strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1])
 		if url == "" || token == "" {
-			return "", "", false
+			continue
 		}
 		return url, token, true
 	}
@@ -98,8 +129,8 @@ func linkPairing(out string) (string, string, bool) {
 // not hide the machines that linked.
 func (l *clientLinker) flush() error {
 	var errs []string
-	for _, key := range l.order {
-		if err := l.runGroup(l.groups[key]); err != nil {
+	for _, key := range append([]string(nil), l.order...) {
+		if err := l.flushGroup(key); err != nil {
 			errs = append(errs, err.Error())
 		}
 	}
@@ -107,6 +138,23 @@ func (l *clientLinker) flush() error {
 		return errors.New(strings.Join(errs, "\n"))
 	}
 	return nil
+}
+
+// flushGroup links one group and drops it from the pending set, so a group
+// flushed early for token expiry is not linked again by flush.
+func (l *clientLinker) flushGroup(key string) error {
+	g := l.groups[key]
+	if g == nil {
+		return nil
+	}
+	delete(l.groups, key)
+	for i, k := range l.order {
+		if k == key {
+			l.order = append(l.order[:i], l.order[i+1:]...)
+			break
+		}
+	}
+	return l.runGroup(g)
 }
 
 // runGroup links one client at one access level: it writes the batch file,

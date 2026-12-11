@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -43,18 +44,41 @@ func TestLinkPairingRejectsAMissingToken(t *testing.T) {
 	}
 }
 
+// TestLinkPairingSkipsTheServeStateNotice: the remote link script prints
+// SERVE_STATE before the pairing line; it is not the pairing line.
+func TestLinkPairingSkipsTheServeStateNotice(t *testing.T) {
+	url, token, ok := linkPairing("SERVE_STATE: ACTIVE\nhttps://a.example\ttok-a\t2026-01-01T00:00:00Z\n")
+	if !ok || url != "https://a.example" || token != "tok-a" {
+		t.Fatalf("linkPairing = %q %q %v", url, token, ok)
+	}
+}
+
+func TestBatchLinkMaxAgeKeepsHeadroom(t *testing.T) {
+	// 15m * 3/4 = 11m15s.
+	if got := batchLinkMaxAge("15m"); got != 11*time.Minute+15*time.Second {
+		t.Fatalf("batchLinkMaxAge(15m) = %v", got)
+	}
+	// An unparseable or tiny TTL still leaves at least a minute of headroom.
+	if got := batchLinkMaxAge("bogus"); got != 11*time.Minute+15*time.Second {
+		t.Fatalf("batchLinkMaxAge(bogus) = %v", got)
+	}
+	if got := batchLinkMaxAge("1ms"); got != time.Minute {
+		t.Fatalf("batchLinkMaxAge(1ms) = %v, want the 1m floor", got)
+	}
+}
+
 // TestClientLinkerGroupsByClientAndAccess: two machines at the same access
 // share one batch; a different access is a second batch.
 func TestClientLinkerGroupsByClientAndAccess(t *testing.T) {
 	d := batchDoc(t, "#!/usr/bin/env bash\nexit 0\n")
 	l := newClientLinker(d)
 	for _, m := range []string{"box-a", "box-b"} {
-		if err := l.add("t3", m, "full-access", m, "hash-"+m,
+		if err := l.add("t3", m, "full-access", m, "hash-"+m, "15m",
 			"https://"+m+".example\ttok\t2026-01-01T00:00:00Z\n"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := l.add("t3", "box-c", "read-only", "box-c", "hash-box-c",
+	if err := l.add("t3", "box-c", "read-only", "box-c", "hash-box-c", "15m",
 		"https://box-c.example\ttok\t2026-01-01T00:00:00Z\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +104,11 @@ exit 0
 `
 	d := batchDoc(t, script)
 	l := newClientLinker(d)
-	if err := l.add("t3", "box-a", "full-access", "box-a", "hash-a",
+	if err := l.add("t3", "box-a", "full-access", "box-a", "hash-a", "15m",
 		"https://a.example\ttok-a\t2026-01-01T00:00:00Z\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.add("t3", "box-b", "full-access", "box-b", "hash-b",
+	if err := l.add("t3", "box-b", "full-access", "box-b", "hash-b", "15m",
 		"https://b.example\ttok-b\t2026-01-01T00:00:00Z\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +143,7 @@ exit 1
 	d := batchDoc(t, script)
 	l := newClientLinker(d)
 	for _, m := range []string{"box-a", "box-b"} {
-		if err := l.add("t3", m, "full-access", m, "hash-"+m,
+		if err := l.add("t3", m, "full-access", m, "hash-"+m, "15m",
 			"https://"+m+".example\ttok\t2026-01-01T00:00:00Z\n"); err != nil {
 			t.Fatal(err)
 		}
@@ -136,5 +160,38 @@ exit 1
 	}
 	if _, statErr := os.Stat(clientHashPath(d, "t3", "box-a")); statErr != nil {
 		t.Fatalf("box-a should record its link: %v", statErr)
+	}
+}
+
+// TestClientLinkerFlushesAnExpiredGroup: a group that has been collecting for
+// most of its token TTL is linked before the next machine joins it, so a long
+// fleet does not link with dead pairing tokens.
+func TestClientLinkerFlushesAnExpiredGroup(t *testing.T) {
+	script := "#!/usr/bin/env bash\n" +
+		"while IFS=$'\\t' read -r m _; do [ -n \"$m\" ] && echo \"STRATUM_LINK_OK\t$m\"; done\n" +
+		"exit 0\n"
+	d := batchDoc(t, script)
+	l := newClientLinker(d)
+	if err := l.add("t3", "box-a", "full-access", "box-a", "hash-a", "1ms",
+		"https://a.example\ttok-a\t2026-01-01T00:00:00Z\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Age the group past its flush threshold, then add a second machine.
+	key := "t3\x00full-access"
+	l.groups[key].firstAt = time.Now().Add(-time.Hour)
+	if err := l.add("t3", "box-b", "full-access", "box-b", "hash-b", "1ms",
+		"https://b.example\ttok-b\t2026-01-01T00:00:00Z\n"); err != nil {
+		t.Fatal(err)
+	}
+	// box-a was flushed early; only box-b's group is still pending.
+	if len(l.order) != 1 {
+		t.Fatalf("pending groups = %d, want 1", len(l.order))
+	}
+	g := l.groups[key]
+	if g == nil || len(g.reqs) != 1 || g.reqs[0].machine != "box-b" {
+		t.Fatalf("pending group = %+v, want only box-b", g)
+	}
+	if _, statErr := os.Stat(clientHashPath(d, "t3", "box-a")); statErr != nil {
+		t.Fatalf("box-a should have been linked by the early flush: %v", statErr)
 	}
 }

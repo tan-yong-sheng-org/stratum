@@ -54,6 +54,18 @@ if [ "${#MACHINES[@]}" -eq 0 ]; then
   exit 2
 fi
 
+# _redact replaces every pairing token with <redacted> before any text that
+# could carry one (t3's own output or a result reason) reaches the terminal.
+_redact() {
+  local _s="$1" _i
+  for _i in "${!TOKENS[@]}"; do
+    if [ -n "${TOKENS[$_i]}" ]; then
+      _s="${_s//${TOKENS[$_i]}/<redacted>}"
+    fi
+  done
+  printf '%s' "$_s"
+}
+
 # --- 2. find the local CLI -----------------------------------------------------
 T3_BIN="$(command -v t3 2>/dev/null || true)"
 if [ -z "$T3_BIN" ] && [ -x "$HOME/.local/bin/t3" ]; then
@@ -128,7 +140,7 @@ done
 # stack) is left on our stderr for the operator.
 BATCH_OUT="$(printf '%s' "$FROM_LINES" | "$T3_BIN" environment link --from - --access "$ACCESS")"
 BATCH_CODE=$?
-printf '%s\n' "$BATCH_OUT" >&2
+printf '%s\n' "$(_redact "$BATCH_OUT")" >&2
 if [ "$BATCH_CODE" -ne 0 ] && [ "$BATCH_CODE" -ne 1 ]; then
   echo "LINK_BATCH_FAIL: t3 environment link --from exited $BATCH_CODE" >&2
 fi
@@ -139,6 +151,35 @@ while IFS= read -r _line; do
   [ -n "$_line" ] || break
   RESULTS+=("$_line")
 done < <(printf '%s\n' "$BATCH_OUT")
+
+# Match each machine's result by its pairing URL, not by position: a notice
+# line t3 prints before the results would otherwise shift every outcome onto
+# its neighbour and report a failed machine as linked. A result line is
+# "<origin>: <outcome>" and the origin holds no ": ".
+_URL_RESULTS=0
+for _r in "${RESULTS[@]}"; do
+  _origin="${_r%%: *}"
+  for _u in "${URLS[@]}"; do
+    if [ "$_origin" = "$_u" ]; then
+      _URL_RESULTS=1
+      break 2
+    fi
+  done
+done
+
+# _result_for_url prints the outcome of the result whose origin is the given
+# pairing URL, or returns 1 when no result names it.
+_result_for_url() {
+  local _want="$1" _r _origin
+  for _r in "${RESULTS[@]}"; do
+    _origin="${_r%%: *}"
+    if [ "$_origin" = "$_want" ]; then
+      printf '%s' "${_r#*: }"
+      return 0
+    fi
+  done
+  return 1
+}
 
 # A t3 without `environment link --from` (or one that failed before printing
 # any result) gives no per-line results at all. Fall back to one link.sh per
@@ -191,8 +232,16 @@ for _i in "${!MACHINES[@]}"; do
   LABEL="${LABELS[$_i]}"
   _result="${RESULTS[$_i]:-}"
   # The result line is "<origin>: <outcome>"; the origin holds no ": ", so the
-  # text after the first ": " is the outcome.
-  _outcome="${_result#*: }"
+  # text after the first ": " is the outcome. Prefer the URL match; fall back
+  # to the positional pairing only when no result names a URL (an older t3)
+  # AND the counts agree, so a stray notice line cannot shift the outcomes.
+  if [ "$_URL_RESULTS" = 1 ]; then
+    _outcome="$(_result_for_url "$PAIR_URL")" || _outcome=""
+  elif [ "${#RESULTS[@]}" -eq "${#MACHINES[@]}" ]; then
+    _outcome="${_result#*: }"
+  else
+    _outcome=""
+  fi
   case "$MACHINE" in
     */*|*\\*|.|..)
       echo "STRATUM_LINK_FAIL	$MACHINE	machine name is not a plain name"
@@ -204,7 +253,7 @@ for _i in "${!MACHINES[@]}"; do
     "linked "*|"already linked "*)
       ;;
     *)
-      echo "STRATUM_LINK_FAIL	$MACHINE	${_outcome:-no result}"
+      echo "STRATUM_LINK_FAIL	$MACHINE	$(_redact "${_outcome:-no result}")"
       FAILED=1
       continue
       ;;
