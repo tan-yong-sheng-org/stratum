@@ -35,6 +35,7 @@
         "unlink": { "type": "string", "minLength": 1 },
         "remote_link": { "type": "string", "minLength": 1 },
         "remote_unlink": { "type": "string", "minLength": 1 },
+        "link_batch": { "type": "string", "minLength": 1 },
         "aux": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },

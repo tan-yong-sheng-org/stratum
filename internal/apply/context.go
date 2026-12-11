@@ -19,6 +19,9 @@ type ctx struct {
 	m      config.Machine
 	script string
 	env    map[string]string
+	// linking collects fresh client links for the fleet batch; nil on a
+	// direct applyMachine call, which links each client immediately.
+	linking *clientLinker
 }
 
 func newCtx(d *config.Doc, name string, m config.Machine) (*ctx, error) {

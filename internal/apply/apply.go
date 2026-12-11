@@ -40,6 +40,9 @@ type Options struct {
 	// overrides that refusal, naming the machine rather than switching
 	// the guard off for everything.
 	AllowUnlisted []string
+	// linking collects fresh client links for the fleet batch. It is set
+	// by applyMachines, not by the caller.
+	linking *clientLinker
 }
 
 // Run applies the selected machines.
@@ -77,6 +80,20 @@ func Run(d *config.Doc, opts Options) error {
 // stays: a config error on one machine is a fact about the whole fleet,
 // and the operator needs to see it before the rest of the fleet runs.
 func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan.Step, opts Options) error {
+	linker := newClientLinker(d)
+	opts.linking = linker
+	err := applyMachinesLoop(d, machines, byMachine, opts)
+	flushErr := linker.flush()
+	if err != nil {
+		if flushErr != nil {
+			return fmt.Errorf("%v; client links: %v", err, flushErr)
+		}
+		return err
+	}
+	return flushErr
+}
+
+func applyMachinesLoop(d *config.Doc, machines []string, byMachine map[string][]plan.Step, opts Options) error {
 	var deferred []string
 	// locked holds the origin instances this run found locked, with the
 	// wake time the provider gave. A locked account is every machine on

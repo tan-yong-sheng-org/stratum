@@ -63,6 +63,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if err != nil {
 		return err
 	}
+	mc.linking = opts.linking
 
 	runID, err := randomID()
 	if err != nil {

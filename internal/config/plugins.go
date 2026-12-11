@@ -219,8 +219,11 @@ func (p *ClientPlugin) Key() string {
 	return p.Name
 }
 
-// ClientScripts names the four scripts a client may have. The remote_* pair
-// runs on the target; the other pair runs on the control plane.
+// ClientScripts names the scripts a client may have. The remote_* pair
+// runs on the target; the other pair runs on the control plane. LinkBatch
+// is optional: when set, the kit collects the pairing lines of every
+// machine that has no link record yet and links them with one call,
+// instead of one link per machine.
 //
 // Aux names helper files the control-plane scripts source or call: a
 // shared lock library, a JSON helper. They are hashed with the scripts,
@@ -232,6 +235,7 @@ type ClientScripts struct {
 	RemoteLink   string   `toml:"remote_link"`
 	RemoteUnlink string   `toml:"remote_unlink"`
 	Aux          []string `toml:"aux"`
+	LinkBatch    string   `toml:"link_batch"`
 }
 
 // Doc is a fully loaded configuration directory.
