@@ -51,6 +51,18 @@ func TestShippedManifestsDeclareTheMCPTemplates(t *testing.T) {
 		{"codex", "codex"},
 	} {
 		c := readShippedManifest(t, agent.name)
+		// The kind is load-bearing, not decorative: agent resolution skips
+		// any component whose kind is not "agent" (agents.go), so a
+		// manifest that keeps the four mcp_* keys but loses or mistypes
+		// `kind = "agent"` would leave this suite green while pi and codex
+		// stop resolving as agents and the endpoint component registers
+		// nothing for them.
+		if c.Kind != config.KindAgent {
+			t.Errorf("the %s manifest declares kind = %v, want %v", agent.name, c.Kind, config.KindAgent)
+		}
+		if c.Name != agent.name {
+			t.Errorf("the %s manifest declares name = %q, want %q", agent.name, c.Name, agent.name)
+		}
 		a := c.Agent
 		for key, value := range map[string]string{
 			"mcp_add":    a.MCPAdd,
