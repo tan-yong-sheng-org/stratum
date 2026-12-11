@@ -321,3 +321,58 @@ GH_TOKEN = "ghost"
 		t.Errorf("an installed default_agent must not skip the rest of the machine's checks, got %v", problems)
 	}
 }
+
+// A client may list the keys it accepts but does not use, so they stay
+// out of the link hash. It must not list a key the linker itself reads:
+// that key is deleted after the override merge, so the linker would fall
+// back to its default AND the value would be missing from the hash.
+func TestValidateRejectsAnIgnoredOverrideTheLinkerReads(t *testing.T) {
+	dir := fixture(t)
+	writeFile(t, filepath.Join(dir, "clients", "t3", "client.toml"), `
+name = "t3"
+version = "1.0.0"
+min_kit_version = 1
+local_bin = "t3"
+verbs = ["link", "unlink"]
+ignored_overrides = ["ttl", "project_path"]
+
+[scripts]
+link = "link.sh"
+unlink = "unlink.sh"
+`)
+
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "the linker reads that key") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("ignoring a key the linker reads must be a config error, got %v", problems)
+	}
+}
+
+// The same list, naming only keys the linker does not read, is fine:
+// that is the whole point of the field.
+func TestValidateAcceptsIgnoredOverridesTheLinkerDoesNotRead(t *testing.T) {
+	dir := fixture(t)
+	writeFile(t, filepath.Join(dir, "clients", "t3", "client.toml"), `
+name = "t3"
+version = "1.0.0"
+min_kit_version = 1
+local_bin = "t3"
+verbs = ["link", "unlink"]
+ignored_overrides = ["project_path", "project_title"]
+
+[scripts]
+link = "link.sh"
+unlink = "unlink.sh"
+`)
+
+	for _, p := range Validate(dir) {
+		if strings.Contains(p.Msg, "ignored_overrides") {
+			t.Errorf("ignoring keys the linker does not read must not be an error, got %v", p)
+		}
+	}
+}

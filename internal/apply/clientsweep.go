@@ -250,11 +250,3 @@ func clearClientRecords(d *config.Doc, machine string, keep ...string) error {
 	}
 	return errors.Join(errs...)
 }
-
-// clientScriptHash digests the client's link-side scripts. The link
-// behaviour is in these files, so a plugin that ships a changed script
-// has a different link even when its TOML config is unchanged.
-//
-// A script that cannot be read hashes as a fixed marker rather than
-// as "nothing": the skip must not treat an unreadable script as a
-// known state.

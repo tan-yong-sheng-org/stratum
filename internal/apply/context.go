@@ -5,6 +5,7 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,6 +19,9 @@ type ctx struct {
 	m      config.Machine
 	script string
 	env    map[string]string
+	// linking collects fresh client links for the fleet batch; nil on a
+	// direct applyMachine call, which links each client immediately.
+	linking *clientLinker
 }
 
 func newCtx(d *config.Doc, name string, m config.Machine) (*ctx, error) {
@@ -40,11 +44,26 @@ func newCtx(d *config.Doc, name string, m config.Machine) (*ctx, error) {
 }
 
 func (c *ctx) mkdir(dirs []string) error {
-	var quoted []string
-	for _, dir := range dirs {
-		quoted = append(quoted, "'"+dir+"'")
+	cmd := mkdirCommand(dirs)
+	if cmd == "" {
+		return nil
 	}
-	return c.exec("mkdir -p "+strings.Join(quoted, " "), nil)
+	return c.exec(cmd, nil)
+}
+
+// mkdirCommand builds the mkdir command for the given directories.
+//
+// The paths are shell-quoted: a directory name with an apostrophe in it
+// would otherwise close the quote and run the rest of the name as shell.
+func mkdirCommand(dirs []string) string {
+	if len(dirs) == 0 {
+		return ""
+	}
+	quoted := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		quoted = append(quoted, shellQuote(dir))
+	}
+	return "mkdir -p " + strings.Join(quoted, " ")
 }
 
 func (c *ctx) push(local, remote string) error {
@@ -54,19 +73,56 @@ func (c *ctx) push(local, remote string) error {
 	// apply on a race.
 	var code int
 	var err error
+	var out string
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
-		_, code, err = runCapture(c.script, []string{"push", c.name, local, remote}, c.env)
+		out, code, err = runCapture(c.script, []string{"push", c.name, local, remote}, c.env)
 		if err == nil && code == 0 {
 			return nil
+		}
+		// A cooldown is not a race: the provider will not accept the
+		// push until it wakes up, so retrying it three times only
+		// wastes the attempt and hides the reason.
+		if err == nil {
+			if _, _, _, ok := asCooldown(errors.New(out), time.Now()); ok {
+				break
+			}
 		}
 	}
 	if err != nil {
 		return err
 	}
+	if cerr := c.cooldownErr(out, "push "+remote); cerr != nil {
+		return cerr
+	}
 	return fmt.Errorf("origin push exited %d", code)
+}
+
+// cooldownErr turns an origin's failed output into a cooldown when the
+// provider said it is cooling down, and nil otherwise.
+//
+// The origin's output is kept in the error, so the reason a push failed is
+// visible to the operator instead of only its exit code.
+func (c *ctx) cooldownErr(out, what string) error {
+	now := time.Now()
+	at, reason, scope, ok := asCooldown(errors.New(out), now)
+	if !ok {
+		return nil
+	}
+	// The scope the provider named decides where the record lands:
+	// machine scope for an idle sandbox, instance scope for a locked
+	// account. applyMachines writes the record when it defers the
+	// machine.
+	return &cooldownErr{
+		Machine:  c.name,
+		Instance: originInstance(c.d, c.m),
+		Scope:    scope,
+		What:     what,
+		RetryAt:  at,
+		Reason:   reason,
+	}
 }
 
 func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
@@ -92,6 +148,9 @@ func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
 		return err
 	}
 	if code != 0 {
+		if cerr := c.cooldownErr(out, "exec"); cerr != nil {
+			return cerr
+		}
 		return fmt.Errorf("remote command exited %d", code)
 	}
 	return nil

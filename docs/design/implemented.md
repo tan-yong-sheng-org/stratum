@@ -9,14 +9,23 @@ responsibility so each part can grow on its own:
 - [`implemented/fleet.md`](implemented/fleet.md) - fleet state and the CLI:
   applying and recording, drift, the kit and plugin homes, capabilities,
   skipping unchanged components.
+- [`implemented/systemd-env.md`](implemented/systemd-env.md) - the machine
+  environment reaching `systemd --user` services: the opt-in list, the
+  env file, the drop-ins, the restart rule and the state.
 - [`implemented/create-pacing.md`](implemented/create-pacing.md) - create
   pacing per provider type and provider cooldowns.
 - [`implemented/client-links.md`](implemented/client-links.md) - reading
   client link records back: link health in `status`.
 - [`implemented/snapshots.md`](implemented/snapshots.md) - the origin
   snapshot verbs and how the origin's capabilities become visible.
+- [`implemented/t3-browser-host-setup.md`](implemented/t3-browser-host-setup.md) -
+  the T3 browser's host support and the launch check that proves the
+  sandbox starts.
 - [`implemented/kit-and-plugins.md`](implemented/kit-and-plugins.md) - kit
   drift and sync, plugin eject/diff/reset, agent capabilities.
+- [`implemented/t3-host.md`](implemented/t3-host.md) - what a machine that
+  serves a T3 environment runs: the MCP endpoint its agents reach, and
+  the pointer to the browser's own page.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
@@ -43,7 +52,11 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Separate record directories per client source | [client-links](implemented/client-links.md#separate-record-directories-per-client-source-2026-12-08) | two same-named clients from different sources keep their own link records |
 | Moving a link to a new address | [client-links](implemented/client-links.md#moving-a-link-to-a-new-address-2026-12-08) | the t3 client drops a stale link before linking a machine's new address |
 | Snapshot verbs | [snapshots](implemented/snapshots.md#snapshot-verbs-reach-the-origin-2026-12-08) | `stratum snapshot save|list` reaches the origin's snapshot verb |
+| Agent homes and T3 isolation | [agent-homes](implemented/agent-homes.md) | `doctor`/`plan` report when T3 isolates an agent whose user-home paths stratum configures |
+| Machine environment reaches systemd services | [systemd-env](implemented/systemd-env.md) | `machine.env` reaches a `systemd --user` unit, with an opt-in per machine (issue #57) |
+| T3 browser host setup | [t3-browser-host-setup](implemented/t3-browser-host-setup.md) | the browser's sandbox needs host support, and a profile on disk is not proof it launches (issue #80) |
 | Kit status/sync, plugin eject/diff/reset | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | the kit can drift from its source, and a plugin can be ejected and edited |
+| MCP endpoint registration for agents | [t3-host](implemented/t3-host.md#mcp-endpoint-registration-for-agents-2026-12) | an agent on a linked machine reaches its environment's MCP server |
 
 ## What ships now
 

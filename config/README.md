@@ -108,6 +108,7 @@ Clients shipped in this drop (`clients/<name>/`):
 |---|---|
 | `t3` | T3 Code on the control plane to the host's `t3 serve` |
 | `herdr-app` | the herdr desktop app to the host's `hc` machine registry |
+| `orca` | the Orca app on the control plane to the host's Orca runtime |
 
 ## The rules
 
@@ -387,6 +388,7 @@ key lives in.
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
 | `container` | component.toml | Image, command, volumes, ports, env |
 | `scripts` / `local_bin` / `per_machine` | client.toml | Local/remote link scripts, operator CLI, overridable keys |
+| `[[preflight]]` | client.toml | Read-only checks run before the link and by doctor: `binary` (on PATH) or `min_version` (reports at least `min_version`), `severity` blocking or warning |
 
 ## Dropped fields (and why)
 

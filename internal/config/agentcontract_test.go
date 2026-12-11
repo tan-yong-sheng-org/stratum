@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -122,5 +123,134 @@ func TestValidateAgentContractIgnoresNilAgent(t *testing.T) {
 	c := &Component{Name: "x", Kind: KindAgent}
 	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
 		t.Errorf("an agent with no contract has nothing to check, got %+v", problems)
+	}
+}
+
+func TestValidateAgentContractSkillsRequiresSkillsDir(t *testing.T) {
+	c := &Component{
+		Name: "bad", Kind: KindAgent,
+		Agent: &AgentContract{Capabilities: []string{"skills"}},
+	}
+	problems := ValidateAgentContract("at", c)
+	if len(problems) != 1 {
+		t.Fatalf("got %d problems, want 1: %+v", len(problems), problems)
+	}
+	if !strings.Contains(problems[0].Msg, "skills_dir") {
+		t.Errorf("problem = %q, want it to name skills_dir", problems[0].Msg)
+	}
+}
+
+func TestValidateAgentContractSkillsAcceptsSkillsDir(t *testing.T) {
+	c := &Component{
+		Name: "ok", Kind: KindAgent,
+		Agent: &AgentContract{
+			Capabilities: []string{"skills"},
+			SkillsDir:    "~/.pi/agent/skills",
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("skills with a skills_dir must validate, got %+v", problems)
+	}
+}
+
+// The hooks check accepts a config_path OR a config_dir, so the
+// message has to name both. An agent that resolves its hooks from a
+// config directory is told otherwise that the only fix is a
+// config_path, which the check does not actually require.
+func TestValidateAgentContractHooksRequiresConfigPath(t *testing.T) {
+	c := &Component{
+		Name: "bad", Kind: KindAgent,
+		Agent: &AgentContract{Capabilities: []string{"hooks"}},
+	}
+	problems := ValidateAgentContract("at", c)
+	if len(problems) != 1 {
+		t.Fatalf("got %d problems, want 1: %+v", len(problems), problems)
+	}
+	for _, want := range []string{"config_path", "config_dir"} {
+		if !strings.Contains(problems[0].Msg, want) {
+			t.Errorf("problem = %q, want it to name %s", problems[0].Msg, want)
+		}
+	}
+}
+
+func TestValidateAgentContractHooksAcceptsConfigPath(t *testing.T) {
+	c := &Component{
+		Name: "ok", Kind: KindAgent,
+		Agent: &AgentContract{
+			Capabilities: []string{"hooks"},
+			ConfigPath:   "~/.pi/agent/config.json",
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("hooks with a config_path must validate, got %+v", problems)
+	}
+}
+
+// A config directory holds a config file, so it is as good as a config
+// path for the hooks capability.
+func TestValidateAgentContractHooksAcceptsConfigDir(t *testing.T) {
+	c := &Component{
+		Name: "ok", Kind: KindAgent,
+		Agent: &AgentContract{
+			Capabilities: []string{"hooks"},
+			ConfigDir:    "~/.pi/agent",
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("hooks with a config_dir must validate, got %+v", problems)
+	}
+}
+
+// --- MCP templates ---------------------------------------------------------
+
+func TestValidateAgentContractMCPTemplates(t *testing.T) {
+	cases := []struct {
+		name  string
+		agent *AgentContract
+		want  int
+	}{
+		{
+			name:  "complete set passes",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPRemove: "r {name}", MCPLogin: "l {name}", MCPList: "ls"},
+			want:  0,
+		},
+		{
+			name:  "add without remove",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPList: "ls"},
+			want:  1,
+		},
+		{
+			name:  "add without list",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPRemove: "r {name}"},
+			want:  1,
+		},
+		{
+			name:  "remove without add",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPRemove: "r {name}"},
+			want:  1,
+		},
+		{
+			name:  "login without add",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPLogin: "l {name}"},
+			want:  1,
+		},
+		{
+			name:  "templates without the capability",
+			agent: &AgentContract{Capabilities: []string{"route"}, Route: "r {name}", MCPAdd: "a {name} {url}", MCPRemove: "r {name}", MCPList: "ls"},
+			want:  1,
+		},
+		{
+			name:  "capability alone is fine",
+			agent: &AgentContract{Capabilities: []string{"mcp"}},
+			want:  0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Component{Name: "x", Kind: KindAgent, Agent: tc.agent}
+			if got := len(ValidateAgentContract("at", c)); got != tc.want {
+				t.Errorf("got %d problems, want %d: %+v", got, tc.want, ValidateAgentContract("at", c))
+			}
+		})
 	}
 }

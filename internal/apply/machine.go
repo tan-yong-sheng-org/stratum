@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	cooldownstate "github.com/tan-yong-sheng/stratum/internal/cooldown"
 	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
@@ -62,6 +63,7 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	if err != nil {
 		return err
 	}
+	mc.linking = opts.linking
 
 	runID, err := randomID()
 	if err != nil {
@@ -144,7 +146,35 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	}
 
 	for _, c := range comps {
-		if skipped(mc, lock, c, opts) {
+		// The code digests are captured BEFORE the component runs, so the
+		// lockfile records the code this run selected, not whatever the
+		// kit happens to hold when the record is written.
+		//
+		// They are captured LAZILY: the skip decision only needs the
+		// install digest, and only when the record's config hash already
+		// matches. A no-op apply used to read and hash every component's
+		// scripts - and for a sync component with a local archive, its
+		// whole tree - only to skip it. The digest is computed here, at
+		// the moment the run needs it, and before the component runs, so
+		// the two properties hold at once.
+		var installHash string
+		var captured bool
+		// captureInstall records the digest of the install code this run
+		// selected. It is called before the component runs, so a kit that
+		// changes mid-run is not recorded as code the host received.
+		//
+		// It is only called when the run needs it: the skip decision asks
+		// for it only after the record's config hash already matches, and
+		// a component that will run asks for it on the way in. A no-op
+		// apply therefore hashes nothing for the components it skips.
+		captureInstall := func() string {
+			if !captured {
+				installHash = mc.d.InstallCodeHash(c)
+				captured = true
+			}
+			return installHash
+		}
+		if skipped(mc, lock, c, opts, captureInstall) {
 			fmt.Printf("[skip] component %s unchanged since last apply\n", c.Name)
 			continue
 		}
@@ -157,6 +187,10 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
+		// The component is about to run, so the digest is captured NOW,
+		// before it does. A kit that changes while the component runs must
+		// not be recorded as the code the host received.
+		captureInstall()
 		if err := applyComponent(mc, c, runDir, secretsDir); err != nil {
 			return fmt.Errorf("component %s: %w", c.Name, err)
 		}
@@ -168,21 +202,31 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 			changed := changedSinceLastApply(mc, runDir, c.Name)
 			if err := invalidate(mc, c, changed, runDir, lock); err != nil {
 				// The component's own change landed but the invalidation
-				// it caused did not. Leaving its old record in place
-				// would make the next apply skip it - the config hash
-				// would still match - and never retry the restart, so
-				// the daemon would stay stale for good.
+				// it caused did not. The next apply has to re-run the
+				// component and retry the restart, so its record cannot
+				// read as "unchanged" any more.
 				//
-				// Drop its record and persist that, so the next apply
-				// re-runs the component and retries the invalidation.
-				lock.Remove(c.Name)
+				// The record is KEPT, and only the install digest is
+				// cleared. Dropping the record would throw away the
+				// update digest the host last ran: the retry would then
+				// look like a first apply and seed the CURRENT update
+				// digest, claiming the host runs update code that never
+				// ran and hiding the update that is still owed.
+				markInvalidationOwed(lock, c.Name)
 				if err := lock.Save(mc.d.Dir); err != nil {
 					fmt.Printf("[warn] could not record the failed invalidation of %s: %v\n", c.Name, err)
 				}
 				return fmt.Errorf("component %s: %w", c.Name, err)
 			}
 		}
-		recordApplied(mc, lock, c)
+		recordApplied(mc, lock, c, captureInstall())
+	}
+	// The systemd environment is wired in after the components run, so the
+	// units the drop-ins name exist by then. It runs before the lockfile
+	// is written: a failed wiring must not be recorded as an applied
+	// machine, so the next apply retries it.
+	if err := applySystemdEnv(mc, comps, runDir); err != nil {
+		return fmt.Errorf("systemd environment: %w", err)
 	}
 	// The lockfile is written as soon as the components are done, before
 	// the clients run. A client link is a separate concern from what is on
@@ -204,29 +248,6 @@ func applyMachine(d *config.Doc, name string, m config.Machine, steps []plan.Ste
 	return nil
 }
 
-// skipped reports whether the component's install step can be skipped this
-// run, and is the one place the pure shouldSkip rule is applied to a live
-// run: the current merged config is hashed here, and the previous record is
-// read from the lockfile the run is building on.
-//
-// opts.Component is treated as explicit: naming a component asks for it to
-// run, so `apply --component pi` always installs pi even when the lockfile
-// says it is unchanged. That is the partial-operation semantic operators
-// expect from the flag.
-func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bool {
-	merged, err := componentConfig(mc.d, mc.m, c)
-	if err != nil {
-		// Without a merged config there is no hash, and "no hash" is
-		// not "unchanged".
-		return false
-	}
-	var prev *lockfile.Record
-	if rec, ok := lock.Components[c.Name]; ok {
-		prev = &rec
-	}
-	return shouldSkip(c, prev, lockfile.ConfigHash(merged), opts.Component != "", opts.Force)
-}
-
 // recordApplied writes one component's applied state into the lockfile.
 //
 // The config hash covers the component's MERGED configuration - the
@@ -234,17 +255,52 @@ func skipped(mc *ctx, lock *lockfile.Lock, c *config.Component, opts Options) bo
 // what the install script actually saw. A secret value is not part of it:
 // a rotated secret must not look like config drift, and a secret must
 // never reach a file.
-func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
+//
+// The install code hash is the digest of the code `stratum apply` runs, so
+// it is recorded here. The UPDATE code hash is not simply the current one:
+// apply did not run the update script, so recording the current update
+// digest would claim the host runs update code it never ran. The prior
+// update digest is carried over instead, and it is `stratum update` that
+// replaces it - when the update actually succeeds.
+//
+// The hashes are the ones captured before the component ran, so a kit that
+// changes while a component runs does not get recorded as code the host
+// received.
+//
+// That difference matters when both scripts change. The drift check
+// reports the install side first and asks for `stratum apply`; apply runs
+// the install and would then have recorded the NEW update digest too, so
+// the update that still has to run would look done. Carrying the old
+// digest over keeps the update owed.
+func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component, installCodeHash string) {
 	merged, err := componentConfig(mc.d, mc.m, c)
+	// The update digest the host last actually ran.
+	//
+	// A component that was never applied has none, and apply installs it
+	// fresh, so the host runs the kit's current code and the current
+	// update digest is the honest one to record. Only that first case
+	// needs the digest computed, so it is computed there and nowhere
+	// else.
+	//
+	// A component that WAS applied keeps the digest it had. Apply did not
+	// run the update script, so recording the current update digest would
+	// claim the host runs update code it never ran.
+	prior, applied := lock.Components[c.Name]
+	priorUpdate := prior.UpdateCodeHash
+	if !applied {
+		priorUpdate = mc.d.UpdateCodeHash(c)
+	}
 	if err != nil {
 		// The merged config could not be built, so there is no hash to
 		// record. The component still applied; record what is known.
 		lock.Set(lockfile.Record{
-			Component:  c.Name,
-			Kind:       c.Kind,
-			Axis:       "components",
-			Version:    c.InstallVersion,
-			ConfigHash: "",
+			Component:       c.Name,
+			Kind:            c.Kind,
+			Axis:            "components",
+			Version:         c.InstallVersion,
+			ConfigHash:      "",
+			InstallCodeHash: installCodeHash,
+			UpdateCodeHash:  priorUpdate,
 		})
 		return
 	}
@@ -253,12 +309,47 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 		version = c.Version
 	}
 	lock.Set(lockfile.Record{
-		Component:  c.Name,
-		Kind:       c.Kind,
-		Axis:       "components",
-		Version:    version,
-		ConfigHash: lockfile.ConfigHash(merged),
+		Component:       c.Name,
+		Kind:            c.Kind,
+		Axis:            "components",
+		Version:         version,
+		ConfigHash:      lockfile.ConfigHash(merged),
+		InstallCodeHash: installCodeHash,
+		UpdateCodeHash:  priorUpdate,
 	})
+}
+
+// markInvalidationOwed records that a component's invalidation failed and
+// has to be retried by the next apply.
+//
+// The record is kept and the install code digest is cleared. The install
+// digest is what the skip rule reads to decide "unchanged", and an empty
+// digest is "unknown", and unknown never reads as unchanged - so the next
+// apply re-runs the component and retries the invalidation.
+//
+// The invalidation marker is set as well, so the drift report can say the
+// host still needs the retry. The record alone cannot say so: its config
+// hash still matches, so without the marker the machine reads as clean.
+//
+// The update digest is deliberately left alone. The component's own change
+// landed, but the invalidation it caused did not, and the update digest
+// says what update code the host last RAN. Dropping the record would lose
+// that digest, and the retry would then look like a first apply: it would
+// seed the CURRENT update digest and claim the host runs update code that
+// never ran, hiding the update that is still owed.
+func markInvalidationOwed(lock *lockfile.Lock, component string) {
+	rec, ok := lock.Components[component]
+	if !ok {
+		// The component was never recorded, so there is nothing to
+		// keep. It has no record and no skip rule to defeat.
+		return
+	}
+	rec.InstallCodeHash = ""
+	rec.InvalidationOwed = true
+	// The record is written directly rather than through Set: Set stamps
+	// a fresh applied_at, and that would claim the component was
+	// installed just now when it was not.
+	lock.Components[component] = rec
 }
 
 // prepareLock loads a machine's apply record, clearing it first when the
@@ -274,7 +365,13 @@ func recordApplied(mc *ctx, lock *lockfile.Lock, c *config.Component) {
 func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*lockfile.Lock, error) {
 	lock, err := lockfile.Load(d.Dir, name)
 	if err != nil {
-		return nil, err
+		// A host the origin just created is empty by definition, so a
+		// lockfile this kit cannot read has no usable record to keep. The
+		// fresh lockfile below replaces it instead of leaving the new host
+		// unapplyable.
+		if !created || !unknownLockfileFormat(err) {
+			return nil, err
+		}
 	}
 	if created {
 		lock = &lockfile.Lock{Machine: name}
@@ -297,6 +394,11 @@ func prepareLock(d *config.Doc, name string, m config.Machine, created bool) (*l
 // ensureOrigin makes sure the machine exists on its origin. It reports
 // whether this call created the machine, which is the signal that the host
 // is new and any previous apply record no longer describes it.
+//
+// A create that the provider refused because of a cooldown returns a
+// *cooldownErr, not a plain error: the apply loop must be able to tell a
+// deferral from a hard failure without reading the message text, or one
+// cooling-down sandbox aborts the whole fleet.
 func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (bool, error) {
 	if m.Origin == nil {
 		return false, nil // ssh/address machines are assumed reachable
@@ -338,9 +440,14 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		return false, fmt.Errorf("origin %s (%s) cannot create machines (no create verb)", *m.Origin, inst.Type)
 	}
 	// A provider cooldown recorded earlier is a create that cannot succeed
-	// yet. Say so instead of sending it.
+	// yet. Say so instead of sending it. Both scopes count: a locked
+	// account refuses every create on the origin, and a machine that is
+	// asleep refuses its own create.
 	if c, at, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
 		return false, errors.New(cooldownMessage(d, *m.Origin, at, c.Reason))
+	}
+	if c, at, ok := cooldownstate.ActiveMachine(d.Dir, name, time.Now()); ok {
+		return false, errors.New(machineCooldownMessage(d, name, at, c.Reason))
 	}
 	// The guard and the create must be atomic against another apply
 	// process. The identity lock is exclusive per origin instance and
@@ -402,11 +509,39 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 	}
 	if code != 0 {
 		detail := lastLine(out)
-		if at, ok := parseCooldown(out, time.Now()); ok {
-			if rerr := recordCooldown(d, *m.Origin, detail, at); rerr != nil {
+		if at, scope, ok := cooldownWakeTime(out, time.Now()); ok {
+			// The reason is the provider's own wording, not the kit's
+			// marker line: the operator wants to read what the
+			// provider said, not the kit's summary of it.
+			reason := cooldownReason(out)
+			if reason == "" {
+				reason = lastLine(out)
+			}
+			// The record lands at the scope the provider named. A
+			// machine-scoped cooldown must not be written as an
+			// account-wide lock: that would refuse creation for
+			// every other machine on the origin and tell doctor the
+			// whole account is locked.
+			var rerr error
+			if scope == "machine" {
+				rerr = recordMachineCooldown(d, name, reason, at)
+			} else {
+				rerr = recordCooldown(d, *m.Origin, reason, at)
+			}
+			if rerr != nil {
 				fmt.Printf("[warn] could not record cooldown: %v\n", rerr)
 			}
-			return false, errors.New(cooldownMessage(d, *m.Origin, at, detail))
+			// A typed error, so the apply loop defers this machine
+			// instead of aborting the fleet. The message is the one
+			// the operator reads; the fields are what the loop needs.
+			return false, &cooldownErr{
+				Machine:  name,
+				Instance: *m.Origin,
+				Scope:    scope,
+				What:     "create",
+				RetryAt:  at,
+				Reason:   reason,
+			}
 		}
 		if detail != "" {
 			return false, fmt.Errorf("origin create exited %d: %s", code, detail)
@@ -414,6 +549,7 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		return false, fmt.Errorf("origin create exited %d", code)
 	}
 	clearCooldown(d, *m.Origin)
+	cooldownstate.ClearMachine(d.Dir, name)
 	fmt.Printf("[ok] created machine %s on origin %s\n", name, inst.Type)
 	return true, nil
 }

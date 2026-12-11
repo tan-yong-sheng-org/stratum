@@ -21,8 +21,47 @@ type t3Environment struct {
 	EnvironmentID    string          `json:"environmentId"`
 	EnvironmentIDAlt string          `json:"environment_id"`
 	Status           string          `json:"status"`
+	ExpiresAt        string          `json:"expiresAt"`
+	ExpiresAtAlt     string          `json:"expires_at"`
 	LastError        json.RawMessage `json:"lastError"`
 	LastErrorAlt     json.RawMessage `json:"last_error"`
+}
+
+// expiresAt returns the deadline the CLI reports for this environment,
+// or "" when it reports none.
+//
+// The CLI owns this deadline. It renews a link's expiry when the link is
+// used and reports the new date, so the value is already activity-adjusted
+// and stratum must not compute an age of its own - and must not hold a
+// 30-day window either, because the window is upstream's to state.
+//
+// An absent or empty deadline means the CLI said nothing about one, which
+// is not the same as "expired". A link with no deadline is not known to be
+// expired and is not treated as such.
+func (e t3Environment) expiresAt() string {
+	if e.ExpiresAt != "" {
+		return e.ExpiresAt
+	}
+	return e.ExpiresAtAlt
+}
+
+// expired reports the deadline as a date and whether it has passed.
+//
+// The comparison is against the CLI's own deadline, never against the age
+// of the link: an actively used link has its deadline pushed out, so an
+// age check would declare a live link expired. A deadline that cannot be
+// parsed is unknown, not passed - an unreadable date is not evidence of
+// expiry, and stratum has no deadline to compare.
+func (e t3Environment) expired(now time.Time) (string, bool) {
+	deadline := e.expiresAt()
+	if deadline == "" {
+		return "", false
+	}
+	parsed, err := time.Parse(time.RFC3339, deadline)
+	if err != nil {
+		return "", false
+	}
+	return parsed.Format("2006-01-02"), now.After(parsed)
 }
 
 func (e t3Environment) id() string {
@@ -160,6 +199,22 @@ func inspectClientLinks(d *config.Doc, machines []string, includeLive bool) (map
 			continue
 		}
 		link.State = ClientLinkPresent
+		// The expiry is a fact of the environment list, not a live probe,
+		// so it is reported whenever the list answered - plain status as
+		// well as --live and doctor. An expired link is drift: apply
+		// re-links it, so the recorded link no longer matches what apply
+		// would produce.
+		//
+		// The deadline is the CLI's, not stratum's: it renews a link's
+		// expiry when the link is used, so an actively used link is not
+		// expired and stratum must not compute an age of its own.
+		if expires, expired := match.expired(time.Now()); expires != "" {
+			link.ExpiresAt = expires
+			link.Expired = expired
+			if expired {
+				problems = append(problems, fmt.Sprintf("machine %s: recorded T3 link expired on %s", ref.machine, expires))
+			}
+		}
 		if includeLive {
 			link.EnvironmentStatus = sanitizeT3Status(match.Status)
 			link.LastError = match.lastError()
@@ -199,7 +254,13 @@ func doctorClientLinkCheck(d *config.Doc, machines []string) (Check, bool) {
 			// failed, timed out, or the record has no id) are transient or
 			// weaker, not gone, so they stay details: doctor must not fail
 			// a healthy fleet because the client could not be asked.
-			if link.State == ClientLinkMissing {
+			//
+			// An expired link is neither: the link is still there and
+			// still does not work, so it is a failure like a missing one
+			// - the next apply has to re-mint it, and an operator who is
+			// not told will find out when an agent cannot reach the
+			// machine.
+			if link.State == ClientLinkMissing || link.Expired {
 				check.State = StateFailed
 			}
 		}
@@ -438,6 +499,13 @@ func DescribeClientLink(link ClientLinkHealth) string {
 		return fmt.Sprintf("%s environment is missing from the T3 environment list", link.Client)
 	case ClientLinkPresent:
 		text := fmt.Sprintf("%s environment is present", link.Client)
+		if link.ExpiresAt != "" {
+			if link.Expired {
+				text += " (expired " + link.ExpiresAt + ")"
+			} else {
+				text += " (expires " + link.ExpiresAt + ")"
+			}
+		}
 		if link.EnvironmentStatus != "" {
 			text += " (status " + link.EnvironmentStatus + ")"
 		}

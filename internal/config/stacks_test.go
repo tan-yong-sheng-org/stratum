@@ -319,3 +319,52 @@ members = ["box-a"]
 		t.Fatalf("expected a min_kit_version problem, got %v", problems)
 	}
 }
+
+// A stack member may set the same per-machine fields a machine in
+// config.toml may, including the systemd pair. Two things must hold: the
+// stack schema accepts them (or validate rejects a stack the merge code
+// reads), and the merge carries them onto the member.
+func TestStackMemberOverrideAcceptsSystemdFields(t *testing.T) {
+	dir := stackFixture(t, `
+[stacks]
+enabled = ["fleet"]
+`)
+	copySchemas(t, dir)
+	writeFile(t, filepath.Join(dir, "stacks", "fleet", "stack.toml"), `
+name = "fleet"
+version = "1.0.0"
+min_kit_version = 1
+origin = "work"
+members = ["box-a"]
+components = ["pi"]
+
+[machines.box-a]
+systemd_env = ["TOKEN"]
+service_units = ["agent.service"]
+`)
+
+	// Load does not validate, so check the schema directly. Without this
+	// the test would pass with the two fields removed from the schema.
+	schemas, problems := loadSchemas(SchemaDir(dir))
+	if len(problems) != 0 {
+		t.Fatalf("schema load: %v", problems)
+	}
+	if problems := schemas.validateTOML(dir, "stack.schema.json", "stacks/fleet/stack.toml"); len(problems) != 0 {
+		t.Fatalf("the stack schema rejected systemd_env/service_units: %v", problems)
+	}
+
+	d, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := d.Config.Machines["box-a"]
+	if !ok {
+		t.Fatalf("stack did not create machine box-a; have %v", d.Config.Machines)
+	}
+	if len(m.SystemdEnv) != 1 || m.SystemdEnv[0] != "TOKEN" {
+		t.Errorf("box-a.systemd_env = %v, want [TOKEN]", m.SystemdEnv)
+	}
+	if len(m.ServiceUnits) != 1 || m.ServiceUnits[0] != "agent.service" {
+		t.Errorf("box-a.service_units = %v, want [agent.service]", m.ServiceUnits)
+	}
+}

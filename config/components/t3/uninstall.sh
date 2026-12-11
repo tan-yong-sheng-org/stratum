@@ -35,11 +35,57 @@ fi
 # The PATH drop-in is stratum's, at a stratum-specific path. Remove it
 # whether or not stratum installed t3, since a pre-existing t3 would have
 # gotten the drop-in on the next apply.
+#
+# The drop-in also carries the T3CODE_HOME the install resolved, which
+# is the only record of where service.env went. Read it before the
+# drop-in is deleted: the uninstall below has to clean the file the
+# install wrote, and the uninstalling shell usually has no T3CODE_HOME
+# of its own, because the service reads it from the drop-in rather than
+# from the shell that deployed it.
 DROPIN="$HOME/.config/systemd/user/t3code.service.d/stratum.conf"
+PERSISTED_T3CODE_HOME=""
 if [ -f "$DROPIN" ]; then
+  # The value is systemd-quoted, e.g. Environment="T3CODE_HOME=/path".
+  # The quotes are stripped, and the trailing one is not left on the
+  # path, because a directory name with a quote in it would then not
+  # match the file the install wrote.
+  PERSISTED_T3CODE_HOME="$(sed -n 's/^Environment="T3CODE_HOME=\(.*\)"$/\1/p' "$DROPIN" | head -1)"
+  if [ -z "$PERSISTED_T3CODE_HOME" ]; then
+    PERSISTED_T3CODE_HOME="$(sed -n 's/^Environment=T3CODE_HOME=\(.*\)$/\1/p' "$DROPIN" | head -1)"
+  fi
   rm -f "$DROPIN"
   systemctl --user daemon-reload >/dev/null 2>&1 || true
   echo "    [OK] removed the PATH drop-in"
+fi
+
+# The browser host setup (install.sh runs `t3 browser setup`) leaves
+# root-owned state on the host: an AppArmor profile under /etc/apparmor.d
+# that relaxes the user-namespace restriction for the headless shell, plus
+# apt packages for the browser's libraries and fonts.
+#
+# The AppArmor profile is undone. It changes the host's security posture,
+# so leaving it behind after an uninstall means the host is not the host
+# the operator had before the deploy.
+#
+# The apt packages are NOT removed. They are shared system libraries
+# (libnss3, libgbm, fonts) that other software on the host may use, and
+# removing them could break things the deploy never touched. Only the
+# security-relevant state is reverted.
+APPARMOR_PROFILE="/etc/apparmor.d/t3-chrome-headless-shell"
+if [ -f "$APPARMOR_PROFILE" ]; then
+  # Unload BEFORE removing the file: apparmor_parser -R reads the
+  # profile out of that path to know which profiles to remove, so with
+  # the file already gone it exits non-zero with "file not found" and
+  # the loaded policy stays in the kernel. A host would keep the
+  # relaxed restriction until reboot.
+  if ! sudo apparmor_parser -R "$APPARMOR_PROFILE" >/dev/null 2>&1; then
+    echo "    [WARN] could not unload $APPARMOR_PROFILE; the kernel may keep the relaxed user-namespace restriction until reboot" >&2
+  fi
+  if sudo rm -f "$APPARMOR_PROFILE" 2>/dev/null; then
+    echo "    [OK] removed the t3 browser AppArmor profile"
+  else
+    echo "    [WARN] could not remove $APPARMOR_PROFILE; the host keeps the relaxed user-namespace restriction" >&2
+  fi
 fi
 
 # service.env is upstream's file; only remove the keys stratum added, and
@@ -48,28 +94,57 @@ fi
 # The ownership list is what makes that safe: install.sh records a key
 # there only when it wrote the key itself. A key the operator already had
 # with the same value is not on the list, so it survives the uninstall.
-SERVICE_ENV="$HOME/.t3/userdata/service.env"
+#
+# Two paths, because the file moved (issue #72). Upstream reads
+# {T3CODE_HOME}/service.env, and stratum used to write
+# ~/.t3/userdata/service.env, which upstream never read. A host
+# provisioned before the fix still has stratum's keys in the old file,
+# so the uninstall has to clean both.
+#
+# The install-time directory is the one to clean. The drop-in's value
+# wins: it is what the install resolved and what the service reads, and
+# the uninstalling shell usually has no T3CODE_HOME of its own.
+#
+# When the drop-in carries none - an install with the default base dir,
+# or a host whose drop-in was already removed - the fallback is the
+# same rule install.sh uses, so the two agree on where the file is.
+SERVICE_ENV_DIR="${PERSISTED_T3CODE_HOME:-${T3CODE_HOME:-$HOME/.t3}}"
+# The same ~ expansion upstream applies to T3CODE_HOME, so the uninstall
+# looks in the same place the install wrote to.
+case "$SERVICE_ENV_DIR" in
+  "~") SERVICE_ENV_DIR="$HOME" ;;
+  "~/"*) SERVICE_ENV_DIR="$HOME/${SERVICE_ENV_DIR#\~/}" ;;
+esac
+LEGACY_SERVICE_ENV="$HOME/.t3/userdata/service.env"
 SERVICE_ENV_KEYS="$HOME/.rb-t3-service-env"
-if [ -f "$SERVICE_ENV_KEYS" ]; then
-  removed=0
-  if [ -f "$SERVICE_ENV" ]; then
-    while IFS= read -r key; do
-      [ -n "$key" ] || continue
-      if grep -q "^${key}=" "$SERVICE_ENV" 2>/dev/null; then
-        sed -i "/^${key}=/d" "$SERVICE_ENV"
-        removed=$((removed + 1))
-      fi
-    done < "$SERVICE_ENV_KEYS"
-    if [ "$removed" -gt 0 ]; then
-      # The file is upstream's, so it stays; only an empty one goes.
-      if ! grep -q '[^[:space:]]' "$SERVICE_ENV" 2>/dev/null; then
-        rm -f "$SERVICE_ENV"
-        echo "    [OK] removed service.env (only stratum's keys were present)"
-      else
-        echo "    [OK] removed stratum's keys from service.env"
-      fi
+
+remove_owned_service_env_keys() {
+  local service_env="$1"
+  [ -f "$SERVICE_ENV_KEYS" ] || return 0
+  [ -f "$service_env" ] || return 0
+  local removed=0
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    if grep -q "^${key}=" "$service_env" 2>/dev/null; then
+      sed -i "/^${key}=/d" "$service_env"
+      removed=$((removed + 1))
+    fi
+  done < "$SERVICE_ENV_KEYS"
+  if [ "$removed" -gt 0 ]; then
+    # The file is upstream's, so it stays; only an empty one goes.
+    if ! grep -q '[^[:space:]]' "$service_env" 2>/dev/null; then
+      rm -f "$service_env"
+      echo "    [OK] removed service.env (only stratum's keys were present)"
+    else
+      echo "    [OK] removed stratum's keys from service.env"
     fi
   fi
+}
+
+remove_owned_service_env_keys "$SERVICE_ENV_DIR/service.env"
+remove_owned_service_env_keys "$LEGACY_SERVICE_ENV"
+
+if [ -f "$SERVICE_ENV_KEYS" ]; then
   # The marker goes whether or not service.env survived: it is what says
   # stratum owns those keys. Leaving it behind makes a later install
   # overwrite operator values as if stratum still owned them.

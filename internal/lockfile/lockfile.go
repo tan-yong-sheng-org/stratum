@@ -32,6 +32,47 @@ import (
 // recognise it treats the lockfile as unknown rather than as a match.
 const LockVersion = 1
 
+// UnknownVersionError says a lockfile declares a format version this kit
+// does not recognise.
+//
+// The lockfile records what the kit applied. A kit that cannot read the
+// format cannot know what the records mean, so treating such a file as
+// ordinary records would let the kit claim a fleet is up to date when it
+// has no idea what the fleet runs. The file is left alone: a kit that
+// understands the version can still read it.
+type UnknownVersionError struct {
+	// Path is the lockfile that could not be read.
+	Path string
+	// Version is the version the file declares.
+	Version int
+	// Known is the version this kit understands.
+	Known int
+}
+
+func (e *UnknownVersionError) Error() string {
+	return fmt.Sprintf("%s: lockfile version %d is not one this kit understands (%d)",
+		e.Path, e.Version, e.Known)
+}
+
+// UnknownFormatError says a lockfile could not be decoded as this kit's
+// lockfile format.
+//
+// The version check runs only after the TOML decodes, so a file whose
+// shape changed under a compatible-looking version still has to be
+// treated as unknown rather than as ordinary records.
+type UnknownFormatError struct {
+	// Path is the lockfile that could not be read.
+	Path string
+	// Err is the decode failure.
+	Err error
+}
+
+func (e *UnknownFormatError) Error() string {
+	return fmt.Sprintf("%s: lockfile could not be decoded: %v", e.Path, e.Err)
+}
+
+func (e *UnknownFormatError) Unwrap() error { return e.Err }
+
 // Record is one applied component.
 type Record struct {
 	// Component is the component's name, the key under components/.
@@ -48,6 +89,40 @@ type Record struct {
 	// ConfigHash is the hash of the merged configuration that was applied.
 	// It is what makes config drift detectable.
 	ConfigHash string `toml:"config_hash"`
+	// InstallCodeHash is the digest of the code `stratum apply` runs for
+	// this component.
+	//
+	// The config hash says what the component was told to do. It says
+	// nothing about what the kit's own code does, so a kit change that
+	// fixes a component - a new install.sh, a bumped version - left every
+	// host reporting "unchanged" and the fix never reached anyone. This
+	// digest is what makes a code change visible without applying it.
+	//
+	// It is empty when the component's code could not be read. Empty means
+	// "unknown", and unknown is never "unchanged".
+	InstallCodeHash string `toml:"install_code_hash"`
+	// InvalidationOwed says this component's invalidation failed and has
+	// to be retried by the next apply.
+	//
+	// The component's own change landed, but the restart it caused did
+	// not, so the dependent service is still running the old code. The
+	// record is kept - the update digest the host last ran is worth
+	// keeping - and this marker says the next apply has to re-run the
+	// component and retry the restart.
+	//
+	// It is cleared by the apply that succeeds.
+	InvalidationOwed bool `toml:"invalidation_owed,omitempty"`
+	// UpdateCodeHash is the digest of the code `stratum update` runs for
+	// this component.
+	//
+	// It is tracked separately from the install digest because the two
+	// are carried by different commands. A kit change to update.sh does
+	// not change install.sh, and re-running the install carries that fix
+	// nowhere: the operator has to run `stratum update`.
+	//
+	// It is empty for a component with no update script, and empty means
+	// "unknown" here too.
+	UpdateCodeHash string `toml:"update_code_hash"`
 	// AppliedAt is when this record was last written.
 	AppliedAt string `toml:"applied_at"`
 }
@@ -83,6 +158,12 @@ func Path(configDir, machine string) string {
 // Load reads the lockfile for a machine. A missing lockfile is not an
 // error: it means the machine has never been applied, which is a fact the
 // caller may want to report, not a failure.
+//
+// A lockfile written in a format this kit does not understand is an
+// error, not a record. The version says what the records MEAN, so a kit
+// that cannot read the version cannot know what it is looking at, and
+// treating the file as ordinary records would let the kit report a fleet
+// as up to date when it has no idea what the fleet runs.
 func Load(configDir, machine string) (*Lock, error) {
 	data, err := os.ReadFile(Path(configDir, machine))
 	if os.IsNotExist(err) {
@@ -93,7 +174,17 @@ func Load(configDir, machine string) (*Lock, error) {
 	}
 	var l Lock
 	if err := toml.Unmarshal(data, &l); err != nil {
-		return nil, fmt.Errorf("%s: %w", Path(configDir, machine), err)
+		return nil, &UnknownFormatError{
+			Path: Path(configDir, machine),
+			Err:  err,
+		}
+	}
+	if l.Version != LockVersion {
+		return nil, &UnknownVersionError{
+			Path:    Path(configDir, machine),
+			Version: l.Version,
+			Known:   LockVersion,
+		}
 	}
 	if l.Components == nil {
 		l.Components = map[string]Record{}

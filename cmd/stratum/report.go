@@ -308,13 +308,23 @@ func clientLinkCell(links []status.ClientLinkHealth) string {
 	parts := make([]string, 0, len(links))
 	for _, link := range links {
 		word := "unknown"
-		switch link.State {
-		case status.ClientLinkNotLinked:
+		switch {
+		case link.State == status.ClientLinkNotLinked:
 			word = "not linked"
-		case status.ClientLinkPresent:
-			word = "linked"
-		case status.ClientLinkMissing:
+		case link.State == status.ClientLinkMissing:
 			word = "missing"
+		case status.LinkUnreachable(link.EnvironmentStatus):
+			// The peer cannot be reached, which is a failure now, not
+			// merely an out-of-date deadline. It has to outrank expiry
+			// here too, so the cell and the detail facts agree.
+			word = "unreachable"
+		case link.Expired:
+			// An expired link is still present in the list, but it no
+			// longer works, so "linked" would hide the one thing the
+			// operator needs to see.
+			word = "expired"
+		case link.State == status.ClientLinkPresent:
+			word = "linked"
 		}
 		parts = append(parts, link.Client+" "+word)
 	}
@@ -334,15 +344,17 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 	}
 	for _, link := range m.ClientLinks {
 		// The label carries the severity, so it has to agree with
-		// settleLinks: a missing environment is drift, a live peer that
-		// cannot be reached is a failure, and an unverifiable link is
-		// neither.
+		// settleLinks: a missing environment and an expired link are
+		// drift, a live peer that cannot be reached is a failure, and an
+		// unverifiable link is neither.
 		label := "client-link"
 		switch {
 		case link.State == status.ClientLinkMissing:
 			label = "link-missing"
 		case status.LinkUnreachable(link.EnvironmentStatus):
 			label = "link-unreachable"
+		case link.Expired:
+			label = "link-expired"
 		case link.State == status.ClientLinkUnknown:
 			label = "link-unknown"
 		}
@@ -357,6 +369,12 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		if !p.OK {
 			verdict = "FAILED"
 			label = "probe"
+			if p.Advisory {
+				// An advisory check that failed reports a degraded
+				// capability, not a broken component.
+				verdict = "DEGRADED"
+				label = "degraded"
+			}
 		}
 		out = append(out, fact{label, p.Component + " " + verdict + " (" + p.Command + ")"})
 	}
@@ -488,7 +506,7 @@ func factColor(label string) string {
 	switch label {
 	case "blocked", "probe":
 		return "red"
-	case "drift", "note", "unapplied", "link-missing", "link-unknown":
+	case "drift", "note", "unapplied", "link-missing", "link-unknown", "link-expired":
 		return "yellow"
 	case "link-unreachable":
 		return "red"

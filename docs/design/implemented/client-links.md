@@ -126,3 +126,57 @@ new one is made:
 The unlink half of this lives in the client script rather than the kit
 because the pairing URL is minted on the target, so only the script
 knows both the address being linked and the recorded one.
+
+## An expired link is re-minted (2026-12-11)
+
+A T3 environment link carries a deadline. `t3 environment list --json`
+reports it as `expiresAt`, the CLI renews it when the link is used, and
+the receiving side advertises the new date in `T3-Link-Expires-At`. The
+link is live until that date and dead after it, with `status: "expired"`
+in the list.
+
+Stratum recorded neither the deadline nor the state, so an expired link
+was indistinguishable from a live one at every layer:
+
+- `link.sh` read `expiresAt` and dropped it, writing only
+  `environment_id`, `url`, `label`, `linked_at`.
+- `clientLinkCurrent` compared the config hash alone. A link made from
+  the current config skipped, whatever its deadline.
+- `status` matched the recorded id against the list and reported
+  `present` for an entry that was present and expired.
+- `doctor` failed only on a missing environment, so an expired link
+  passed.
+
+The deadline is now carried end to end. `link.sh` writes `expires_at`
+from the list entry; `status` reads `expiresAt` (and the snake_case
+spelling) and reports the date on the link - `expires_at` plus an
+`expired` flag - so a future expiry is visible before it becomes a
+problem; an expired link fails the row the same way a missing link does
+and fails the `doctor` `client links` check.
+
+`clientLinkCurrent` treats a link past its recorded deadline as not
+current, so apply re-links it. **No unlink comes first**, and that is
+the part worth stating, because the obvious fix is the wrong one. The
+upstream link path is `PeerLinks.link` -> `linkWith(input, false)`:
+`keepLinked` is false, so it always re-links and replaces the old token.
+An expired link makes `current` undefined (`expiresAt <= now`), so the
+"already linked at another address" guard never fires for it. Re-linking
+an expired environment at the same address therefore succeeds and
+rotates the token. Unlinking first would add a failure mode - a failed
+unlink blocks the re-mint - for no benefit.
+
+Two readings are deliberately not taken:
+
+- **No age is computed from `linked_at`.** The CLI renews the expiry on
+  use, so a 30-day-old link that is still in use is live. An age check
+  would re-mint the whole fleet's tokens on every apply.
+- **A missing or unparseable deadline is not an expiry.** A record
+  written before this field existed has no deadline, and the CLI did not
+  say the link had one. Treating unknown as dead would re-link every
+  client on the first apply after this change.
+
+Verified against the upstream sources (`apps/server/src/peer/PeerLinks.ts`,
+`apps/server/src/cli/environment.ts`): `link` maps to `linkWith` with
+`keepLinked: false`, `current` is undefined once `expiresAt <= now`, and
+`linkUnlessLinked` (the batch `--from` path) is the only caller that
+short-circuits on an existing link.

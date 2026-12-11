@@ -45,7 +45,84 @@ api() {
 api_body() { cat "$API_BODY_FILE"; rm -f "$API_BODY_FILE"; }
 
 # api_fail reports an HTTP error and exits 2.
+#
+# A COOLDOWN is not an error: it is the provider saying "not until T", with
+# a retryable marker, a retryAfterSeconds count, and a wake-at timestamp.
+# It gets its own exit code so the kit can tell "come back later" from
+# "this request is wrong", and it prints one machine-readable line the kit
+# parses, so the operator sees the wake time instead of a raw JSON blob.
+COOLDOWN_EXIT=3
+
+# cooldown_fields prints "CODE<TAB>RETRY_SECONDS<TAB>WAKE_AT" for a
+# cooldown body, empty when the body is not a cooldown or carries
+# neither a retry count nor a wake time. Printing nothing matters: a
+# marker with no wake time would be rejected by the kit after the body
+# was already deleted, leaving a cooldown nobody recognised.
+cooldown_fields() {
+  python3 - "$1" <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1]) as f:
+        d = json.load(f)
+except Exception:
+    sys.exit(0)
+err = d.get("error") if isinstance(d, dict) else None
+if not isinstance(err, dict):
+    sys.exit(0)
+code = err.get("code")
+if not isinstance(code, str) or code not in (
+    "machine_cooldown", "abuse_lockstep", "lockstep_guard"
+):
+    sys.exit(0)
+secs = err.get("retryAfterSeconds")
+if not isinstance(secs, int) or secs <= 0:
+    secs = 0
+wake = ""
+for key in ("wakeAt", "retryAt", "wake_at", "retry_at", "wakeAgainAt"):
+    v = err.get(key)
+    if isinstance(v, str) and v:
+        wake = v
+        break
+if not wake:
+    # The API also states the wake time in prose ("wake again at
+    # 2026-12-08T21:08:06Z"), so read it out of the message.
+    msg = err.get("message")
+    if isinstance(msg, str):
+        m = re.search(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)", msg)
+        if m:
+            wake = m.group(1)
+if secs == 0 and not wake:
+    sys.exit(0)
+print("%s\t%d\t%s" % (code, secs, wake))
+PY
+}
+
+# api_fail reports an HTTP error and exits 2, or exits 3 for a cooldown.
 api_fail() {
+  if [ "$API_CODE" = "409" ]; then
+    fields="$(cooldown_fields "$API_BODY_FILE")"
+    if [ -n "$fields" ]; then
+      code="$(printf '%s\n' "$fields" | cut -f1)"
+      rest="$(printf '%s\n' "$fields" | cut -f2-)"
+      echo "    [COOLDOWN] instabox API $1 -> HTTP $API_CODE" >&2
+      # The body stays: the create path reads the provider's own error
+      # text for the wake time, and the operator sees what the API said.
+      sed 's/^/    /' "$API_BODY_FILE" >&2 2>/dev/null || true
+      # A real tab, not the two characters \t: the kit reads the line
+      # as fields separated by tabs. The marker names the scope: an
+      # idle sandbox is one machine sleeping, an abuse lock is the
+      # account, and the kit records them differently.
+      case "$code" in
+        machine_cooldown) marker="STRATUM_COOLDOWN" ;;
+        *) marker="STRATUM_INSTANCE_COOLDOWN" ;;
+      esac
+      # The leading newline guarantees the marker starts its own line
+      # even when the body file has no trailing newline.
+      printf '\n%s %s\n' "$marker" "$rest" >&2
+      rm -f "$API_BODY_FILE"
+      exit "$COOLDOWN_EXIT"
+    fi
+  fi
   echo "    [FAIL] instabox API $1 -> HTTP $API_CODE" >&2
   sed 's/^/    /' "$API_BODY_FILE" >&2 2>/dev/null || true
   rm -f "$API_BODY_FILE"

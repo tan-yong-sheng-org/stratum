@@ -20,6 +20,11 @@ type Probe struct {
 	Component string `json:"component"`
 	OK        bool   `json:"ok"`
 	Command   string `json:"command,omitempty"`
+	// Advisory marks a check that reports a degraded capability rather
+	// than a broken component. An advisory check that fails is a Note,
+	// not a Problem: the machine is up and its components are healthy,
+	// it just cannot do one extra thing.
+	Advisory bool `json:"advisory,omitempty"`
 }
 
 // ClientLinkState describes whether a recorded client link is reflected in
@@ -40,7 +45,12 @@ type ClientLinkHealth struct {
 	State             ClientLinkState `json:"state"`
 	EnvironmentStatus string          `json:"environment_status,omitempty"`
 	LastError         string          `json:"last_error,omitempty"`
-	Detail            string          `json:"detail,omitempty"`
+	// ExpiresAt is the expiry the client reported, as a date; Expired says
+	// that date has passed. Both are empty/false when the client did not
+	// report one, which is unknown rather than expired.
+	ExpiresAt string `json:"expires_at,omitempty"`
+	Expired   bool   `json:"expired,omitempty"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 // MachineRow is one machine in the summary table. The cheap columns answer
@@ -177,21 +187,30 @@ func (m *MachineRow) settle() {
 // is already worse (blocked, missing) wins in settle.
 func (m *MachineRow) settleLinks(live bool) {
 	for _, link := range m.ClientLinks {
-		switch {
-		case link.State == ClientLinkMissing:
-			// Remember the drift; settle applies it after higher-priority
-			// missing, blocked, and failed states.
-			m.linkDrift = true
-		case live && link.State == ClientLinkPresent &&
-			LinkUnreachable(link.EnvironmentStatus):
+		// A live peer that cannot be reached is a failure, and it outranks
+		// drift: an expired link whose peer is also unreachable is broken
+		// now, not merely out of date. Check it before the drift cases so
+		// the worse verdict is not hidden behind the milder one.
+		if live && link.State == ClientLinkPresent &&
+			LinkUnreachable(link.EnvironmentStatus) {
 			m.State = StateFailed
+			continue
+		}
+		switch {
+		case link.State == ClientLinkMissing || link.Expired:
+			// Remember the drift; settle applies it after higher-priority
+			// missing, blocked, and failed states. An expired link is
+			// drift for the same reason a missing one is: apply re-links
+			// it, so the recorded link no longer matches what apply would
+			// produce.
+			m.linkDrift = true
 		}
 	}
 }
 
 func hasFailedProbe(probes []Probe) bool {
 	for _, p := range probes {
-		if !p.OK {
+		if !p.OK && !p.Advisory {
 			return true
 		}
 	}

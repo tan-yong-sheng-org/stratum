@@ -19,9 +19,13 @@ runtime = "bare"
 # A machine without pi is fine, so this is optional, not `after`.
 after_optional = ["pi"]
 
-per_machine = []
+per_machine = ["project_path", "project_title", "project_tracks"]
 
 daemon = true
+
+# The systemd user unit this component owns. The kit wires the machine's
+# environment into it and restarts it when the values change.
+service_unit = "t3code.service"
 
 probe = "t3 --version"
 

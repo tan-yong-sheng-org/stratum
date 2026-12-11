@@ -191,9 +191,29 @@ func (d *Doc) applyStack(name string, st *Stack, created map[string]string) erro
 			}
 			m.Components = union(m.Components, resolved.Components)
 			m.Clients = union(m.Clients, resolved.Clients)
+			// A stack that contributes to a machine also carries its
+			// profile reference. Without this the reference is dropped
+			// whole, and the machine loses the profile's components
+			// before the profile is ever expanded.
+			if resolved.Profile != "" {
+				m.Profile = resolved.Profile
+			}
 			d.Config.Machines[member] = m
 
 		default:
+			// A member that names a profile inherits the profile's origin. A
+			// stack that sets a different one is a conflict, not a silent
+			// choice: the machine would land on the wrong provider.
+			//
+			// Only a machine this stack CREATES is checked. A stack that
+			// contributes to a machine somebody else declared or an
+			// earlier stack created does not set that machine's origin at
+			// all - the machine keeps the origin it has - so a stack
+			// origin that differs from the profile's is not a conflict
+			// there and must not fail the load.
+			if err := d.checkProfileOrigin(name, member, st, st.Machines[member]); err != nil {
+				return err
+			}
 			d.Config.Machines[member] = resolved
 			created[member] = name
 		}
@@ -213,6 +233,50 @@ func (d *Doc) applyStack(name string, st *Stack, created map[string]string) erro
 		}
 	}
 	return nil
+}
+
+// checkProfileOrigin reports a conflict between a stack's origin and the
+// origin the member's profile names, for a machine the stack creates.
+//
+// The profile's origin fills in only when the machine names none of its own,
+// so a stack origin that differs from the profile's would silently win and
+// the machine would land on the wrong provider.
+//
+// The check is about the origin the created machine ends up with. The stack
+// sets it, so the stack's origin lands and the profile's is dropped: the two
+// disagreeing is the conflict. A member that names an origin of its own
+// keeps it - the profile only fills in a value the machine left empty - so
+// there is no conflict there either. And a stack that sets no origin of its
+// own leaves the profile's origin to land, so there is nothing to disagree
+// with.
+func (d *Doc) checkProfileOrigin(stack, member string, st *Stack, over Machine) error {
+	if over.Profile == "" {
+		return nil
+	}
+	p, ok := d.Config.Profiles[over.Profile]
+	if !ok {
+		// The validator reports the unknown profile.
+		return nil
+	}
+	if p.Origin == "" {
+		return nil
+	}
+	// A machine that names an origin of its own keeps it. The profile only
+	// fills in a value the machine left empty, so the profile's origin and
+	// the machine's own are not in conflict.
+	if over.Origin != nil && *over.Origin != "" {
+		return nil
+	}
+	// The stack sets no origin, so the profile's origin is the one that
+	// lands on the machine. Nothing competes with it.
+	if st.Origin == "" {
+		return nil
+	}
+	if st.Origin == p.Origin {
+		return nil
+	}
+	return fmt.Errorf("stack %q member %q: origin %q conflicts with %q, which profile %q sets",
+		stack, member, st.Origin, p.Origin, over.Profile)
 }
 
 // stackMachine resolves one member: the stack's defaults with the member's own
@@ -263,6 +327,12 @@ func mergeMachine(base, over Machine) Machine {
 	}
 	if over.Secrets != nil {
 		out.Secrets = over.Secrets
+	}
+	if over.ServiceUnits != nil {
+		out.ServiceUnits = over.ServiceUnits
+	}
+	if over.SystemdEnv != nil {
+		out.SystemdEnv = over.SystemdEnv
 	}
 	if over.EnvPolicy != nil {
 		out.EnvPolicy = over.EnvPolicy

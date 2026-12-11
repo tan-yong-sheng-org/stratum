@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tan-yong-sheng/stratum/internal/version"
 )
 
 // clientRefs checks the clients in the fleet against each other.
@@ -67,6 +69,36 @@ func (d *Doc) clientRefs() []Problem {
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("min_kit_version = %d is newer than this kit (%d)", c.MinKitVersion, KitVersion)})
 		}
+		for _, p := range c.Preflight {
+			where := fmt.Sprintf("preflight %q", p.ID)
+			switch p.Kind {
+			case "binary":
+			case "min_version":
+				if p.MinVersion == "" {
+					problems = append(problems, Problem{at, where + " is a min_version check with no min_version"})
+				} else if !version.Valid(p.MinVersion) {
+					// A version the comparison cannot read would fail
+					// every link at run time with "could not
+					// compare". It is a config error, so it is
+					// caught here.
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("%s has min_version = %q, which is not an X.Y.Z version", where, p.MinVersion)})
+				}
+			default:
+				problems = append(problems, Problem{at, fmt.Sprintf("%s has kind = %q, which is not binary or min_version", where, p.Kind)})
+			}
+			if p.ID == "" {
+				problems = append(problems, Problem{at, "a preflight check has no id"})
+			}
+			if p.Bin == "" {
+				problems = append(problems, Problem{at, where + " names no bin"})
+			}
+			switch p.Severity {
+			case "", "blocking", "warning":
+			default:
+				problems = append(problems, Problem{at, fmt.Sprintf("%s has severity = %q, which is not blocking or warning", where, p.Severity)})
+			}
+		}
 		for _, ref := range c.Requires {
 			if _, ok := d.Components[ref]; !ok {
 				problems = append(problems, Problem{at,
@@ -78,6 +110,7 @@ func (d *Doc) clientRefs() []Problem {
 			"unlink":        c.Scripts.Unlink,
 			"remote_link":   c.Scripts.RemoteLink,
 			"remote_unlink": c.Scripts.RemoteUnlink,
+			"link_batch":    c.Scripts.LinkBatch,
 		} {
 			if rel == "" {
 				continue
@@ -87,7 +120,46 @@ func (d *Doc) clientRefs() []Problem {
 					fmt.Sprintf("scripts.%s = %q does not exist", script, rel)})
 			}
 		}
+		for _, rel := range c.Scripts.Aux {
+			if rel == "" {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(d.PluginDir("clients", clientName), rel)); err != nil {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("scripts.aux names %q, which does not exist", rel)})
+			}
+		}
+		problems = append(problems, d.clientIgnoredOverrides(c, at)...)
 	}
 
+	return problems
+}
+
+// clientLinkerKeys are the [config] keys the linker itself reads. A
+// client that names one of them in ignored_overrides would lose it: the
+// key is deleted from the merged config after the override merge, so the
+// linker would fall back to its default AND the value would be missing
+// from the link hash - a changed setting would not even re-link.
+var clientLinkerKeys = []string{"public_url", "port", "ttl", "label", "access"}
+
+// clientIgnoredOverrides checks the ignored_overrides list of a client.
+//
+// The list names keys the client accepts but does not use, so they stay
+// out of the link hash. It must not name a key the linker reads.
+func (d *Doc) clientIgnoredOverrides(c *ClientPlugin, at string) []Problem {
+	var problems []Problem
+	for _, k := range c.IgnoredOverrides {
+		if k == "" {
+			problems = append(problems, Problem{at,
+				"ignored_overrides lists an empty key"})
+			continue
+		}
+		for _, linkerKey := range clientLinkerKeys {
+			if k == linkerKey {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("ignored_overrides lists %q, but the linker reads that key", k)})
+			}
+		}
+	}
 	return problems
 }
