@@ -71,7 +71,7 @@ func TestOrcaLinkCorroboratesAgainstAnyOfTheEndpoints(t *testing.T) {
 // matches the SECOND entry in the environment's endpoints list, not the
 // first. The first entry carries no id and a different URL, so a
 // corroboration that only looked at the first endpoint (or only at the
-// preferred one) would refuse the link and spend the pairing code.
+// preferred one) would refuse the link.
 //
 // This guards ordering, not id filtering: _env_endpoints returns every
 // endpoint's URL, with or without an id, so an idless entry's URL does
