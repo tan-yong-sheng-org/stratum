@@ -200,3 +200,57 @@ func TestValidateAgentContractHooksAcceptsConfigDir(t *testing.T) {
 		t.Errorf("hooks with a config_dir must validate, got %+v", problems)
 	}
 }
+
+// --- MCP templates ---------------------------------------------------------
+
+func TestValidateAgentContractMCPTemplates(t *testing.T) {
+	cases := []struct {
+		name  string
+		agent *AgentContract
+		want  int
+	}{
+		{
+			name:  "complete set passes",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPRemove: "r {name}", MCPLogin: "l {name}", MCPList: "ls"},
+			want:  0,
+		},
+		{
+			name:  "add without remove",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPList: "ls"},
+			want:  1,
+		},
+		{
+			name:  "add without list",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPRemove: "r {name}"},
+			want:  1,
+		},
+		{
+			name:  "remove without add",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPRemove: "r {name}"},
+			want:  1,
+		},
+		{
+			name:  "login without add",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPLogin: "l {name}"},
+			want:  1,
+		},
+		{
+			name:  "templates without the capability",
+			agent: &AgentContract{Capabilities: []string{"route"}, Route: "r {name}", MCPAdd: "a {name} {url}", MCPRemove: "r {name}", MCPList: "ls"},
+			want:  1,
+		},
+		{
+			name:  "capability alone is fine",
+			agent: &AgentContract{Capabilities: []string{"mcp"}},
+			want:  0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Component{Name: "x", Kind: KindAgent, Agent: tc.agent}
+			if got := len(ValidateAgentContract("at", c)); got != tc.want {
+				t.Errorf("got %d problems, want %d: %+v", got, tc.want, ValidateAgentContract("at", c))
+			}
+		})
+	}
+}

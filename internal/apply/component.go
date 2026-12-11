@@ -4,6 +4,7 @@
 package apply
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -46,10 +47,7 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 		return err
 	}
 
-	env := map[string]string{"STRATUM_SECRETS_DIR": secretsDir}
-	for k, v := range merged {
-		env["STRATUM_COMPONENT_"+envKey(k)] = envValue(v)
-	}
+	env := componentEnv(mc.d, merged, map[string]string{"STRATUM_SECRETS_DIR": secretsDir})
 	// A component that invalidates another one tells the kit whether it
 	// changed anything, by writing the marker file the kit names here.
 	if len(c.Invalidates) > 0 {
@@ -71,6 +69,78 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 		fmt.Printf("[ok] component %s installed\n", c.Name)
 	}
 	return nil
+}
+
+// componentEnv is the environment every component script runs with: the
+// merged config as STRATUM_COMPONENT_*, the targeted agents' MCP templates,
+// and whatever the caller adds on top (STRATUM_SECRETS_DIR on install,
+// STRATUM_PURGE on uninstall). Install and uninstall share it so a script
+// reads the same configuration on the way out as it did on the way in.
+func componentEnv(d *config.Doc, merged map[string]any, extras map[string]string) map[string]string {
+	env := map[string]string{}
+	for k, v := range merged {
+		env["STRATUM_COMPONENT_"+envKey(k)] = envValue(v)
+	}
+	applyAgentMCPEnv(env, d, merged)
+	for k, v := range extras {
+		env[k] = v
+	}
+	return env
+}
+
+// agentMCP is one targeted agent's MCP command templates, as the component
+// script receives them.
+type agentMCP struct {
+	Name   string `json:"name"`
+	CLI    string `json:"cli"`
+	Add    string `json:"add,omitempty"`
+	Remove string `json:"remove,omitempty"`
+	Login  string `json:"login,omitempty"`
+	List   string `json:"list,omitempty"`
+}
+
+// applyAgentMCPEnv passes the MCP command templates of every agent this
+// component targets, as JSON in STRATUM_COMPONENT_AGENT_MCP.
+//
+// The templates are the agent's own vocabulary - `pi mcp add`, `codex mcp
+// add`, and whatever a plugin declares - so the component script never names
+// an agent and never learns a config format. An agent with no templates is
+// omitted: it declared the capability but not how to act on it, and the
+// script reports that rather than guessing.
+func applyAgentMCPEnv(env map[string]string, d *config.Doc, merged map[string]any) {
+	names, _ := merged["agents"].([]string)
+	clis, _ := merged["agent_clis"].([]string)
+	var out []agentMCP
+	for i, name := range names {
+		c := d.Components[name]
+		if c == nil || c.Agent == nil {
+			continue
+		}
+		a := c.Agent
+		if a.MCPAdd == "" {
+			continue
+		}
+		cli := name
+		if i < len(clis) {
+			cli = clis[i]
+		}
+		out = append(out, agentMCP{
+			Name:   name,
+			CLI:    cli,
+			Add:    a.MCPAdd,
+			Remove: a.MCPRemove,
+			Login:  a.MCPLogin,
+			List:   a.MCPList,
+		})
+	}
+	if len(out) == 0 {
+		return
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	env["STRATUM_COMPONENT_AGENT_MCP"] = string(data)
 }
 
 // packageCommand resolves the command that installs a package, from the

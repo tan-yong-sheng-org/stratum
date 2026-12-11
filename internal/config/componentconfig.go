@@ -28,10 +28,11 @@ import (
 //     declares as per-machine
 //
 // The `agents` key is then expanded against the machine's installed agents
-// when it contains the wildcard "*", and `agent_clis` is added alongside
+// when it contains the wildcard "*", `agent_clis` is added alongside
 // it so a script that has to run an agent's own CLI knows the executable
 // name, which the contract declares and which may differ from the
-// component name.
+// component name, and `agent_capability` narrows the expanded list to the
+// agents whose contract declares that capability.
 func (d *Doc) ComponentConfig(m Machine, c *Component) (map[string]any, error) {
 	merged := map[string]any{}
 	for k, v := range c.Config {
@@ -66,10 +67,30 @@ func (d *Doc) ComponentConfig(m Machine, c *Component) (map[string]any, error) {
 
 	if list, ok := merged["agents"].([]any); ok {
 		names := d.ExpandAgentList(stringList(list), m)
+		if capability, ok := merged["agent_capability"].(string); ok && capability != "" {
+			names = d.AgentsWithCapability(names, capability)
+		}
 		merged["agents"] = names
 		merged["agent_clis"] = d.AgentCLIs(names)
 	}
 	return merged, nil
+}
+
+// AgentsWithCapability keeps the named agents whose contract declares the
+// capability. An agent with no contract, or one that does not declare it,
+// is dropped: the component asked for the capability, not for a name.
+func (d *Doc) AgentsWithCapability(names []string, capability string) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		c := d.Components[name]
+		if c == nil || c.Agent == nil {
+			continue
+		}
+		if c.Agent.HasCapability(capability) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // AgentCLIs returns the executable name of each named agent, in order.

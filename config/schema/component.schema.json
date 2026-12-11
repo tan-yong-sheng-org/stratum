@@ -135,6 +135,22 @@
           "type": "string",
           "description": "Command template that removes a package from this agent. {source} is substituted. When empty, the kit derives it from 'package' by replacing the install verb."
         },
+        "mcp_add": {
+          "type": "string",
+          "description": "Command template that registers an MCP server with this agent. {name} is the server name and {url} the server URL. Requires the 'mcp' capability and 'mcp_remove'."
+        },
+        "mcp_remove": {
+          "type": "string",
+          "description": "Command template that removes the MCP server {name} from this agent. Required when 'mcp_add' is set."
+        },
+        "mcp_login": {
+          "type": "string",
+          "description": "Command template that signs this agent in to an OAuth MCP server {name}. Optional; the component wraps it in its own timeout."
+        },
+        "mcp_list": {
+          "type": "string",
+          "description": "Command template that lists this agent's MCP servers as JSON, so a component can read the current entry back. Optional."
+        },
         "capabilities": {
           "type": "array",
           "items": { "type": "string" },
