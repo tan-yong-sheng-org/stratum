@@ -115,13 +115,27 @@ def copy_tree(src, dst):
     of the copied file. A non-empty errors list means part of the tree could
     not be read, so the caller must not conclude that the missing files were
     retired.
+
+    A destination that resolves outside dst - a symlink the agent or the
+    operator left in the tree - is skipped, not written through: following it
+    would overwrite the file it points at, which is not ours.
     """
     owned = {}
-    files, errors = walk_files(src)
+    errors = []
+    files, read_errors = walk_files(src)
+    errors.extend(read_errors)
+    root = os.path.realpath(dst)
     for rel, s in files:
         d = os.path.join(dst, rel)
+        if not inside(os.path.realpath(d), root):
+            errors.append(f"{rel}: the destination resolves outside the target, skipping")
+            continue
         os.makedirs(os.path.dirname(d), exist_ok=True)
-        shutil.copy2(s, d)
+        try:
+            shutil.copy2(s, d)
+        except OSError as e:
+            errors.append(f"{rel}: could not copy: {e}")
+            continue
         owned[rel] = sha256_file(d)
     return owned, errors
 

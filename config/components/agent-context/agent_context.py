@@ -317,7 +317,17 @@ def uninstall(src_root):
                     # Gone: there is nothing left to prove ownership of.
                     continue
                 if digest and sha256_file(p) == digest:
-                    os.remove(p)
+                    if os.path.islink(p):
+                        # The path is a symlink: isfile and sha256_file
+                        # follow it, but remove has link semantics, so
+                        # deleting p would remove the link and leave the
+                        # content we wrote behind in whatever it points at
+                        # (the operator's dotfiles repo, say). Remove the
+                        # resolved target instead, which is the file that
+                        # actually holds our content.
+                        os.remove(os.path.realpath(p))
+                    else:
+                        os.remove(p)
                     removed += 1
                 else:
                     # The agent edited it: the file stays on disk, so its
