@@ -202,3 +202,21 @@ func TestAgentContextUninstallRemovesOnlyControlPlaneContent(t *testing.T) {
 		t.Fatal("agent-own skill removed by uninstall")
 	}
 }
+
+func TestAgentContextUninstallRemovesAGENTSFileThatHeldOnlyTheBlock(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The agent's AGENTS.md held only our block, so stripping it must remove
+	// the file rather than leave an empty one behind.
+	writeFixture(t, filepath.Join(f.dotfiles, "AGENTS.md"),
+		"<!-- stratum:agent-context -->\n# Shared\nBe concise.\n<!-- stratum:agent-context:end -->\n")
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dotfiles, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatal("the AGENTS.md that held only our block was left behind")
+	}
+}

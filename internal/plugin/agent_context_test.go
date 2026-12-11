@@ -408,3 +408,53 @@ func TestAgentContextInstallIsIdempotentWithUnmarkedPortableFile(t *testing.T) {
 		t.Fatalf("portable content duplicated:\n%s", second)
 	}
 }
+
+func TestAgentContextEmptyPortableDotfilesKeepsOwnershipRecords(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// A kit revision whose portable dotfiles tree holds only the .gitkeep
+	// placeholder must not drop the ownership records of files it wrote
+	// earlier: a missing file is not a retired file, and dropping the
+	// record would make the next readable run classify the file as foreign.
+	if err := os.RemoveAll(filepath.Join(f.comp, "portable", "dotfiles")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.comp, "portable", "dotfiles"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(f.comp, "portable", "dotfiles", ".gitkeep"), "")
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if !strings.Contains(receipt, "extra.txt") {
+		t.Fatalf("the empty portable tree dropped the ownership record of a file it wrote: %s", receipt)
+	}
+}
+
+func TestAgentContextNonFileDotfileTargetDoesNotAbortConvergence(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// A directory where the control plane wants to write a dotfile is never
+	// overwritten, and it cannot be hashed, so it must not abort the
+	// convergence of the rest of the tree.
+	if err := os.MkdirAll(filepath.Join(f.dotfiles, "extra.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, err := f.run(t, "install.sh", f.pathsJSON(t, false))
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\nstderr=%s", err, stderr)
+	}
+	if !strings.Contains(out, "not a file") {
+		t.Fatalf("the install must report the non-file target: %s", out)
+	}
+	if info, statErr := os.Stat(filepath.Join(f.dotfiles, "extra.txt")); statErr != nil || !info.IsDir() {
+		t.Fatal("the non-file target was replaced")
+	}
+	// The rest of the tree still converged.
+	if readFile(t, filepath.Join(f.dotfiles, "foreign.txt")) != "mine\n" {
+		t.Fatal("the foreign dotfile was not preserved")
+	}
+}

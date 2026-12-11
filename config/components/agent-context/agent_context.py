@@ -291,6 +291,7 @@ def install(src_root):
                 files, errors = walk_files(portable_dotfiles)
                 if errors:
                     print(f"    [warn] {name}: portable dotfiles tree unreadable: {errors[0]}")
+                prior_dotfiles = receipt.get(name, {}).get("dotfiles") or {}
                 for fname, src in files:
                     # Guard the relative path: a walk cannot escape the tree,
                     # but an absolute or escaping path must never be written.
@@ -316,7 +317,15 @@ def install(src_root):
                         prior = (receipt.get(name, {}).get("dotfiles") or {}).get(fname)
                         existed = os.path.exists(target)
                         ours = False
-                        if existed and os.path.isfile(target):
+                        if existed and not os.path.isfile(target):
+                            # A directory or other non-file at the target is
+                            # never overwritten, and it cannot be hashed, so
+                            # it must not abort the convergence of the rest
+                            # of the tree.
+                            print(f"    [warn] {name}: dotfiles/{fname} target is not a file, left untouched")
+                            owned[fname] = {"prov": "foreign-preserved"}
+                            continue
+                        if existed:
                             if isinstance(prior, dict):
                                 if prior.get("prov") == "added":
                                     ours = prior.get("sha") == sha256_file(target)
@@ -335,6 +344,16 @@ def install(src_root):
                             owned[fname] = {"prov": "added", "sha": sha256_file(target)}
                         else:
                             owned[fname] = {"prov": "foreign-preserved", "sha": sha256_file(target)}
+                if errors or (not files and prior_dotfiles):
+                    # A partially readable tree, or a kit whose dotfiles tree
+                    # holds only the .gitkeep placeholder, must not drop the
+                    # ownership records of files this run could not see: a
+                    # missing file is not a retired file. Merge what this run
+                    # did see into the existing map, the same way the skills
+                    # path skips retirement on an unreadable tree.
+                    merged_dotfiles = dict(prior_dotfiles)
+                    merged_dotfiles.update(owned)
+                    owned = merged_dotfiles
                 receipt.setdefault(name, {})["dotfiles"] = owned
                 save_receipt(receipt)
                 print(f"    [ok] {name}: dotfiles -> {dst}")
@@ -380,8 +399,13 @@ def uninstall(src_root):
                 elif state == "ok":
                     begin = text.find(BEGIN)
                     end = text.find(END)
-                    new = (text[:begin] + text[end + len(END):]).strip("\n") + "\n"
-                    write_atomic(agents_md, new)
+                    remainder = text[:begin] + text[end + len(END):]
+                    if not remainder.strip():
+                        # The file held only our block: remove it rather than
+                        # leave an empty file the agent never asked for.
+                        os.remove(agents_md)
+                    else:
+                        write_atomic(agents_md, remainder.strip("\n") + "\n")
                     print(f"    [ok] {name}: removed AGENTS.md managed block")
         # Skills: remove only files whose hash still matches the receipt,
         # proving the control plane wrote them and not the agent.
