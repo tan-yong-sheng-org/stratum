@@ -14,6 +14,11 @@ import "fmt"
 //
 //	1 - the kernel restricts unprivileged user namespaces AND the AppArmor
 //	    profile is missing. The profile has to be installed on the host.
+//	    This verdict is reached BEFORE the browser is looked for, because
+//	    upstream's own check answers the same way: `sudo t3 browser setup`
+//	    installs the browser and the profile together, so a host that has
+//	    not run it yet is told to run it, whatever state its browser is
+//	    in.
 //	2 - the browser was launched and printed "No usable sandbox" while the
 //	    AppArmor profile is on disk. This is the container case: a guest
 //	    (LXC, Incus, LXD) whose own host also restricts user namespaces

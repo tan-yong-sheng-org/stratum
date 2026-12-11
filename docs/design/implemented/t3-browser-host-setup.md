@@ -55,19 +55,37 @@ libraries that other software may use, so they are left in place.
 
 `stratum status --live` reports the state per machine. The component's own
 probe covers `t3 --version`; a second probe, `t3 browser sandbox`, reports
-whether the browser can actually start its sandbox. It is blocked only
-when the browser was launched and printed Chrome's own "No usable
-sandbox": with the AppArmor profile missing, or - the container case -
-with the profile on disk inside a guest whose HOST still denies user
-namespaces. A profile on disk is not proof, because upstream's own check is
-a file-exists test and has the same gap; upstream PR pingdotgg/t3code#38233
-adds the launch test this mirrors. The probe therefore launches the
-installed `chrome-headless-shell` with `--headless --dump-dom about:blank`
-and reads the answer, capped at 15 seconds, and only Chrome's own "No
-usable sandbox" counts as blocked - a browser that fails for another
-reason (a missing library, say) is not a sandbox block. A host with no
-browser installed yet is not blocked either: "not installed yet" is a
-different state from "installed and cannot start".
+whether the browser can actually start its sandbox. It is blocked when
+Chrome's own "No usable sandbox" comes back from the launch, with the
+AppArmor profile missing, or - the container case - with the profile on
+disk inside a guest whose HOST still denies user namespaces. A profile on
+disk is not proof, because upstream's own check is a file-exists test and
+has the same gap; upstream PR pingdotgg/t3code#38233 adds the launch test
+this mirrors. The probe therefore launches the installed
+`chrome-headless-shell` with `--headless --dump-dom about:blank` and reads
+the answer, capped at 15 seconds, and only Chrome's own signature counts
+as blocked - a browser that fails for another reason (a missing library,
+say) is not a sandbox block, it is an unverified check.
+
+The verdicts are decided in this order, and the order matters:
+
+1. The operator opted out (`T3CODE_SERVER_BROWSER_SANDBOX=0`): exit 0,
+   nothing to report.
+2. The kernel restricts unprivileged user namespaces AND the AppArmor
+   profile is missing: exit 1, blocked, remedy `sudo t3 browser setup` on
+   the host. This verdict comes BEFORE the browser is looked for, because
+   upstream's own check answers the same way - `sudo t3 browser setup`
+   installs the browser and the profile together, so a host that has not
+   run it yet is told to run it, whatever state its browser is in. A fresh
+   Ubuntu 23.10+ host with no browser yet therefore reads as blocked, not
+   as "not installed yet".
+3. The browser is installed and was launched: its answer decides. "No
+   usable sandbox" with the profile on disk is exit 2 (the container case);
+   a launch that failed for any other reason is exit 3 (unverified).
+4. The browser is not installed (and the profile is present, or the kernel
+   does not restrict user namespaces): exit 0. "Not installed yet" is a
+   different state from "installed and cannot start", and with nothing
+   installed there is nothing to sandbox.
 
 The launch runs whenever the browser is installed, NOT only when the
 kernel's `apparmor_restrict_unprivileged_userns` flag reads 1. That flag
