@@ -34,8 +34,8 @@ Module `github.com/tan-yong-sheng/stratum`.
   `ValidateAgentContract`, and a `{target.*}` entry in
   `internal/apply/sync.go` if a sync destination should reach it.
 - Agent contract directory fields today: `config_dir`, `config_path`,
-  `extensions_dir`, `dotfiles_dir`, plus `route`/`package` command
-  templates. Capabilities are free-form names (ADR-009); validation
+  `extensions_dir`, `dotfiles_dir`, `skills_dir`, plus `route`/`package`
+  command templates. Capabilities are free-form names (ADR-009); validation
   checks only the ones the kit knows.
 - Tests live next to the code (`*_test.go`); the suite is
-  `go test ./...` (~660 tests).
+  `go test ./...` (~920 tests).
