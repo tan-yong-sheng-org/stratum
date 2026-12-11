@@ -188,13 +188,15 @@ func TestT3BrowserSandboxCheckStates(t *testing.T) {
 		// but it also proves no healthy sandbox: an unrecognised failure
 		// is unverified (exit 3), not a block and not healthy.
 		{name: "browser fails for another reason is not a sandbox block", host: browserHost{OS: "Linux", Restriction: "1", Profile: "profile t3-chrome-headless-shell {}\n", Browser: "#!/bin/sh\necho 'error while loading shared libraries' >&2\nexit 127\n"}, want: 3},
-		{name: "missing profile still wins over a launching browser", host: browserHost{OS: "Linux", Restriction: "1", Browser: "#!/bin/sh\necho '<html></html>'\nexit 0\n"}, want: 1},
 		// The verdict order the docs state: the missing-profile verdict
 		// comes BEFORE the browser is looked for, so a fresh host that
 		// never ran `sudo t3 browser setup` is told to run it, whatever
 		// state its browser is in. Upstream's own check answers the same
 		// way - the setup installs the browser and the profile together.
-		{name: "missing profile is reported before the browser is looked for", host: browserHost{OS: "Linux", Restriction: "1"}, want: 1},
+		// This case pins that order: the browser here launches cleanly,
+		// so if the browser were looked for first the check would exit 0
+		// (healthy) instead of exit 1 (profile missing).
+		{name: "missing profile still wins over a launching browser", host: browserHost{OS: "Linux", Restriction: "1", Browser: "#!/bin/sh\necho '<html></html>'\nexit 0\n"}, want: 1},
 		// systemd allows several assignments on one Environment= line.
 		{name: "drop-in with several assignments", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=T3CODE_SERVER_BROWSER_SANDBOX=0 PATH=/x\n"}, want: 0},
 		{name: "drop-in with the opt-out quoted and grouped", host: browserHost{OS: "Linux", Restriction: "1", Dropin: "[Service]\nEnvironment=\"PATH=/x\" \"T3CODE_SERVER_BROWSER_SANDBOX=0\"\n"}, want: 0},
