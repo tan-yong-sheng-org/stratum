@@ -156,9 +156,11 @@ def install(src_root):
                             # A directory or other non-file at the target is
                             # never overwritten, and it cannot be hashed, so
                             # it must not abort the convergence of the rest
-                            # of the tree.
+                            # of the tree. Nothing was written here, so
+                            # nothing is recorded: the entry would keep the
+                            # agent's receipt alive forever although the
+                            # component never owned that path.
                             print(f"    [warn] {name}: dotfiles/{fname} target is not a file, left untouched")
-                            owned[fname] = {"prov": "foreign-preserved"}
                             continue
                         if existed:
                             if isinstance(prior, dict):

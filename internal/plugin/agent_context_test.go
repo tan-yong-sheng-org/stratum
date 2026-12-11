@@ -457,6 +457,12 @@ func TestAgentContextNonFileDotfileTargetDoesNotAbortConvergence(t *testing.T) {
 	if readFile(t, filepath.Join(f.dotfiles, "foreign.txt")) != "mine\n" {
 		t.Fatal("the foreign dotfile was not preserved")
 	}
+	// Nothing was written at the non-file target, so nothing is recorded
+	// for it: the entry would keep the agent's receipt alive forever.
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "extra.txt") {
+		t.Fatalf("the non-file target was recorded as owned: %s", receipt)
+	}
 }
 
 func TestAgentContextMalformedDestinationBlockKeepsCopiedDotfilesRecorded(t *testing.T) {
