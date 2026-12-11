@@ -47,8 +47,14 @@ through a temp file and replaces atomically, so an interrupted apply
 cannot truncate operator-owned text, and a destination file carrying only
 one of the two markers is left untouched (and the apply fails) rather
 than spliced, because splicing it would delete the foreign lines around
-the orphan marker. A portable skills tree that cannot be read this run
-skips the retirement step: a missing file is not a retired one.
+the orphan marker. A duplicated managed block is treated the same way: the
+second copy would survive every apply as foreign content, so the block
+would not stay single.
+
+A portable skills tree that cannot be read this run skips the retirement
+step: a missing file is not a retired one. The same holds for a tree that
+holds nothing but the `.gitkeep` placeholder - an empty kit is far more
+likely a packaging fault than a deliberate retirement of every skill.
 
 ## Deferred
 

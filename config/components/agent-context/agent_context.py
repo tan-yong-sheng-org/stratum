@@ -134,6 +134,29 @@ def write_atomic(dst, text):
     os.replace(tmp, dst)
 
 
+def block_state(text):
+    """Classify the managed block in text: "none", "ok", or "malformed".
+
+    "malformed" covers a half-marked file (one marker without the other,
+    or the wrong order) AND a duplicated block. Both are not ours to
+    repair: splicing a half-marked file would delete the foreign lines
+    around the orphan marker, and a duplicated block would be preserved as
+    foreign content and survive every apply, so the managed block would
+    not stay single.
+    """
+    n_begin = text.count(BEGIN)
+    n_end = text.count(END)
+    if n_begin == 0 and n_end == 0:
+        return "none"
+    if n_begin != 1 or n_end != 1:
+        return "malformed"
+    begin = text.find(BEGIN)
+    end = text.find(END)
+    if end <= begin:
+        return "malformed"
+    return "ok"
+
+
 def merge_agents_md(dst, block):
     """Replace the managed block in dst's AGENTS.md, preserving foreign
     content. Creates the file when absent. Returns True if changed."""
@@ -142,15 +165,13 @@ def merge_agents_md(dst, block):
     if os.path.exists(dst):
         with open(dst) as f:
             existing = f.read()
+    state = block_state(existing)
+    if state == "malformed":
+        # Not ours to repair. Fail loudly and leave the file untouched.
+        fail(f"{dst}: malformed agent-context managed block")
     begin = existing.find(BEGIN)
     end = existing.find(END)
-    if begin != -1 or end != -1:
-        # A half-marked file is not ours to repair: splicing it would delete
-        # the foreign lines that sit around the orphan marker. Fail loudly
-        # and leave the file untouched.
-        if begin == -1 or end == -1 or end <= begin:
-            fail(f"{dst}: malformed agent-context managed block")
-    if begin != -1 and end != -1 and end > begin:
+    if state == "ok":
         new = existing[:begin] + block + existing[end + len(END):]
         # Trim leading blank lines left by a removed block, keep one newline.
         new = new.rstrip("\n") + "\n"
@@ -173,11 +194,12 @@ def read_block(src):
     on the next apply and the file would grow by one copy every time."""
     with open(src) as f:
         text = f.read()
-    begin = text.find(BEGIN)
-    end = text.find(END)
-    if begin != -1 and end != -1 and end > begin:
+    state = block_state(text)
+    if state == "ok":
+        begin = text.find(BEGIN)
+        end = text.find(END)
         return text[begin:end + len(END)]
-    if begin != -1 or end != -1:
+    if state == "malformed":
         fail(f"{src}: malformed agent-context managed block")
     return f"{BEGIN}\n{text.rstrip()}\n{END}"
 
@@ -224,14 +246,24 @@ def install(src_root):
                     # old copy in the agent's directory; remove it while the
                     # receipt still proves the control plane wrote it, so a
                     # stale skill is not loaded forever.
-                    for rel, digest in list(merged.items()):
-                        if rel in owned:
-                            continue
-                        p = os.path.join(dst, rel)
-                        if os.path.isfile(p) and sha256_file(p) == digest:
-                            os.remove(p)
-                            print(f"    [ok] {name}: removed retired skill {rel}")
-                        merged.pop(rel, None)
+                    #
+                    # A kit whose portable skills tree holds nothing but the
+                    # .gitkeep placeholder yields no files and no read
+                    # errors. That is indistinguishable from "everything
+                    # was retired upstream", so the retirement is skipped:
+                    # an empty kit is far more likely a packaging fault than
+                    # a deliberate removal of every skill.
+                    if not owned and merged:
+                        print(f"    [warn] {name}: portable skills tree is empty, retirement skipped")
+                    else:
+                        for rel, digest in list(merged.items()):
+                            if rel in owned:
+                                continue
+                            p = os.path.join(dst, rel)
+                            if os.path.isfile(p) and sha256_file(p) == digest:
+                                os.remove(p)
+                                print(f"    [ok] {name}: removed retired skill {rel}")
+                            merged.pop(rel, None)
                 merged.update(owned)
                 entry["skills"] = merged
                 save_receipt(receipt)
@@ -301,13 +333,13 @@ def uninstall(src_root):
             if os.path.exists(agents_md):
                 with open(agents_md) as f:
                     text = f.read()
-                begin = text.find(BEGIN)
-                end = text.find(END)
-                if begin != -1 or end != -1:
-                    if begin == -1 or end == -1 or end <= begin:
-                        print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
-                        continue
-                if begin != -1 and end != -1 and end > begin:
+                state = block_state(text)
+                if state == "malformed":
+                    print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
+                    continue
+                if state == "ok":
+                    begin = text.find(BEGIN)
+                    end = text.find(END)
                     new = (text[:begin] + text[end + len(END):]).strip("\n") + "\n"
                     write_atomic(agents_md, new)
                     print(f"    [ok] {name}: removed AGENTS.md managed block")

@@ -249,6 +249,11 @@ func TestAgentContextInstallRefusesMalformedDestinationBlock(t *testing.T) {
 }
 
 func TestAgentContextInstallKeepsSkillsWhenSourceUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		// As root the chmod below does not block reads, so the walk would
+		// succeed and the test would pass without the guard running.
+		t.Skip("chmod cannot make a tree unreadable for root")
+	}
 	f := newAgentContextFixture(t)
 	paths := f.pathsJSON(t, false)
 	if _, _, err := f.run(t, "install.sh", paths); err != nil {
@@ -261,9 +266,48 @@ func TestAgentContextInstallKeepsSkillsWhenSourceUnreadable(t *testing.T) {
 		t.Skipf("cannot make the tree unreadable: %v", err)
 	}
 	defer os.Chmod(skills_dir, 0o755)
-	_, _, _ = f.run(t, "install.sh", paths)
+	out, _, _ := f.run(t, "install.sh", paths)
+	if !strings.Contains(out, "unreadable") {
+		t.Fatalf("the install must report the unreadable tree: %s", out)
+	}
 	if readFile(t, filepath.Join(f.skills, "research", "SKILL.md")) != "# research\n" {
 		t.Fatal("skills were removed even though the source tree was unreadable")
+	}
+}
+
+func TestAgentContextInstallKeepsSkillsWhenSourceTreeIsEmpty(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The kit ships no portable skill at all (only the placeholder). That
+	// is indistinguishable from "everything was retired upstream", so the
+	// retirement is skipped and the converged skills survive.
+	os.Remove(filepath.Join(f.comp, "portable", "skills", "research", "SKILL.md"))
+	os.Remove(filepath.Join(f.comp, "portable", "skills", "shared", "SKILL.md"))
+	out, _, _ := f.run(t, "install.sh", paths)
+	if !strings.Contains(out, "tree is empty") {
+		t.Fatalf("the install must report the empty tree: %s", out)
+	}
+	if readFile(t, filepath.Join(f.skills, "research", "SKILL.md")) != "# research\n" {
+		t.Fatal("skills were removed even though the source tree was empty")
+	}
+}
+
+func TestAgentContextInstallRefusesDuplicatedDestinationBlock(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// Two managed blocks in one file: the second copy would survive every
+	// apply as foreign content, so the block is not single and the file is
+	// not ours to rewrite.
+	writeFixture(t, filepath.Join(f.dotfiles, "AGENTS.md"),
+		"<!-- stratum:agent-context -->\na\n<!-- stratum:agent-context:end -->\n<!-- stratum:agent-context -->\nb\n<!-- stratum:agent-context:end -->\n")
+	_, stderr, err := f.run(t, "install.sh", f.pathsJSON(t, false))
+	if err == nil {
+		t.Fatal("a duplicated destination block must fail the install")
+	}
+	if !strings.Contains(stderr, "malformed") {
+		t.Fatalf("stderr should name the malformed block: %s", stderr)
 	}
 }
 
