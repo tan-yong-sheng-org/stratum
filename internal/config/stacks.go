@@ -1,7 +1,7 @@
 package config
 
 // Stacks: named presets that contribute machines, and the components, clients
-// and settings they carry. See docs/design/stacks.md.
+// and settings they carry. See docs/design/proposals/stacks.md.
 //
 // A stack is data, not behaviour. It expands into ordinary machine
 // declarations at load time, so every verb downstream (plan, apply, status,

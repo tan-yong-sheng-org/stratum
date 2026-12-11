@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://stratum.local/schema/stack.schema.json",
   "title": "stratum stack manifest",
-  "description": "Schema for stacks/<name>/stack.toml. A stack is a named preset that contributes machines, and the components, clients and settings they carry. It is data, not behaviour: it expands into ordinary machine declarations at load time. See docs/design/stacks.md.",
+  "description": "Schema for stacks/<name>/stack.toml. A stack is a named preset that contributes machines, and the components, clients and settings they carry. It is data, not behaviour: it expands into ordinary machine declarations at load time. See docs/design/proposals/stacks.md.",
   "type": "object",
   "additionalProperties": false,
   "required": ["name", "version", "min_kit_version", "members"],
