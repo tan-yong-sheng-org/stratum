@@ -97,7 +97,10 @@ the same reason: copying into it would create the file outside the agent's
 tree. On the uninstall side the resolved target is removed rather than the
 link, because `remove` has link semantics: removing the link would leave
 the content the component wrote behind in whatever it points at, with its
-ownership record dropped because the hash matched.
+ownership record dropped because the hash matched. The link is removed
+with it: a dangling link left in the agent's tree would be judged as
+resolving outside the target by the next install, so the file could never
+be converged again.
 
 ## Deferred
 

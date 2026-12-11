@@ -205,3 +205,39 @@ func TestAgentContextInstallRetiresDotfileRemovedUpstream(t *testing.T) {
 		t.Fatalf("the receipt still holds the record of the retired dotfile: %s", receipt)
 	}
 }
+
+func TestAgentContextUninstallLeavesNoDanglingSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// A control-plane skill the agent replaced with a symlink into its own
+	// repo. Uninstall removes the target - that is where our content is -
+	// and the link with it: a dangling link left behind would be judged as
+	// resolving outside the target by the next install, so the skill could
+	// never be converged again.
+	repo := t.TempDir()
+	repoFile := filepath.Join(repo, "SKILL.md")
+	installed := filepath.Join(f.skills, "research", "SKILL.md")
+	writeFixture(t, repoFile, readFile(t, installed))
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(repoFile, installed); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if _, err := os.Lstat(installed); !os.IsNotExist(err) {
+		t.Fatal("a dangling symlink was left behind in the agent's tree")
+	}
+	// The next install must converge the skill again, not skip it.
+	if _, stderr, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v\nstderr=%s", err, stderr)
+	}
+	if _, err := os.Stat(installed); err != nil {
+		t.Fatalf("the skill was not re-converged after the uninstall: %v", err)
+	}
+}

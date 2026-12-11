@@ -64,9 +64,14 @@ def remove_owned(path):
     - the operator's dotfiles repo, say - with its record dropped because
     the hash matched. Removing the resolved target removes the file that
     actually holds our content.
+
+    The link itself is removed too, once its target is gone. A dangling
+    link left behind would be judged as resolving outside the target by
+    the next install, so the file could never be converged again.
     """
     if os.path.islink(path):
         os.remove(os.path.realpath(path))
+        os.remove(path)
     else:
         os.remove(path)
 
