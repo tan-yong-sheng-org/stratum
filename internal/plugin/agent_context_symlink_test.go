@@ -10,6 +10,7 @@ package plugin
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -129,5 +130,78 @@ func TestAgentContextUninstallRemovesSkillSymlinkTarget(t *testing.T) {
 	}
 	if _, err := os.Lstat(repoFile); !os.IsNotExist(err) {
 		t.Fatal("the control-plane skill content survived in the agent's repo: the symlink target was not removed")
+	}
+}
+
+func TestAgentContextInstallDoesNotWriteThroughDotfileSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// The agent's dotfiles tree holds a symlink where the component wants
+	// to write. The target is the operator's own file: it must not be
+	// overwritten with control-plane content.
+	target := filepath.Join(t.TempDir(), "extra.txt")
+	writeFixture(t, target, "the operator's own file\n")
+	link := filepath.Join(f.dotfiles, "extra.txt")
+	if _, err := os.Lstat(link); err == nil {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, stderr, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("install.sh failed: %v\nstderr=%s", err, stderr)
+	}
+	if got := readFile(t, target); got != "the operator's own file\n" {
+		t.Fatalf("the component wrote through the symlink and overwrote the operator's file: %q", got)
+	}
+}
+
+func TestAgentContextInstallDoesNotWriteThroughDanglingSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// A dangling symlink at the target: copy2 would create the file at
+	// whatever the link points at, outside the agent's dotfiles tree.
+	link := filepath.Join(f.dotfiles, "extra.txt")
+	if _, err := os.Lstat(link); err == nil {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "landed.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, stderr, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("install.sh failed: %v\nstderr=%s", err, stderr)
+	}
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+		t.Fatal("the component wrote through a dangling symlink and created a file outside the agent's tree")
+	}
+}
+
+func TestAgentContextInstallRetiresDotfileRemovedUpstream(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	installed := filepath.Join(f.dotfiles, "extra.txt")
+	if _, err := os.Stat(installed); err != nil {
+		t.Fatalf("the dotfile was not installed: %v", err)
+	}
+	// The dotfile is retired from the portable tree upstream. Its copy in
+	// the agent's tree must go too, and its ownership record with it.
+	if err := os.Remove(filepath.Join(f.comp, "portable", "dotfiles", "extra.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	if _, err := os.Stat(installed); !os.IsNotExist(err) {
+		t.Fatal("the retired dotfile is still in the agent's tree")
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "extra.txt") {
+		t.Fatalf("the receipt still holds the record of the retired dotfile: %s", receipt)
 	}
 }

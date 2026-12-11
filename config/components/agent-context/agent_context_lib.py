@@ -123,37 +123,59 @@ def walk_files(src):
     return sorted(files), errors
 
 
+def safe_copy(src, dst, root):
+    """Copy src to dst, refusing to write through a link that leaves root.
+
+    Returns None on success, or a reason string explaining the refusal.
+
+    A dotfiles tree is normally a repo the operator symlinks into, and a
+    skills tree is often a symlinked repo as well. Copying blindly would
+    write into the operator's own files: a dangling symlink at the target
+    makes copy2 create the file at whatever the link points at, and a
+    symlinked parent directory sends the whole subtree into the repo. The
+    destination is resolved and checked against the resolved root first, so
+    only content that lands inside the agent's own tree is ever written.
+    """
+    if os.path.islink(dst):
+        resolved = os.path.realpath(dst)
+        if not os.path.exists(resolved):
+            return "the destination is a dangling symlink"
+    if not inside(os.path.realpath(dst), root):
+        return "the destination resolves outside the target"
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+    except OSError as e:
+        return f"could not copy: {e}"
+    return None
+
+
 def copy_tree(src, dst):
     """Copy src's files into dst, overwriting same-name files, never deleting
     dst-only files.
 
-    Returns (owned, errors), where owned maps a relative path to the sha256
-    of the copied file. A non-empty errors list means part of the tree could
-    not be read, so the caller must not conclude that the missing files were
-    retired.
-
-    A destination that resolves outside dst - a symlink the agent or the
-    operator left in the tree - is skipped, not written through: following it
-    would overwrite the file it points at, which is not ours.
+    Returns (owned, errors, skipped). owned maps a relative path to the
+    sha256 of the copied file. errors holds walk failures: a non-empty list
+    means part of the tree could not be read, so the caller must not
+    conclude that the missing files were retired. skipped holds files that
+    were found but not written - a destination resolving outside the target,
+    or a copy that failed. A skipped file is a property of one destination,
+    not of the tree, so it must not suppress retirement for the rest.
     """
     owned = {}
     errors = []
+    skipped = []
     files, read_errors = walk_files(src)
     errors.extend(read_errors)
     root = os.path.realpath(dst)
     for rel, s in files:
         d = os.path.join(dst, rel)
-        if not inside(os.path.realpath(d), root):
-            errors.append(f"{rel}: the destination resolves outside the target, skipping")
-            continue
-        os.makedirs(os.path.dirname(d), exist_ok=True)
-        try:
-            shutil.copy2(s, d)
-        except OSError as e:
-            errors.append(f"{rel}: could not copy: {e}")
+        reason = safe_copy(s, d, root)
+        if reason:
+            skipped.append(f"{rel}: {reason}")
             continue
         owned[rel] = sha256_file(d)
-    return owned, errors
+    return owned, errors, skipped
 
 
 def write_atomic(dst, text):
@@ -246,3 +268,123 @@ def read_block(src):
     return f"{BEGIN}\n{text.rstrip()}\n{END}"
 
 
+def converge_dotfiles(name, dst, portable_dotfiles, receipt):
+    """Converge the portable dotfiles tree into one agent's tree.
+
+    Returns nothing; the receipt is updated in place and saved.
+    """
+    owned = {}
+    # The portable dotfiles tree is walked recursively: a
+    # dotfiles tree normally has subdirectories (config/nvim/),
+    # and skipping them would silently converge nothing.
+    files, errors = walk_files(portable_dotfiles)
+    if errors:
+        print(f"    [warn] {name}: portable dotfiles tree unreadable: {errors[0]}")
+    prior_dotfiles = receipt.get(name, {}).get("dotfiles") or {}
+    for fname, src in files:
+        # Guard the relative path: a walk cannot escape the tree,
+        # but an absolute or escaping path must never be written.
+        if os.path.isabs(fname) or fname == ".." or fname.startswith(".." + os.sep):
+            continue
+        target = os.path.join(dst, fname)
+        if fname == "AGENTS.md":
+            block = read_block(src)
+            # A malformed destination block aborts the apply
+            # from inside merge_agents_md. The files this run
+            # already copied are then written nowhere, so the
+            # next apply sees them as foreign and uninstall
+            # cannot prove ownership. Persist them first.
+            if owned:
+                entry = receipt.setdefault(name, {})
+                recorded = dict(entry.get("dotfiles") or {})
+                recorded.update(owned)
+                entry["dotfiles"] = recorded
+                save_receipt(receipt)
+            if merge_agents_md(target, block):
+                print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
+            owned[fname] = {"prov": "managed-block"}
+        else:
+            # A file the control plane wrote earlier is ours to
+            # refresh: the receipt proves we wrote it, and the
+            # recorded hash proves the agent has not edited it
+            # since. Any other existing file is foreign and is
+            # never overwritten - it is only recorded as
+            # foreign-preserved.
+            #
+            # The receipt entry is {"prov": ..., "sha": ...}:
+            # the provenance says who wrote the file, the hash
+            # says whether it still holds what we pushed.
+            prior = (receipt.get(name, {}).get("dotfiles") or {}).get(fname)
+            existed = os.path.exists(target)
+            ours = False
+            if existed and not os.path.isfile(target):
+                # A directory or other non-file at the target is
+                # never overwritten, and it cannot be hashed, so
+                # it must not abort the convergence of the rest
+                # of the tree. Nothing was written here, so
+                # nothing is recorded: the entry would keep the
+                # agent's receipt alive forever although the
+                # component never owned that path.
+                print(f"    [warn] {name}: dotfiles/{fname} target is not a file, left untouched")
+                continue
+            if existed:
+                if isinstance(prior, dict):
+                    if prior.get("prov") == "added":
+                        ours = prior.get("sha") == sha256_file(target)
+                    elif prior.get("prov") == "foreign-preserved":
+                        ours = False
+                    else:
+                        # An older receipt recorded a bare
+                        # provenance string; a hash proves
+                        # ownership only when it is present.
+                        ours = bool(prior.get("sha")) and prior.get("sha") == sha256_file(target)
+            if not existed or ours:
+                reason = safe_copy(src, target, os.path.realpath(dst))
+                if reason:
+                    # The destination would be written through a
+                    # link that leaves the agent's own tree, so
+                    # nothing is written and nothing is claimed.
+                    # A prior record is kept: the file may still
+                    # hold our content, and dropping the record
+                    # would let it be retired as if it were gone.
+                    print(f"    [warn] {name}: dotfiles/{fname} {reason}, left untouched")
+                    if prior:
+                        owned[fname] = prior
+                    continue
+                action = "added" if not existed else "refreshed"
+                print(f"    [ok] {name}: dotfiles/{fname} {action}")
+                owned[fname] = {"prov": "added", "sha": sha256_file(target)}
+            else:
+                owned[fname] = {"prov": "foreign-preserved", "sha": sha256_file(target)}
+    if errors or (not files and prior_dotfiles):
+        # A partially readable tree, or a kit whose dotfiles tree
+        # holds only the .gitkeep placeholder, must not drop the
+        # ownership records of files this run could not see: a
+        # missing file is not a retired file. Merge what this run
+        # did see into the existing map, the same way the skills
+        # path skips retirement on an unreadable tree.
+        merged_dotfiles = dict(prior_dotfiles)
+        merged_dotfiles.update(owned)
+        owned = merged_dotfiles
+    else:
+        # A complete walk: a prior record this run did not see
+        # belongs to a file retired from the portable tree. Its
+        # copy in the agent's tree is removed while the receipt
+        # still proves the control plane wrote it, so a stale
+        # dotfile is not left behind forever. A file the agent
+        # edited since keeps its record, because the content is
+        # the agent's now and must not be removed.
+        for rel, entry in list(prior_dotfiles.items()):
+            if rel in owned:
+                continue
+            if not isinstance(entry, dict) or entry.get("prov") != "added":
+                continue
+            digest = entry.get("sha")
+            p = os.path.join(dst, rel)
+            if digest and os.path.isfile(p) and sha256_file(p) == digest:
+                remove_owned(p)
+                print(f"    [ok] {name}: removed retired dotfile {rel}")
+            prior_dotfiles.pop(rel, None)
+    receipt.setdefault(name, {})["dotfiles"] = owned
+    save_receipt(receipt)
+    print(f"    [ok] {name}: dotfiles -> {dst}")

@@ -80,6 +80,25 @@ step: a missing file is not a retired one. The same holds for a tree that
 holds nothing but the `.gitkeep` placeholder - an empty kit is far more
 likely a packaging fault than a deliberate retirement of every skill.
 
+A file that was found but not written - a destination that resolves outside
+the agent's own tree, or a copy that failed - is a property of that one
+destination, not of the tree. It is recorded as a skip and does not
+suppress retirement for the rest of the tree; only a genuine walk failure
+does. The dotfiles tree has the same retirement rule: a dotfile removed
+from the portable tree has its copy in the agent's tree removed while the
+receipt still proves the control plane wrote it, so a stale dotfile is not
+left behind forever.
+
+A symlinked destination is never written through. The destination is
+resolved and checked against the resolved target root, so a skills or
+dotfiles entry that points into the operator's own repo is skipped rather
+than overwriting the file it points at. A dangling symlink is refused for
+the same reason: copying into it would create the file outside the agent's
+tree. On the uninstall side the resolved target is removed rather than the
+link, because `remove` has link semantics: removing the link would leave
+the content the component wrote behind in whatever it points at, with its
+ownership record dropped because the hash matched.
+
 ## Deferred
 
 - **Plan-time diff preview**: `stratum plan` stays offline and today cannot
