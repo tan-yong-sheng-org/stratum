@@ -72,13 +72,27 @@ func settingsJSON(t *testing.T, home string) map[string]any {
 
 // The default has to leave the setting alone: a fleet operator who has
 // not opted in keeps upstream's behaviour.
+//
+// The value comes from the shipped manifest, not from a literal here:
+// if the component's default ever changes, this test has to follow it
+// rather than keep asserting the old one.
 func TestPermissionModeDefaultIsUnset(t *testing.T) {
-	home, out, err := runPermissionMode(t, "unset")
+	doc := readT3Manifest(t)
+	cfg, ok := doc["config"].(map[string]any)
+	if !ok {
+		t.Fatal("the t3 manifest has no [config] table")
+	}
+	shipped, ok := cfg["default_runtime_mode"].(string)
+	if !ok {
+		t.Fatal("the t3 manifest has no default_runtime_mode in [config]")
+	}
+
+	home, out, err := runPermissionMode(t, shipped)
 	if err != nil {
 		t.Fatalf("permission-mode.sh failed: %v\n%s", err, out)
 	}
 	if _, ok := settingsJSON(t, home)[runtimeModeKey]; ok {
-		t.Fatalf("unset wrote %s to settings.json", runtimeModeKey)
+		t.Fatalf("%s wrote %s to settings.json", shipped, runtimeModeKey)
 	}
 }
 

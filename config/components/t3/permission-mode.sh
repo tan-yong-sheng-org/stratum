@@ -34,6 +34,20 @@
 #
 # "unset" removes the key stratum owns, so upstream's default applies
 # again. A value the operator set themselves is left alone.
+#
+# OWNERSHIP
+#
+# "the key stratum owns" needs a definition, or "unset" would delete a
+# mode the operator set in the T3 Code app - quietly returning the
+# fleet to upstream's full-access default, with no approval gate. That
+# is the exact failure this key exists to prevent.
+#
+# So stratum records what it wrote: the value it set, in a sidecar file
+# next to the settings. "unset" deletes the key only when the sidecar
+# matches what is in settings.json - i.e. only when the value in the
+# file is the one stratum wrote. A value the operator changed since is
+# left alone and reported as such. The sidecar is removed when the key
+# is removed, so a later deploy that writes a mode starts clean.
 
 set -euo pipefail
 
@@ -42,9 +56,13 @@ fail() { echo "    [FAIL] $*" >&2; exit 1; }
 SETTINGS_DIR="${STRATUM_T3_SETTINGS_DIR:-$HOME/.t3/userdata}"
 SETTINGS="$SETTINGS_DIR/settings.json"
 
+# What stratum wrote into settings.json, so a later "unset" can tell its
+# own value from one the operator set.
+OWNED_FILE="$SETTINGS_DIR/.stratum-default-runtime-mode"
+
 RUNTIME_MODE_KEY="defaultRuntimeMode"
 
-mode="${STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE:-unset}"
+mode="${STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE-unset}"
 
 case "$mode" in
   approval-required|auto-accept-edits|auto|full-access) ;;
@@ -72,10 +90,43 @@ if [ ! -d "$SETTINGS_DIR" ]; then
   exit 0
 fi
 
-python3 - "$SETTINGS" "$mode" "$RUNTIME_MODE_KEY" <<'PY'
+python3 - "$SETTINGS" "$mode" "$RUNTIME_MODE_KEY" "$OWNED_FILE" <<'PY'
 import json, os, sys, tempfile
 
-path, mode, key = sys.argv[1], sys.argv[2], sys.argv[3]
+path, mode, key, owned_file = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+
+
+def read_owned():
+    """What stratum wrote into settings.json, or None if it never did."""
+    try:
+        with open(owned_file) as fh:
+            return fh.read().strip()
+    except (OSError, ValueError):
+        return None
+
+
+def write_owned(value):
+    """Record the value stratum wrote, so a later "unset" can recognise it."""
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(owned_file), prefix=".owned-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(value + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, owned_file)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def clear_owned():
+    try:
+        os.unlink(owned_file)
+    except OSError:
+        pass
 
 try:
     with open(path) as fh:
@@ -91,12 +142,23 @@ except ValueError as exc:
 
 changed = False
 if mode == "unset":
-    if key in settings:
+    owned = read_owned()
+    current = settings.get(key)
+    if key not in settings:
+        message = f"    [..] {key} not set in settings.json; upstream's default applies"
+    elif owned is None:
+        # No record of writing it: the operator set it, so it stays.
+        message = (f"    [..] {key}={current} in settings.json was not set by stratum, "
+                   f"left as is")
+    elif current != owned:
+        # The operator changed it since stratum wrote it. Deleting it would
+        # silently drop their choice, so it stays.
+        message = (f"    [..] {key}={current} in settings.json was changed since "
+                   f"stratum set it to {owned}, left as is")
+    else:
         del settings[key]
         changed = True
         message = f"    [OK] removed {key} from settings.json; upstream's default applies"
-    else:
-        message = f"    [..] {key} not set in settings.json; upstream's default applies"
 else:
     if settings.get(key) != mode:
         settings[key] = mode
@@ -124,6 +186,10 @@ try:
     except OSError:
         pass
     os.replace(tmp, path)
+    if mode == "unset":
+        clear_owned()
+    else:
+        write_owned(mode)
     print(message)
 except BaseException:
     try:

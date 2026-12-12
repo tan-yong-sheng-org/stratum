@@ -37,6 +37,16 @@ so the change takes effect without restarting the server.
 - `unset` leaves the setting alone, so upstream's default applies. A fleet
   that has not opted in keeps the behaviour it already had; stratum does
   not silently change it.
+- `unset` removes a value STRATUM wrote, and only that. Stratum records
+  the value it wrote in a sidecar file next to the settings
+  (`~/.t3/userdata/.stratum-default-runtime-mode`); `unset` deletes the
+  key only when the sidecar still matches what is in `settings.json`. A
+  value the operator set, or changed after stratum wrote it, is left alone
+  and reported as such. Without that rule `unset` would delete the
+  operator's own choice and quietly return the fleet to upstream's
+  `full-access` default, with no approval gate.
+- An EMPTY value is a mistake, not a request to unset, and the install
+  FAILS on it. An absent value falls back to `unset`.
 - A configured value is written as `defaultRuntimeMode` into
   `~/.t3/userdata/settings.json`, through the same write-then-rename path
   the component already uses for `linkedEnvironmentsEnabled`, preserving
