@@ -60,13 +60,15 @@ def merge_agents_md(dst, block, root):
     agent unconverged, so the destination is left alone instead.
     """
     resolved = os.path.realpath(dst)
+    # A directory (or any other non-regular file) named AGENTS.md cannot
+    # hold the block wherever it resolves, so this is decided before the
+    # containment check. The two questions are independent: answering
+    # "outside the tree" first would keep a receipt record for a path that
+    # provably holds no block.
+    if os.path.exists(dst) and not os.path.isfile(dst):
+        return "notafile"
     if not inside(resolved, root):
         return "skipped"
-    if os.path.exists(dst) and not os.path.isfile(dst):
-        # A directory (or any other non-regular file) named AGENTS.md is
-        # not a file we ever wrote. Opening it would raise and abort the
-        # whole apply, leaving every later agent unconverged.
-        return "notafile"
     os.makedirs(os.path.dirname(resolved), exist_ok=True)
     existing = ""
     if os.path.exists(dst):
@@ -97,10 +99,15 @@ def strip_block(path, root):
 
     Returns "ok" when the block was removed, "malformed" when the file
     carries only one of the two markers (left untouched), "none" when there
-    was no block, "gone" when the file does not exist, and "skipped" when
-    the path is not a regular file or resolves outside root. A file that
-    held only our block is removed; one with foreign content around it is
-    rewritten with the block taken out.
+    was no block, "gone" when the file does not exist, "notafile" when the
+    path is not a regular file, and "skipped" when it resolves outside
+    root. A file that held only our block is removed; one with foreign
+    content around it is rewritten with the block taken out.
+
+    "notafile" and "skipped" are separate because the receipt treats them
+    differently: a directory cannot hold the block, so its record is
+    retired, while a regular file behind an outside-tree link may still
+    hold it and keeps the record. This mirrors merge_agents_md.
 
     The root guard is the one merge_agents_md applies: the block is written
     only where the destination stays inside the agent's own tree, so
@@ -116,7 +123,8 @@ def strip_block(path, root):
         # A directory (or anything else that is not a regular file) named
         # AGENTS.md is not a file we ever wrote. Opening it would raise and
         # abort the whole uninstall, leaving every later agent untouched.
-        return "skipped"
+        # It cannot hold the block either, so the record of the block goes.
+        return "notafile"
     if not inside(os.path.realpath(path), root):
         return "skipped"
     with open(path) as f:

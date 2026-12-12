@@ -220,11 +220,16 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
                     kept[rel] = entry
                     continue
                 if state == "skipped":
-                    # The path is not a regular file, or it resolves
-                    # outside the agent's tree. Neither is ours to touch,
-                    # so the record stays: the block may still be there.
+                    # The path resolves outside the agent's tree. It is not
+                    # ours to touch, and being a regular file it may still
+                    # hold the block, so the record stays.
                     print(f"    [warn] {name}: {rel} is not a file we may strip, left untouched")
                     kept[rel] = entry
+                    continue
+                if state == "notafile":
+                    # A directory where the block was: it cannot hold the
+                    # block, so the record retires with it.
+                    print(f"    [warn] {name}: {rel} is not a regular file, left untouched")
                     continue
                 # "ok" stripped the block; "none" found no markers to strip
                 # and "gone" found no file. In every one of those the file

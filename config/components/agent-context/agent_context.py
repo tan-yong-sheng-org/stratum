@@ -179,11 +179,15 @@ def uninstall(src_root):
                 print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
                 block_unproven = True
             elif state == "skipped":
-                # Not a regular file, or it resolves outside the agent's
-                # tree. The block may still be there and the record is the
-                # only proof that it is ours, so it stays.
+                # It resolves outside the agent's tree. The block may still
+                # be there and the record is the only proof that it is
+                # ours, so it stays.
                 print(f"    [warn] {name}: AGENTS.md is not a file we may strip, left untouched")
                 block_unproven = True
+            elif state == "notafile":
+                # A directory named AGENTS.md: not a file we ever wrote,
+                # and it cannot hold the block, so the record goes.
+                print(f"    [warn] {name}: AGENTS.md is not a regular file, left untouched")
             elif state == "ok":
                 print(f"    [ok] {name}: removed AGENTS.md managed block")
         # Skills: remove only files whose hash still matches the receipt,
@@ -244,7 +248,13 @@ def uninstall(src_root):
                     continue
                 prov = entry.get("prov") if isinstance(entry, dict) else entry
                 if prov == "managed-block":
-                    if block_unproven and os.path.isfile(agents_md):
+                    # block_unproven is set only for "malformed" and
+                    # "skipped" (a regular file behind an outside-tree
+                    # link): both mean the block may still be there, so the
+                    # record stays. "notafile" - a directory named
+                    # AGENTS.md - cannot hold the block, so its record goes,
+                    # the same split merge_agents_md makes on install.
+                    if block_unproven:
                         # The block could not be stripped and the file still
                         # holds our markers, so the record of it stays.
                         kept[rel] = entry

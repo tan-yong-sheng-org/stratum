@@ -164,11 +164,16 @@ whatever it points at, with its ownership record dropped because the hash
 matched. The link is removed with it, so the uninstall leaves no dangling
 pointer behind: a link with no target is not a thing the operator asked
 for either. A path that is not a regular
-file at all - a directory named `AGENTS.md` - is skipped rather than
-opened, on both the install and the uninstall path, because reading it
-would raise and abort the whole run, leaving every later agent
-unconverged; it
-is treated like a missing path, so its record goes with it.
+file at all - a directory named `AGENTS.md`, or a link to one - is
+reported `notafile` rather than opened, on both the install and the
+uninstall path, because reading it would raise and abort the whole run,
+leaving every later agent unconverged. It is a separate state from
+`skipped` (which means the path resolves outside the agent's tree) because
+the receipt treats them differently: a directory cannot hold the managed
+block, so its record is retired, while a regular file behind an
+outside-tree link may still hold it and keeps the record. The
+`notafile` check runs before the containment check for the same reason -
+a path can be both, and only the first answer that applies should win.
 
 The Python is three modules so that each stays small enough to read in one
 sitting: `agent_context_io` holds the path and file primitives (containment,
