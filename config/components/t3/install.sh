@@ -194,6 +194,14 @@ set_service_env() {
 set_service_env T3CODE_HOST 127.0.0.1
 set_service_env T3CODE_PORT 3773
 
+# Telemetry: upstream enables product analytics by default outside CI, so
+# every machine the kit provisions would send events unless the operator
+# said otherwise. The decision and the upstream evidence are in
+# telemetry.sh; the ownership path it uses is the same one the bind
+# address above uses, so `stratum delete` removes the key again.
+SERVICE_ENV="$SERVICE_ENV" SERVICE_ENV_KEYS="$SERVICE_ENV_KEYS" \
+  bash "$(dirname "$0")/telemetry.sh"
+
 # PATH drop-in: a user unit starts with a minimal PATH, so provider CLIs
 # (pi, node) under the user's home would be invisible to the T3 server it
 # launches. Upstream's unit does not set PATH and refuses it in
