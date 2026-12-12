@@ -226,6 +226,29 @@ func TestAgentConfigPortablePathsExcludesMachineLocal(t *testing.T) {
 	}
 }
 
+// TestAgentConfigPortablePathsResolvesSpellings: the machine-local
+// exclusion must hold however each list spells the same file - relative
+// against config_dir, or ~/$HOME - and an empty declaration must never
+// reach the probe, where it would hash the whole config dir.
+func TestAgentConfigPortablePathsResolvesSpellings(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:         "~/.pi/agent",
+		PortablePaths:     []string{"", "  ", "config.json", "skills/", "AGENTS.md"},
+		MachineLocalPaths: []string{"", "~/.pi/agent/config.json", "$HOME/.pi/agent/skills", "sessions/"},
+	}
+
+	got := agentConfigPortablePaths(agent)
+	want := []string{"AGENTS.md"}
+	if len(got) != len(want) {
+		t.Fatalf("paths = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("paths = %v, want %v", got, want)
+		}
+	}
+}
+
 // TestAgentConfigHashScriptOmitsMachineLocalPaths checks the generated
 // script never hashes a path the contract calls machine-local.
 func TestAgentConfigHashScriptOmitsMachineLocalPaths(t *testing.T) {
@@ -310,13 +333,14 @@ func TestAgentConfigHashScriptEscapesLabel(t *testing.T) {
 	}
 }
 
-// TestParseAgentConfigOutput keeps a missing path as an empty hash and
-// drops anything that is not a sha256 digest, so a stray line cannot
-// become a finding's hash.
+// TestParseAgentConfigOutput keeps a missing path as an empty hash, keeps
+// a failed hash as the ERROR sentinel, and drops anything that is not a
+// sha256 digest, so a stray line cannot become a finding's hash.
 func TestParseAgentConfigOutput(t *testing.T) {
 	out := strings.Join([]string{
 		"config.json\t" + hash64("a"),
 		"skills\tMISSING",
+		"broken\tERROR",
 		"noise\tnot-a-hash",
 		"short\tabc123",
 		"",
@@ -333,11 +357,69 @@ func TestParseAgentConfigOutput(t *testing.T) {
 	if hash != "" {
 		t.Errorf("skills hash = %q, want empty", hash)
 	}
+	if got["broken"] != agentConfigHashError {
+		t.Errorf("broken = %q, want %q", got["broken"], agentConfigHashError)
+	}
 	if _, ok := got["noise"]; ok {
 		t.Error("non-hash line was kept")
 	}
 	if _, ok := got["short"]; ok {
 		t.Error("short hash was kept")
+	}
+}
+
+// TestAgentConfigHashFailures names exactly the paths the script reported
+// as ERROR, so agentConfigHashes can turn them into a problem.
+func TestAgentConfigHashFailures(t *testing.T) {
+	hashes := map[string]string{
+		"config.json": agentConfigHashError,
+		"skills":      hash64("a"),
+		"AGENTS.md":   "",
+	}
+	got := agentConfigHashFailures(hashes)
+	want := []string{"config.json"}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("failures = %v, want %v", got, want)
+	}
+}
+
+// TestAgentConfigHashScriptReportsHashFailure: a path that exists but
+// cannot be read must print the ERROR sentinel, not an empty hash, so the
+// parser can tell it apart from MISSING.
+func TestAgentConfigHashScriptReportsHashFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode-000 files")
+	}
+	home := t.TempDir()
+	agentDir := filepath.Join(home, ".pi", "agent")
+	skillsDir := filepath.Join(agentDir, "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(agentDir, "config.json")
+	if err := os.WriteFile(configPath, []byte("{}"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(skillsDir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		os.Chmod(configPath, 0o644)
+		os.Chmod(skillsDir, 0o755)
+	}()
+
+	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"config.json", "skills"}}
+	script := agentConfigHashScript(agent)
+	cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, out)
+	}
+	got := parseAgentConfigOutput(string(out))
+	for _, path := range []string{"config.json", "skills"} {
+		if got[path] != agentConfigHashError {
+			t.Fatalf("%s = %q, want %s (output %q)", path, got[path], agentConfigHashError, out)
+		}
 	}
 }
 

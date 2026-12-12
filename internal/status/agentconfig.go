@@ -115,20 +115,48 @@ func (f AgentConfigFinding) referenceNote() string {
 //
 // Both lists can name the same path by accident, and the contract's promise
 // is that machine-local state never enters a drift verdict. Exclusion wins.
+// The comparison resolves both lists against the agent's config dir first,
+// so "config.json" and "~/.pi/agent/config.json" are seen as one path, and
+// an empty declaration is skipped rather than hashing the config dir itself.
 func agentConfigPortablePaths(agent *config.AgentContract) []string {
 	machineLocal := make(map[string]bool, len(agent.MachineLocalPaths))
 	for _, p := range agent.MachineLocalPaths {
-		machineLocal[normalizeAgentPath(p)] = true
+		if key := agentConfigPathKey(agent, p); key != "" {
+			machineLocal[key] = true
+		}
 	}
 
 	out := make([]string, 0, len(agent.PortablePaths))
 	for _, p := range agent.PortablePaths {
-		if machineLocal[normalizeAgentPath(p)] {
+		key := agentConfigPathKey(agent, p)
+		if key == "" || machineLocal[key] {
 			continue
 		}
 		out = append(out, p)
 	}
 	return out
+}
+
+// agentConfigPathKey canonicalizes a declared path for comparison: relative
+// paths resolve against the agent's config dir, and the ~ and $HOME
+// spellings of the home directory collapse to one form. An empty
+// declaration has no key.
+func agentConfigPathKey(agent *config.AgentContract, p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = agentRemotePath(agent, p)
+	for _, prefix := range []string{"~/", "$HOME/"} {
+		if strings.HasPrefix(p, prefix) {
+			p = "$HOME/" + strings.TrimPrefix(p, prefix)
+			break
+		}
+	}
+	if p == "~" || p == "$HOME" {
+		p = "$HOME"
+	}
+	return normalizeAgentPath(p)
 }
 
 // normalizeAgentPath makes two spellings of the same declared path compare
@@ -143,8 +171,10 @@ func normalizeAgentPath(p string) string {
 
 // agentConfigHashScript builds the remote shell script that hashes one
 // agent's portable paths. Each line it prints is "<declared path>\t<hash>"
-// for a path the machine has, and "<declared path>\tMISSING" for one it
-// does not: absence is a result, not an omission.
+// for a path the machine has, "<declared path>\tMISSING" for one it does
+// not, and "<declared path>\tERROR" for one that exists but could not be
+// hashed: absence is a result, not an omission, and a failed hash is not
+// absence either.
 //
 // Three things the script has to get right:
 //
@@ -169,7 +199,7 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 		expr := remotePathExpr(agentRemotePath(agent, p))
 		label := shellEscape(p)
 		script.WriteString(fmt.Sprintf(
-			`if [ -d %s ]; then h=$(cd %s && find . -type f -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1) || h=""; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sha256sum %s | cut -d' ' -f1); printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
+			`if [ -d %s ]; then h=$(cd %s && find . -type f -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1) || h="ERROR"; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sha256sum %s 2>/dev/null | cut -d' ' -f1); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
 `,
 			expr, expr, label, expr, expr, label, label,
 		))
@@ -207,6 +237,12 @@ func remotePathExpr(p string) string {
 	return shellEscape(rest)
 }
 
+// agentConfigHashError is the sentinel the remote script prints when a path
+// exists but its hash could not be computed. The parser keeps it and
+// agentConfigHashes turns it into a problem: a path that cannot be hashed
+// is not a path that is missing.
+const agentConfigHashError = "ERROR"
+
 // agentConfigHashPattern is the only hash shape the remote script produces.
 // Anything else on the stream is not a hash and is dropped rather than
 // reported as one.
@@ -214,7 +250,8 @@ var agentConfigHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // parseAgentConfigOutput reads the script's lines into path -> hash. A
 // missing path is kept with an empty hash, so the comparison can report it;
-// a line whose hash is neither MISSING nor a sha256 digest is ignored.
+// a failed hash is kept as agentConfigHashError; a line whose hash is
+// neither MISSING, ERROR nor a sha256 digest is ignored.
 func parseAgentConfigOutput(out string) map[string]string {
 	result := make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -226,11 +263,26 @@ func parseAgentConfigOutput(out string) map[string]string {
 		switch {
 		case hash == "MISSING":
 			result[path] = ""
+		case hash == agentConfigHashError:
+			result[path] = agentConfigHashError
 		case agentConfigHashPattern.MatchString(hash):
 			result[path] = hash
 		}
 	}
 	return result
+}
+
+// agentConfigHashFailures names the paths whose hash the remote script
+// reported as ERROR.
+func agentConfigHashFailures(hashes map[string]string) []string {
+	var failed []string
+	for path, hash := range hashes {
+		if hash == agentConfigHashError {
+			failed = append(failed, path)
+		}
+	}
+	sort.Strings(failed)
+	return failed
 }
 
 // agentConfigMachine is one machine's hashes for one agent, the input to
@@ -406,7 +458,11 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 	if code != 0 {
 		return nil, fmt.Errorf("exit %d", code)
 	}
-	return parseAgentConfigOutput(out), nil
+	hashes := parseAgentConfigOutput(out)
+	if failed := agentConfigHashFailures(hashes); len(failed) > 0 {
+		return nil, fmt.Errorf("hash failed for %s", strings.Join(failed, ", "))
+	}
+	return hashes, nil
 }
 
 // runOriginCapture runs an origin adapter and captures its standard output,
