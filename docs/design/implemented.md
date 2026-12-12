@@ -26,6 +26,9 @@ responsibility so each part can grow on its own:
 - [`implemented/t3-host.md`](implemented/t3-host.md) - what a machine that
   serves a T3 environment runs: the MCP endpoint its agents reach, and
   the pointer to the browser's own page.
+- [`implemented/t3-telemetry.md`](implemented/t3-telemetry.md) - the t3
+  component's telemetry decision: off by default, and the value upstream
+  can actually parse.
 - [`implemented/t3-permission-mode.md`](implemented/t3-permission-mode.md) -
   the permission mode agents start in: upstream defaults to Full access,
   and the kit now lets the operator lower it.
@@ -60,6 +63,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | T3 browser host setup | [t3-browser-host-setup](implemented/t3-browser-host-setup.md) | the browser's sandbox needs host support, and a profile on disk is not proof it launches (issue #80) |
 | Kit status/sync, plugin eject/diff/reset | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | the kit can drift from its source, and a plugin can be ejected and edited |
 | MCP endpoint registration for agents | [t3-host](implemented/t3-host.md#mcp-endpoint-registration-for-agents-2026-12) | an agent on a linked machine reaches its environment's MCP server |
+| T3 telemetry is off unless asked | [t3-telemetry](implemented/t3-telemetry.md) | upstream T3 Code enables product analytics outside CI, so a provisioned VM would phone home with no knob to stop it (issue #85) |
 | T3 default permission mode | [t3-permission-mode](implemented/t3-permission-mode.md) | upstream defaults agents to Full access; the operator can now lower it (issue #86) |
 
 ## What ships now
