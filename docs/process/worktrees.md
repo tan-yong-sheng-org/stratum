@@ -27,31 +27,44 @@ agent sees. Worktrees are how that is avoided.
 
    ```
    git -C .worktrees/<task-name> status --porcelain     # must be empty
-   git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/develop
+   git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/develop || \
+   git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/main
    git worktree remove .worktrees/<task-name>
    ```
 
-   The second command must succeed (exit 0) - the branch tip is an ancestor
-   of the base, so its work is upstream. Use that, not
-   `git log origin/develop..HEAD`: every PR here merges with a **squash**, so
-   the merge commit on `origin/develop` is not an ancestor of the branch tip
-   and `log origin/develop..HEAD` stays non-zero even for a branch that is
-   fully merged. A branch whose tip IS an ancestor of `origin/develop` was
-   merged by fast-forward or rebased onto it, and that is the case the
-   check is meant to catch.
+   The status line must be empty, and **at least one** of the two
+   `--is-ancestor` checks must exit 0. The `||` is deliberate: it makes the
+   whole check one exit status, so it can be run as a single gate.
 
-   If the branch tip is not an ancestor of `origin/develop`, check
-   `origin/main` the same way before assuming it is unmerged.
+   Two things explain this form:
+
+   - **Why not `git log origin/develop..HEAD`.** Every PR here merges with a
+     **squash**, so the merge commit on `origin/develop` is not an ancestor of
+     the branch tip and `log origin/develop..HEAD` stays non-zero even for a
+     branch that is fully merged. A commit count cannot tell you whether the
+     work landed. A branch whose tip IS an ancestor of a base was merged by
+     fast-forward or rebased onto it, and that is the case the check catches.
+
+   - **Why two origins.** `origin/main` and `origin/develop` have diverged:
+     develop is far ahead of main, and main has commits develop does not. A
+     branch merged into one is not in the other, so testing only `develop`
+     would refuse to remove a worktree whose work landed in `main` but not in
+     `develop`. Merged into either one means the work is upstream and the
+     local copy is disposable.
+
+   If neither check passes, the branch carries work that exists nowhere
+   else. Go to step 4.
 
 4. **A worktree with unmerged commits or uncommitted changes is never
    removed without an explicit approval that names the paths.** Removing a
    worktree destroys local state that exists nowhere else, including uncommitted
    changes. If the check in step 3 does not pass, stop and ask.
 
-Note the asymmetry in step 3: "merged into `origin/develop` **or**
-`origin/main`" counts as merged. The two branches have diverged, so a branch
-merged into `develop` is still not in `main` and vice versa. Merged into
-either one means the work is upstream and the local copy is disposable.
+Note that step 3 will not clear a branch that was merged by squash and then
+left behind - its tip is not an ancestor of anything. Such a worktree holds
+no work that is missing upstream, but the ancestor check cannot prove that,
+so it needs the human path in step 4. That is deliberate: clearing those by
+hand is a judgment call, not a mechanical one.
 
 ## Why this exists
 
