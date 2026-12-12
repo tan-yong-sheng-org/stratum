@@ -17,6 +17,14 @@ pairing_address="${STRATUM_COMPONENT_PAIRING_ADDRESS:-}"
 fail() { echo "    [FAIL] $*" >&2; exit 1; }
 
 # --- digest pin ------------------------------------------------------------
+# The pin is keyed by the VERSION, not by "latest".
+#
+# Upstream publishes new releases, and the asset can be replaced in
+# place. So "latest" is resolved to a concrete version first, and that
+# version has to have a reviewed digest here. A version without one is
+# refused: fetching it and hashing it at install time would defeat the
+# pin, because the bytes that get hashed are the bytes that get run.
+#
 # sha256 of each AppImage asset from the v1.4.308 release, taken from the
 # GitHub release API's asset digest and confirmed by hashing the
 # downloaded assets:
@@ -26,11 +34,11 @@ fail() { echo "    [FAIL] $*" >&2; exit 1; }
 # The AppImage is executable from disk and runs as the operator on every
 # apply, so an unpinned download means anything that can influence the
 # release asset or the redirect chain runs as the operator's user. When
-# the pin fails, fetch the new asset, review it, and update the pin
-# deliberately. Same fail-closed pattern as magpie/install.sh and
-# tailscale/install.sh.
-ORCA_APPIMAGE_SHA256_X86_64="927dc38bae2c514266687a07f7ba877c34f9b9a278fb249cc0ac6fb36719dff0"
-ORCA_APPIMAGE_SHA256_ARM64="8c73bd461b4598662e836081199bed465a8d17a95ec357497fcb7c3f5d24136f"
+# a new version appears, fetch the new asset, review it, and add its
+# digest here deliberately. Same fail-closed pattern as magpie/install.sh
+# and tailscale/install.sh.
+ORCA_APPIMAGE_SHA256_V1_4_308_X86_64="927dc38bae2c514266687a07f7ba877c34f9b9a278fb249cc0ac6fb36719dff0"
+ORCA_APPIMAGE_SHA256_V1_4_308_ARM64="8c73bd461b4598662e836081199bed465a8d17a95ec357497fcb7c3f5d24136f"
 
 # The name of the systemd user unit the installer creates. Verified
 # against the real installer: it installs orca-serve.service.
@@ -44,23 +52,43 @@ ORCA_SERVICE_UNIT="orca-serve.service"
 case "$(uname -m)" in
   x86_64|amd64)
     asset="orca-linux.AppImage"
-    expected_sha256="$ORCA_APPIMAGE_SHA256_X86_64"
+    arch_key="X86_64"
     ;;
   aarch64|arm64)
     asset="orca-linux-arm64.AppImage"
-    expected_sha256="$ORCA_APPIMAGE_SHA256_ARM64"
+    arch_key="ARM64"
     ;;
   *)
     fail "the Orca component does not support this host's architecture ($(uname -m)); upstream publishes assets for x86_64 and arm64"
     ;;
 esac
 
-# Resolve the download URL.
+# Resolve "latest" to a concrete version, so the pin can be keyed to it.
 if [ "$version" = "latest" ]; then
-  url="https://github.com/stablyai/orca/releases/latest/download/${asset}"
-else
-  url="https://github.com/stablyai/orca/releases/download/v${version}/${asset}"
+  tag="$(curl -fsSL https://api.github.com/repos/stablyai/orca/releases/latest \
+    | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+  [ -n "$tag" ] || fail "could not resolve the latest Orca release"
+  version="${tag#v}"
 fi
+
+# The digest for this version and this architecture. A version with no
+# reviewed digest is refused rather than installed unpinned.
+expected_sha256=""
+case "$version" in
+  1.4.308)
+    if [ "$arch_key" = "ARM64" ]; then
+      expected_sha256="$ORCA_APPIMAGE_SHA256_V1_4_308_ARM64"
+    else
+      expected_sha256="$ORCA_APPIMAGE_SHA256_V1_4_308_X86_64"
+    fi
+    ;;
+  *)
+    fail "no reviewed AppImage digest is pinned for Orca version $version; review the new release and add its digest to the pin deliberately"
+    ;;
+esac
+
+# Resolve the download URL.
+url="https://github.com/stablyai/orca/releases/download/v${version}/${asset}"
 
 echo "    [..] downloading Orca AppImage from $url"
 mkdir -p "$HOME/.local/bin"

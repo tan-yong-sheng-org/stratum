@@ -71,10 +71,10 @@ func TestOrcaDownloadsAreDigestPinned(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(data)
-			if !strings.Contains(text, "ORCA_APPIMAGE_SHA256_X86_64=") {
+			if !strings.Contains(text, "ORCA_APPIMAGE_SHA256_V1_4_308_X86_64=") {
 				t.Errorf("%s does not pin the AppImage digest", script)
 			}
-			if !strings.Contains(text, "ORCA_APPIMAGE_SHA256_ARM64=") {
+			if !strings.Contains(text, "ORCA_APPIMAGE_SHA256_V1_4_308_ARM64=") {
 				t.Errorf("%s does not pin the arm64 AppImage digest", script)
 			}
 			if !strings.Contains(text, "sha256sum") && !strings.Contains(text, "shasum -a 256") {
@@ -104,11 +104,11 @@ func TestOrcaDigestPinMatchesTheKnownAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	idx := strings.Index(text, `ORCA_APPIMAGE_SHA256_X86_64="`)
+	idx := strings.Index(text, `ORCA_APPIMAGE_SHA256_V1_4_308_X86_64="`)
 	if idx < 0 {
 		t.Fatalf("install.sh does not pin a digest")
 	}
-	rest := text[idx+len(`ORCA_APPIMAGE_SHA256_X86_64="`):]
+	rest := text[idx+len(`ORCA_APPIMAGE_SHA256_V1_4_308_X86_64="`):]
 	end := strings.Index(rest, `"`)
 	if end < 0 {
 		t.Fatalf("the digest pin is malformed")
@@ -125,9 +125,19 @@ func TestOrcaInstallRefusesAnUnpinnedAsset(t *testing.T) {
 	dir := orcaDir(t)
 	// A stand-in for curl that serves a file whose digest is not the
 	// pinned one. The install must fail and must not install it.
+	//
+	// The release-API call still has to answer, because the script
+	// resolves "latest" to a concrete version before it looks up the
+	// pin. The stand-in answers that one and serves the wrong bytes for
+	// the asset.
 	fake := t.TempDir()
 	bin := filepath.Join(fake, "curl")
-	script := "#!/usr/bin/env bash\nprintf 'not the pinned bytes'\n"
+	script := `#!/usr/bin/env bash
+case "$*" in
+  *api.github.com*) printf '{"tag_name": "v1.4.308"}' ;;
+  *) printf 'not the pinned bytes' ;;
+esac
+`
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -236,5 +246,62 @@ func TestOrcaRefusesAnUnsupportedArchitecture(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "ppc64le") {
 		t.Errorf("the failure does not say which architecture it saw:\n%s", out)
+	}
+}
+
+// The digest pin has to be keyed by VERSION. Upstream publishes new
+// releases, and the asset can be replaced in place, so a pin that is
+// only "the latest digest" either fails closed forever (no version can
+// ever pass) or is silently refreshed (which is not a pin at all).
+// A version with no reviewed digest must be refused, not installed.
+func TestOrcaRefusesAVersionWithNoReviewedDigest(t *testing.T) {
+	dir := orcaDir(t)
+	home := t.TempDir()
+	cmd := exec.Command("bash", filepath.Join(dir, "install.sh"), "9.9.9")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_SERVICE=false",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the install ran for a version with no reviewed digest:\n%s", out)
+	}
+	if !strings.Contains(string(out), "no reviewed AppImage digest is pinned") {
+		t.Errorf("the failure does not say the version has no reviewed digest:\n%s", out)
+	}
+	if !strings.Contains(string(out), "9.9.9") {
+		t.Errorf("the failure does not name the version:\n%s", out)
+	}
+	// Nothing may be installed.
+	if _, err := os.Stat(filepath.Join(home, ".local", "bin", "orca-ide")); err == nil {
+		t.Errorf("the binary was installed for an unreviewed version")
+	}
+}
+
+// The manifest pins a concrete version, and that version must be the
+// one whose digest is reviewed. Otherwise the manifest and the pin
+// disagree, and every apply fails closed for no visible reason.
+func TestOrcaManifestPinsTheReviewedVersion(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(orcaDir(t), "component.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, `install_version = "1.4.308"`) {
+		t.Errorf("the manifest does not pin the reviewed version:\n%s", text)
+	}
+	if strings.Contains(text, `install_version = "latest"`) {
+		t.Errorf("the manifest installs an unpinned version:\n%s", text)
+	}
+	// The version the manifest names must be one the scripts know.
+	for _, script := range []string{"install.sh", "update.sh"} {
+		data, err := os.ReadFile(filepath.Join(orcaDir(t), script))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "1.4.308)") {
+			t.Errorf("%s does not know the version the manifest pins", script)
+		}
 	}
 }

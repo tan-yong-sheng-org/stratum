@@ -65,6 +65,16 @@ verbs = ["exists", "create"]
 			t.Errorf("%q is not in the orca component's per_machine list; have %v", key, comp.PerMachine)
 		}
 	}
+
+	// The list has to be accepted by validation too, not just present
+	// on the loaded component. Load skips the cross-reference check, so
+	// a test that only reads PerMachine passes even when validation
+	// rejects every one of these overrides.
+	for _, p := range Validate(dir) {
+		if strings.Contains(p.Msg, "overrides.orca") {
+			t.Errorf("validation rejects a declared per-machine override: %s", p.Msg)
+		}
+	}
 }
 
 // A key that is NOT declared per_machine must still be rejected, so
