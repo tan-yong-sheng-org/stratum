@@ -296,6 +296,7 @@ type Container struct {
 	Environment map[string]string `toml:"environment"`
 }
 
+// Doc is a fully loaded configuration directory.
 type Doc struct {
 	Dir        string
 	Config     *Config
@@ -357,7 +358,7 @@ func Dir(flag string) string {
 	return filepath.Join(home, ".config", "stratum")
 }
 
-// pluginDir returns the directory a plugin's files live in. A key may be
+// PluginDir returns the directory a plugin's files live in. A key may be
 // namespaced as "user/<key>" to select a user plugin from the user home
 // instead of a built-in (ADR-002). Built-ins resolve through PluginDirs,
 // which is populated from the kit directory at Load time; the fallback is

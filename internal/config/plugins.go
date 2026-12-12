@@ -238,8 +238,6 @@ type ClientScripts struct {
 	LinkBatch    string   `toml:"link_batch"`
 }
 
-// Doc is a fully loaded configuration directory.
-
 func (d *Doc) loadUserPlugins() error {
 	type axisDef struct {
 		kind     string
@@ -286,11 +284,6 @@ func (d *Doc) loadUserPlugins() error {
 	}
 	return nil
 }
-
-// loadSources resolves [kit].*_sources entries and registers the plugins
-// they carry under "<source>/<plugin>". A source spec is either
-// "name=path:/dir", "name=git:<url>[@ref]", or a bare path/git URL (the
-// source name is then the directory or repository base name).
 
 func pluginDirs(dir, kind string) ([]string, error) {
 	return pluginDirsWithManifest(filepath.Join(dir, kind), manifestName(kind))

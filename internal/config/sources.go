@@ -13,6 +13,10 @@ import (
 	"strings"
 )
 
+// loadSources resolves [kit].*_sources entries and registers the plugins
+// they carry under "<source>/<plugin>". A source spec is either
+// "name=path:/dir", "name=git:<url>[@ref]", or a bare path/git URL (the
+// source name is then the directory or repository base name).
 func (d *Doc) loadSources() error {
 	if d.Config == nil {
 		return nil
