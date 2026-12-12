@@ -184,6 +184,16 @@ func TestPermissionModeRefusesToClobberAnUnreadableSettingsFile(t *testing.T) {
 			if err == nil {
 				t.Fatalf("the script accepted an unusable settings.json and reported success:\n%s", out)
 			}
+			// The refusal has to be the deliberate one. Any non-zero
+			// exit would do for a test that only checks the status - an
+			// unhandled Python traceback exits non-zero too, and would
+			// still leave the file alone.
+			if !strings.Contains(string(out), "refusing to overwrite") {
+				t.Fatalf("the script did not refuse deliberately:\n%s", out)
+			}
+			if strings.Contains(string(out), "Traceback") {
+				t.Fatalf("the script crashed instead of refusing:\n%s", out)
+			}
 			data, readErr := os.ReadFile(settingsPath)
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -247,6 +257,17 @@ func TestPermissionModeToleratesAMissingSettingsDirectory(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("permission-mode.sh aborted on a missing settings directory: %v\n%s", err, out)
+	}
+	// Exiting 0 is right - install.sh treats the directory as
+	// best-effort - but only if the message says the mode was NOT
+	// applied. A line that reads like "nothing to do" lets the caller
+	// believe the requested mode is in force when the host is still on
+	// upstream's full-access default.
+	if !strings.Contains(string(out), "NOT applied") {
+		t.Errorf("the message does not say the requested mode was not applied:\n%s", out)
+	}
+	if !strings.Contains(string(out), "full-access") {
+		t.Errorf("the message does not say what the server will actually run:\n%s", out)
 	}
 }
 

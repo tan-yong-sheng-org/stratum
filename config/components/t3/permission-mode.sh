@@ -63,7 +63,12 @@ if [ ! -d "$SETTINGS_DIR" ]; then
   # should abort on - install.sh creates this directory best-effort and
   # warns, so refusing here turns a warning into a failed install on
   # exactly the hosts where the directory could not be created.
-  echo "    [..] no settings directory $SETTINGS_DIR on this host; the server's default permission mode applies"
+  #
+  # But the mode was NOT applied, and the server runs on upstream's
+  # full-access default - no approval gate. The message has to say so,
+  # because a line that reads like "nothing to do" lets the caller
+  # believe a requested mode is in force when it is not.
+  echo "    [WARN] no settings directory $SETTINGS_DIR on this host; the requested permission mode \"$mode\" was NOT applied - the server will run on upstream's full-access default (no approval gate)" >&2
   exit 0
 fi
 
