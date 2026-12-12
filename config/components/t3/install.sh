@@ -321,11 +321,8 @@ else
   echo "    [WARN] could not create $SETTINGS_DIR; skipping the Labs gate" >&2
 fi
 
-# The server's default agent permission mode. Upstream's default is Full
-# access (packages/contracts/src/providerPolicy.ts: DEFAULT_RUNTIME_MODE
-# = "full-access"), so every agent on a stratum-provisioned machine ran
-# with no approval gate. The decision and the upstream evidence are in
-# permission-mode.sh.
+# The server's default agent permission mode; the decision and the
+# upstream evidence are in permission-mode.sh.
 STRATUM_T3_SETTINGS_DIR="$SETTINGS_DIR" \
   bash "$(dirname "$0")/permission-mode.sh"
 
