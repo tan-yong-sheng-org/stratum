@@ -394,3 +394,50 @@ func TestAgentContextInstallDoesNotCreateAgentsMDThroughDanglingSymlink(t *testi
 		t.Fatal("the managed block was created through a dangling symlink")
 	}
 }
+
+func TestAgentContextUninstallLeavesNoDanglingAgentsMDSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The dotfiles tree is normally a repo the operator symlinks into, and a
+	// single file inside it can be a link too. When the target holds only our
+	// block, uninstall removes the target - that is where the block is - and
+	// the link with it: a dangling link left behind would resolve outside the
+	// target, so the next install's AGENTS.md guard would refuse it and the
+	// file could never converge again. Foreign content is preserved, so this
+	// case is a file that holds the block and nothing else.
+	outside := filepath.Join(t.TempDir(), "AGENTS.md")
+	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
+	installed := readFile(t, agentsMD)
+	begin := strings.Index(installed, "<!-- stratum:agent-context -->")
+	endMark := "<!-- stratum:agent-context:end -->"
+	end := strings.Index(installed, endMark)
+	if begin < 0 || end < 0 {
+		t.Fatal("the installed AGENTS.md carries no managed block")
+	}
+	writeFixture(t, outside, installed[begin:end+len(endMark)]+"\n")
+	if err := os.Remove(agentsMD); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, agentsMD); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+		t.Fatal("the managed block survived in the operator's file: the symlink target was not removed")
+	}
+	if _, err := os.Lstat(agentsMD); !os.IsNotExist(err) {
+		t.Fatal("a dangling symlink was left behind in the agent's tree")
+	}
+	// The next install must converge the managed block again, not skip it.
+	if _, stderr, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v\nstderr=%s", err, stderr)
+	}
+	if !strings.Contains(readFile(t, agentsMD), "stratum:agent-context") {
+		t.Fatal("the managed block was not re-converged after the uninstall")
+	}
+}

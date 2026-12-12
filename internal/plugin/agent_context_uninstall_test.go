@@ -244,12 +244,16 @@ func TestAgentContextUninstallKeepsReceiptOfUnremovedSkill(t *testing.T) {
 	}
 }
 
-func TestAgentContextUninstallRemovesSymlinkTargetNotTheLink(t *testing.T) {
+func TestAgentContextUninstallRemovesSymlinkTargetAndLink(t *testing.T) {
 	f := newAgentContextFixture(t)
-	// A dotfiles-managed AGENTS.md whose target holds only our block: the
-	// uninstall must remove the TARGET and keep the operator's symlink.
-	// Removing the link instead would destroy content this component
-	// promises never to touch and orphan the block in the target.
+	// A dotfiles-managed AGENTS.md whose target holds only our block. The
+	// uninstall removes the TARGET, because that is where the block is, and
+	// the LINK with it: remove has link semantics, so removing the path
+	// would leave the operator's own link behind pointing at nothing, and a
+	// dangling link resolves outside the target - the next install's
+	// AGENTS.md guard would refuse it, so the file could never converge
+	// again. This is the same rule remove_owned applies to skills and
+	// dotfiles.
 	real := filepath.Join(f.home, "repo", "AGENTS.md")
 	writeFixture(t, real, "<!-- stratum:agent-context -->\n# Shared\nBe concise.\n<!-- stratum:agent-context:end -->\n")
 	link := filepath.Join(f.dotfiles, "AGENTS.md")
@@ -263,15 +267,18 @@ func TestAgentContextUninstallRemovesSymlinkTargetNotTheLink(t *testing.T) {
 	if _, _, err := f.run(t, "uninstall.sh", f.pathsJSON(t, false)); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
-	info, err := os.Lstat(link)
-	if err != nil {
-		t.Fatalf("the symlink was removed: %v", err)
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		t.Fatal("the symlink was replaced by a regular file")
-	}
-	if _, err := os.Stat(real); !os.IsNotExist(err) {
+	if _, err := os.Lstat(real); !os.IsNotExist(err) {
 		t.Fatal("the resolved target still holds the managed block")
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatal("a dangling symlink was left behind in the agent's tree")
+	}
+	// The next install must converge the managed block again, not skip it.
+	if _, stderr, err := f.run(t, "install.sh", f.pathsJSON(t, false)); err != nil {
+		t.Fatalf("second install: %v\nstderr=%s", err, stderr)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(f.dotfiles, "AGENTS.md")), "stratum:agent-context") {
+		t.Fatal("the managed block was not re-converged after the uninstall")
 	}
 }
 
