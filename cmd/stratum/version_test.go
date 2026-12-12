@@ -1,13 +1,23 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/buildinfo"
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // The version line is how a bug report is tied to a build, so it must
 // name the build and the config format, and a build nobody stamped
 // must not claim to be a release.
+//
+// The expected line is built from buildinfo.String() and
+// config.KitVersion rather than written out, so a legitimate bump of
+// the config format does not turn a correct build red, and so a
+// version hardcoded in main.go does not pass: the printed token has to
+// come from the package that owns it.
 func TestVersionReportsTheBuildAndConfigFormat(t *testing.T) {
 	out := captureStdout(t, func() {
 		if err := run([]string{"version"}); err != nil {
@@ -16,28 +26,11 @@ func TestVersionReportsTheBuildAndConfigFormat(t *testing.T) {
 	})
 
 	line := strings.TrimSpace(out)
-	if !strings.HasPrefix(line, "stratum ") {
-		t.Fatalf("version output must start with the program name, got %q", line)
-	}
-	if !strings.Contains(line, "(config format 1)") {
-		t.Errorf("version output must report the config format, got %q", line)
+	want := fmt.Sprintf("stratum %s (config format %d)", buildinfo.String(), config.KitVersion)
+	if line != want {
+		t.Fatalf("version output = %q, want %q", line, want)
 	}
 	if strings.Contains(line, "stratum stratum") {
 		t.Errorf("version output must not repeat the program name, got %q", line)
-	}
-
-	// The line must carry a version token between the program name
-	// and the config format. Without this the old output, "stratum
-	// (config format 1)", would pass the checks above.
-	rest, ok := strings.CutPrefix(line, "stratum ")
-	if !ok {
-		t.Fatalf("version output must start with the program name, got %q", line)
-	}
-	token, _, ok := strings.Cut(rest, " ")
-	if !ok || strings.TrimSpace(token) == "" {
-		t.Fatalf("version output must name the build between the program name and the config format, got %q", line)
-	}
-	if strings.HasPrefix(token, "(") {
-		t.Fatalf("version output must name the build, got %q", line)
 	}
 }
