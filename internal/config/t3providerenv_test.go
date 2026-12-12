@@ -26,6 +26,26 @@ func enableProvidersPython(t *testing.T) string {
 	return readScript(t, filepath.Join("..", "..", "config", "components", "t3", "provider-env.py"))
 }
 
+// fakeCLIPath stages an executable stand-in for each named CLI and
+// returns a PATH that finds them.
+//
+// provider-env.py skips a provider whose CLI is not on PATH, so a test
+// that wants to exercise the provider branch has to provide one. Without
+// it the tests reach nothing on a machine that does not have the real
+// CLI - which is normal: the t3 component itself treats an absent CLI
+// as a skip, not a failure.
+func fakeCLIPath(t *testing.T, names ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 // runEnableProviders runs the extracted Python block against a settings
 // file and a secrets dir, returning the resulting settings.json.
 func runEnableProviders(t *testing.T, settings map[string]any, providersJSON string, secrets map[string]string) map[string]any {
@@ -60,6 +80,7 @@ func runEnableProviders(t *testing.T, settings map[string]any, providersJSON str
 
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
@@ -151,6 +172,7 @@ func TestEnableProvidersMissingSecretFails(t *testing.T) {
 	}
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
@@ -207,6 +229,7 @@ func runProviderEnv(t *testing.T, settings map[string]any, providersJSON string,
 	}
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
@@ -246,6 +269,7 @@ func TestEnableProvidersRotatedSecretReachesSettings(t *testing.T) {
 	}
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
@@ -258,6 +282,7 @@ func TestEnableProvidersRotatedSecretReachesSettings(t *testing.T) {
 	}
 	cmd = exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
