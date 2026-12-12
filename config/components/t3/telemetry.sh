@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# telemetry.sh - decide whether the T3 server sends product telemetry.
+#
+# Contract: $STRATUM_COMPONENT_TELEMETRY = off | on | unset (default off).
+# Writes through the same ownership path install.sh uses for the bind
+# address, so `stratum delete` removes the key again. The service env
+# paths come from the caller: $SERVICE_ENV and $SERVICE_ENV_KEYS.
+#
+# WHY THIS EXISTS
+#
+# Upstream enables product analytics by default outside CI
+# (AnalyticsService.ts: enabledAtStartup = !isCiEnvironment), and a
+# stratum-provisioned VM has none of the CI variables, so every machine
+# the kit provisions would send events to ingest.t3.codes unless the
+# operator said otherwise. A fleet of unattended machines should not
+# phone home by default, so the default here is off.
+#
+# THE VALUE
+#
+# AnalyticsService.ts reads the flag with effect's Config.Boolean, which
+# accepts only "true" and "false". Any other word is an invalid value,
+# the config falls back to "absent", and the server then uses its
+# default - which outside CI is ON. So the value written into
+# service.env is "true" or "false", never "on" or "off", even though
+# upstream's other flag helper (otelEnvironment's flag()) does
+# understand those words.
+#
+# Upstream reads the flag from the process environment, and service.env
+# is the file its readServiceEnvironment merges into that environment:
+# T3CODE_TELEMETRY_ENABLED is not one of the managed names it refuses
+# (PATH, T3CODE_HOME, T3_BOOT_SERVICE_UNIT, T3_SERVICE_LAUNCHER_CONTEXT).
+
+set -euo pipefail
+
+fail() { echo "    [FAIL] $*" >&2; exit 1; }
+
+SERVICE_ENV="${SERVICE_ENV:-$HOME/.t3/service.env}"
+SERVICE_ENV_KEYS="${SERVICE_ENV_KEYS:-$HOME/.rb-t3-service-env}"
+
+TELEMETRY_KEY="T3CODE_TELEMETRY_ENABLED"
+
+# set_owned writes a key this kit owns, so a later uninstall removes it.
+# A key the operator set themselves is left alone: their value is not
+# ours to replace or to remove.
+set_owned() {
+  local key="$1" value="$2"
+  if grep -qx "$key" "$SERVICE_ENV_KEYS" 2>/dev/null; then
+    if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
+      sed -i "s|^${key}=.*|${key}=${value}|" "$SERVICE_ENV"
+    else
+      printf '%s=%s\n' "$key" "$value" >> "$SERVICE_ENV"
+    fi
+    echo "    [OK] $key=$value in service.env"
+    return 0
+  fi
+  if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
+    echo "    [..] $key already set in service.env, left as is"
+    return 0
+  fi
+  printf '%s=%s\n' "$key" "$value" >> "$SERVICE_ENV"
+  printf '%s\n' "$key" >> "$SERVICE_ENV_KEYS"
+  echo "    [OK] $key=$value in service.env"
+}
+
+# remove_owned drops a key this kit owns. A key the operator set is
+# left alone.
+remove_owned() {
+  local key="$1"
+  if ! grep -qx "$key" "$SERVICE_ENV_KEYS" 2>/dev/null; then
+    if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
+      echo "    [..] $key already set in service.env by the operator, left as is"
+    else
+      echo "    [..] $key not set, nothing to remove"
+    fi
+    return 0
+  fi
+  if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
+    sed -i "/^${key}=/d" "$SERVICE_ENV"
+  fi
+  grep -vx "$key" "$SERVICE_ENV_KEYS" > "$SERVICE_ENV_KEYS.tmp" || true
+  mv "$SERVICE_ENV_KEYS.tmp" "$SERVICE_ENV_KEYS"
+  echo "    [OK] removed stratum's $key from service.env; upstream's default applies"
+}
+
+telemetry="${STRATUM_COMPONENT_TELEMETRY:-off}"
+case "$telemetry" in
+  off)
+    set_owned "$TELEMETRY_KEY" false
+    ;;
+  on)
+    set_owned "$TELEMETRY_KEY" true
+    ;;
+  unset)
+    # "unset" means "leave upstream's default in place". On a host where
+    # an earlier deploy already wrote the key, that means removing the
+    # key stratum owns - otherwise the old value would keep deciding the
+    # flag and "unset" would be a lie.
+    remove_owned "$TELEMETRY_KEY"
+    ;;
+  *)
+    fail "STRATUM_COMPONENT_TELEMETRY is \"$telemetry\"; it must be one of: off, on, unset"
+    ;;
+esac
