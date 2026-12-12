@@ -96,7 +96,7 @@ the planted-symlink regression test next to each hit. This is gate item 5.
 
 ### 9. A merged PR left a file gofmt reformats (2026-12-12, PR #81)
 
-`internal/status/browser_sandbox_<suffix>_test.go` merged with struct-literal
+`internal/status/browser_sandbox_verify_test.go` merged with struct-literal
 misalignment and a doc comment glued to the closing brace above it, so
 gate item 1 (`gofmt -l .`) was not run before the merge. Rule: the format
 check is part of the paste, not an afterthought; a dirty tree on `develop`
