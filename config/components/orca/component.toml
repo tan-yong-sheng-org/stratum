@@ -21,12 +21,24 @@ runtime = "bare"
 
 daemon = true
 
-probe = "orca-ide serve service status"
+# The probe must succeed for an install the component actually made.
+# The systemd service is optional (service = false below), so probing
+# it would report every service-less install as broken.
+probe = "orca-ide --version"
 
 install = "install.sh"
 uninstall = "uninstall.sh"
 update = "update.sh"
 install_version = "latest"
+
+# The systemd user unit this component owns. The kit wires the machine's
+# environment into it and restarts it when the values change.
+service_unit = "orca-serve.service"
+
+# Config keys an operator may override per machine. These are exactly
+# the values that differ between hosts: the port, whether the service
+# runs at all, and the pairing address to advertise.
+per_machine = ["port", "service", "pairing_address"]
 
 [config]
 # The port the Orca server listens on.

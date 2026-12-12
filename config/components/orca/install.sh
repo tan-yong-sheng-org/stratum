@@ -14,6 +14,26 @@ port="${STRATUM_COMPONENT_PORT:-6768}"
 service="${STRATUM_COMPONENT_SERVICE:-true}"
 pairing_address="${STRATUM_COMPONENT_PAIRING_ADDRESS:-}"
 
+fail() { echo "    [FAIL] $*" >&2; exit 1; }
+
+# --- digest pin ------------------------------------------------------------
+# sha256 of orca-linux.AppImage from the v1.4.308 release, taken from the
+# GitHub release API's asset digest and confirmed by hashing the
+# downloaded asset:
+#   sha256:927dc38bae2c514266687a07f7ba877c34f9b9a278fb249cc0ac6fb36719dff0
+#
+# The AppImage is executable from disk and runs as the operator on every
+# apply, so an unpinned download means anything that can influence the
+# release asset or the redirect chain runs as the operator's user. When
+# the pin fails, fetch the new asset, review it, and update the pin
+# deliberately. Same fail-closed pattern as magpie/install.sh and
+# tailscale/install.sh.
+ORCA_APPIMAGE_SHA256="927dc38bae2c514266687a07f7ba877c34f9b9a278fb249cc0ac6fb36719dff0"
+
+# The name of the systemd user unit the installer creates. Verified
+# against the real installer: it installs orca-serve.service.
+ORCA_SERVICE_UNIT="orca-serve.service"
+
 # Resolve the download URL.
 if [ "$version" = "latest" ]; then
   url="https://github.com/stablyai/orca/releases/latest/download/orca-linux.AppImage"
@@ -23,10 +43,20 @@ fi
 
 echo "    [..] downloading Orca AppImage from $url"
 mkdir -p "$HOME/.local/bin"
-tmpfile=$(mktemp /tmp/orca-ide-XXXXXX.AppImage)
+# A predictable temp path lets another user on the host swap the file
+# between the download and the move. mktemp makes the name unique.
+tmpfile=$(mktemp "${TMPDIR:-/tmp}/stratum-orca-ide.XXXXXX.AppImage")
 trap 'rm -f "$tmpfile"' EXIT
 
-curl -fsSL "$url" -o "$tmpfile"
+curl -fsSL "$url" -o "$tmpfile" || fail "could not download the Orca AppImage from $url"
+
+got="$( { sha256sum "$tmpfile" 2>/dev/null || shasum -a 256 "$tmpfile" 2>/dev/null; } | cut -d' ' -f1)"
+if [ "$got" != "$ORCA_APPIMAGE_SHA256" ]; then
+  echo "    [FAIL] AppImage digest $got != pinned $ORCA_APPIMAGE_SHA256" >&2
+  echo "    [FAIL] The upstream asset changed; review it and update the pin deliberately" >&2
+  fail "Orca AppImage digest mismatch"
+fi
+
 chmod +x "$tmpfile"
 mv "$tmpfile" "$HOME/.local/bin/orca-ide"
 trap - EXIT
@@ -47,7 +77,7 @@ if [ "$service" = "true" ]; then
     args+=("--pairing-address" "$pairing_address")
   fi
   "$HOME/.local/bin/orca-ide" "${args[@]}"
-  echo "    [OK] Orca service installed"
+  echo "    [OK] Orca service installed ($ORCA_SERVICE_UNIT)"
 else
   echo "    [SKIP] service install disabled (STRATUM_COMPONENT_SERVICE != true)"
 fi
