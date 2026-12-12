@@ -1,0 +1,40 @@
+# component.toml - manifest for Orca headless server.
+#
+# kind = "install": the Orca server/CLI artifact. The component installs
+# the AppImage and optionally sets up the systemd user service for
+# headless operation.
+#
+# Orca's remote-server mode keeps projects, worktrees, terminals, agents,
+# and provider accounts alive on a VM while a desktop or mobile client
+# connects to it. This complements magpie: magpie owns model/provider
+# pooling and the agent gateway; stratum owns installing and operating
+# the Orca server on the remote host.
+
+name = "orca"
+description = "Orca headless server for remote VMs."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "bare"
+
+daemon = true
+
+probe = "orca-ide serve service status"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+update = "update.sh"
+install_version = "latest"
+
+[config]
+# The port the Orca server listens on.
+port = 6768
+
+# Whether to install the systemd user service. When false, the operator
+# runs `orca-ide serve` manually.
+service = true
+
+# The pairing address to advertise. When empty, Orca auto-detects.
+pairing_address = ""
