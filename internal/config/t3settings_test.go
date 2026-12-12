@@ -1,0 +1,134 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The t3 component's fleet settings (issue #92) are merged into
+// settings.json by settings-converge.py. The script accepts only the
+// allowlist of fleet-owned keys, leaves every other key as the user set
+// it, and writes atomically.
+//
+// These tests run the real script, so the contract is enforced by the
+// script itself.
+
+// runSettingsConverge runs settings-converge.py against a settings file
+// with the given STRATUM_COMPONENT_SETTINGS value. It returns the
+// resulting settings.json and the script's combined output.
+func runSettingsConverge(t *testing.T, settings map[string]any, declared string) (map[string]any, string, error) {
+	t.Helper()
+
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS="+declared)
+	out, runErr := cmd.CombinedOutput()
+
+	// The file is read even when the script failed: a rejected run must
+	// leave the file it was pointed at untouched, and the test has to be
+	// able to see that.
+	result, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out2 map[string]any
+	if err := json.Unmarshal(result, &out2); err != nil {
+		t.Fatalf("settings.json is not valid JSON after convergence: %v\n%s", err, result)
+	}
+	return out2, string(out), runErr
+}
+
+// A declared key is written; a key the operator did not declare keeps
+// the value the user set locally.
+func TestSettingsConvergeWritesOwnedKeysOnly(t *testing.T) {
+	out, _, err := runSettingsConverge(t,
+		map[string]any{
+			"providerInstances":         map[string]any{"pi": map[string]any{"enabled": true}},
+			"linkedEnvironmentsEnabled": true,
+		},
+		`{"favorites":[{"provider":"codex","model":"gpt-5"}]}`)
+	if err != nil {
+		t.Fatalf("settings-converge.py failed: %v", err)
+	}
+	fav, ok := out["favorites"].([]any)
+	if !ok || len(fav) != 1 {
+		t.Fatalf("favorites not written: %v", out["favorites"])
+	}
+	// The machine-local keys are untouched.
+	if _, ok := out["providerInstances"]; !ok {
+		t.Error("providerInstances was removed")
+	}
+	if out["linkedEnvironmentsEnabled"] != true {
+		t.Error("linkedEnvironmentsEnabled was changed")
+	}
+}
+
+// A key outside the allowlist is refused, and the file is left as it
+// was. The operator cannot clobber machine-local state through this
+// path.
+func TestSettingsConvergeRejectsNonOwnedKey(t *testing.T) {
+	original := map[string]any{"providerInstances": map[string]any{"pi": map[string]any{"enabled": true}}}
+	out, output, err := runSettingsConverge(t, original, `{"providerInstances":{}}`)
+	if err == nil {
+		t.Fatal("settings-converge.py accepted a key it does not own")
+	}
+	if !strings.Contains(output, "not fleet-owned") {
+		t.Errorf("failure does not name the problem: %s", output)
+	}
+	// The file the script was pointed at is left as it was: the script
+	// exits before it writes.
+	if _, ok := out["providerInstances"]; !ok {
+		t.Error("the rejected run changed the file")
+	}
+}
+
+// Running it twice with the same declaration changes nothing the second
+// time: convergence is idempotent.
+func TestSettingsConvergeIsIdempotent(t *testing.T) {
+	declared := `{"defaultModelSelection":{"provider":"codex","model":"gpt-5"}}`
+	first, _, err := runSettingsConverge(t, map[string]any{}, declared)
+	if err != nil {
+		t.Fatalf("first run failed: %v", err)
+	}
+	second, out, err := runSettingsConverge(t, first, declared)
+	if err != nil {
+		t.Fatalf("second run failed: %v", err)
+	}
+	if !strings.Contains(out, "already converged") {
+		t.Errorf("second run did not report convergence: %s", out)
+	}
+	if second["defaultModelSelection"] == nil {
+		t.Error("defaultModelSelection lost on the second run")
+	}
+}
+
+// An empty declaration is a no-op: the component may declare no
+// settings at all.
+func TestSettingsConvergeWithoutDeclarationIsNoop(t *testing.T) {
+	out, _, err := runSettingsConverge(t, map[string]any{"favorites": []any{}}, "")
+	if err != nil {
+		t.Fatalf("settings-converge.py failed on an empty declaration: %v", err)
+	}
+	if _, ok := out["favorites"]; !ok {
+		t.Error("an empty declaration changed the file")
+	}
+}

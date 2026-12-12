@@ -63,6 +63,17 @@ restart = "restart.sh"
 # before the deploy runs.
 enable_providers = ["pi"]
 
+# Fleet-owned t3 settings (issue #92), merged into settings.json on every
+# deploy. Only these keys are accepted: favorites, providerModelPreferences,
+# defaultModelSelection, fallbackModelSelection,
+# textGenerationModelSelection, reviewGuideModelSelection, textGenerators.
+# Undeclared keys are left as the user set them. Example:
+#
+#   [config.settings.defaultModelSelection]
+#   provider = "codex"
+#   model = "gpt-5"
+settings = {}
+
 # Secrets the provider environment may reference. Each binding stages the
 # fleet's secret value as a file in STRATUM_SECRETS_DIR so install.sh can
 # read it without the value passing through argv. Add one entry per secret
