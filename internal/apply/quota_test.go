@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 // fakeQuotaOrigin wires a Doc to a throwaway origin plugin script that
@@ -166,4 +168,104 @@ func TestEnsureOriginRefusesWhenQuotaExceeded(t *testing.T) {
 	if _, ok := asQuota(err); !ok {
 		t.Fatalf("ensureOrigin returned %T, want *quotaErr", err)
 	}
+}
+
+// A quota deferral must not be reported as a cooldown: there is no wake
+// time, and "cooling down until 0001-01-01" would tell the operator the
+// account is paused.
+//
+// The check goes through the real apply loop, so it covers the call
+// site and not just the reporter.
+func TestDeferQuotaDoesNotPrintACooldown(t *testing.T) {
+	usageJSON := `{"machines":3,"snapshots":0,"limits":{"maxMachines":3,"maxSnapshots":5,"maxStoredGiB":200,"maxRunning":0}}`
+	d, m, _ := fakeQuotaOrigin(t, usageJSON)
+	// The apply loop looks the machine up in the config.
+	d.Config.Machines = map[string]config.Machine{"box": m}
+
+	out := captureStdout(t, func() {
+		// The origin is at its limit, so the create is refused with a
+		// quotaErr and the machine is deferred.
+		steps := []plan.Step{{Machine: "box", Kind: plan.KindOrigin, Target: "fake-acct", Action: "ensure exists"}}
+		err := applyMachines(d, []string{"box"}, byMachine(steps), Options{})
+		if err == nil {
+			t.Error("the run succeeded although a machine was deferred")
+		}
+		t.Logf("applyMachines err = %v", err)
+	})
+	if strings.Contains(out, "cooling down") {
+		t.Errorf("a quota deferral was reported as a cooldown: %s", out)
+	}
+	if strings.Contains(out, "0001-01-01") {
+		t.Errorf("a quota deferral printed a zero wake time: %s", out)
+	}
+	if !strings.Contains(out, "machine limit") {
+		t.Errorf("the deferral does not say why: %s", out)
+	}
+	if out == "" {
+		t.Errorf("nothing was reported for the deferred machine")
+	}
+}
+
+// The usage preflight must not hang the apply run on a stuck endpoint.
+func TestCheckQuotaTimesOutOnAStuckUsageVerb(t *testing.T) {
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "origins", "fake")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/usr/bin/env bash\ncase \"$1\" in\n  exists) exit 1 ;;\n  list) echo '[]'; exit 0 ;;\n  usage) sleep 300 ;;\n  create) echo created; exit 0 ;;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instance := "fake-acct"
+	d := &config.Doc{
+		Dir:     dir,
+		Config:  &config.Config{Origins: map[string]config.Origin{instance: {Type: "fake"}}},
+		Origins: map[string]*config.OriginPlugin{"fake": {Name: "fake", Verbs: []string{"exists", "list", "exec", "push", "create", "usage"}}},
+	}
+	_ = config.Machine{Origin: &instance}
+	scriptPath := filepath.Join(pluginDir, "origin.sh")
+
+	start := time.Now()
+	err := checkQuota(d, "fake-acct", "fake", scriptPath, map[string]string{}, "box")
+	if err != nil {
+		t.Fatalf("a stuck usage verb refused the create: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 90*time.Second {
+		t.Errorf("the preflight took %v; it must be bounded", elapsed)
+	}
+}
+
+// captureStdout runs fn with stdout redirected and returns what it
+// printed.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	done := make(chan string, 1)
+	go func() {
+		var b strings.Builder
+		buf := make([]byte, 4096)
+		for {
+			n, err := r.Read(buf)
+			if n > 0 {
+				b.Write(buf[:n])
+			}
+			if err != nil {
+				break
+			}
+		}
+		done <- b.String()
+	}()
+	fn()
+	w.Close()
+	os.Stdout = orig
+	return <-done
 }

@@ -400,3 +400,46 @@ func TestInstaboxUsagePrintsNormalizedReport(t *testing.T) {
 		}
 	}
 }
+
+// A non-200 from /me must not fail the usage verb. /me only fills
+// limits.maxRunning for the status display; failing there would make
+// checkQuota treat the usage answer as unusable and disable the create
+// preflight for every create in the environment.
+func TestInstaboxUsageSurvivesAFailingMe(t *testing.T) {
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "curl")
+	script := `#!/usr/bin/env bash
+out=""
+prev=""
+url=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"; fi
+  case "$a" in http*) url="$a" ;; esac
+  prev="$a"
+done
+case "$url" in
+  */me) printf '%s' '{"error":"nope"}' > "$out"; echo 500 ;;
+  *) printf '%s' '{"machines":3,"limits":{"maxMachines":3}}' > "$out"; echo 200 ;;
+esac
+`
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", instaboxScript(t), "usage")
+	cmd.Env = append(os.Environ(),
+		"PATH="+dir+":"+os.Getenv("PATH"),
+		"INSTABOX_API_KEY=test-key",
+	)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("usage failed because /me failed: %v\n%s", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"maxMachines": 3`) {
+		t.Errorf("usage output %q does not carry the usage limits", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), `"maxRunning": 0`) {
+		t.Errorf("usage output %q should report maxRunning 0 when /me does not answer", stdout.String())
+	}
+}

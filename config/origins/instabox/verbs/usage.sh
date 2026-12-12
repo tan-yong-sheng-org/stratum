@@ -12,11 +12,23 @@ verb_usage() {
     [ "$API_CODE" = "200" ] || api_fail "get usage"
     USAGE_BODY="$API_BODY_FILE"
 
-    api GET "/me"
-    [ "$API_CODE" = "200" ] || { rm -f "$USAGE_BODY"; api_fail "get me"; }
-    ME_BODY="$API_BODY_FILE"
     NORMALIZED_BODY="$(mktemp)"
     NORMALIZED_ERR="$(mktemp)"
+    ME_BODY="$(mktemp)"
+
+    # /me only fills limits.maxRunning for the status display. It must
+    # not decide the exit status: a non-200 there would make the whole
+    # verb fail, and checkQuota would then disable the create preflight
+    # for every create in the environment. Ask for it, and carry on with
+    # maxRunning 0 when it does not answer.
+    #
+    # api_fail exits the script, so /me gets its own call here: a
+    # failure has to leave the verb usable.
+    ME_CODE="$(curl -sS -o "$ME_BODY" -w '%{http_code}' -X GET \
+      -H "Authorization: Bearer $INSTABOX_API_KEY" "$API_BASE/me" 2>/dev/null)" || ME_CODE="000"
+    if [ "$ME_CODE" != "200" ]; then
+        echo '{}' > "$ME_BODY"
+    fi
 
     # A body that is not JSON is an unknown answer, not a "no". Exit 2
     # is the origin contract's "error/unknown"; exit 1 means "no" and

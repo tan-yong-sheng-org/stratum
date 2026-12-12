@@ -15,9 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
+
+// quotaUsageTimeout bounds the usage preflight. A usage call that
+// hangs must not hang the apply run.
+const quotaUsageTimeout = 30 * time.Second
 
 // quotaErr is a machine whose create was refused because the origin's
 // account is at its machine limit.
@@ -52,6 +57,24 @@ func (e *quotaErr) Error() string {
 		msg += ": " + e.Reason
 	}
 	return msg
+}
+
+// deferQuota reports a machine deferred because the origin's account is
+// at its machine limit.
+//
+// It is deliberately not deferMachine: a cooldown has a wake time and
+// this has none, so it must not be printed as "cooling down until ...".
+func deferQuota(machine, instance string, reason string) {
+	var line string
+	if instance == "" {
+		line = fmt.Sprintf("[deferred] machine %s: quota exceeded", machine)
+	} else {
+		line = fmt.Sprintf("[deferred] machine %s: origin %s is at its machine limit", machine, instance)
+	}
+	if reason != "" {
+		line += ": " + reason
+	}
+	fmt.Println(line)
 }
 
 // asQuota reports whether err is a quota refusal, and if so returns the
@@ -94,7 +117,10 @@ type usageReport struct {
 // The create itself will fail with the provider's own error if the
 // account really is full.
 func checkQuota(d *config.Doc, instance, pluginType, script string, env map[string]string, machine string) error {
-	out, code, err := runCapture(script, []string{"usage", "--json"}, env)
+	// A stuck usage endpoint must not hang the apply run. The preflight
+	// is best-effort, so a timeout is treated like any other failure to
+	// answer: the create proceeds.
+	out, code, err := runCaptureTimeout(script, []string{"usage", "--json"}, env, quotaUsageTimeout)
 	if err != nil {
 		// The usage verb failed to run at all. Do not block the create:
 		// the provider's own error on create is the fallback.

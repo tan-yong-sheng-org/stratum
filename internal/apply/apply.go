@@ -178,7 +178,11 @@ func applyMachinesLoop(d *config.Doc, machines []string, byMachine map[string][]
 			// deferred, but no cooldown record is written - the
 			// next run checks quota again. The deferral is
 			// reported at the end like a cooldown.
-			deferMachine(name, qe.Instance, time.Time{}, qe.Error())
+			//
+			// It is NOT reported as a cooldown: there is no wake
+			// time, and printing one would show the account as
+			// cooling down until 0001-01-01.
+			deferQuota(name, qe.Instance, qe.Error())
 			deferred = append(deferred, name)
 			continue
 		}
