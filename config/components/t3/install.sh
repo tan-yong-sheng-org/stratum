@@ -357,6 +357,12 @@ elif [ -n "$enable_providers" ]; then
   echo "    [WARN] $SETTINGS_DIR does not exist; skipping enable_providers" >&2
 fi
 
+# Fleet-wide model/favorite settings (issue #92). settings-converge.py
+# writes only an allowlist of keys and leaves everything else alone.
+if [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ] && [ -d "$SETTINGS_DIR" ]; then
+  python3 "$SCRIPT_DIR/settings-converge.py" "$SETTINGS"
+fi
+
 # Register the declared project. project.sh no-ops when the machine does
 # not declare project_path, and converges idempotently when it does:
 # upstream `t3 serve` never auto-bootstraps a project, so without this a
