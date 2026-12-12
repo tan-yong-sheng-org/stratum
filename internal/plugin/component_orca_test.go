@@ -168,34 +168,96 @@ esac
 // architecture is not supported". So the scripts must choose the asset
 // by the host's architecture, and must refuse an architecture upstream
 // does not publish for.
+//
+// The check runs the scripts with a stand-in uname and reads the URL
+// they actually download from. A text check would pass with the
+// branches swapped.
 func TestOrcaSelectsTheAssetByArchitecture(t *testing.T) {
 	dir := orcaDir(t)
-	for _, script := range []string{"install.sh", "update.sh"} {
-		t.Run(script, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join(dir, script))
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := string(data)
-			if !strings.Contains(text, "uname -m") {
-				t.Errorf("%s does not look at the host's architecture", script)
-			}
-			if !strings.Contains(text, "orca-linux-arm64.AppImage") {
-				t.Errorf("%s does not offer the arm64 asset", script)
-			}
-			if !strings.Contains(text, "does not support this host's architecture") {
-				t.Errorf("%s does not refuse an unsupported architecture", script)
-			}
-			// The asset must come from the architecture choice, not be
-			// hard-coded to the x86_64 one.
-			if strings.Contains(text, "download/orca-linux.AppImage") {
-				t.Errorf("%s hard-codes the x86_64 asset", script)
-			}
-		})
+	for _, arch := range []struct {
+		uname string
+		asset string
+	}{
+		{"x86_64", "orca-linux.AppImage"},
+		{"amd64", "orca-linux.AppImage"},
+		{"aarch64", "orca-linux-arm64.AppImage"},
+		{"arm64", "orca-linux-arm64.AppImage"},
+	} {
+		for _, script := range []string{"install.sh", "update.sh"} {
+			t.Run(script+"/"+arch.uname, func(t *testing.T) {
+				url := orcaDownloadURL(t, dir, script, arch.uname)
+				want := arch.asset
+				if !strings.Contains(url, want) {
+					t.Errorf("%s on %s downloaded %s, want the %s asset", script, arch.uname, url, want)
+				}
+				// The other architecture's asset must not be the one
+				// chosen.
+				other := "orca-linux.AppImage"
+				if want == other {
+					other = "orca-linux-arm64.AppImage"
+				}
+				if strings.Contains(url, other) {
+					t.Errorf("%s on %s downloaded %s, which is the %s asset", script, arch.uname, url, other)
+				}
+			})
+		}
 	}
 }
 
-// Both architectures must be pinned, each to its own digest.
+// orcaDownloadURL runs one of the scripts with a stand-in uname that
+// reports the given architecture, and returns the URL it tried to
+// download.
+//
+// The stand-in curl records the URL and fails, so nothing is
+// downloaded: the script stops at the download, which is where the
+// asset has already been chosen.
+func orcaDownloadURL(t *testing.T, dir, script, arch string) string {
+	t.Helper()
+	fake := t.TempDir()
+	uname := filepath.Join(fake, "uname")
+	if err := os.WriteFile(uname, []byte("#!/usr/bin/env bash\necho "+arch+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	urlFile := filepath.Join(fake, "url")
+	curl := filepath.Join(fake, "curl")
+	curlScript := `#!/usr/bin/env bash
+# The release-API call answers with the pinned version, so the script
+# gets as far as the asset download.
+case "$*" in
+  *api.github.com*) printf '{"tag_name": "v1.4.308"}'; exit 0 ;;
+esac
+for a in "$@"; do
+  case "$a" in
+    http*) printf '%s' "$a" > "` + urlFile + `" ;;
+  esac
+done
+exit 1
+`
+	if err := os.WriteFile(curl, []byte(curlScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	cmd := exec.Command("bash", filepath.Join(dir, script))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + fake + ":" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_SERVICE=false",
+	}
+	// The download fails on purpose; the URL was recorded first.
+	cmd.CombinedOutput()
+
+	data, err := os.ReadFile(urlFile)
+	if err != nil {
+		t.Fatalf("%s on %s recorded no download URL: %v", script, arch, err)
+	}
+	return string(data)
+}
+
+// Both architectures must be pinned, each to its own digest. The
+// digests are parsed out of the assignment, not merely looked for as
+// text: a comment above the pin carries the same hex string, so a
+// text check passes on an empty or wrong assignment.
 func TestOrcaPinsBothArchitectureAssets(t *testing.T) {
 	dir := orcaDir(t)
 	const (
@@ -204,19 +266,30 @@ func TestOrcaPinsBothArchitectureAssets(t *testing.T) {
 	)
 	for _, script := range []string{"install.sh", "update.sh"} {
 		t.Run(script, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join(dir, script))
-			if err != nil {
-				t.Fatal(err)
+			text := readFile(t, filepath.Join(dir, script))
+			if got := shellValue(text, "ORCA_APPIMAGE_SHA256_V1_4_308_X86_64"); got != x86 {
+				t.Errorf("%s pins the x86_64 digest as %q, want %s", script, got, x86)
 			}
-			text := string(data)
-			if !strings.Contains(text, x86) {
-				t.Errorf("%s does not pin the x86_64 digest", script)
-			}
-			if !strings.Contains(text, arm) {
-				t.Errorf("%s does not pin the arm64 digest", script)
+			if got := shellValue(text, "ORCA_APPIMAGE_SHA256_V1_4_308_ARM64"); got != arm {
+				t.Errorf("%s pins the arm64 digest as %q, want %s", script, got, arm)
 			}
 		})
 	}
+}
+
+// shellValue reads the value of a NAME="value" assignment out of a
+// shell script.
+func shellValue(script, name string) string {
+	idx := strings.Index(script, name+"=\"")
+	if idx < 0 {
+		return ""
+	}
+	rest := script[idx+len(name+"=\""):]
+	end := strings.Index(rest, "\"")
+	if end < 0 {
+		return ""
+	}
+	return rest[:end]
 }
 
 // A host whose architecture upstream does not publish for must be
