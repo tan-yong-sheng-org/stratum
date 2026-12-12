@@ -22,6 +22,9 @@ Module `github.com/tan-yong-sheng/stratum`.
 - `docs/adr/` — decision records (why, not what). Read only when the task
   is about that subsystem's design.
 - `docs/design/open-questions.md` — open design questions.
+- `docs/process/worktrees.md` — **where to work.** This repo is worked on by
+  several agents at once and they share one root checkout; read it before
+  creating a worktree, and before removing one.
 
 ## Conventions
 
