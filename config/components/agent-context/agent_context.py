@@ -30,7 +30,7 @@ from agent_context_lib import (
     inside,
     load_receipt,
     remove_owned,
-    safe_rel,
+    inside_tree,
     save_receipt,
     sha256_file,
     state_dir,
@@ -104,12 +104,14 @@ def install(src_root):
                                 # would delete through the very link the copy
                                 # refused to follow.
                                 continue
-                            if not safe_rel(rel):
+                            if not inside_tree(rel, dst):
                                 # A key that escapes the agent's tree names a
                                 # file we never wrote. The receipt is
                                 # user-writable JSON, so joining it onto dst
-                                # would delete a file outside the tree. The
-                                # record is dropped; nothing is touched.
+                                # would delete a file outside the tree - and
+                                # it can escape through a link inside the
+                                # tree, not only through "..". The record is
+                                # dropped; nothing is touched.
                                 print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
                                 merged.pop(rel, None)
                                 continue
@@ -203,7 +205,7 @@ def uninstall(src_root):
             root = expand(skills)
             removed = 0
             for rel, digest in cats["skills"].items():
-                if not safe_rel(rel):
+                if not inside_tree(rel, root):
                     # A key that escapes the agent's tree names a file we
                     # never wrote. The receipt is user-writable JSON, so
                     # joining it onto the skills dir would delete a file
@@ -242,7 +244,7 @@ def uninstall(src_root):
             kept = {}
             removed = 0
             for rel, entry in cats["dotfiles"].items():
-                if not safe_rel(rel):
+                if not inside_tree(rel, dotfiles_root):
                     # A key that escapes the agent's tree names a file we
                     # never wrote. The receipt is user-writable JSON, so
                     # joining it onto the dotfiles dir would delete a file

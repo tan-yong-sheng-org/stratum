@@ -143,6 +143,33 @@ def safe_rel(rel):
     parts = rel.replace(os.sep, "/").split("/")
     return ".." not in parts
 
+def inside_tree(rel, root):
+    """True when the DIRECTORY a receipt key names resolves inside root.
+
+    safe_rel only rejects a key that escapes LEXICALLY. A key can also
+    escape through a SYMLINK: "escape/passwd", where "escape" is a link
+    to the operator's home directory, resolves outside the tree while
+    looking perfectly innocent. Joining such a key onto the destination
+    would delete a file the control plane never wrote, with the receipt
+    supplying the digest that defeats the ownership proof.
+
+    Only the PARENT of the key is judged, and the final component is
+    deliberately exempt. A file we wrote can legitimately be replaced by
+    the agent with a symlink - into its own dotfiles repo, say - and the
+    uninstall removes the target so our content is not orphaned there;
+    that is a reviewed behaviour with tests, and it is the one place a
+    link is followed on purpose. What must not happen is a key naming a
+    path through a symlinked DIRECTORY, because then the key itself, not
+    the agent's own edit, is what reaches outside the tree.
+    """
+    if not safe_rel(rel):
+        return False
+    parent = os.path.dirname(rel)
+    if not parent:
+        return True
+    resolved = os.path.realpath(os.path.join(root, parent))
+    return inside(resolved, root)
+
 def safe_copy(src, dst, root):
     """Copy src to dst, refusing to write through a link that leaves root.
 

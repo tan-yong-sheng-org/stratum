@@ -118,6 +118,21 @@ agent's tree - and it would carry the digest of that file, which defeats
 the ownership proof. Such a key is refused and its record dropped: it
 names a path the control plane never wrote.
 
+Lexical safety is not enough, because a key can also escape through a
+link. `escape/victim.txt`, where `escape` is a symlink inside the agent's
+own tree pointing outside it, resolves outside the tree while looking
+perfectly innocent, and it carries the digest of the file it wants
+deleted. The guard therefore judges the key's PARENT directory: it must
+resolve inside the agent's tree. The final component is deliberately
+exempt. A file the control plane wrote can be replaced by the agent with
+a symlink - into its own dotfiles repo, say - and the uninstall removes
+the target so that content is not orphaned there; that is a reviewed
+behaviour with its own tests, and it is the one place a link is followed
+on purpose. What must not happen is a key whose parent is a link, because
+then it is the key, not the agent's own edit, that reaches outside the
+tree. A key that fails the parent check is refused and its record
+dropped, exactly like a lexical escape.
+
 A symlinked destination is never written through. The destination is
 resolved and checked against the resolved target root, so a skills or
 dotfiles entry that points outside the agent's own tree is skipped rather
