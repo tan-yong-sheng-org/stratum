@@ -61,12 +61,6 @@ func clientScriptHash(dir string, c *config.ClientPlugin) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// originHasVerb reports whether the origin plugin declares verb. The
-// kit refuses a verb that is absent rather than calling a script that
-// will fail, and the client link path must honour the same contract:
-// an origin without ssh-config has no SSH endpoint to hand out, so the
-// link proceeds without one instead of aborting the apply.
-
 // clientSSHConfig asks the origin for an SSH config Host block for this
 // machine. It returns the block text (HostName, User, Port, IdentityFile,
 // CertificateFile, ...) or "" when the origin cannot provide one.
