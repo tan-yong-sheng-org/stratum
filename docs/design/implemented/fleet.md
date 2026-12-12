@@ -122,7 +122,7 @@ Continued the references/ -> Go port with config changes parked. Landed:
   (replace dest) or `copy` (receipt + first-original backup, never
   deletes). Sync uninstall was wired later (copy mode only - see
   "Sync uninstall" below).
-- Client link execution (`internal/apply/client.go`): pushes client
+- Client link execution (`internal/apply/clientlink.go`): pushes client
   scripts to the target, runs `remote_link` through the origin, pipes the
   pairing line into local `link.sh` with merged `[config]` +
   `machines.<m>.overrides.<client>` (per_machine keys only).
