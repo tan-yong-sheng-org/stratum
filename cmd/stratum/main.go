@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/apply"
+	"github.com/tan-yong-sheng/stratum/internal/buildinfo"
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
@@ -27,7 +28,10 @@ func run(args []string) error {
 
 	switch args[0] {
 	case "version":
-		fmt.Printf("stratum (config format %d)\n", config.KitVersion)
+		// The version and the config format share one line: "stratum
+		// 0.1.0 (config format 1)". Nothing in the repo parses this
+		// output, so the line carries the build as well.
+		fmt.Printf("stratum %s (config format %d)\n", buildinfo.String(), config.KitVersion)
 		return nil
 	case "config":
 		return runConfig(args[1:])

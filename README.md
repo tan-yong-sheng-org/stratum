@@ -66,6 +66,23 @@ says where each value comes from.
 
 The kit reads `~/.config/stratum/` by default, or the directory you pass.
 
+## Building
+
+`go build ./cmd/stratum` produces a binary that reports itself as a dev
+build. Stamp a release version in at link time to make it report that
+version instead:
+
+```
+go build -ldflags "-X github.com/tan-yong-sheng/stratum/internal/buildinfo.version=$(git describe --tags --always --dirty)" ./cmd/stratum
+```
+
+`stratum version` prints the version and the config format the kit
+understands:
+
+```
+stratum v0.1.0-3-gabc1234 (config format 1)
+```
+
 ## Design record
 
 Current behavior is recorded under
