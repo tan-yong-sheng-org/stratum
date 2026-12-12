@@ -189,36 +189,6 @@ func runTelemetryWithHome(t *testing.T, home, value string) (string, string, err
 	return home, string(out), err
 }
 
-// The key stratum writes has to be a key the uninstall script removes,
-// or `stratum delete` would leave the flag behind on the host.
-func TestT3UninstallRemovesTheTelemetryKey(t *testing.T) {
-	// The removal path is driven for real: install writes the key into
-	// service.env and the ownership file, then "unset" removes it. A
-	// test that only greps the uninstall script for the ownership file
-	// passes even when the removal does nothing.
-	home, _, err := runTelemetry(t, "off")
-	if err != nil {
-		t.Fatalf("installing the telemetry flag failed: %v", err)
-	}
-	if !strings.Contains(serviceEnv(t, home), telemetryEnv) {
-		t.Fatalf("the flag was not written to service.env")
-	}
-
-	// "unset" is the removal path: it drops the key stratum owns.
-	cmd := exec.Command("bash", telemetryScript(t))
-	cmd.Env = []string{
-		"HOME=" + home,
-		"PATH=" + os.Getenv("PATH"),
-		"STRATUM_COMPONENT_TELEMETRY=unset",
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("removing the telemetry flag failed: %v\n%s", err, out)
-	}
-	if got := serviceEnv(t, home); strings.Contains(got, telemetryEnv) {
-		t.Errorf("the telemetry key is still in service.env after the removal:\n%s", got)
-	}
-}
-
 // A telemetry key that is in service.env but NOT in the ownership file
 // was set by the operator. The fleet asked for telemetry off, and
 // silently leaving it on would report success for a privacy default

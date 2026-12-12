@@ -34,7 +34,19 @@ set -euo pipefail
 
 fail() { echo "    [FAIL] $*" >&2; exit 1; }
 
-SERVICE_ENV="${SERVICE_ENV:-$HOME/.t3/service.env}"
+# The service.env upstream actually reads: {T3CODE_HOME}/service.env, or
+# ~/.t3/service.env when the operator set no base dir. The default has to
+# agree with install.sh's: writing to $HOME/.t3/service.env while the
+# operator set T3CODE_HOME puts the key in a file upstream never reads, so
+# telemetry stays on behind an "[OK]" line.
+SERVICE_ENV_DIR="${T3CODE_HOME:-$HOME/.t3}"
+# Upstream expands a leading ~ before using the value, so T3CODE_HOME=~/t3
+# means $HOME/t3 there. The script must agree.
+case "$SERVICE_ENV_DIR" in
+  "~") SERVICE_ENV_DIR="$HOME" ;;
+  "~/"*) SERVICE_ENV_DIR="$HOME/${SERVICE_ENV_DIR#\~/}" ;;
+esac
+SERVICE_ENV="${SERVICE_ENV:-$SERVICE_ENV_DIR/service.env}"
 SERVICE_ENV_KEYS="${SERVICE_ENV_KEYS:-$HOME/.rb-t3-service-env}"
 
 TELEMETRY_KEY="T3CODE_TELEMETRY_ENABLED"
@@ -69,6 +81,14 @@ set_owned() {
     # what was asked for, and let the operator decide.
     local found
     found="$(grep -m1 "^${key}=" "$SERVICE_ENV" | cut -d= -f2- || true)"
+    if [ "$found" = "$value" ]; then
+      # The operator's value already IS the value the fleet asked for,
+      # so there is nothing to change and nothing to disagree about.
+      # Failing here would abort the whole install over a key that is
+      # already correct.
+      echo "    [..] $key is already set in service.env to '$found' by the operator, left as is"
+      return 0
+    fi
     echo "    [!!] $key is already set in service.env to '$found' and is not owned by stratum;"
     echo "         the fleet asked for '$value'. Fix service.env by hand, or remove the key"
     echo "         and re-apply to let stratum own it."
