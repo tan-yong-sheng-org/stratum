@@ -72,11 +72,11 @@ func asQuota(err error) (*quotaErr, bool) {
 // The kit reads only machines and limits.maxMachines for the preflight;
 // the rest is for the status display.
 type usageReport struct {
-	Machines   int `json:"machines"`
-	Snapshots  int `json:"snapshots"`
-	StoredBytes int64 `json:"storedBytes"`
-	AllocatedDiskGiB int `json:"allocatedDiskGiB"`
-	Limits struct {
+	Machines         int   `json:"machines"`
+	Snapshots        int   `json:"snapshots"`
+	StoredBytes      int64 `json:"storedBytes"`
+	AllocatedDiskGiB int   `json:"allocatedDiskGiB"`
+	Limits           struct {
 		MaxMachines  int `json:"maxMachines"`
 		MaxSnapshots int `json:"maxSnapshots"`
 		MaxStoredGiB int `json:"maxStoredGiB"`

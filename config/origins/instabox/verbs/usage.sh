@@ -15,8 +15,13 @@ verb_usage() {
     api GET "/me"
     [ "$API_CODE" = "200" ] || { rm -f "$USAGE_BODY"; api_fail "get me"; }
     ME_BODY="$API_BODY_FILE"
+    NORMALIZED_BODY="$(mktemp)"
+    NORMALIZED_ERR="$(mktemp)"
 
-    python3 - "$USAGE_BODY" "$ME_BODY" <<'PY'
+    # A body that is not JSON is an unknown answer, not a "no". Exit 2
+    # is the origin contract's "error/unknown"; exit 1 means "no" and
+    # is reserved for the exists verb.
+    if ! python3 - "$USAGE_BODY" "$ME_BODY" >"$NORMALIZED_BODY" 2>"$NORMALIZED_ERR" <<'PY'
 import json, sys
 
 with open(sys.argv[1]) as f:
@@ -48,8 +53,14 @@ out = {
 }
 print(json.dumps(out))
 PY
-    rc=$?
+    then
+        # The parser's traceback says what was wrong with the body, but a
+        # raw traceback is not a diagnostic. The reason goes in the
+        # message; the traceback is dropped.
+        rm -f "$USAGE_BODY" "$ME_BODY" "$NORMALIZED_BODY" "$NORMALIZED_ERR"
+        fail "usage response is not valid JSON"
+    fi
 
-    rm -f "$USAGE_BODY" "$ME_BODY"
-    return $rc
+    cat "$NORMALIZED_BODY"
+    rm -f "$USAGE_BODY" "$ME_BODY" "$NORMALIZED_BODY" "$NORMALIZED_ERR"
 }

@@ -314,3 +314,89 @@ func TestInstaboxListRejectsDuplicateKeys(t *testing.T) {
 		t.Fatalf("a duplicate-key page exited %d, want 2; stderr %q", exit, stderr)
 	}
 }
+
+// usageWith runs the instabox script's usage verb against a fake curl
+// that answers /usage with body and code, and /me with a plan. It
+// returns stdout, stderr and the exit code.
+//
+// The usage verb is what the create preflight trusts. A body it cannot
+// read is an unknown answer, so it must exit 2 - the origin contract's
+// "error/unknown" - and never 1, which means "no" and is reserved for
+// the exists verb.
+func usageWith(t *testing.T, usageBody string, usageCode int) (string, string, int) {
+	t.Helper()
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "curl")
+	script := `#!/usr/bin/env bash
+out=""
+prev=""
+url=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"; fi
+  case "$a" in http*) url="$a" ;; esac
+  prev="$a"
+done
+case "$url" in
+  */me) printf '%s' '{"plans":[{"maxRunning":2}]}' > "$out"; echo 200 ;;
+  *) printf '%s' "$FAKE_BODY" > "$out"; echo "$FAKE_CODE" ;;
+esac
+`
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", instaboxScript(t), "usage")
+	cmd.Env = append(os.Environ(),
+		"PATH="+dir+":"+os.Getenv("PATH"),
+		"INSTABOX_API_KEY=test-key",
+		"FAKE_BODY="+usageBody,
+		"FAKE_CODE="+itoa(usageCode),
+	)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	exit := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		exit = ee.ExitCode()
+	} else if err != nil {
+		t.Fatalf("running the origin script: %v", err)
+	}
+	return stdout.String(), stderr.String(), exit
+}
+
+// A usage body the verb cannot read is an unknown answer: exit 2, never
+// 1, and nothing on stdout.
+func TestInstaboxUsageRejectsUnreadableResponses(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		code int
+	}{
+		{name: "not json", body: "{not json", code: 200},
+		{name: "an http error", body: `{"error":"nope"}`, code: 500},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, exit := usageWith(t, tc.body, tc.code)
+			if exit != 2 {
+				t.Fatalf("usage exited %d for %s, want 2 (unknown, not \"no\"); stderr was %q", exit, tc.name, stderr)
+			}
+			if strings.TrimSpace(stdout) != "" {
+				t.Fatalf("usage printed %q on failure; it must print nothing", stdout)
+			}
+		})
+	}
+}
+
+// A readable usage body is normalized and printed.
+func TestInstaboxUsagePrintsNormalizedReport(t *testing.T) {
+	stdout, stderr, exit := usageWith(t, `{"machines":3,"snapshots":1,"limits":{"maxMachines":3,"maxSnapshots":5}}`, 200)
+	if exit != 0 {
+		t.Fatalf("usage exited %d: %s", exit, stderr)
+	}
+	for _, want := range []string{`"machines": 3`, `"maxMachines": 3`, `"maxRunning": 2`} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("usage output %q does not carry %s", stdout, want)
+		}
+	}
+}
