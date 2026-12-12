@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,15 +15,22 @@ import (
 // validation accepts it.
 func hash64(c string) string { return strings.Repeat(c, 64) }
 
-// TestAgentConfigDriftEmpty verifies that an agent with no portable paths
-// produces no findings.
+// TestAgentConfigDriftEmpty is a real fixture: one machine with an origin
+// and one component whose agent declares no portable paths. The agent must
+// contribute no findings and no problems, and nothing may be probed.
 func TestAgentConfigDriftEmpty(t *testing.T) {
+	origin := "ssh"
 	d := &config.Doc{
 		Config: &config.Config{
-			Machines: map[string]config.Machine{},
+			Machines: map[string]config.Machine{
+				"box": {Origin: &origin, Components: []string{"pi"}},
+			},
 		},
-		Components: map[string]*config.Component{},
+		Components: map[string]*config.Component{
+			"pi": {Name: "pi", Agent: &config.AgentContract{ConfigDir: "~/.pi/agent"}},
+		},
 	}
+
 	r, err := CheckAgentConfigDrift(d, "")
 	if err != nil {
 		t.Fatal(err)
@@ -30,27 +38,41 @@ func TestAgentConfigDriftEmpty(t *testing.T) {
 	if r.Has() {
 		t.Errorf("expected no findings, got %d", len(r.Findings))
 	}
+	if len(r.Problems) != 0 {
+		t.Errorf("agent without portable paths produced problems: %v", r.Problems)
+	}
 }
 
-// TestAgentConfigDriftLines verifies the report renders every state, and
-// names the machine so two machines cannot render the same line.
+// TestAgentConfigDriftLines verifies each state renders its own way and
+// names the machine, so two machines cannot render the same line. Fields are
+// compared, not substrings: a renderer that dropped a column or merged two
+// machines would still pass a contains check.
 func TestAgentConfigDriftLines(t *testing.T) {
 	r := &AgentConfigReport{
 		Findings: []AgentConfigFinding{
 			{Machine: "box", Agent: "pi", Path: "config.json", Hash: hash64("a"), Reference: hash64("a"), State: AgentConfigMatch},
 			{Machine: "box2", Agent: "pi", Path: "config.json", Hash: hash64("b"), Reference: hash64("a"), State: AgentConfigDrift},
 			{Machine: "box3", Agent: "pi", Path: "skills", State: AgentConfigMissing},
+			{Machine: "box4", Agent: "pi", Path: "config.json", Hash: hash64("c"), State: AgentConfigDrift},
 		},
-		Problems: []string{"box4: agent pi config not hashed: exit 1"},
+		Problems: []string{"box5: agent pi config not hashed: exit 1"},
 	}
+
 	lines := r.Lines()
-	if len(lines) != 4 {
-		t.Fatalf("expected 4 lines, got %d", len(lines))
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 lines, got %d:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
-	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"box", "box2", "box3", "match", "DRIFT", "MISSING", "!= " + hash64("a"), "not hashed"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("lines missing %q:\n%s", want, joined)
+
+	want := [][]string{
+		{"box", "pi", "config.json", "match", hash64("a")},
+		{"box2", "pi", "config.json", "DRIFT", hash64("b"), "!=", hash64("a")},
+		{"box3", "pi", "skills", "MISSING", "-"},
+		{"box4", "pi", "config.json", "DRIFT", hash64("c"), "(no", "fleet", "majority)"},
+		{"box5:", "agent", "pi", "config", "not", "hashed:", "exit", "1"},
+	}
+	for i, fields := range want {
+		if got := strings.Fields(lines[i]); !slices.Equal(got, fields) {
+			t.Errorf("line %d = %v, want %v", i, got, fields)
 		}
 	}
 }

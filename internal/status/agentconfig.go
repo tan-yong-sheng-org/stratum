@@ -358,10 +358,9 @@ func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*A
 			if c == nil || c.Agent == nil {
 				continue
 			}
+			// An agent with no portable paths hashes nothing: agentConfigHashes
+			// returns an empty map without probing, so nothing is compared.
 			paths := agentConfigPortablePaths(c.Agent)
-			if len(paths) == 0 {
-				continue
-			}
 			hashes, err := agentConfigHashes(d, name, m, c.Agent)
 			if err != nil {
 				r.Problems = append(r.Problems,
