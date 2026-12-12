@@ -19,7 +19,7 @@ runtime = "bare"
 # A machine without pi is fine, so this is optional, not `after`.
 after_optional = ["pi"]
 
-per_machine = ["project_path", "project_title", "project_tracks", "telemetry"]
+per_machine = ["project_path", "project_title", "project_tracks", "default_runtime_mode"]
 
 daemon = true
 
@@ -43,12 +43,17 @@ restart = "restart.sh"
 # Which providers to enable in ~/.t3/userdata/settings.json when their
 # CLI is present on the machine.
 enable_providers = ["pi"]
-# Whether the T3 server sends product telemetry. Upstream enables it by
-# default outside CI, so a stratum-provisioned VM would report events the
-# operator never asked for. "off" writes T3CODE_TELEMETRY_ENABLED=false
-# into {T3CODE_HOME}/service.env; "on" leaves telemetry on; "unset"
-# writes nothing and leaves upstream's default in place.
+# The permission mode agents start in, written as defaultRuntimeMode
+# into ~/.t3/userdata/settings.json.
 #
-# The default is "off": a fleet of unattended machines should not phone
-# home unless the operator says so.
-telemetry = "off"
+# Upstream's default is "full-access" (bypass approvals), so a
+# stratum-provisioned machine ran every agent with no approval gate
+# unless the operator said otherwise. The accepted values are upstream's
+# own RuntimeMode literals: "approval-required" (upstream's supervised
+# mode), "auto-accept-edits", "auto" and "full-access". "unset" leaves
+# the setting alone, so upstream's default applies.
+#
+# The default here is "unset": the fleet's posture stays what the
+# operator chose, and stratum does not silently change it. Set it per
+# machine through [machines.<name>.overrides.t3].
+default_runtime_mode = "unset"
