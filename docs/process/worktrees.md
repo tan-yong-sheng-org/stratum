@@ -27,14 +27,26 @@ agent sees. Worktrees are how that is avoided.
 
    ```
    git -C .worktrees/<task-name> status --porcelain     # must be empty
-   git -C .worktrees/<task-name> log origin/develop..HEAD   # must be empty
+   git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/develop
    git worktree remove .worktrees/<task-name>
    ```
+
+   The second command must succeed (exit 0) - the branch tip is an ancestor
+   of the base, so its work is upstream. Use that, not
+   `git log origin/develop..HEAD`: every PR here merges with a **squash**, so
+   the merge commit on `origin/develop` is not an ancestor of the branch tip
+   and `log origin/develop..HEAD` stays non-zero even for a branch that is
+   fully merged. A branch whose tip IS an ancestor of `origin/develop` was
+   merged by fast-forward or rebased onto it, and that is the case the
+   check is meant to catch.
+
+   If the branch tip is not an ancestor of `origin/develop`, check
+   `origin/main` the same way before assuming it is unmerged.
 
 4. **A worktree with unmerged commits or uncommitted changes is never
    removed without an explicit approval that names the paths.** Removing a
    worktree destroys local state that exists nowhere else, including uncommitted
-   changes. If the check in step 3 is not empty, stop and ask.
+   changes. If the check in step 3 does not pass, stop and ask.
 
 Note the asymmetry in step 3: "merged into `origin/develop` **or**
 `origin/main`" counts as merged. The two branches have diverged, so a branch
