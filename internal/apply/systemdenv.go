@@ -343,7 +343,20 @@ func systemdInstallScript(units []systemdUnit) string {
 			if !u.restart {
 				continue
 			}
-			sb.WriteString("    if systemctl --user restart " + u.name + " >/dev/null 2>&1; then\n")
+			// A unit the component owns may not exist on this host: a
+			// component can offer an optional service, and the operator
+			// can turn it off per machine. Restarting a unit that was
+			// never installed fails, and treating that as a failed
+			// restart would leave the pending record set forever and
+			// warn on every apply about a unit nobody wanted.
+			//
+			// So the unit's load state is checked first. "not-found"
+			// means there is nothing to restart, and that is not a
+			// failure. A unit that exists but fails to restart is still
+			// a failure.
+			sb.WriteString("    if [ \"$(systemctl --user show --property=LoadState --value " + u.name + " 2>/dev/null)\" = \"not-found\" ]; then\n")
+			sb.WriteString("      echo \"[ok] " + u.name + " is not installed; nothing to restart\"\n")
+			sb.WriteString("    elif systemctl --user restart " + u.name + " >/dev/null 2>&1; then\n")
 			sb.WriteString("      echo \"[ok] restarted " + u.name + "\"\n")
 			sb.WriteString("    else\n")
 			sb.WriteString("      failed=1\n")
