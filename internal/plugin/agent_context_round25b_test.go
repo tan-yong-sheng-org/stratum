@@ -48,23 +48,36 @@ func twoAgentPathsJSON(t *testing.T, first, second *agentContextFixture) string 
 func TestAgentContextUncreatableAgentsMdDoesNotStopLaterAgents(t *testing.T) {
 	first := newAgentContextFixture(t)
 	second := newAgentContextFixture(t)
-	paths := twoAgentPathsJSON(t, first, second)
-	if _, stderr, err := first.run(t, "install.sh", paths); err != nil {
+	// The first run installs the FIRST agent only. The later agent is
+	// absent from it, so the block it carries afterwards can only have come
+	// from the failing run: otherwise the assertion would pass on a file
+	// the earlier run had already written, and would not show that the
+	// failing agent did not stop the ones after it.
+	if _, stderr, err := first.run(t, "install.sh", first.pathsJSON(t, false)); err != nil {
 		t.Fatalf("install: %v\nstderr=%s", err, stderr)
+	}
+	// The later agent must start without the block, so that receiving it
+	// later means convergence rather than retention.
+	later := filepath.Join(second.dotfiles, "AGENTS.md")
+	if strings.Contains(readFile(t, later), "<!-- stratum:agent-context -->") {
+		t.Fatalf("the later agent already carries the managed block before the failing run: %q", readFile(t, later))
 	}
 	// The first agent's AGENTS.md becomes a link to a path whose parent
 	// component is an occupied regular file: containment passes, but the
 	// directory cannot be created.
 	plantUncreatableAgentsMd(t, first)
+	paths := twoAgentPathsJSON(t, first, second)
 	stdout, stderr, err := first.run(t, "install.sh", paths)
 	if err != nil {
 		t.Fatalf("the uncreatable AGENTS.md aborted the whole apply: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "cannot create the directory for the merged AGENTS.md") {
+	// The message may go to either stream: what matters is that it was
+	// reported, not which one carries it.
+	if !strings.Contains(stdout+stderr, "cannot create the directory for the merged AGENTS.md") {
 		t.Fatalf("the uncreatable directory was not reported: stdout=%s stderr=%s", stdout, stderr)
 	}
-	// The later agent converged: it carries the managed block.
-	got := readFile(t, filepath.Join(second.dotfiles, "AGENTS.md"))
+	// The later agent converged in this run: it carries the managed block.
+	got := readFile(t, later)
 	if !strings.Contains(got, "<!-- stratum:agent-context -->") {
 		t.Fatalf("the later agent never received the managed block: %q", got)
 	}
