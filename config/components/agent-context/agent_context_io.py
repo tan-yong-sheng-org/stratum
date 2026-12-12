@@ -101,7 +101,12 @@ def save_receipt(receipt):
     os.replace is used rather than write_atomic, because replace has link
     semantics: it replaces the receipt path itself, so a receipt.json that
     is a symlink is replaced by a real file instead of being written
-    through to its target.
+    through to its target. Note that only the WRITE side has link
+    semantics - load_receipt reads through a symlinked receipt. The
+    asymmetry fails safe: a foreign receipt either fails to parse (giving
+    an empty receipt, so nothing is removed) or its keys have to clear
+    safe_rel, inside_tree and the content-hash gate before anything is
+    touched.
     """
     d = state_dir()
     os.makedirs(d, exist_ok=True)
@@ -266,7 +271,12 @@ def write_atomic(dst, text):
         raise
 
 def _umask():
-    """Read the process umask without leaving it changed."""
+    """Read the process umask without leaving it changed.
+
+    Reading it means setting it to 0 and putting it back, so this touches
+    a process-global value. It is safe in these single-threaded scripts;
+    anything concurrent must not call it.
+    """
     current = os.umask(0)
     os.umask(current)
     return current
