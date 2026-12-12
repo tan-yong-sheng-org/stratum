@@ -100,7 +100,8 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
                 entry["dotfiles"] = recorded
                 save_receipt(receipt)
             prior = (receipt.get(name, {}).get("dotfiles") or {}).get(fname)
-            if merge_agents_md(target, block, os.path.realpath(dst)) == "skipped":
+            state = merge_agents_md(target, block, os.path.realpath(dst))
+            if state == "skipped":
                 # The destination would be written through a link that
                 # leaves the agent's own tree, so nothing is written and
                 # nothing is claimed. A prior record is kept: the file may
@@ -108,6 +109,12 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
                 print(f"    [warn] {name}: dotfiles/AGENTS.md resolves outside the target, left untouched")
                 if prior:
                     owned[fname] = prior
+                continue
+            if state == "notafile":
+                # A directory named AGENTS.md: not a file we ever wrote.
+                # Nothing is claimed, and a prior record is dropped: the
+                # block cannot be there, so the record proves nothing.
+                print(f"    [warn] {name}: dotfiles/AGENTS.md is not a regular file, left untouched")
                 continue
             print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
             owned[fname] = {"prov": "managed-block"}

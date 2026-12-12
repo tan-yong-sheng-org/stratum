@@ -136,9 +136,15 @@ dropped, exactly like a lexical escape.
 A symlinked destination is never written through. The destination is
 resolved and checked against the resolved target root, so a skills or
 dotfiles entry that points outside the agent's own tree is skipped rather
-than overwriting the file it points at. A dangling symlink whose target
-lies outside the tree is refused for the same reason: copying into it
-would create the file outside the agent's tree. The `AGENTS.md` merge runs
+than overwriting the file it points at. A dangling symlink is not refused
+on its own: its target does not exist yet, and whether that target is
+inside the tree is exactly the question the containment check answers. A
+link pointing outside is refused, because the copy would create the file
+outside the agent's tree; a link pointing inside is followed and the
+target created there, which is what every other destination does.
+Refusing the in-tree case would mean a skill or dotfile whose
+destination is an in-tree link never converges, while `stratum apply`
+still reports success. The `AGENTS.md` merge runs
 the same check, because it is the one destination written without going
 through `safe_copy`; a link that leaves the tree is skipped with a warning
 and nothing is recorded. A dangling link whose target lies INSIDE the tree
@@ -159,7 +165,9 @@ matched. The link is removed with it, so the uninstall leaves no dangling
 pointer behind: a link with no target is not a thing the operator asked
 for either. A path that is not a regular
 file at all - a directory named `AGENTS.md` - is skipped rather than
-opened, because reading it would raise and abort the whole uninstall; it
+opened, on both the install and the uninstall path, because reading it
+would raise and abort the whole run, leaving every later agent
+unconverged; it
 is treated like a missing path, so its record goes with it.
 
 The Python is three modules so that each stays small enough to read in one

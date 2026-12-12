@@ -177,16 +177,21 @@ def safe_copy(src, dst, root):
 
     A dotfiles tree is normally a repo the operator symlinks into, and a
     skills tree is often a symlinked repo as well. Copying blindly would
-    write into the operator's own files: a dangling symlink at the target
-    makes copy2 create the file at whatever the link points at, and a
-    symlinked parent directory sends the whole subtree into the repo. The
-    destination is resolved and checked against the resolved root first, so
-    only content that lands inside the agent's own tree is ever written.
+    write into the operator's own files: a symlinked parent directory sends
+    the whole subtree into the repo, and a link that leaves the tree would
+    have its target overwritten. The destination is resolved and checked
+    against the resolved root first, so only content that lands inside the
+    agent's own tree is ever written.
+
+    A DANGLING symlink is not refused on its own. Its target does not exist
+    yet, and whether that target is inside the tree is exactly the question
+    the containment check answers: a link pointing outside is refused
+    because the file would be created outside the tree, while a link
+    pointing inside is followed and the target created there, which is what
+    every other destination does. Refusing it would mean a skill or dotfile
+    whose destination is an in-tree link never converges, while
+    "stratum apply" still reports success.
     """
-    if os.path.islink(dst):
-        resolved = os.path.realpath(dst)
-        if not os.path.exists(resolved):
-            return "the destination is a dangling symlink"
     if not inside(os.path.realpath(dst), root):
         return "the destination resolves outside the target"
     try:

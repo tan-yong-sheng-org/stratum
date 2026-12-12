@@ -53,10 +53,20 @@ def merge_agents_md(dst, block, root):
     points at a file the control plane has not shipped yet never gets the
     block at all - while the tree it would be written into is the agent's
     own. Only a link that leaves the tree is refused.
+
+    Returns "notafile" when the destination exists but is not a regular
+    file - a directory named AGENTS.md, say. Opening it would raise
+    IsADirectoryError and abort the whole apply, leaving every later
+    agent unconverged, so the destination is left alone instead.
     """
     resolved = os.path.realpath(dst)
     if not inside(resolved, root):
         return "skipped"
+    if os.path.exists(dst) and not os.path.isfile(dst):
+        # A directory (or any other non-regular file) named AGENTS.md is
+        # not a file we ever wrote. Opening it would raise and abort the
+        # whole apply, leaving every later agent unconverged.
+        return "notafile"
     os.makedirs(os.path.dirname(resolved), exist_ok=True)
     existing = ""
     if os.path.exists(dst):
