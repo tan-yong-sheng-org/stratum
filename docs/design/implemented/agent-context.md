@@ -69,6 +69,14 @@ the orphan marker. A duplicated managed block is treated the same way: the
 second copy would survive every apply as foreign content, so the block
 would not stay single.
 
+The temp file is created with an exclusive, unpredictable name in the
+destination's own directory. A predictable name would be followed as a
+symlink: an agent that planted a link at that path would make the write,
+the mode copy and the rename all act on the link's target, which can sit
+outside the agent's tree. That is the same promise the containment rules
+make - the component never writes outside the tree it manages - so the
+temp path cannot be the weak link in it.
+
 Containment is judged against the RESOLVED dotfiles root, and both sides
 are resolved before the comparison. The operator's normal layout - the
 dotfiles directory itself symlinked into their repo - therefore works

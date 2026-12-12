@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 
 def fail(msg):
     print(f"    [FAIL] agent-context: {msg}", file=sys.stderr)
@@ -210,13 +211,41 @@ def write_atomic(dst, text):
     replacing the path would replace the LINK with a regular file and the
     target would stop receiving the content. That is the normal shape for a
     dotfiles-managed AGENTS.md that points into the operator's dotfiles repo.
+
+    The temp file is created with an exclusive, unpredictable name in the
+    destination's own directory. A predictable name would be followed as a
+    symlink: a link planted at that path by an agent would make the write,
+    the mode copy and the rename all act on its target, which can sit
+    outside the agent's tree. That would destroy a file the component
+    promises never to touch.
     """
     dst = os.path.realpath(dst)
-    tmp = dst + ".agent-context.tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    if os.path.exists(dst):
-        shutil.copymode(dst, tmp)
-    os.replace(tmp, dst)
+    directory = os.path.dirname(dst) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".agent-context.",
+                                suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(dst):
+            shutil.copymode(dst, tmp)
+        else:
+            # mkstemp creates the file 0600. A file the component creates
+            # from scratch should carry the usual mode instead, so the
+            # umask decides it the same way it decides every other file
+            # the process creates.
+            os.chmod(tmp, 0o666 & ~_umask())
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+def _umask():
+    """Read the process umask without leaving it changed."""
+    current = os.umask(0)
+    os.umask(current)
+    return current
