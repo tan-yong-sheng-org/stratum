@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,5 +175,186 @@ func TestEnableProvidersRespectsEnabledFalse(t *testing.T) {
 	instances := out["providerInstances"].(map[string]any)
 	if instances["pi"].(map[string]any)["enabled"] != false {
 		t.Errorf("pi enabled=false was overridden: %v", instances["pi"])
+	}
+}
+
+// runProviderEnv runs provider-env.py directly and returns its combined
+// output and exit code, so a test can assert which failure it was.
+func runProviderEnv(t *testing.T, settings map[string]any, providersJSON string, secrets map[string]string, mode os.FileMode) (string, int) {
+	t.Helper()
+
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	secretsDir := filepath.Join(dir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range secrets {
+		if err := os.WriteFile(filepath.Join(secretsDir, name), []byte(value+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pyPath := filepath.Join(dir, "provider-env.py")
+	if err := os.WriteFile(pyPath, []byte(enableProvidersPython(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
+	)
+	out, runErr := cmd.CombinedOutput()
+	code := 0
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(runErr, &exitErr) {
+			t.Fatalf("script did not exit normally: %v\n%s", runErr, out)
+		}
+		code = exitErr.ExitCode()
+	}
+	return string(out), code
+}
+
+// A rotated secret must reach settings.json. The first write used to
+// win forever, leaving a revoked credential in place.
+func TestEnableProvidersRotatedSecretReachesSettings(t *testing.T) {
+	providersJSON := `[{"driver": "claudeAgent", "environment": [
+		{"name": "ANTHROPIC_AUTH_TOKEN", "secret": "anthropic-token"}
+	]}]`
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secretsDir := filepath.Join(dir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "anthropic-token"), []byte("sk-old-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pyPath := filepath.Join(dir, "provider-env.py")
+	if err := os.WriteFile(pyPath, []byte(enableProvidersPython(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("first run failed: %v\n%s", err, out)
+	}
+	// Rotate the secret and run again.
+	if err := os.WriteFile(filepath.Join(secretsDir, "anthropic-token"), []byte("sk-rotated-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("second run failed: %v\n%s", err, out)
+	}
+	result, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(result, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	env := parsed["providerInstances"].(map[string]any)["claudeAgent"].(map[string]any)["environment"].([]any)
+	if got := env[0].(map[string]any)["value"]; got != "sk-rotated-value" {
+		t.Errorf("api token = %v, want the rotated value", got)
+	}
+}
+
+// A dropped environment is cleared: the fleet no longer declares one.
+func TestEnableProvidersDropsRemovedEnvironment(t *testing.T) {
+	settings := map[string]any{
+		"providerInstances": map[string]any{
+			"claudeAgent": map[string]any{
+				"driver": "claudeAgent", "enabled": true,
+				"environment": []any{map[string]any{"name": "A", "value": "old"}},
+			},
+		},
+	}
+	out := runEnableProviders(t, settings, `[{"driver": "claudeAgent"}]`, nil)
+	inst := out["providerInstances"].(map[string]any)["claudeAgent"].(map[string]any)
+	if _, ok := inst["environment"]; ok {
+		t.Errorf("the removed environment is still there: %v", inst)
+	}
+}
+
+// An empty staged secret is fatal, not an empty credential.
+func TestEnableProvidersEmptySecretFails(t *testing.T) {
+	out, code := runProviderEnv(t, map[string]any{},
+		`[{"driver": "claudeAgent", "environment": [{"name": "A", "secret": "empty-token"}]}]`,
+		map[string]string{"empty-token": ""}, 0o600)
+	if code == 0 {
+		t.Fatalf("an empty staged secret was accepted\n%s", out)
+	}
+	if !strings.Contains(out, "empty-token") {
+		t.Errorf("the error does not name the secret: %s", out)
+	}
+}
+
+// A malformed environment entry is reported by position only: an entry
+// may carry a literal credential, which must not reach the log.
+func TestEnableProvidersMalformedEntryDoesNotLeak(t *testing.T) {
+	out, code := runProviderEnv(t, map[string]any{},
+		`[{"driver": "claudeAgent", "environment": ["sk-LITERAL-SECRET"]}]`, nil, 0o600)
+	if code == 0 {
+		t.Fatalf("a malformed environment entry was accepted\n%s", out)
+	}
+	if strings.Contains(out, "sk-LITERAL-SECRET") {
+		t.Errorf("the literal value reached the output: %s", out)
+	}
+	if !strings.Contains(out, "entry 0") {
+		t.Errorf("the error does not name the offending position: %s", out)
+	}
+}
+
+// A settings file holding a staged secret must not stay world-readable.
+func TestEnableProvidersSecretForcesPrivateMode(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretsDir := filepath.Join(dir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "anthropic-token"), []byte("sk-x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pyPath := filepath.Join(dir, "provider-env.py")
+	if err := os.WriteFile(pyPath, []byte(enableProvidersPython(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		`STRATUM_COMPONENT_ENABLE_PROVIDERS=[{"driver": "claudeAgent", "environment": [{"name": "A", "secret": "anthropic-token"}]}]`,
+		"STRATUM_SECRETS_DIR="+secretsDir,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run failed: %v\n%s", err, out)
+	}
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("settings.json mode = %v, want 0600", info.Mode().Perm())
 	}
 }

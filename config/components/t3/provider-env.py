@@ -48,18 +48,25 @@ else:
     providers = [p.strip() for p in providers_raw.split(",") if p.strip()]
 
 changed = []
-for entry in providers:
+for index, entry in enumerate(providers):
     if isinstance(entry, str):
         driver = entry
         environment = None
+        declares_environment = False
     elif isinstance(entry, dict):
         driver = entry.get("driver", "")
         environment = entry.get("environment")
+        # A table that carries no environment key has DROPPED the
+        # environment it used to declare; a table that carries one owns
+        # it. A plain driver name declares nothing, so an existing
+        # environment is left alone.
+        declares_environment = "environment" in entry
     else:
-        print(f'    [SKIP] enable_providers entry is not a string or table: {entry!r}', file=sys.stderr)
+        # Never echo the entry: it may carry a literal credential.
+        print(f'    [SKIP] enable_providers entry {index} is not a string or table', file=sys.stderr)
         continue
     if not driver:
-        print('    [SKIP] enable_providers table has no driver', file=sys.stderr)
+        print(f'    [SKIP] enable_providers entry {index} has no driver', file=sys.stderr)
         continue
 
     cli = cli_for.get(driver, driver)
@@ -74,24 +81,22 @@ for entry in providers:
     if existing.get("enabled") is False:
         print(f'    [SKIP] {driver}: enabled=false already set', file=sys.stderr)
         continue
-    if existing.get("enabled") is True and existing.get("environment") is not None:
-        continue
 
-    existing["enabled"] = True
-    existing["driver"] = driver
-
+    env_out = None
     if environment is not None:
         if not isinstance(environment, list):
             print(f'    [FAIL] {driver}: environment is not an array', file=sys.stderr)
             sys.exit(1)
         env_out = []
-        for env_entry in environment:
+        for env_index, env_entry in enumerate(environment):
             if not isinstance(env_entry, dict):
-                print(f'    [FAIL] {driver}: environment entry is not a table: {env_entry!r}', file=sys.stderr)
+                # Report the position, never the contents: an entry may
+                # carry a literal secret.
+                print(f'    [FAIL] {driver}: environment entry {env_index} is not a table', file=sys.stderr)
                 sys.exit(1)
             name = env_entry.get("name", "")
             if not name:
-                print(f'    [FAIL] {driver}: environment entry has no name', file=sys.stderr)
+                print(f'    [FAIL] {driver}: environment entry {env_index} has no name', file=sys.stderr)
                 sys.exit(1)
             out = {"name": name}
             if "value" in env_entry:
@@ -103,12 +108,31 @@ for entry in providers:
                     print(f'    [FAIL] {driver}: secret "{secret_name}" not found at {secret_path or "(no STRATUM_SECRETS_DIR)"}', file=sys.stderr)
                     sys.exit(1)
                 with open(secret_path) as sf:
-                    out["value"] = sf.read().rstrip("\n")
+                    secret_value = sf.read().rstrip("\n")
+                if not secret_value.strip():
+                    # An empty staged file would enable the provider with
+                    # an empty credential.
+                    print(f'    [FAIL] {driver}: secret "{secret_name}" is empty', file=sys.stderr)
+                    sys.exit(1)
+                out["value"] = secret_value
                 out["sensitive"] = True
             if "valueRedacted" in env_entry:
                 out["valueRedacted"] = env_entry["valueRedacted"]
             env_out.append(out)
+
+    # The declared environment is compared with what is already there,
+    # so a rotated secret or a changed endpoint reaches settings.json
+    # instead of the first write winning forever.
+    if declares_environment:
+        if existing.get("environment") == env_out and existing.get("enabled") is True:
+            continue
         existing["environment"] = env_out
+    elif environment is None and "environment" in existing:
+        # The fleet dropped the environment it used to declare.
+        del existing["environment"]
+
+    existing["enabled"] = True
+    existing["driver"] = driver
 
     changed.append(driver)
 
@@ -118,6 +142,16 @@ if changed:
         mode = os.stat(path).st_mode & 0o777
     except OSError:
         pass
+    # A file that holds a staged secret must not stay world-readable,
+    # whatever mode it was created with.
+    for prov in changed:
+        entry = instances.get(prov)
+        if not isinstance(entry, dict):
+            continue
+        for env_entry in entry.get("environment") or []:
+            if isinstance(env_entry, dict) and env_entry.get("sensitive"):
+                mode = 0o600
+                break
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as fh:
