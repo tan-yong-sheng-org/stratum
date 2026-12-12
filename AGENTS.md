@@ -52,7 +52,7 @@ Module `github.com/tan-yong-sheng/stratum`.
   into a sibling module, do not trim it** - see
   `config/components/agent-context/` for the worked example. Run
   `go run ./cmd/stratum kit budget config` to see the current standings.
-- `.pi/skills/verify-stratum/` drives the CLI and the local origin's
+- `.agents/skills/verify-stratum/` drives the CLI and the local origin's
   shell verbs end to end without a real host, and is the scripted proof
   for a change that touches the CLI or a plugin's exit codes. Run
-  `.pi/skills/verify-stratum/scripts/run-all.sh`.
+  `.agents/skills/verify-stratum/scripts/run-all.sh`.
