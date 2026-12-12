@@ -19,7 +19,7 @@ runtime = "bare"
 # A machine without pi is fine, so this is optional, not `after`.
 after_optional = ["pi"]
 
-per_machine = ["project_path", "project_title", "project_tracks"]
+per_machine = ["project_path", "project_title", "project_tracks", "enable_providers"]
 
 daemon = true
 
@@ -42,4 +42,31 @@ restart = "restart.sh"
 [config]
 # Which providers to enable in ~/.t3/userdata/settings.json when their
 # CLI is present on the machine.
+#
+# Each entry is either a driver name ("pi") or a table with a driver and
+# an optional environment array:
+#
+#   enable_providers = [
+#     "pi",
+#     { driver = "claudeAgent",
+#       environment = [
+#         { name = "ANTHROPIC_BASE_URL", value = "https://gateway.example.com" },
+#         { name = "ANTHROPIC_AUTH_TOKEN", secret = "anthropic-token" },
+#       ] },
+#   ]
+#
+# An environment entry's `value` is written as-is; `secret = "<name>"`
+# reads the value from STRATUM_SECRETS_DIR/<name> (staged by
+# secret_bindings) and writes it with sensitive = true. The secret must
+# be declared in [secret_bindings.<name>] below and registered in the
+# fleet's [secrets.<name>] so `stratum plan` reports a missing token
+# before the deploy runs.
 enable_providers = ["pi"]
+
+# Secrets the provider environment may reference. Each binding stages the
+# fleet's secret value as a file in STRATUM_SECRETS_DIR so install.sh can
+# read it without the value passing through argv. Add one entry per secret
+# name used in enable_providers' `secret` field.
+#
+# [secret_bindings.anthropic-token]
+# file = "anthropic-token"

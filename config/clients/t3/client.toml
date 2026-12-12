@@ -40,12 +40,14 @@ verbs = ["link", "unlink", "status"]
 # that config.toml accepts has to be accepted here too. The client
 # ignores them.
 per_machine = ["access", "ttl", "label", "port", "public_url",
-  "project_path", "project_title", "project_tracks"]
+  "project_path", "project_title", "project_tracks", "enable_providers"]
 
-# The three project keys are the component's business - the client never
-# reads them. They stay out of the link hash, or a change to the
-# project's path would force the environment to pair again.
-ignored_overrides = ["project_path", "project_title", "project_tracks"]
+# The project keys and enable_providers are the component's business - the
+# client never reads them. They stay out of the link hash, or a change to
+# the project's path or a provider's environment would force the
+# environment to pair again.
+ignored_overrides = ["project_path", "project_title", "project_tracks",
+  "enable_providers"]
 
 [scripts]
 link = "link.sh"

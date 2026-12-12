@@ -36,6 +36,10 @@ func TestEnvValue(t *testing.T) {
 		{false, "false"},
 		{int64(4), "4"},
 		{"x", "x"},
+		// A list of plain scalars stays comma-separated.
+		{[]any{"pi", "claudeAgent"}, "pi,claudeAgent"},
+		// A list carrying a table has no comma form; it is JSON.
+		{[]any{"pi", map[string]any{"driver": "claudeAgent"}}, `["pi",{"driver":"claudeAgent"}]`},
 	}
 	for _, c := range cases {
 		if got := envValue(c.in); got != c.want {
