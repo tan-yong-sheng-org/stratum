@@ -197,16 +197,28 @@ type ClientPlugin struct {
 }
 
 // ClientPreflight is one read-only check a client declares to run before
-// it is linked. Kind is "binary" (the binary is on PATH) or "min_version"
-// (the binary reports a version at least MinVersion). Severity is
+// it is linked. Kind is "binary" (the binary is on PATH), "min_version"
+// (the binary reports a version at least MinVersion), or "probe" (a
+// read-only Command on the check's side exits 0). Severity is
 // "blocking" (the default) or "warning".
+//
+// Side says where the check runs: "local" (the default) on the operator's
+// machine, "remote" on the target. A remote check runs on the target
+// before the link script spends a pairing token, so a host missing the
+// runtime is refused before anything is minted.
 type ClientPreflight struct {
 	ID         string `toml:"id"`
 	Kind       string `toml:"kind"`
 	Bin        string `toml:"bin"`
 	MinVersion string `toml:"min_version"`
-	Severity   string `toml:"severity"`
-	Reason     string `toml:"reason"`
+	Command    string `toml:"command"`
+	// Failure names the exit-code class a failed probe carries:
+	// "incompatible" (version or protocol), "wrong_mode" (pairing or
+	// address mode), or "no_link". Empty means "wrong_mode".
+	Failure  string `toml:"failure"`
+	Severity string `toml:"severity"`
+	Reason   string `toml:"reason"`
+	Side     string `toml:"side"`
 }
 
 // Key returns the registration key for this client plugin. It falls back

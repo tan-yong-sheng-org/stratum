@@ -76,6 +76,13 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		return fmt.Errorf("client %s preflight failed: %w", name, err)
 	}
 
+	// The remote checks run on the target, still before anything is
+	// pushed there: a host without the runtime the link script needs
+	// is refused before a pairing token is minted.
+	if err := checkClientRemotePreflight(mc, c); err != nil {
+		return fmt.Errorf("client %s remote preflight failed: %w", name, err)
+	}
+
 	remoteDir := runDir + "/clients/" + name
 	if err := pushClient(mc, localDir, remoteDir); err != nil {
 		return err

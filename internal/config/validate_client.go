@@ -72,31 +72,55 @@ func (d *Doc) clientRefs() []Problem {
 		for _, p := range c.Preflight {
 			where := fmt.Sprintf("preflight %q", p.ID)
 			switch p.Kind {
-			case "binary":
-			case "min_version":
-				if p.MinVersion == "" {
-					problems = append(problems, Problem{at, where + " is a min_version check with no min_version"})
-				} else if !version.Valid(p.MinVersion) {
-					// A version the comparison cannot read would fail
-					// every link at run time with "could not
-					// compare". It is a config error, so it is
-					// caught here.
-					problems = append(problems, Problem{at,
-						fmt.Sprintf("%s has min_version = %q, which is not an X.Y.Z version", where, p.MinVersion)})
+			case "binary", "min_version":
+				if p.Failure != "" {
+					problems = append(problems, Problem{at, where + " is a " + p.Kind + " check, which takes no failure"})
+				}
+				if p.Bin == "" {
+					problems = append(problems, Problem{at, where + " names no bin"})
+				}
+				if p.Command != "" {
+					problems = append(problems, Problem{at, where + " is a " + p.Kind + " check, which takes a bin, not a command"})
+				}
+				if p.Kind == "min_version" {
+					if p.MinVersion == "" {
+						problems = append(problems, Problem{at, where + " is a min_version check with no min_version"})
+					} else if !version.Valid(p.MinVersion) {
+						// A version the comparison cannot read would fail
+						// every link at run time with "could not
+						// compare". It is a config error, so it is
+						// caught here.
+						problems = append(problems, Problem{at,
+							fmt.Sprintf("%s has min_version = %q, which is not an X.Y.Z version", where, p.MinVersion)})
+					}
+				}
+			case "probe":
+				if p.Command == "" {
+					problems = append(problems, Problem{at, where + " is a probe check with no command"})
+				}
+				if p.Bin != "" {
+					problems = append(problems, Problem{at, where + " is a probe check, which takes a command, not a bin"})
+				}
+				switch p.Failure {
+				case "", "incompatible", "wrong_mode", "no_link":
+				default:
+					problems = append(problems, Problem{at, fmt.Sprintf("%s has failure = %q, which is not incompatible, wrong_mode or no_link", where, p.Failure)})
 				}
 			default:
-				problems = append(problems, Problem{at, fmt.Sprintf("%s has kind = %q, which is not binary or min_version", where, p.Kind)})
+				problems = append(problems, Problem{at, fmt.Sprintf("%s has kind = %q, which is not binary, min_version or probe", where, p.Kind)})
 			}
 			if p.ID == "" {
 				problems = append(problems, Problem{at, "a preflight check has no id"})
-			}
-			if p.Bin == "" {
-				problems = append(problems, Problem{at, where + " names no bin"})
 			}
 			switch p.Severity {
 			case "", "blocking", "warning":
 			default:
 				problems = append(problems, Problem{at, fmt.Sprintf("%s has severity = %q, which is not blocking or warning", where, p.Severity)})
+			}
+			switch p.Side {
+			case "", "local", "remote":
+			default:
+				problems = append(problems, Problem{at, fmt.Sprintf("%s has side = %q, which is not local or remote", where, p.Side)})
 			}
 		}
 		for _, ref := range c.Requires {

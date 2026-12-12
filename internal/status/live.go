@@ -9,6 +9,7 @@
 package status
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -119,6 +120,11 @@ func probeMachine(d *config.Doc, name string, m config.Machine) ([]Probe, error)
 		}
 		out = append(out, Probe{Component: compName, OK: code == 0, Command: c.Probe})
 	}
+	// The clients the machine links declare their own remote checks: a
+	// runtime that must be on the target for the link to work. They are
+	// read-only, so they run with the probes.
+	out = append(out, clientRemoteProbes(d, script, name, env, m)...)
+
 	// The t3 component's built-in browser needs a one-time host setup that
 	// its own probe does not cover: on hosts that restrict unprivileged user
 	// namespaces, Chrome's sandbox cannot start until `sudo t3 browser setup`
@@ -211,4 +217,32 @@ func runOrigin(script string, args []string, extraEnv map[string]string) (int, e
 		_ = cmd.Process.Kill()
 		return -1, fmt.Errorf("timed out after 30s")
 	}
+}
+
+// runOriginCapture runs an origin.sh verb and returns what it printed
+// and the exit code.
+//
+// It is runOrigin with the output kept. A preflight check needs the
+// version a binary printed, so the output cannot be swallowed the way a
+// probe's is. The output is bounded by the same 30s wait, so a wedged
+// machine cannot hang the report.
+func runOriginCapture(script string, args []string, extraEnv map[string]string) (string, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
+	cmd.Env = os.Environ()
+	for k, v := range extraEnv {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return string(out), -1, fmt.Errorf("timed out after 30s")
+	}
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			return string(out), ee.ExitCode(), nil
+		}
+		return string(out), -1, err
+	}
+	return string(out), 0, nil
 }

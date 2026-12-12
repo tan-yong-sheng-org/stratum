@@ -9,6 +9,7 @@ import (
 
 	"github.com/tan-yong-sheng/stratum/internal/apply"
 	"github.com/tan-yong-sheng/stratum/internal/buildinfo"
+	"github.com/tan-yong-sheng/stratum/internal/clientcheck"
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
@@ -16,8 +17,17 @@ import (
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "stratum: "+err.Error())
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitCode keeps client-preflight outcomes distinguishable: each maps to
+// its own code (see clientcheck), everything else stays exit 1.
+func exitCode(err error) int {
+	if code, ok := clientcheck.ExitCode(err); ok {
+		return code
+	}
+	return 1
 }
 
 func run(args []string) error {
