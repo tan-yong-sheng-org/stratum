@@ -293,3 +293,58 @@ func TestT3AppendsAfterANewlineLessFile(t *testing.T) {
 		t.Errorf("the flag was not written on its own line:\n%s", got)
 	}
 }
+
+// The ownership file records which keys stratum owns. If its last line
+// has no newline, the key is appended onto the previous entry, and
+// `grep -qx` then never matches it: the kit stops recognising the key
+// as its own, and remove_owned cannot delete it. Telemetry would stay
+// ON after `unset`.
+func TestT3GuardsTheOwnershipFileAppend(t *testing.T) {
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The ownership file's last line has no newline.
+	keysPath := filepath.Join(home, ".rb-t3-service-env")
+	if err := os.WriteFile(keysPath, []byte("OTHERKEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", telemetryScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_TELEMETRY=off",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the script failed: %v\n%s", err, out)
+	}
+
+	keys, err := os.ReadFile(keysPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The key must be a line of its own.
+	if !strings.Contains(string(keys), "\n"+telemetryEnv) {
+		t.Fatalf("the key was glued onto the previous entry:\n%s", keys)
+	}
+	if strings.Contains(string(keys), "OTHERKEY"+telemetryEnv) {
+		t.Fatalf("the key was glued onto the previous entry:\n%s", keys)
+	}
+
+	// The removal path must still be able to find the key and take it
+	// back out of service.env.
+	cmd = exec.Command("bash", telemetryScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_TELEMETRY=unset",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	if got := serviceEnv(t, home); strings.Contains(got, telemetryEnv) {
+		t.Fatalf("the telemetry key survived the removal:\n%s", got)
+	}
+}

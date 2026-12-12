@@ -48,6 +48,11 @@ set_owned() {
   # glued onto the operator's last value, and readServiceEnvironment
   # would never see it. install.sh guards the same way.
   ensure_trailing_newline "$SERVICE_ENV"
+  # The ownership file gets the key appended too, and the same hazard
+  # applies there: a key glued onto the previous entry never matches
+  # `grep -qx`, so the kit stops recognising it as its own and can no
+  # longer remove it. Telemetry would stay ON after `unset`.
+  ensure_trailing_newline "$SERVICE_ENV_KEYS"
   if grep -qx "$key" "$SERVICE_ENV_KEYS" 2>/dev/null; then
     if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
       sed -i "s|^${key}=.*|${key}=${value}|" "$SERVICE_ENV"
