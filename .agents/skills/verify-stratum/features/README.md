@@ -44,6 +44,9 @@ to rewrite.
   precondition. Do not report a skipped entry point as verified through a
   different path.
 - Never weaken a recipe to make it pass. A failing recipe is a finding.
+- `scripts/probe-shell-leak.sh` checks that sourcing the harness leaves
+  the calling shell alone. It is not a feature recipe, but it is the
+  check that keeps the hand-driving recipe safe to use.
 
 ## Proof and skip reporting
 

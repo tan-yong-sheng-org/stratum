@@ -66,6 +66,21 @@ not turn on `-euo pipefail`, and it does not repoint `HOME`. Pass
 fixture instead of your real dotfiles while the rest of your shell keeps
 working normally.
 
+That promise is checkable, so check it rather than trusting it:
+
+```
+scripts/probe-shell-leak.sh
+```
+
+It exits 0 when sourcing the harness leaks nothing into the calling
+shell, 1 when it does. Point it at an older harness to see the leak:
+
+```
+git show <old-sha>:.agents/skills/verify-stratum/scripts/harness.sh \
+  > /tmp/old-harness.sh
+STRATUM_REPO=$PWD scripts/probe-shell-leak.sh /tmp/old-harness.sh
+```
+
 `harness.sh` prints the path of `env.sh` as its last line, so a script
 that cannot source it can do:
 
