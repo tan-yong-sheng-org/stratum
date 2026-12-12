@@ -71,9 +71,19 @@ def merge_agents_md(dst, block, root):
         return "skipped"
     os.makedirs(os.path.dirname(resolved), exist_ok=True)
     existing = ""
-    if os.path.exists(dst):
-        with open(dst) as f:
-            existing = f.read()
+    try:
+        if os.path.exists(dst):
+            with open(dst) as f:
+                existing = f.read()
+    except OSError as e:
+        # A permission problem (EACCES) at the read: this path cannot be
+        # merged into, and it is reported with a message the operator can
+        # act on rather than a traceback. The apply continues, the way it
+        # continues for a directory named AGENTS.md: one unreadable path
+        # must not leave every later agent unconverged. The file may still
+        # hold our block, so the caller keeps its record.
+        print(f"    [warn] {dst}: cannot read the AGENTS.md to merge into: {e}")
+        return "ioerror"
     state = block_state(existing)
     if state == "malformed":
         # Not ours to repair. Fail loudly and leave the file untouched.
@@ -90,7 +100,13 @@ def merge_agents_md(dst, block, root):
         return "unchanged"
     # Write through a temp file and replace atomically: an interrupted write
     # must never leave the operator's AGENTS.md empty or half-written.
-    write_atomic(dst, new)
+    try:
+        write_atomic(dst, new)
+    except OSError as e:
+        # Same reasoning as the read above: the path cannot be written, so
+        # it is reported and skipped, and the apply carries on.
+        print(f"    [warn] {dst}: cannot write the merged AGENTS.md: {e}")
+        return "ioerror"
     return "changed"
 
 

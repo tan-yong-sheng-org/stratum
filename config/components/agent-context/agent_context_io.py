@@ -90,12 +90,33 @@ def load_receipt():
 
 
 def save_receipt(receipt):
+    """Write the receipt, replacing it atomically.
+
+    The temp file gets an exclusive, unpredictable name, like write_atomic
+    does. A predictable one would be followed as a symlink: the state
+    directory sits in the user's own home and the agent runs as that same
+    user, so a planted link at the temp path would make this write land on
+    a file outside the receipt's directory - the operator's .bashrc, say.
+
+    os.replace is used rather than write_atomic, because replace has link
+    semantics: it replaces the receipt path itself, so a receipt.json that
+    is a symlink is replaced by a real file instead of being written
+    through to its target.
+    """
     d = state_dir()
     os.makedirs(d, exist_ok=True)
-    tmp = os.path.join(d, "receipt.json.tmp")
-    with open(tmp, "w") as f:
-        json.dump(receipt, f, indent=2, sort_keys=True)
-    os.replace(tmp, os.path.join(d, "receipt.json"))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".receipt.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(receipt, f, indent=2, sort_keys=True)
+        os.chmod(tmp, 0o666 & ~_umask())
+        os.replace(tmp, os.path.join(d, "receipt.json"))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def walk_files(src):

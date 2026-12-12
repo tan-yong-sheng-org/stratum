@@ -116,6 +116,13 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
                 # block cannot be there, so the record proves nothing.
                 print(f"    [warn] {name}: dotfiles/AGENTS.md is not a regular file, left untouched")
                 continue
+            if state == "ioerror":
+                # The path could not be read or written (a permission
+                # problem, say). It may still hold our block, so a prior
+                # record is kept and nothing new is claimed.
+                if prior:
+                    owned[fname] = prior
+                continue
             print(f"    [ok] {name}: dotfiles/AGENTS.md merged")
             owned[fname] = {"prov": "managed-block"}
         else:

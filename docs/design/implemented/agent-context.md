@@ -75,7 +75,11 @@ symlink: an agent that planted a link at that path would make the write,
 the mode copy and the rename all act on the link's target, which can sit
 outside the agent's tree. That is the same promise the containment rules
 make - the component never writes outside the tree it manages - so the
-temp path cannot be the weak link in it.
+temp path cannot be the weak link in it. The receipt write follows the
+same rule: its temp file is named the same way, because the state
+directory sits in the user's own home and the agent runs as that same
+user, so a planted link there would redirect the write just as
+effectively.
 
 Containment is judged against the RESOLVED dotfiles root, and both sides
 are resolved before the comparison. The operator's normal layout - the
