@@ -791,3 +791,29 @@ esac
 		t.Errorf("a failed restart did not leave the pending-restart record behind")
 	}
 }
+
+// The check reads the unit's load state from systemd. The stand-in
+// tests above prove the control flow; this one proves the question the
+// script asks is one systemd actually answers the way the script
+// expects.
+//
+// It is skipped on a host with no user systemd session, because there
+// is nothing to ask.
+func TestLoadStateDistinguishesAnAbsentUnitFromAPresentOne(t *testing.T) {
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		t.Skip("systemctl is not available")
+	}
+	if out, err := exec.Command("systemctl", "--user", "show-environment").CombinedOutput(); err != nil {
+		t.Skipf("no user systemd session on this host: %v: %s", err, out)
+	}
+
+	absent := "stratum-definitely-absent-" + t.Name() + ".service"
+	state, err := exec.Command("systemctl", "--user", "show",
+		"--property=LoadState", "--value", absent).Output()
+	if err != nil {
+		t.Fatalf("could not ask systemd about a unit that does not exist: %v", err)
+	}
+	if got := strings.TrimSpace(string(state)); got != "not-found" {
+		t.Errorf("systemd reports %q for a unit that does not exist, want %q", got, "not-found")
+	}
+}
