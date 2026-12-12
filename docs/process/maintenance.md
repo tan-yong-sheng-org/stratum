@@ -94,6 +94,14 @@ instance was a known pattern that nobody swept for. Rule: when a review
 finds a defect class, grep the repo for the pattern in the same PR, and add
 the planted-symlink regression test next to each hit. This is gate item 5.
 
+### 9. A merged PR left a file gofmt reformats (2026-12-12, PR #81)
+
+`internal/status/browser_sandbox_<suffix>_test.go` merged with struct-literal
+misalignment and a doc comment glued to the closing brace above it, so
+gate item 1 (`gofmt -l .`) was not run before the merge. Rule: the format
+check is part of the paste, not an afterthought; a dirty tree on `develop`
+is a merge that skipped the gate.
+
 ## Contributor blocklist
 
 Kept outside this repo, in `.pi/maintenance/blocklist.md` (gitignored).
