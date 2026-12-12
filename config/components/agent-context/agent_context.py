@@ -140,12 +140,15 @@ def uninstall(src_root):
     retained = set()
     for name, cats in receipt.items():
         agent = paths.get(name, {})
-        malformed_block = False
+        # True when the managed block could not be proven removed: the file
+        # is malformed, or it is not a file we may touch. The record of the
+        # block stays in that case, because the block may still be there.
+        block_unproven = False
         # AGENTS.md managed block: strip it.
         dotfiles = agent.get("dotfiles_dir")
         agents_md = os.path.join(expand(dotfiles), "AGENTS.md") if dotfiles else ""
         if dotfiles and "dotfiles" in cats:
-            state = strip_block(agents_md)
+            state = strip_block(agents_md, os.path.realpath(expand(dotfiles)))
             if state == "malformed":
                 # Leave that one file alone, but keep going: the skills
                 # and the other dotfiles of this agent are still ours.
@@ -153,7 +156,13 @@ def uninstall(src_root):
                 # carries our markers, so dropping the receipt would
                 # lose the only proof of what we put there.
                 print(f"    [warn] {name}: malformed AGENTS.md managed block, left untouched")
-                malformed_block = True
+                block_unproven = True
+            elif state == "skipped":
+                # Not a regular file, or it resolves outside the agent's
+                # tree. The block may still be there and the record is the
+                # only proof that it is ours, so it stays.
+                print(f"    [warn] {name}: AGENTS.md is not a file we may strip, left untouched")
+                block_unproven = True
             elif state == "ok":
                 print(f"    [ok] {name}: removed AGENTS.md managed block")
         # Skills: remove only files whose hash still matches the receipt,
@@ -204,7 +213,7 @@ def uninstall(src_root):
             for rel, entry in cats["dotfiles"].items():
                 prov = entry.get("prov") if isinstance(entry, dict) else entry
                 if prov == "managed-block":
-                    if malformed_block and os.path.isfile(agents_md):
+                    if block_unproven and os.path.isfile(agents_md):
                         # The block could not be stripped and the file still
                         # holds our markers, so the record of it stays.
                         kept[rel] = entry

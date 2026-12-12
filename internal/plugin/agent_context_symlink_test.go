@@ -395,19 +395,21 @@ func TestAgentContextInstallDoesNotCreateAgentsMDThroughDanglingSymlink(t *testi
 	}
 }
 
-func TestAgentContextUninstallLeavesNoDanglingAgentsMDSymlink(t *testing.T) {
+func TestAgentContextUninstallKeepsRecordedBlockBehindOutsideSymlink(t *testing.T) {
 	f := newAgentContextFixture(t)
 	paths := f.pathsJSON(t, false)
 	if _, _, err := f.run(t, "install.sh", paths); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	// The dotfiles tree is normally a repo the operator symlinks into, and a
-	// single file inside it can be a link too. When the target holds only our
-	// block, uninstall removes the target - that is where the block is - and
-	// the link with it: a dangling link left behind would resolve outside the
-	// target, so the next install's AGENTS.md guard would refuse it and the
-	// file could never converge again. Foreign content is preserved, so this
-	// case is a file that holds the block and nothing else.
+	// single file inside it can be a link too. Here the block was installed
+	// while AGENTS.md was a regular file, and the operator then replaced it
+	// with a link to a file OUTSIDE the agent's tree that holds only our
+	// block. The uninstall must not follow that link: rewriting the target
+	// would edit a file the agent does not own, and a target holding only
+	// the block would be deleted outright. The block stays where it is, the
+	// record is kept, and the next install keeps declining to write through
+	// the link rather than claiming it.
 	outside := filepath.Join(t.TempDir(), "AGENTS.md")
 	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
 	installed := readFile(t, agentsMD)
@@ -417,7 +419,8 @@ func TestAgentContextUninstallLeavesNoDanglingAgentsMDSymlink(t *testing.T) {
 	if begin < 0 || end < 0 {
 		t.Fatal("the installed AGENTS.md carries no managed block")
 	}
-	writeFixture(t, outside, installed[begin:end+len(endMark)]+"\n")
+	blockOnly := installed[begin:end+len(endMark)] + "\n"
+	writeFixture(t, outside, blockOnly)
 	if err := os.Remove(agentsMD); err != nil {
 		t.Fatal(err)
 	}
@@ -427,17 +430,150 @@ func TestAgentContextUninstallLeavesNoDanglingAgentsMDSymlink(t *testing.T) {
 	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
-	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
-		t.Fatal("the managed block survived in the operator's file: the symlink target was not removed")
+	if got := readFile(t, outside); got != blockOnly {
+		t.Fatalf("the operator's file was rewritten through the symlink:\nbefore=%q\nafter=%q", blockOnly, got)
 	}
-	if _, err := os.Lstat(agentsMD); !os.IsNotExist(err) {
-		t.Fatal("a dangling symlink was left behind in the agent's tree")
+	info, err := os.Lstat(agentsMD)
+	if err != nil {
+		t.Fatalf("the symlink was removed: %v", err)
 	}
-	// The next install must converge the managed block again, not skip it.
-	if _, stderr, err := f.run(t, "install.sh", paths); err != nil {
-		t.Fatalf("second install: %v\nstderr=%s", err, stderr)
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the symlink was replaced by a regular file")
 	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if !strings.Contains(receipt, "AGENTS.md") {
+		t.Fatalf("the receipt lost the record of a block that is still on disk: %s", receipt)
+	}
+	// A later install must keep declining the link, not delete the file.
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	if got := readFile(t, outside); got != blockOnly {
+		t.Fatalf("the operator's file changed on the second install:\nbefore=%q\nafter=%q", blockOnly, got)
+	}
+}
+
+func TestAgentContextUninstallSurvivesDirectoryNamedAgentsMd(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// AGENTS.md became a directory. strip_block must not raise on it: an
+	// exception there aborts the whole uninstall, so the agent's skills and
+	// the other agents' files would be left behind. A directory is not a
+	// file that can hold the block, so the record goes, exactly as it does
+	// for a path that is missing altogether.
+	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
+	if err := os.Remove(agentsMD); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(agentsMD, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	info, err := os.Lstat(agentsMD)
+	if err != nil {
+		t.Fatalf("the directory was removed: %v", err)
+	}
+	if !info.IsDir() {
+		t.Fatal("AGENTS.md is no longer the directory it was")
+	}
+	// The skills the uninstall owns are still removed: one bad path must not
+	// stop the rest of the agent's cleanup.
+	if _, err := os.Lstat(filepath.Join(f.skills, "research", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatal("the uninstall stopped at AGENTS.md and left the skills behind")
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "AGENTS.md") {
+		t.Fatalf("the receipt claims a directory as a file it wrote: %s", receipt)
+	}
+}
+
+func TestAgentContextInstallDoesNotStripRetiredBlockThroughOutsideSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
 	if !strings.Contains(readFile(t, agentsMD), "stratum:agent-context") {
-		t.Fatal("the managed block was not re-converged after the uninstall")
+		t.Fatal("the managed block was not installed")
+	}
+	// The block was installed while AGENTS.md was a regular file, and the
+	// operator then replaced it with a link to a file outside the agent's
+	// tree. The block is retired upstream, so the retirement path would
+	// strip it - but following the link would rewrite, or delete, a file the
+	// agent does not own. The record is kept instead, so a later run can
+	// still see the block is there.
+	outside := filepath.Join(t.TempDir(), "AGENTS.md")
+	writeFixture(t, outside, readFile(t, agentsMD))
+	if err := os.Remove(agentsMD); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, agentsMD); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if err := os.Remove(filepath.Join(f.comp, "portable", "dotfiles", "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	if got := readFile(t, outside); !strings.Contains(got, "stratum:agent-context") {
+		t.Fatalf("the operator's file lost the block it still holds: %q", got)
+	}
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if !strings.Contains(receipt, "managed-block") {
+		t.Fatalf("the receipt dropped a record whose block is still on disk: %s", receipt)
+	}
+}
+
+func TestAgentContextFollowsWholeDotfilesDirSymlink(t *testing.T) {
+	f := newAgentContextFixture(t)
+	// The operator's normal layout: the dotfiles directory itself is a
+	// symlink into their repo, so AGENTS.md is a regular file inside it.
+	// Containment is judged against the RESOLVED dotfiles root, so this
+	// file is inside the tree and the block is written and stripped
+	// normally - the link is the directory's, not the file's.
+	repo := filepath.Join(f.home, "repo")
+	writeFixture(t, filepath.Join(repo, "AGENTS.md"), "# My agents\nDo my own thing.\n")
+	writeFixture(t, filepath.Join(repo, "notes.txt"), "mine\n")
+	if err := os.RemoveAll(f.dotfiles); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(repo, f.dotfiles); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	paths := f.pathsJSON(t, false)
+	if _, _, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	agentsMD := filepath.Join(repo, "AGENTS.md")
+	if !strings.Contains(readFile(t, agentsMD), "stratum:agent-context") {
+		t.Fatal("the managed block was not merged into the operator's AGENTS.md")
+	}
+	if !strings.Contains(readFile(t, agentsMD), "Do my own thing.") {
+		t.Fatal("the operator's own text was not preserved")
+	}
+	if _, _, err := f.run(t, "uninstall.sh", paths); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	got := readFile(t, agentsMD)
+	if strings.Contains(got, "stratum:agent-context") {
+		t.Fatalf("the managed block survived the uninstall: %q", got)
+	}
+	if !strings.Contains(got, "Do my own thing.") {
+		t.Fatalf("the operator's own text was removed: %q", got)
+	}
+	// The directory link itself is the operator's and must survive.
+	info, err := os.Lstat(f.dotfiles)
+	if err != nil {
+		t.Fatalf("the dotfiles symlink was removed: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the dotfiles symlink was replaced by a directory")
 	}
 }

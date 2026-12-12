@@ -76,17 +76,33 @@ def merge_agents_md(dst, block, root):
     return "changed"
 
 
-def strip_block(path):
+def strip_block(path, root):
     """Remove the managed block from path, leaving foreign content alone.
 
     Returns "ok" when the block was removed, "malformed" when the file
     carries only one of the two markers (left untouched), "none" when there
-    was no block, and "gone" when the file does not exist. A file that held
-    only our block is removed; one with foreign content around it is
+    was no block, "gone" when the file does not exist, and "skipped" when
+    the path is not a regular file or resolves outside root. A file that
+    held only our block is removed; one with foreign content around it is
     rewritten with the block taken out.
+
+    The root guard is the one merge_agents_md applies: the block is written
+    only where the destination stays inside the agent's own tree, so
+    stripping it must not reach further than that. A symlinked AGENTS.md
+    pointing outside the resolved dotfiles root - into the operator's repo
+    or anywhere else - would otherwise have that file rewritten or deleted,
+    and the record retired with it. When the whole dotfiles directory is
+    the link, the file resolves inside the root and is stripped normally.
     """
     if not os.path.exists(path):
         return "gone"
+    if not os.path.isfile(path):
+        # A directory (or anything else that is not a regular file) named
+        # AGENTS.md is not a file we ever wrote. Opening it would raise and
+        # abort the whole uninstall, leaving every later agent untouched.
+        return "skipped"
+    if not inside(os.path.realpath(path), root):
+        return "skipped"
     with open(path) as f:
         text = f.read()
     state = block_state(text)

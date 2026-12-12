@@ -82,13 +82,17 @@ func TestAgentContextUninstallKeepsReceiptForEditedDotfile(t *testing.T) {
 	}
 }
 
-func TestAgentContextUninstallKeepsSymlinkedAgentsMd(t *testing.T) {
+func TestAgentContextUninstallLeavesAgentsMdSymlinkOutsideAlone(t *testing.T) {
 	f := newAgentContextFixture(t)
-	// A dotfiles-managed AGENTS.md is normally a symlink into the
-	// operator's dotfiles repo. The uninstall must update the TARGET and
-	// keep the link.
+	// AGENTS.md is a per-file symlink whose target sits outside the agent's
+	// dotfiles tree. The install guard refuses to write through such a link,
+	// so the component never claims the file; the uninstall must not strip
+	// through it either. Rewriting the target would edit a file the agent
+	// does not own, and a target holding only the block would be deleted
+	// outright. Both runs leave the link and its target untouched.
 	real := filepath.Join(f.home, "repo", "AGENTS.md")
 	writeFixture(t, real, "intro\n<!-- stratum:agent-context -->\n# Shared\nBe concise.\n<!-- stratum:agent-context:end -->\noutro\n")
+	before := readFile(t, real)
 	link := filepath.Join(f.dotfiles, "AGENTS.md")
 	os.Remove(link)
 	if err := os.Symlink(real, link); err != nil {
@@ -100,6 +104,9 @@ func TestAgentContextUninstallKeepsSymlinkedAgentsMd(t *testing.T) {
 	if _, _, err := f.run(t, "uninstall.sh", f.pathsJSON(t, false)); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
+	if got := readFile(t, real); got != before {
+		t.Fatalf("the operator's file was rewritten through the symlink:\nbefore=%q\nafter=%q", before, got)
+	}
 	info, err := os.Lstat(link)
 	if err != nil {
 		t.Fatalf("the symlink was removed: %v", err)
@@ -107,8 +114,9 @@ func TestAgentContextUninstallKeepsSymlinkedAgentsMd(t *testing.T) {
 	if info.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("the symlink was replaced by a regular file")
 	}
-	if strings.Contains(readFile(t, real), "stratum:agent-context") {
-		t.Fatal("the managed block was not removed from the link target")
+	receipt := readFile(t, filepath.Join(f.state, "stratum", "agent-context", "receipt.json"))
+	if strings.Contains(receipt, "AGENTS.md") {
+		t.Fatalf("a file outside the tree was claimed: %s", receipt)
 	}
 }
 
@@ -246,15 +254,17 @@ func TestAgentContextUninstallKeepsReceiptOfUnremovedSkill(t *testing.T) {
 
 func TestAgentContextUninstallRemovesSymlinkTargetAndLink(t *testing.T) {
 	f := newAgentContextFixture(t)
-	// A dotfiles-managed AGENTS.md whose target holds only our block. The
-	// uninstall removes the TARGET, because that is where the block is, and
-	// the LINK with it: remove has link semantics, so removing the path
-	// would leave the operator's own link behind pointing at nothing, and a
-	// dangling link resolves outside the target - the next install's
-	// AGENTS.md guard would refuse it, so the file could never converge
-	// again. This is the same rule remove_owned applies to skills and
-	// dotfiles.
-	real := filepath.Join(f.home, "repo", "AGENTS.md")
+	// A dotfiles-managed AGENTS.md that is a symlink to another file INSIDE
+	// the agent's dotfiles tree, and whose target holds only our block. The
+	// uninstall removes the TARGET (that is where the block is) and the LINK
+	// with it: remove has link semantics, so removing the path alone would
+	// leave a dangling link behind, and a dangling link resolves outside the
+	// target - the next install's AGENTS.md guard would refuse it, so the
+	// file could never converge again. This is the same rule remove_owned
+	// applies to skills and dotfiles. A link whose target sits OUTSIDE the
+	// tree is a different case: see
+	// TestAgentContextUninstallLeavesAgentsMdSymlinkOutsideAlone.
+	real := filepath.Join(f.dotfiles, "shared", "AGENTS.md")
 	writeFixture(t, real, "<!-- stratum:agent-context -->\n# Shared\nBe concise.\n<!-- stratum:agent-context:end -->\n")
 	link := filepath.Join(f.dotfiles, "AGENTS.md")
 	os.Remove(link)

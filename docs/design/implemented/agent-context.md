@@ -69,11 +69,18 @@ the orphan marker. A duplicated managed block is treated the same way: the
 second copy would survive every apply as foreign content, so the block
 would not stay single.
 
-The atomic write resolves a symlinked destination first: rename has link
-semantics, so replacing the path would replace the LINK with a regular
-file and the target would stop receiving the content. A dotfiles-managed
-`AGENTS.md` that points into the operator's dotfiles repo is exactly that
-shape, so the link must survive the write.
+Containment is judged against the RESOLVED dotfiles root, and both sides
+are resolved before the comparison. The operator's normal layout - the
+dotfiles directory itself symlinked into their repo - therefore works
+end to end: `AGENTS.md` is a regular file inside the resolved root, so the
+managed block is merged into it and stripped from it like any other, and
+the directory link is never touched. A per-file `AGENTS.md` symlink whose
+target resolves OUTSIDE that root is a different case: the file is not
+inside the tree the component manages, so it is skipped on install and
+left alone on uninstall, record kept. The atomic write resolves a
+symlinked destination first regardless, because rename has link
+semantics: replacing the path would replace the LINK with a regular file
+and the target would stop receiving the content.
 
 A portable skills tree that cannot be read this run skips the retirement
 step: a missing file is not a retired one. The same holds for a tree that
@@ -98,19 +105,26 @@ proof that the block was ours.
 
 A symlinked destination is never written through. The destination is
 resolved and checked against the resolved target root, so a skills or
-dotfiles entry that points into the operator's own repo is skipped rather
+dotfiles entry that points outside the agent's own tree is skipped rather
 than overwriting the file it points at. A dangling symlink is refused for
 the same reason: copying into it would create the file outside the agent's
 tree. The `AGENTS.md` merge runs the same check, because it is the one
 destination written without going through `safe_copy`; a link that leaves
-the tree is skipped with a warning and nothing is recorded. On the
-uninstall side the resolved target is removed rather than the
-link, because `remove` has link semantics: removing the link would leave
-the content the component wrote behind in whatever it points at, with its
-ownership record dropped because the hash matched. The link is removed
-with it: a dangling link left in the agent's tree would be judged as
-resolving outside the target by the next install, so the file could never
-be converged again.
+the tree is skipped with a warning and nothing is recorded. The uninstall
+applies the same containment rule when it strips the block: a path that
+resolves outside the resolved dotfiles root is left alone and its record
+kept, so `stratum apply` never rewrites or deletes a file the agent does
+not own - a target holding only the block would otherwise be removed
+outright. For a link whose target IS inside the tree, the resolved target
+is removed rather than the link, because `remove` has link semantics:
+removing the link would leave the content the component wrote behind in
+whatever it points at, with its ownership record dropped because the hash
+matched. The link is removed with it: a dangling link left in the agent's
+tree would be judged as resolving outside the target by the next install,
+so the file could never be converged again. A path that is not a regular
+file at all - a directory named `AGENTS.md` - is skipped rather than
+opened, because reading it would raise and abort the whole uninstall; it
+is treated like a missing path, so its record goes with it.
 
 The Python is three modules so that each stays small enough to read in one
 sitting: `agent_context_io` holds the path and file primitives (containment,

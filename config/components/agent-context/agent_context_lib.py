@@ -196,10 +196,17 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
                 # record alone would leave the agent with instructions the
                 # control plane no longer ships, and lose the only proof
                 # that the block was ours.
-                state = strip_block(p)
+                state = strip_block(p, os.path.realpath(dst))
                 if state == "malformed":
                     # A malformed block cannot be stripped safely, so the
                     # record stays: the file still carries our markers.
+                    kept[rel] = entry
+                    continue
+                if state == "skipped":
+                    # The path is not a regular file, or it resolves
+                    # outside the agent's tree. Neither is ours to touch,
+                    # so the record stays: the block may still be there.
+                    print(f"    [warn] {name}: {rel} is not a file we may strip, left untouched")
                     kept[rel] = entry
                     continue
                 # "ok" stripped the block; "none" found no markers to strip
