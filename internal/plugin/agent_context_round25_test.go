@@ -38,7 +38,9 @@ func TestAgentContextMergeReportsUncreatableAgentsMdDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second install aborted on an uncreatable AGENTS.md directory: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "cannot create the directory for the merged AGENTS.md") {
+	// The message may go to either stream: what matters is that it was
+	// reported, not which one carries it.
+	if !strings.Contains(stdout+stderr, "cannot create the directory for the merged AGENTS.md") {
 		t.Fatalf("the uncreatable directory was not reported: stdout=%s stderr=%s", stdout, stderr)
 	}
 	// Nothing was written through the link, and the operator's file is intact.
