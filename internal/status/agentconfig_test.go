@@ -386,3 +386,33 @@ func TestAgentConfigHashScriptIsLocationIndependent(t *testing.T) {
 		t.Fatalf("changing a file did not change the hash: %s", c)
 	}
 }
+
+// TestCheckAgentConfigDriftSkipsFailedMachine: a machine whose live probe
+// already failed is left out of the comparison rather than hashed again.
+// It must contribute no findings (not even missing) and no problems - the
+// live report already says the machine is unreachable.
+func TestCheckAgentConfigDriftSkipsFailedMachine(t *testing.T) {
+	origin := "ssh"
+	d := &config.Doc{
+		Config: &config.Config{
+			Machines: map[string]config.Machine{
+				"down": {Origin: &origin, Components: []string{"pi"}},
+				"up":   {Origin: &origin, Components: []string{"pi"}},
+			},
+		},
+		Components: map[string]*config.Component{
+			"pi": {Name: "pi", Agent: &config.AgentContract{
+				ConfigDir:     "~/.pi/agent",
+				PortablePaths: []string{"config.json"},
+			}},
+		},
+	}
+
+	r, err := checkAgentConfigDrift(d, "", map[string]bool{"down": true, "up": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Has() || len(r.Problems) != 0 {
+		t.Fatalf("skipped machines produced findings/problems: %+v", r)
+	}
+}
