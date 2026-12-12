@@ -36,9 +36,9 @@ The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
 artifacts. There is nothing to install first. The fixture lives in a
 `mktemp` directory that the feature scripts remove when they exit, so a
-full pass leaves nothing in `/tmp`; proof artifacts are the only thing
-that survives. The operator's own `HOME` is never touched: the harness
-redirects it to the fixture before the CLI runs.
+full `run-all.sh` pass leaves nothing in `/tmp`; proof artifacts are the
+only thing that survives. The operator's own `HOME` is never touched:
+the harness redirects it to the fixture before the CLI runs.
 
 `scripts/harness.sh` sets the environment the feature scripts read:
 
@@ -67,6 +67,12 @@ that cannot source it can do:
 ENV_FILE=$(.agents/skills/verify-stratum/scripts/harness.sh | tail -1)
 . "$ENV_FILE"
 ```
+
+Cleanup differs between the two hand-driving forms. Sourcing
+`harness.sh` sets an `EXIT` trap, so the fixture goes when that shell
+exits. Running it as a command cannot clean up after itself - `env.sh`
+has to outlive the process - so that form leaves one directory behind.
+Remove `$RUN_DIR` by hand when you are done with it.
 
 ## The fixture
 
