@@ -118,3 +118,7 @@ printf '  repo      %s\n' "$STRATUM_REPO"
 printf '  binary    %s\n' "$STRATUM_BIN"
 printf '  fixture   %s\n' "$FIXTURE"
 printf '  evidence  %s\n' "$EVIDENCE_DIR"
+# The last line is the path of the env file, so a caller that cannot
+# source this script can do:
+#   ENV_FILE=$(scripts/harness.sh | tail -1)
+printf '%s\n' "$RUN_DIR/env.sh"

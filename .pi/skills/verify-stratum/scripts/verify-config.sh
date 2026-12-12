@@ -23,7 +23,10 @@ expect_stdout "$F" validate-ok "^ok: "
 BAD="$RUN_DIR/bad-config"
 mkdir -p "$BAD"
 cp -R "$FIXTURE/." "$BAD/"
-sed -i 's/^version = 1$/version = "one"/' "$BAD/config.toml"
+# Rewrite the config into a broken one. Portable: BSD sed takes the
+# substitution as a backup suffix, so `sed -i` without one is GNU-only.
+sed 's/^version = 1$/version = "one"/' "$BAD/config.toml" > "$BAD/config.toml.tmp" \
+  && mv "$BAD/config.toml.tmp" "$BAD/config.toml"
 expect_exit "$F" validate-bad 1 -- "$STRATUM_BIN" config validate "$BAD"
 expect_stdout "$F" validate-bad "version"
 

@@ -38,9 +38,13 @@ ok() {
 }
 
 # bad <feature-id> <step> <detail>
+# Records the failure and returns 0. An assertion helper must never abort
+# the feature script under `set -e`: a failed assertion is a finding to
+# report, not a reason to stop testing the rest.
 bad() {
   FAIL=$((FAIL + 1))
   printf '  [FAIL] %s %s - %s\n' "$1" "$2" "$3"
+  return 0
 }
 
 # step_dir <feature-id> - the evidence directory for one feature.
@@ -76,34 +80,38 @@ expect_exit() {
   run "$feature" "$step" -- "$@" || code=$?
   if [ "$code" = "$want" ]; then
     ok "$feature" "$step" "exit code $code (expected $want)"
-    return 0
+  else
+    bad "$feature" "$step" "exit code $code, expected $want"
   fi
-  bad "$feature" "$step" "exit code $code, expected $want"
-  return 1
+  return 0
 }
 
 # expect_stdout <feature-id> <step> <pattern> - the last run's stdout must match.
 expect_stdout() {
   local feature="$1" step="$2" pattern="$3"
   local dir; dir="$(step_dir "$feature")"
-  if grep -Eq -- "$pattern" "$dir/$step.stdout"; then
+  if [ ! -f "$dir/$step.stdout" ]; then
+    bad "$feature" "$step" "$step.stdout was never written"
+  elif grep -Eq -- "$pattern" "$dir/$step.stdout"; then
     ok "$feature" "$step" "stdout matches /$pattern/"
-    return 0
+  else
+    bad "$feature" "$step" "stdout does not match /$pattern/"
   fi
-  bad "$feature" "$step" "stdout does not match /$pattern/"
-  return 1
+  return 0
 }
 
 # expect_stderr <feature-id> <step> <pattern>
 expect_stderr() {
   local feature="$1" step="$2" pattern="$3"
   local dir; dir="$(step_dir "$feature")"
-  if grep -Eq -- "$pattern" "$dir/$step.stderr"; then
+  if [ ! -f "$dir/$step.stderr" ]; then
+    bad "$feature" "$step" "$step.stderr was never written"
+  elif grep -Eq -- "$pattern" "$dir/$step.stderr"; then
     ok "$feature" "$step" "stderr matches /$pattern/"
-    return 0
+  else
+    bad "$feature" "$step" "stderr does not match /$pattern/"
   fi
-  bad "$feature" "$step" "stderr does not match /$pattern/"
-  return 1
+  return 0
 }
 
 # expect_file <feature-id> <step> <path> <pattern>
@@ -111,10 +119,10 @@ expect_file() {
   local feature="$1" step="$2" path="$3" pattern="$4"
   if [ -f "$path" ] && grep -Eq -- "$pattern" "$path"; then
     ok "$feature" "$step" "$path contains /$pattern/"
-    return 0
+  else
+    bad "$feature" "$step" "$path missing or does not contain /$pattern/"
   fi
-  bad "$feature" "$step" "$path missing or does not contain /$pattern/"
-  return 1
+  return 0
 }
 
 # expect_no_file <feature-id> <step> <path>
@@ -122,10 +130,10 @@ expect_no_file() {
   local feature="$1" step="$2" path="$3"
   if [ ! -e "$path" ]; then
     ok "$feature" "$step" "$path is gone"
-    return 0
+  else
+    bad "$feature" "$step" "$path still exists"
   fi
-  bad "$feature" "$step" "$path still exists"
-  return 1
+  return 0
 }
 
 # summary <feature-id> - prints the feature's pass/fail tally.

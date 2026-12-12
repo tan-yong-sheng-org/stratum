@@ -49,12 +49,21 @@ after: the fixture lives in a `mktemp` directory and the operator's own
 | `MARKER_DIR` | where the fixture component's side effect lands |
 | `EVIDENCE_DIR` | where proof artifacts are written |
 
-To drive a command by hand with the same fixture:
+To drive a command by hand with the same fixture, source the harness
+rather than running it, so the variables land in your shell:
 
 ```
-.pi/skills/verify-stratum/scripts/harness.sh
+. .pi/skills/verify-stratum/scripts/harness.sh
 . "$RUN_DIR/env.sh"
 "$STRATUM_BIN" status "$FIXTURE"
+```
+
+`harness.sh` prints the path of `env.sh` as its last line, so a script
+that cannot source it can do:
+
+```
+ENV_FILE=$(.pi/skills/verify-stratum/scripts/harness.sh | tail -1)
+. "$ENV_FILE"
 ```
 
 ## The fixture
