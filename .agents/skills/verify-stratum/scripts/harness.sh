@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness.sh - build stratum and lay out the fixture the feature scripts drive.
 #
-# Usage: scripts/harness.sh [feature-id]
+# Usage: scripts/harness.sh
 #
 # Builds the binary from the repo under test, then creates a disposable
 # fixture:
@@ -34,6 +34,22 @@ export STRATUM_REPO EVIDENCE_DIR RUN_ID
 
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-$RUN_ID-XXXXXX")"
 export RUN_DIR
+
+# Each feature script sources this file and owns its fixture, so the scratch
+# directory is removed when that script exits: one run-all.sh pass leaves
+# nothing behind in /tmp. Executed directly (the hand-driving recipe in
+# SKILL.md) the fixture must outlive this process so env.sh stays usable, so
+# no trap is set. The pattern guard keeps the delete pointed at the mktemp
+# directory and nowhere else.
+cleanup() {
+  case "${RUN_DIR:-}" in
+    "${TMPDIR:-/tmp}"/stratum-verify-*) rm -rf -- "$RUN_DIR" ;;
+  esac
+}
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  trap cleanup EXIT
+fi
+
 export FIXTURE="$RUN_DIR/fixture"
 export FIXTURE_HOME="$RUN_DIR/home"
 export MARKER_DIR="$RUN_DIR/marker"

@@ -23,20 +23,22 @@ it holds the preconditions, the proof standard and the feature list.
 Run the whole pass:
 
 ```
-.pi/skills/verify-stratum/scripts/run-all.sh
+.agents/skills/verify-stratum/scripts/run-all.sh
 ```
 
 Run one feature:
 
 ```
-.pi/skills/verify-stratum/scripts/verify-plan-apply.sh
+.agents/skills/verify-stratum/scripts/verify-plan-apply.sh
 ```
 
 The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
-artifacts. There is nothing to install first and nothing to clean up
-after: the fixture lives in a `mktemp` directory and the operator's own
-`HOME` is never touched.
+artifacts. There is nothing to install first. The fixture lives in a
+`mktemp` directory that the feature scripts remove when they exit, so a
+full pass leaves nothing in `/tmp`; proof artifacts are the only thing
+that survives. The operator's own `HOME` is never touched: the harness
+redirects it to the fixture before the CLI runs.
 
 `scripts/harness.sh` sets the environment the feature scripts read:
 
@@ -53,7 +55,7 @@ To drive a command by hand with the same fixture, source the harness
 rather than running it, so the variables land in your shell:
 
 ```
-. .pi/skills/verify-stratum/scripts/harness.sh
+. .agents/skills/verify-stratum/scripts/harness.sh
 . "$RUN_DIR/env.sh"
 "$STRATUM_BIN" status "$FIXTURE"
 ```
@@ -62,7 +64,7 @@ rather than running it, so the variables land in your shell:
 that cannot source it can do:
 
 ```
-ENV_FILE=$(.pi/skills/verify-stratum/scripts/harness.sh | tail -1)
+ENV_FILE=$(.agents/skills/verify-stratum/scripts/harness.sh | tail -1)
 . "$ENV_FILE"
 ```
 

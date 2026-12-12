@@ -41,7 +41,7 @@ Module `github.com/tan-yong-sheng/stratum`.
   command templates. Capabilities are free-form names (ADR-009); validation
   checks only the ones the kit knows.
 - Tests live next to the code (`*_test.go`); the suite is
-  `go test ./...` (~920 tests).
+  `go test ./...` (994 tests in 11 packages).
 - **Shipped plugin files have a token budget: 5000 tokens (20000 bytes)
   max, 4000 tokens is the warning line.** Every file the kit ships
   (`config/origins/*/`, `config/components/*/`, `config/clients/*/`,
