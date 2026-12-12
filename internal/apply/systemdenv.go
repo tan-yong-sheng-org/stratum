@@ -343,25 +343,45 @@ func systemdInstallScript(units []systemdUnit) string {
 			if !u.restart {
 				continue
 			}
-			// A unit the component owns may not exist on this host: a
-			// component can offer an optional service, and the operator
-			// can turn it off per machine. Restarting a unit that was
-			// never installed fails, and treating that as a failed
-			// restart would leave the pending record set forever and
-			// warn on every apply about a unit nobody wanted.
+			// A unit the component owns may not be restartable on this
+			// host. A component can offer an optional service and the
+			// operator can turn it off per machine, so the unit may
+			// never have been installed. It may also be masked by the
+			// operator, or have a broken unit file.
 			//
-			// So the unit's load state is checked first. "not-found"
-			// means there is nothing to restart, and that is not a
-			// failure. A unit that exists but fails to restart is still
-			// a failure.
-			sb.WriteString("    if [ \"$(systemctl --user show --property=LoadState --value " + u.name + " 2>/dev/null)\" = \"not-found\" ]; then\n")
-			sb.WriteString("      echo \"[ok] " + u.name + " is not installed; nothing to restart\"\n")
-			sb.WriteString("    elif systemctl --user restart " + u.name + " >/dev/null 2>&1; then\n")
+			// Restarting any of those fails, and treating that as a
+			// failed restart would leave the pending record set forever
+			// and warn on every apply about a unit that can never
+			// restart.
+			//
+			// So the unit's load state decides. Only a state that
+			// means the unit exists as a real, startable unit is
+			// restarted at all: "loaded" and "transient". Every other
+			// state - not-found, masked, masked-runtime, bad-setting,
+			// error - describes a unit that cannot be activated, so
+			// there is nothing to restart and that is not a failure.
+			//
+			// The check is a positive list rather than a list of the
+			// bad states, so a state nobody has thought of yet is
+			// treated as "nothing to restart" instead of leaving a
+			// pending record that can never clear.
+			//
+			// A unit that CAN be restarted but fails to restart is
+			// still a failure, because the service keeps its old
+			// environment and the next apply has to retry it.
+			sb.WriteString("    case \"$(systemctl --user show --property=LoadState --value " + u.name + " 2>/dev/null)\" in\n")
+			sb.WriteString("      loaded|transient)\n")
+			sb.WriteString("    if systemctl --user restart " + u.name + " >/dev/null 2>&1; then\n")
 			sb.WriteString("      echo \"[ok] restarted " + u.name + "\"\n")
 			sb.WriteString("    else\n")
 			sb.WriteString("      failed=1\n")
 			sb.WriteString("      echo \"[warn] restart of " + u.name + " failed; the next apply retries it\" >&2\n")
 			sb.WriteString("    fi\n")
+			sb.WriteString("      ;;\n")
+			sb.WriteString("      *)\n")
+			sb.WriteString("        echo \"[ok] " + u.name + " cannot be restarted; nothing to restart\"\n")
+			sb.WriteString("        ;;\n")
+			sb.WriteString("    esac\n")
 		}
 		sb.WriteString("    if [ \"$failed\" = 1 ]; then\n")
 		sb.WriteString("      touch \"$HOME/" + kitLandingDir + "/" + kitSystemdRestartPending + "\"\n")
