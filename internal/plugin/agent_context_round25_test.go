@@ -13,17 +13,26 @@ import (
 // whole apply, leaving every later agent unconverged. The creation is now
 // reported as "ioerror": warn, record kept, apply continues.
 
-// TestAgentContextMergeReportsUncreatableAgentsMdDirectory covers it: the
-// agent's AGENTS.md is a link into a path whose parent component is an
-// occupied regular file, so the target stays inside the agent's tree (the
-// containment check passes) but its directory cannot be created.
-func TestAgentContextMergeReportsUncreatableAgentsMdDirectory(t *testing.T) {
-	f := newAgentContextFixture(t)
-	paths := f.pathsJSON(t, false)
-	if _, stderr, err := f.run(t, "install.sh", paths); err != nil {
-		t.Fatalf("install: %v\nstderr=%s", err, stderr)
-	}
+// plantUncreatableAgentsMd turns the agent's AGENTS.md into a link into a
+// path whose parent component is an occupied regular file, so the target
+// stays inside the agent's tree (the containment check passes) but its
+// directory cannot be created.
+//
+// The setup lives here so the two tests that need it cannot drift apart
+// when one of them is edited.
+func plantUncreatableAgentsMd(t *testing.T, f *agentContextFixture) string {
+	t.Helper()
 	agentsMD := filepath.Join(f.dotfiles, "AGENTS.md")
+	// The first install must have left a regular file here: the fixture
+	// asserts that, so a portable tree that stops shipping AGENTS.md fails
+	// at the setup rather than at the behaviour the test names.
+	info, err := os.Lstat(agentsMD)
+	if err != nil {
+		t.Fatalf("the install left no AGENTS.md: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("the install left a non-regular AGENTS.md: %v", info.Mode())
+	}
 	if err := os.Remove(agentsMD); err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +43,20 @@ func TestAgentContextMergeReportsUncreatableAgentsMdDirectory(t *testing.T) {
 	if err := os.Symlink(filepath.Join("sub", "AGENTS.md"), agentsMD); err != nil {
 		t.Fatal(err)
 	}
+	return agentsMD
+}
+
+// TestAgentContextMergeReportsUncreatableAgentsMdDirectory covers it: the
+// agent's AGENTS.md is a link into a path whose parent component is an
+// occupied regular file, so the target stays inside the agent's tree (the
+// containment check passes) but its directory cannot be created.
+func TestAgentContextMergeReportsUncreatableAgentsMdDirectory(t *testing.T) {
+	f := newAgentContextFixture(t)
+	paths := f.pathsJSON(t, false)
+	if _, stderr, err := f.run(t, "install.sh", paths); err != nil {
+		t.Fatalf("install: %v\nstderr=%s", err, stderr)
+	}
+	agentsMD := plantUncreatableAgentsMd(t, f)
 	stdout, stderr, err := f.run(t, "install.sh", paths)
 	if err != nil {
 		t.Fatalf("second install aborted on an uncreatable AGENTS.md directory: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)

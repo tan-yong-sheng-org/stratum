@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,16 +55,7 @@ func TestAgentContextUncreatableAgentsMdDoesNotStopLaterAgents(t *testing.T) {
 	// The first agent's AGENTS.md becomes a link to a path whose parent
 	// component is an occupied regular file: containment passes, but the
 	// directory cannot be created.
-	agentsMD := filepath.Join(first.dotfiles, "AGENTS.md")
-	if err := os.Remove(agentsMD); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(first.dotfiles, "sub"), []byte("mine\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join("sub", "AGENTS.md"), agentsMD); err != nil {
-		t.Fatal(err)
-	}
+	plantUncreatableAgentsMd(t, first)
 	stdout, stderr, err := first.run(t, "install.sh", paths)
 	if err != nil {
 		t.Fatalf("the uncreatable AGENTS.md aborted the whole apply: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
