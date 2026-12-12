@@ -488,6 +488,16 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 		return false, err
 	}
 
+	// Quota preflight (issue #87): refuse before create when the account
+	// is at its machine limit. Typed so the apply loop defers this
+	// machine and continues with the fleet. An origin without the
+	// usage verb skips this, exactly like the guard's list check.
+	if hasVerb(plugin.Verbs, "usage") {
+		if err := checkQuota(d, *m.Origin, inst.Type, script, env, name); err != nil {
+			return false, err
+		}
+	}
+
 	gate, err := acquireCreate(d, inst.Type)
 	if err != nil {
 		return false, err

@@ -172,6 +172,16 @@ func applyMachinesLoop(d *config.Doc, machines []string, byMachine map[string][]
 			deferred = append(deferred, name)
 			continue
 		}
+		if qe, ok := asQuota(err); ok {
+			// A quota refusal is a different fact from a cooldown:
+			// the account is full, not paused. The machine is
+			// deferred, but no cooldown record is written - the
+			// next run checks quota again. The deferral is
+			// reported at the end like a cooldown.
+			deferMachine(name, qe.Instance, time.Time{}, qe.Error())
+			deferred = append(deferred, name)
+			continue
+		}
 		return fmt.Errorf("machine %s: %w", name, err)
 	}
 	if len(deferred) > 0 {
