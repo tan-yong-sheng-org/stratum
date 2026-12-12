@@ -69,7 +69,17 @@ def merge_agents_md(dst, block, root):
         return "notafile"
     if not inside(resolved, root):
         return "skipped"
-    os.makedirs(os.path.dirname(resolved), exist_ok=True)
+    # The target's parent may not exist yet: an in-tree dangling link can
+    # point into a directory the tree does not have. Creating it is part of
+    # the write, so a failure here is reported like any other IO failure
+    # rather than escaping and aborting the whole apply - a path whose
+    # parent is an occupied regular file, or a read-only parent, must not
+    # leave every later agent unconverged.
+    try:
+        os.makedirs(os.path.dirname(resolved), exist_ok=True)
+    except OSError as e:
+        print(f"    [warn] {dst}: cannot create the directory for the merged AGENTS.md: {e}")
+        return "ioerror"
     existing = ""
     try:
         if os.path.exists(dst):

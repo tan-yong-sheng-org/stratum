@@ -187,6 +187,12 @@ outside-tree link may still hold it and keeps the record. The
 `notafile` check runs before the containment check for the same reason -
 a path can be both, and only the first answer that applies should win.
 
+A path that cannot be read, written, or have its parent directory created -
+a read-only parent, or an in-tree link whose target's parent is an occupied
+regular file - is reported `ioerror` rather than raised. The record is kept,
+because the file may still hold the block, and the apply continues: one
+unwritable path must not leave every later agent unconverged.
+
 The Python is three modules so that each stays small enough to read in one
 sitting: `agent_context_io` holds the path and file primitives (containment,
 atomic write, copy guard, receipt store), `agent_context_block` holds the
