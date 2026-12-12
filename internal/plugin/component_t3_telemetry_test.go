@@ -192,26 +192,104 @@ func runTelemetryWithHome(t *testing.T, home, value string) (string, string, err
 // The key stratum writes has to be a key the uninstall script removes,
 // or `stratum delete` would leave the flag behind on the host.
 func TestT3UninstallRemovesTheTelemetryKey(t *testing.T) {
-	path, err := filepath.Abs("../../config/components/t3/uninstall.sh")
+	// The removal path is driven for real: install writes the key into
+	// service.env and the ownership file, then "unset" removes it. A
+	// test that only greps the uninstall script for the ownership file
+	// passes even when the removal does nothing.
+	home, _, err := runTelemetry(t, "off")
 	if err != nil {
+		t.Fatalf("installing the telemetry flag failed: %v", err)
+	}
+	if !strings.Contains(serviceEnv(t, home), telemetryEnv) {
+		t.Fatalf("the flag was not written to service.env")
+	}
+
+	// "unset" is the removal path: it drops the key stratum owns.
+	cmd := exec.Command("bash", telemetryScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_TELEMETRY=unset",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("removing the telemetry flag failed: %v\n%s", err, out)
+	}
+	if got := serviceEnv(t, home); strings.Contains(got, telemetryEnv) {
+		t.Errorf("the telemetry key is still in service.env after the removal:\n%s", got)
+	}
+}
+
+// A telemetry key that is in service.env but NOT in the ownership file
+// was set by the operator. The fleet asked for telemetry off, and
+// silently leaving it on would report success for a privacy default
+// that is not in effect.
+func TestT3RefusesAnUnownedTelemetryKey(t *testing.T) {
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Skipf("the t3 uninstall script is not present: %v", err)
-	}
-	text := string(data)
-	// The uninstall script removes the keys listed in the ownership
-	// file, so the requirement is that it reads that file. The
-	// telemetry key is in it because the install script wrote it there.
-	if !strings.Contains(text, "rb-t3-service-env") {
-		t.Fatalf("the uninstall script does not read the ownership file:\n%s", text)
-	}
-	keys, err := os.ReadFile("../../config/components/t3/telemetry.sh")
-	if err != nil {
+	// The operator set the key themselves: present in service.env, and
+	// NOT in the ownership file.
+	serviceEnvPath := filepath.Join(t3dir, "service.env")
+	if err := os.WriteFile(serviceEnvPath, []byte(telemetryEnv+"=true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(keys), telemetryEnv) {
-		t.Errorf("the telemetry script does not name %s", telemetryEnv)
+
+	cmd := exec.Command("bash", telemetryScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_TELEMETRY=off",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the script accepted an unowned telemetry key and reported success:\n%s", out)
+	}
+	if !strings.Contains(string(out), telemetryEnv) {
+		t.Errorf("the failure does not name the key: %s", out)
+	}
+	// The operator's value must not be silently overwritten.
+	if got := serviceEnv(t, home); !strings.Contains(got, "true") {
+		t.Errorf("the operator's value was changed: %s", got)
+	}
+}
+
+// A service.env whose last line has no newline must not get the flag
+// glued onto it, or readServiceEnvironment never sees the flag and
+// telemetry stays on.
+func TestT3AppendsAfterANewlineLessFile(t *testing.T) {
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	serviceEnvPath := filepath.Join(t3dir, "service.env")
+	if err := os.WriteFile(serviceEnvPath, []byte("OPERATOR_VALUE=keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", telemetryScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_TELEMETRY=off",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the script failed: %v\n%s", err, out)
+	}
+	got := serviceEnv(t, home)
+	if !strings.Contains(got, "OPERATOR_VALUE=keep") {
+		t.Errorf("the operator's value was damaged:\n%s", got)
+	}
+	// The flag must start a line of its own: glued onto the operator's
+	// value it is part of that value and is never read.
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, telemetryEnv) && !strings.HasPrefix(line, telemetryEnv+"=") {
+			t.Errorf("the flag was glued onto another value:\n%s", got)
+		}
+	}
+	if !strings.Contains(got, "\n"+telemetryEnv+"=false") {
+		t.Errorf("the flag was not written on its own line:\n%s", got)
 	}
 }

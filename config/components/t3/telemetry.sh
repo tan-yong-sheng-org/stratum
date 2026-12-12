@@ -44,6 +44,10 @@ TELEMETRY_KEY="T3CODE_TELEMETRY_ENABLED"
 # ours to replace or to remove.
 set_owned() {
   local key="$1" value="$2"
+  # A service.env whose last line has no newline would get the key
+  # glued onto the operator's last value, and readServiceEnvironment
+  # would never see it. install.sh guards the same way.
+  ensure_trailing_newline "$SERVICE_ENV"
   if grep -qx "$key" "$SERVICE_ENV_KEYS" 2>/dev/null; then
     if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
       sed -i "s|^${key}=.*|${key}=${value}|" "$SERVICE_ENV"
@@ -54,12 +58,31 @@ set_owned() {
     return 0
   fi
   if [ -f "$SERVICE_ENV" ] && grep -q "^${key}=" "$SERVICE_ENV"; then
-    echo "    [..] $key already set in service.env, left as is"
-    return 0
+    # The key is in service.env but not in the keys file, so the
+    # operator set it. Reporting success here would leave telemetry
+    # ON while the log says the fleet owns it. Say what was found and
+    # what was asked for, and let the operator decide.
+    local found
+    found="$(grep -m1 "^${key}=" "$SERVICE_ENV" | cut -d= -f2- || true)"
+    echo "    [!!] $key is already set in service.env to '$found' and is not owned by stratum;"
+    echo "         the fleet asked for '$value'. Fix service.env by hand, or remove the key"
+    echo "         and re-apply to let stratum own it."
+    return 1
   fi
   printf '%s=%s\n' "$key" "$value" >> "$SERVICE_ENV"
   printf '%s\n' "$key" >> "$SERVICE_ENV_KEYS"
   echo "    [OK] $key=$value in service.env"
+}
+
+# ensure_trailing_newline makes sure a file ends with a newline, so an
+# append cannot be glued onto its last line.
+ensure_trailing_newline() {
+  local file="$1"
+  [ -f "$file" ] || return 0
+  [ -s "$file" ] || return 0
+  if [ "$(tail -c 1 "$file" | wc -l)" -eq 0 ]; then
+    printf '\n' >> "$file"
+  fi
 }
 
 # remove_owned drops a key this kit owns. A key the operator set is
