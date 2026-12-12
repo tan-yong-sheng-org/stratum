@@ -82,6 +82,30 @@ func Live(d *config.Doc, host string) (*Report, error) {
 		}
 		r.Machines[idx].settle()
 	}
+
+	// Agent config drift: portable paths hashed on each machine and
+	// compared across the fleet. Machine-local paths are excluded by the
+	// agent contract.
+	agentDrift, err := CheckAgentConfigDrift(d, host)
+	if err != nil {
+		r.Problems = append(r.Problems, "agent config drift: "+err.Error())
+	} else if agentDrift.Has() {
+		for _, f := range agentDrift.Findings {
+			if !f.Match {
+				r.Problems = append(r.Problems, fmt.Sprintf("%s: agent %s config drift on %s", f.Machine, f.Agent, f.Path))
+			}
+		}
+		// Add drift lines to each machine's notes.
+		for i := range r.Machines {
+			for _, f := range agentDrift.Findings {
+				if f.Machine == r.Machines[i].Name && !f.Match {
+					r.Machines[i].Notes = append(r.Machines[i].Notes,
+						fmt.Sprintf("agent %s drift: %s", f.Agent, f.Path))
+				}
+			}
+		}
+	}
+
 	r.Summary, r.Next = statusSummary(r.Machines)
 	return r, nil
 }

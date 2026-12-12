@@ -153,6 +153,19 @@ type AgentContract struct {
 	// covers the whole tree (skills, rules, MCP config), so pointing at one
 	// file would understate the gap.
 	ClientHome string `toml:"client_home"`
+
+	// PortablePaths are the agent config paths that should match across
+	// the fleet. They are relative to the agent's config_dir (or absolute
+	// when they start with / or ~). A status check hashes each path on
+	// every machine and reports drift when hashes differ.
+	//
+	// Machine-local state (sessions, project trust, credentials, runtime
+	// paths) belongs in MachineLocalPaths, not here.
+	PortablePaths []string `toml:"portable_paths"`
+
+	// MachineLocalPaths are the agent config paths that are expected to
+	// differ per machine. They are excluded from drift verdicts.
+	MachineLocalPaths []string `toml:"machine_local_paths"`
 }
 
 // IsolatesHome reports whether the agent contract declares a separate

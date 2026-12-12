@@ -58,6 +58,16 @@ mcp_login = "codex mcp login {name} --no-browser"
 mcp_list = "codex mcp list --json"
 capabilities = ["route", "packages", "mcp"]
 
+portable_paths = [
+  "config.toml",
+  "AGENTS.md",
+]
+machine_local_paths = [
+  "sessions/",
+  "history/",
+  "log/",
+]
+
 [config]
 # The release channel the installer tracks. "latest" follows the newest
 # stable release; a pinned version installs exactly that.

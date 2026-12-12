@@ -55,6 +55,21 @@ mcp_login = "pi mcp login {name}"
 mcp_list = "pi mcp list --json"
 capabilities = ["route", "packages", "extensions", "dotfiles", "skills", "mcp", "hooks"]
 
+# Portable config paths that should match across the fleet. Relative to
+# config_dir unless they start with / or ~. Sessions, projects, and other
+# machine-local state are excluded.
+portable_paths = [
+  "config.json",
+  "AGENTS.md",
+  "skills/",
+  "extensions/",
+]
+machine_local_paths = [
+  "sessions/",
+  "projects/",
+  "history/",
+]
+
 [config]
 # No knobs: the installer is https://pi.dev/install.sh (managed install,
 # always latest). package_manager/package existed for the old npm/bun
