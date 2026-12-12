@@ -89,18 +89,22 @@ func Live(d *config.Doc, host string) (*Report, error) {
 	agentDrift, err := CheckAgentConfigDrift(d, host)
 	if err != nil {
 		r.Problems = append(r.Problems, "agent config drift: "+err.Error())
-	} else if agentDrift.Has() {
+	} else if agentDrift.Drifted() {
 		for _, f := range agentDrift.Findings {
-			if !f.Match {
-				r.Problems = append(r.Problems, fmt.Sprintf("%s: agent %s config drift on %s", f.Machine, f.Agent, f.Path))
+			if f.State == AgentConfigMatch {
+				continue
 			}
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: agent %s config %s on %s",
+				f.Machine, f.Agent, f.State, f.Path))
 		}
-		// Add drift lines to each machine's notes.
+		// Add the per-path verdicts to each machine's notes, so the machine
+		// row says which path drifted or is missing instead of only that
+		// something did.
 		for i := range r.Machines {
 			for _, f := range agentDrift.Findings {
-				if f.Machine == r.Machines[i].Name && !f.Match {
+				if f.Machine == r.Machines[i].Name && f.State != AgentConfigMatch {
 					r.Machines[i].Notes = append(r.Machines[i].Notes,
-						fmt.Sprintf("agent %s drift: %s", f.Agent, f.Path))
+						fmt.Sprintf("agent %s %s: %s", f.Agent, f.State, f.Path))
 				}
 			}
 		}
