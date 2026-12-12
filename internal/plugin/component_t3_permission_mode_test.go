@@ -152,3 +152,184 @@ func TestPermissionModeUnsetRemovesOwnedKey(t *testing.T) {
 		t.Fatalf("unset removed an unrelated key: %v", settings)
 	}
 }
+
+// An unreadable settings.json must never be replaced with a document
+// holding only the mode. The operator's providerInstances, projects and
+// other keys live in that file; overwriting it destroys them.
+func TestPermissionModeRefusesToClobberAnUnreadableSettingsFile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"not json", "{ this is not json"},
+		{"not an object", `["a", "list"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t3dir := filepath.Join(home, ".t3", "userdata")
+			if err := os.MkdirAll(t3dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			settingsPath := filepath.Join(t3dir, "settings.json")
+			if err := os.WriteFile(settingsPath, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", permissionModeScript(t))
+			cmd.Env = []string{
+				"HOME=" + home,
+				"PATH=" + os.Getenv("PATH"),
+				"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=approval-required",
+			}
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("the script accepted an unusable settings.json and reported success:\n%s", out)
+			}
+			data, readErr := os.ReadFile(settingsPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(data) != tc.content {
+				t.Fatalf("the operator's settings.json was overwritten:\n%s", data)
+			}
+		})
+	}
+}
+
+// A settings.json the operator cannot read (EACCES) must also be left
+// alone rather than replaced.
+func TestPermissionModeRefusesToClobberAnUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions, so EACCES cannot be produced")
+	}
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3", "userdata")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(t3dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"projects":["keep"]}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=approval-required",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the script accepted an unreadable settings.json and reported success:\n%s", out)
+	}
+	// The file is unreadable, so check that it was not replaced by
+	// looking at its size: the original was 21 bytes, a replacement
+	// holding only the mode would be shorter and would be readable.
+	info, statErr := os.Stat(settingsPath)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Size() != int64(len(`{"projects":["keep"]}`)) {
+		t.Fatalf("the operator's settings.json was overwritten: it is now %d bytes", info.Size())
+	}
+}
+
+// The settings directory is best-effort: install.sh warns and continues
+// when it cannot create it. The permission mode must not turn that
+// warning into a failed install.
+func TestPermissionModeToleratesAMissingSettingsDirectory(t *testing.T) {
+	home := t.TempDir()
+	// No .t3/userdata directory at all.
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=approval-required",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("permission-mode.sh aborted on a missing settings directory: %v\n%s", err, out)
+	}
+}
+
+// The only thing that makes the permission mode apply on a provisioned
+// machine is the invocation in install.sh. Every other test spawns
+// permission-mode.sh directly, so deleting the wiring would leave them
+// all green while the mode never applies. This test takes the
+// invocation out of install.sh and runs it, so the wiring itself is
+// falsifiable - including the settings-directory hand-off.
+func TestInstallScriptWiresThePermissionMode(t *testing.T) {
+	installPath, err := filepath.Abs("../../config/components/t3/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(installPath)
+	if err != nil {
+		t.Skipf("the t3 install script is not present: %v", err)
+	}
+	lines := strings.Split(string(data), "\n")
+
+	// Find the line that runs permission-mode.sh, then walk back over
+	// the continuation lines of the same command so the extracted block
+	// is the whole invocation.
+	callIdx := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		// The invocation runs the script; a comment mentioning it does
+		// not count.
+		if strings.HasPrefix(trimmed, "bash ") && strings.Contains(trimmed, "permission-mode.sh") {
+			callIdx = i
+			break
+		}
+	}
+	if callIdx < 0 {
+		t.Fatalf("install.sh never calls permission-mode.sh")
+	}
+	start := callIdx
+	for start > 0 && strings.HasSuffix(strings.TrimSpace(lines[start-1]), "\\") {
+		start--
+	}
+	block := strings.Join(lines[start:callIdx+1], "\n")
+
+	// The hand-off of the settings directory has to be part of it.
+	if !strings.Contains(block, "STRATUM_T3_SETTINGS_DIR") {
+		t.Fatalf("install.sh does not hand the settings directory to permission-mode.sh:\n%s", block)
+	}
+
+	// Run the invocation as install.sh writes it, against a settings
+	// directory that is NOT under $HOME/.t3 - that is what proves the
+	// hand-off works and is not just the default path.
+	home := t.TempDir()
+	settingsDir := filepath.Join(home, "elsewhere", "userdata")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scriptDir := filepath.Dir(installPath)
+	cmd := exec.Command("bash", "-c", block)
+	// The script's own directory lookup resolves against the working
+	// directory, so the real permission-mode.sh is the one that runs.
+	cmd.Dir = scriptDir
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		// install.sh computes the settings directory and hands it to
+		// the script; STRATUM_T3_SETTINGS_DIR is deliberately NOT set
+		// here, so the hand-off in the extracted block is what carries
+		// the directory across.
+		"SETTINGS_DIR=" + settingsDir,
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=approval-required",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the invocation taken from install.sh failed: %v\n%s", err, out)
+	}
+	settings, err := os.ReadFile(filepath.Join(settingsDir, "settings.json"))
+	if err != nil {
+		t.Fatalf("the invocation did not write settings.json: %v\n%s", err, out)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(settings, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc[runtimeModeKey] != "approval-required" {
+		t.Fatalf("the mode was not applied through the install.sh wiring: %v", doc)
+	}
+}

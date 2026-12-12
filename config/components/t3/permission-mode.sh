@@ -59,7 +59,12 @@ if [ ! -d "$SETTINGS_DIR" ]; then
     echo "    [..] no settings.json on this host; upstream's default applies"
     exit 0
   fi
-  fail "settings directory $SETTINGS_DIR does not exist; the t3 server has not been installed on this host yet"
+  # The server is not installed here. That is not an error the fleet
+  # should abort on - install.sh creates this directory best-effort and
+  # warns, so refusing here turns a warning into a failed install on
+  # exactly the hosts where the directory could not be created.
+  echo "    [..] no settings directory $SETTINGS_DIR on this host; the server's default permission mode applies"
+  exit 0
 fi
 
 python3 - "$SETTINGS" "$mode" "$RUNTIME_MODE_KEY" <<'PY'
@@ -71,9 +76,13 @@ try:
     with open(path) as fh:
         settings = json.load(fh)
     if not isinstance(settings, dict):
-        settings = {}
-except (OSError, ValueError):
+        sys.exit(f"    [FAIL] {path} is not a JSON object; refusing to overwrite it")
+except FileNotFoundError:
     settings = {}
+except OSError as exc:
+    sys.exit(f"    [FAIL] cannot read {path}: {exc}; refusing to overwrite it")
+except ValueError as exc:
+    sys.exit(f"    [FAIL] {path} is not valid JSON: {exc}; refusing to overwrite it")
 
 changed = False
 if mode == "unset":
