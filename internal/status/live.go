@@ -39,6 +39,7 @@ func Live(d *config.Doc, host string) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	failed := make(map[string]bool)
 	for _, name := range machines {
 		idx := rowIndex(r.Machines, name)
 		if idx < 0 {
@@ -56,6 +57,7 @@ func Live(d *config.Doc, host string) (*Report, error) {
 			r.Machines[idx].Notes = append(r.Machines[idx].Notes, "live: "+err.Error())
 			r.Machines[idx].State = StateFailed
 			r.Machines[idx].settle()
+			failed[name] = true
 			continue
 		}
 		r.Machines[idx].Probes = probes
@@ -86,10 +88,13 @@ func Live(d *config.Doc, host string) (*Report, error) {
 	// Agent config drift: portable paths hashed on each machine and
 	// compared across the fleet. Machine-local paths are excluded by the
 	// agent contract.
-	agentDrift, err := CheckAgentConfigDrift(d, host)
+	agentDrift, err := checkAgentConfigDrift(d, host, failed)
 	if err != nil {
 		r.Problems = append(r.Problems, "agent config drift: "+err.Error())
-	} else if agentDrift.Drifted() {
+	} else {
+		r.Problems = append(r.Problems, agentDrift.Problems...)
+	}
+	if err == nil && agentDrift.Drifted() {
 		for _, f := range agentDrift.Findings {
 			if f.State == AgentConfigMatch {
 				continue

@@ -1,11 +1,18 @@
 package status
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
+
+// hash64 returns a sha256-shaped digest for tests, so the parser's
+// validation accepts it.
+func hash64(c string) string { return strings.Repeat(c, 64) }
 
 // TestAgentConfigDriftEmpty verifies that an agent with no portable paths
 // produces no findings.
@@ -25,21 +32,23 @@ func TestAgentConfigDriftEmpty(t *testing.T) {
 	}
 }
 
-// TestAgentConfigDriftLines verifies the report renders every state.
+// TestAgentConfigDriftLines verifies the report renders every state, and
+// names the machine so two machines cannot render the same line.
 func TestAgentConfigDriftLines(t *testing.T) {
 	r := &AgentConfigReport{
 		Findings: []AgentConfigFinding{
-			{Machine: "box", Agent: "pi", Path: "config.json", Hash: "abc", Reference: "abc", State: AgentConfigMatch},
-			{Machine: "box2", Agent: "pi", Path: "config.json", Hash: "def", Reference: "abc", State: AgentConfigDrift},
+			{Machine: "box", Agent: "pi", Path: "config.json", Hash: hash64("a"), Reference: hash64("a"), State: AgentConfigMatch},
+			{Machine: "box2", Agent: "pi", Path: "config.json", Hash: hash64("b"), Reference: hash64("a"), State: AgentConfigDrift},
 			{Machine: "box3", Agent: "pi", Path: "skills", State: AgentConfigMissing},
 		},
+		Problems: []string{"box4: agent pi config not hashed: exit 1"},
 	}
 	lines := r.Lines()
-	if len(lines) != 3 {
-		t.Fatalf("expected 3 lines, got %d", len(lines))
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 lines, got %d", len(lines))
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"match", "DRIFT", "MISSING", "!= abc"} {
+	for _, want := range []string{"box", "box2", "box3", "match", "DRIFT", "MISSING", "!= " + hash64("a"), "not hashed"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("lines missing %q:\n%s", want, joined)
 		}
@@ -52,9 +61,9 @@ func TestAgentConfigDriftLines(t *testing.T) {
 func TestEvaluateAgentConfigStates(t *testing.T) {
 	paths := []string{"config.json", "skills"}
 	machines := []agentConfigMachine{
-		{Name: "a", Hashes: map[string]string{"config.json": "h1", "skills": "s1"}},
-		{Name: "b", Hashes: map[string]string{"config.json": "h1", "skills": "s2"}},
-		{Name: "c", Hashes: map[string]string{"config.json": "h1"}}, // skills missing
+		{Name: "a", Hashes: map[string]string{"config.json": hash64("a"), "skills": hash64("s")}},
+		{Name: "b", Hashes: map[string]string{"config.json": hash64("a"), "skills": hash64("t")}},
+		{Name: "c", Hashes: map[string]string{"config.json": hash64("a")}}, // skills missing
 	}
 
 	got := evaluateAgentConfig("pi", paths, machines)
@@ -94,7 +103,7 @@ func TestEvaluateAgentConfigStates(t *testing.T) {
 func TestEvaluateAgentConfigMissingIsAFinding(t *testing.T) {
 	paths := []string{"config.json"}
 	machines := []agentConfigMachine{
-		{Name: "has", Hashes: map[string]string{"config.json": "h1"}},
+		{Name: "has", Hashes: map[string]string{"config.json": hash64("a")}},
 		{Name: "lacks", Hashes: map[string]string{}},
 	}
 
@@ -115,8 +124,8 @@ func TestEvaluateAgentConfigMissingIsAFinding(t *testing.T) {
 	if missing.State != AgentConfigMissing {
 		t.Errorf("state = %s, want missing", missing.State)
 	}
-	if missing.Reference != "h1" {
-		t.Errorf("reference = %q, want h1", missing.Reference)
+	if missing.Reference != hash64("a") {
+		t.Errorf("reference = %q, want %q", missing.Reference, hash64("a"))
 	}
 }
 
@@ -125,20 +134,20 @@ func TestEvaluateAgentConfigMissingIsAFinding(t *testing.T) {
 // verdict must not depend on map iteration order.
 func TestEvaluateAgentConfigNoMajority(t *testing.T) {
 	paths := []string{"config.json"}
+	machines := func() []agentConfigMachine {
+		return []agentConfigMachine{
+			{Name: "a", Hashes: map[string]string{"config.json": hash64("a")}},
+			{Name: "b", Hashes: map[string]string{"config.json": hash64("b")}},
+		}
+	}
 
-	first := evaluateAgentConfig("pi", paths, []agentConfigMachine{
-		{Name: "a", Hashes: map[string]string{"config.json": "h1"}},
-		{Name: "b", Hashes: map[string]string{"config.json": "h2"}},
-	})
-
-	// Run it many times: a reference picked by map order would flip.
+	first := evaluateAgentConfig("pi", paths, machines())
 	for i := 0; i < 200; i++ {
-		got := evaluateAgentConfig("pi", paths, []agentConfigMachine{
-			{Name: "a", Hashes: map[string]string{"config.json": "h1"}},
-			{Name: "b", Hashes: map[string]string{"config.json": "h2"}},
-		})
-		if got[0].Reference != first[0].Reference || got[1].Reference != first[1].Reference {
-			t.Fatalf("reference changed between runs: %q then %q", first[0].Reference, got[0].Reference)
+		got := evaluateAgentConfig("pi", paths, machines())
+		for j := range got {
+			if got[j].Reference != first[j].Reference || got[j].State != first[j].State {
+				t.Fatalf("verdict changed between runs: %+v then %+v", first[j], got[j])
+			}
 		}
 	}
 
@@ -156,19 +165,20 @@ func TestEvaluateAgentConfigNoMajority(t *testing.T) {
 func TestEvaluateAgentConfigMajority(t *testing.T) {
 	paths := []string{"config.json"}
 	machines := []agentConfigMachine{
-		{Name: "a", Hashes: map[string]string{"config.json": "h1"}},
-		{Name: "b", Hashes: map[string]string{"config.json": "h1"}},
-		{Name: "c", Hashes: map[string]string{"config.json": "h2"}},
+		{Name: "a", Hashes: map[string]string{"config.json": hash64("a")}},
+		{Name: "b", Hashes: map[string]string{"config.json": hash64("a")}},
+		{Name: "c", Hashes: map[string]string{"config.json": hash64("b")}},
 	}
 
 	got := evaluateAgentConfig("pi", paths, machines)
 	for _, f := range got {
-		if f.Reference != "h1" {
-			t.Fatalf("%s reference = %q, want h1", f.Machine, f.Reference)
+		if f.Reference != hash64("a") {
+			t.Fatalf("%s reference = %q, want %q", f.Machine, f.Reference, hash64("a"))
 		}
 	}
-	if got[2].State != AgentConfigDrift || got[0].State != AgentConfigMatch {
-		t.Errorf("states = %s/%s/%s, want match/match/drift", got[0].State, got[1].State, got[2].State)
+	if got[0].State != AgentConfigMatch || got[2].State != AgentConfigDrift {
+		t.Errorf("states = %s/%s/%s, want match/match/drift",
+			got[0].State, got[1].State, got[2].State)
 	}
 }
 
@@ -212,14 +222,87 @@ func TestAgentConfigHashScriptOmitsMachineLocalPaths(t *testing.T) {
 	}
 }
 
-// TestParseAgentConfigOutput keeps a missing path as an empty hash so the
-// comparison can report it.
-func TestParseAgentConfigOutput(t *testing.T) {
-	out := "config.json\tabc123\nskills\tMISSING\n\n"
-	got := parseAgentConfigOutput(out)
+// TestAgentConfigHashScriptExpandsHome: shellEscape would single-quote
+// $HOME and every tilde path would read as missing. The script must emit
+// the variable unquoted and quote only the remainder.
+func TestAgentConfigHashScriptExpandsHome(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:     "~/.pi/agent",
+		PortablePaths: []string{"~/dotfiles", "config.json"},
+	}
 
-	if got["config.json"] != "abc123" {
-		t.Errorf("config.json = %q, want abc123", got["config.json"])
+	script := agentConfigHashScript(agent)
+	if !strings.Contains(script, `"$HOME"'/dotfiles'`) {
+		t.Errorf("tilde path is not emitted with an expandable $HOME:\n%s", script)
+	}
+	if strings.Contains(script, `'$HOME/`) {
+		t.Errorf("$HOME is inside single quotes and will not expand:\n%s", script)
+	}
+}
+
+// TestRemotePathExpr covers the forms a declared path can take.
+func TestRemotePathExpr(t *testing.T) {
+	cases := map[string]string{
+		"~":            `"$HOME"`,
+		"~/dotfiles":   `"$HOME"'/dotfiles'`,
+		"$HOME/skills": `"$HOME"'/skills'`,
+		"/etc/stratum": `'/etc/stratum'`,
+		"a b/c'd":      `'a b/c'\''d'`,
+	}
+	for in, want := range cases {
+		if got := remotePathExpr(in); got != want {
+			t.Errorf("remotePathExpr(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestAgentConfigHashScriptHashesDirectoriesRelative: hashing absolute
+// paths makes the same content under two home directories look like drift.
+func TestAgentConfigHashScriptHashesDirectoriesRelative(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:     "~/.pi/agent",
+		PortablePaths: []string{"skills"},
+	}
+
+	script := agentConfigHashScript(agent)
+	if !strings.Contains(script, "find . -type f") {
+		t.Errorf("directory is not hashed relative to itself:\n%s", script)
+	}
+}
+
+// TestAgentConfigHashScriptEscapesLabel: the declared path is printed as
+// the output label, so it must be quoted. A path with a quote or a dollar
+// sign must not be able to break out and run as shell.
+func TestAgentConfigHashScriptEscapesLabel(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:     "~/.pi/agent",
+		PortablePaths: []string{"weird\"name", "cost$HOME"},
+	}
+
+	script := agentConfigHashScript(agent)
+	if strings.Contains(script, `printf '%s\t%s\n' weird`) {
+		t.Errorf("label is interpolated unquoted:\n%s", script)
+	}
+	if !strings.Contains(script, `'weird"name'`) || !strings.Contains(script, `'cost$HOME'`) {
+		t.Errorf("labels are not single-quoted:\n%s", script)
+	}
+}
+
+// TestParseAgentConfigOutput keeps a missing path as an empty hash and
+// drops anything that is not a sha256 digest, so a stray line cannot
+// become a finding's hash.
+func TestParseAgentConfigOutput(t *testing.T) {
+	out := strings.Join([]string{
+		"config.json\t" + hash64("a"),
+		"skills\tMISSING",
+		"noise\tnot-a-hash",
+		"short\tabc123",
+		"",
+	}, "\n")
+
+	got := parseAgentConfigOutput(out)
+	if got["config.json"] != hash64("a") {
+		t.Errorf("config.json = %q, want %q", got["config.json"], hash64("a"))
 	}
 	hash, ok := got["skills"]
 	if !ok {
@@ -227,5 +310,57 @@ func TestParseAgentConfigOutput(t *testing.T) {
 	}
 	if hash != "" {
 		t.Errorf("skills hash = %q, want empty", hash)
+	}
+	if _, ok := got["noise"]; ok {
+		t.Error("non-hash line was kept")
+	}
+	if _, ok := got["short"]; ok {
+		t.Error("short hash was kept")
+	}
+}
+
+// TestAgentConfigHashScriptIsLocationIndependent is the proof the review
+// asked for: a directory's hash must depend on its contents, not on where
+// the directory lives. Two identical trees under different homes must hash
+// the same, and changing one file must change the hash.
+func TestAgentConfigHashScriptIsLocationIndependent(t *testing.T) {
+	hashFor := func(home string) string {
+		t.Helper()
+		agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
+		script := agentConfigHashScript(agent)
+		cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("script failed for %s: %v\n%s", home, err, out)
+		}
+		got := parseAgentConfigOutput(string(out))
+		if got["skills"] == "" {
+			t.Fatalf("skills not hashed for %s: %q", home, out)
+		}
+		return got["skills"]
+	}
+
+	homeA := t.TempDir()
+	homeB := t.TempDir()
+	for _, home := range []string{homeA, homeB} {
+		dir := filepath.Join(home, ".pi", "agent", "skills")
+		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sub", "a.md"), []byte("hello\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a, b := hashFor(homeA), hashFor(homeB)
+	if a != b {
+		t.Fatalf("identical trees hashed differently: %s vs %s", a, b)
+	}
+
+	if err := os.WriteFile(filepath.Join(homeB, ".pi", "agent", "skills", "sub", "a.md"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := hashFor(homeB); c == a {
+		t.Fatalf("changing a file did not change the hash: %s", c)
 	}
 }

@@ -11,8 +11,8 @@
 // a consequence of being left out of the list.
 //
 // The comparison is split from the probing so it can be tested without a
-// machine: probeAgentConfig produces the hashes, evaluateAgentConfig
-// turns them into per-machine findings.
+// machine: agentConfigHashScript and parseAgentConfigOutput handle the
+// remote side, evaluateAgentConfig turns the hashes into findings.
 
 package status
 
@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -58,6 +59,10 @@ type AgentConfigFinding struct {
 // AgentConfigReport is everything agent config drift found.
 type AgentConfigReport struct {
 	Findings []AgentConfigFinding
+	// Problems are machines or agents that could not be hashed at all. They
+	// are not drift - nothing was compared - but they must not be silent
+	// either, or an unreachable fleet reads as a clean one.
+	Problems []string
 }
 
 // Has reports whether any finding at all was produced.
@@ -74,18 +79,24 @@ func (r *AgentConfigReport) Drifted() bool {
 	return false
 }
 
-// Lines renders the drift report as human-readable lines.
+// Lines renders the report as human-readable lines, one per finding. The
+// machine is always named: two machines with the same agent and path
+// otherwise render identically.
 func (r *AgentConfigReport) Lines() []string {
 	var out []string
 	for _, f := range r.Findings {
 		switch f.State {
 		case AgentConfigMissing:
-			out = append(out, fmt.Sprintf("  %-12s %-30s %-10s -", f.Agent, f.Path, "MISSING"))
+			out = append(out, fmt.Sprintf("  %-10s %-12s %-30s %-10s -", f.Machine, f.Agent, f.Path, "MISSING"))
 		case AgentConfigMatch:
-			out = append(out, fmt.Sprintf("  %-12s %-30s %-10s %s", f.Agent, f.Path, "match", f.Hash))
+			out = append(out, fmt.Sprintf("  %-10s %-12s %-30s %-10s %s", f.Machine, f.Agent, f.Path, "match", f.Hash))
 		default:
-			out = append(out, fmt.Sprintf("  %-12s %-30s %-10s %s %s", f.Agent, f.Path, "DRIFT", f.Hash, f.referenceNote()))
+			out = append(out, fmt.Sprintf("  %-10s %-12s %-30s %-10s %s %s",
+				f.Machine, f.Agent, f.Path, "DRIFT", f.Hash, f.referenceNote()))
 		}
+	}
+	for _, p := range r.Problems {
+		out = append(out, "  "+p)
 	}
 	return out
 }
@@ -123,13 +134,29 @@ func agentConfigPortablePaths(agent *config.AgentContract) []string {
 // normalizeAgentPath makes two spellings of the same declared path compare
 // equal: "skills" and "skills/", "~/.pi/agent/skills" and its clean form.
 func normalizeAgentPath(p string) string {
-	return filepath.Clean(strings.TrimSuffix(strings.TrimSpace(p), "/"))
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Clean(strings.TrimSuffix(p, "/")))
 }
 
 // agentConfigHashScript builds the remote shell script that hashes one
 // agent's portable paths. Each line it prints is "<declared path>\t<hash>"
 // for a path the machine has, and "<declared path>\tMISSING" for one it
 // does not: absence is a result, not an omission.
+//
+// Three things the script has to get right:
+//
+//   - $HOME must expand. The path is emitted as "$HOME" followed by a
+//     single-quoted remainder, because shellEscape alone would quote the
+//     variable and every tilde path would read as missing.
+//   - A directory is hashed relative to itself, so the same content under
+//     two different home directories hashes the same. Hashing absolute
+//     paths would report drift that is only the machines' layout.
+//   - The declared path is printed through printf with an escaped label,
+//     so a path containing a quote or a dollar sign cannot break out of the
+//     quoting and run as shell on the target.
 func agentConfigHashScript(agent *config.AgentContract) string {
 	paths := agentConfigPortablePaths(agent)
 	if len(paths) == 0 {
@@ -139,24 +166,55 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 	var script strings.Builder
 	script.WriteString("set -e\n")
 	for _, p := range paths {
-		// Resolve ~ to $HOME on the remote machine, and a relative path
-		// against the agent's config dir.
-		remote := strings.ReplaceAll(p, "~", "$HOME")
-		if !filepath.IsAbs(remote) && !strings.HasPrefix(remote, "$") {
-			remote = strings.ReplaceAll(filepath.Join(agent.ConfigDir, p), "~", "$HOME")
-		}
-		escaped := shellEscape(remote)
+		expr := remotePathExpr(agentRemotePath(agent, p))
+		label := shellEscape(p)
 		script.WriteString(fmt.Sprintf(
-			`if [ -d %s ]; then h=$(find %s -type f -exec sha256sum {} + 2>/dev/null | sort | sha256sum | cut -d' ' -f1); echo -e "%s\t$h"; elif [ -f %s ]; then h=$(sha256sum %s | cut -d' ' -f1); echo -e "%s\t$h"; else echo -e "%s\tMISSING"; fi
+			`if [ -d %s ]; then h=$(cd %s && find . -type f -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1) || h=""; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sha256sum %s | cut -d' ' -f1); printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
 `,
-			escaped, escaped, p, escaped, escaped, p, p,
+			expr, expr, label, expr, expr, label, label,
 		))
 	}
 	return script.String()
 }
 
+// agentRemotePath resolves a declared path against the agent's config dir
+// when it is relative, leaving ~ and $HOME forms alone for the shell to
+// expand.
+func agentRemotePath(agent *config.AgentContract, p string) string {
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "~/") || p == "~" ||
+		strings.HasPrefix(p, "$") {
+		return p
+	}
+	return filepath.Join(agent.ConfigDir, p)
+}
+
+// remotePathExpr renders a path for the remote shell: a leading ~ or $HOME
+// stays expandable, everything else is single-quoted.
+func remotePathExpr(p string) string {
+	rest := p
+	for _, prefix := range []string{"~/", "$HOME/"} {
+		if strings.HasPrefix(rest, prefix) {
+			rest = strings.TrimPrefix(rest, prefix)
+			if rest == "" {
+				return `"$HOME"`
+			}
+			return `"$HOME"` + shellEscape("/"+rest)
+		}
+	}
+	if rest == "~" || rest == "$HOME" {
+		return `"$HOME"`
+	}
+	return shellEscape(rest)
+}
+
+// agentConfigHashPattern is the only hash shape the remote script produces.
+// Anything else on the stream is not a hash and is dropped rather than
+// reported as one.
+var agentConfigHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // parseAgentConfigOutput reads the script's lines into path -> hash. A
-// missing path is kept with an empty hash, so the comparison can report it.
+// missing path is kept with an empty hash, so the comparison can report it;
+// a line whose hash is neither MISSING nor a sha256 digest is ignored.
 func parseAgentConfigOutput(out string) map[string]string {
 	result := make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -165,10 +223,12 @@ func parseAgentConfigOutput(out string) map[string]string {
 			continue
 		}
 		hash = strings.TrimSpace(hash)
-		if hash == "MISSING" {
-			hash = ""
+		switch {
+		case hash == "MISSING":
+			result[path] = ""
+		case agentConfigHashPattern.MatchString(hash):
+			result[path] = hash
 		}
-		result[path] = hash
 	}
 	return result
 }
@@ -261,6 +321,14 @@ func agentConfigReference(hashes []string) string {
 // machines. It is a live check: it runs commands on each machine via the
 // origin's exec verb.
 func CheckAgentConfigDrift(d *config.Doc, host string) (*AgentConfigReport, error) {
+	return checkAgentConfigDrift(d, host, nil)
+}
+
+// checkAgentConfigDrift is CheckAgentConfigDrift with a set of machines to
+// leave out. Live passes the machines whose probe already failed: hashing
+// them again would spend the origin timeout per agent on a host known to be
+// down, and stall the report for every healthy machine behind it.
+func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*AgentConfigReport, error) {
 	r := &AgentConfigReport{}
 	machines, err := selectedMachines(d, host)
 	if err != nil {
@@ -268,16 +336,19 @@ func CheckAgentConfigDrift(d *config.Doc, host string) (*AgentConfigReport, erro
 	}
 
 	// Collect hashes per machine per agent. A machine that cannot be
-	// probed is left out of the comparison: the live probe already
-	// reports reachability, and a broken connection is not config drift.
-	type agentMachines struct {
+	// probed is recorded as a problem rather than dropped: an unhashable
+	// fleet must not read as a clean one.
+	type agentGroup struct {
 		paths    []string
 		machines []agentConfigMachine
 	}
-	byAgent := make(map[string]*agentMachines)
+	byAgent := make(map[string]*agentGroup)
 	order := make([]string, 0)
 
 	for _, name := range machines {
+		if skip[name] {
+			continue
+		}
 		m := d.Config.Machines[name]
 		if m.Origin == nil {
 			continue
@@ -293,11 +364,13 @@ func CheckAgentConfigDrift(d *config.Doc, host string) (*AgentConfigReport, erro
 			}
 			hashes, err := agentConfigHashes(d, name, m, c.Agent)
 			if err != nil {
+				r.Problems = append(r.Problems,
+					fmt.Sprintf("%s: agent %s config not hashed: %v", name, compName, err))
 				continue
 			}
 			group, ok := byAgent[compName]
 			if !ok {
-				group = &agentMachines{paths: paths}
+				group = &agentGroup{paths: paths}
 				byAgent[compName] = group
 				order = append(order, compName)
 			}

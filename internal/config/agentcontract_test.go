@@ -254,3 +254,38 @@ func TestValidateAgentContractMCPTemplates(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateAgentContractRejectsBadConfigPaths(t *testing.T) {
+	c := &Component{
+		Name: "pi", Kind: KindAgent,
+		Agent: &AgentContract{
+			PortablePaths:     []string{"", "config.json", "../escape", "skills/"},
+			MachineLocalPaths: []string{"sessions", "skills"},
+		},
+	}
+
+	problems := ValidateAgentContract("at", c)
+	var got []string
+	for _, p := range problems {
+		got = append(got, p.Msg)
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{"empty path", ".. segment", "both portable and machine-local"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("problems missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestValidateAgentContractAcceptsCleanConfigPaths(t *testing.T) {
+	c := &Component{
+		Name: "pi", Kind: KindAgent,
+		Agent: &AgentContract{
+			PortablePaths:     []string{"config.json", "skills/", "~/.pi/agent/AGENTS.md"},
+			MachineLocalPaths: []string{"sessions", "projects/"},
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("clean paths must validate, got %+v", problems)
+	}
+}

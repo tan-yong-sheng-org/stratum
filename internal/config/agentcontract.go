@@ -336,5 +336,45 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 				fmt.Sprintf("agent client_home = %q must be an absolute path", home)})
 		}
 	}
+	problems = append(problems, validateAgentConfigPaths(at, c.Agent)...)
+	return problems
+}
+
+// validateAgentConfigPaths checks the two agent config path lists. They are
+// interpolated into a shell script that runs on every machine, so an empty
+// entry, a .. segment, or a path declared in both lists is a manifest bug
+// and is reported here rather than at probe time.
+func validateAgentConfigPaths(at string, a *AgentContract) []Problem {
+	var problems []Problem
+	portable := make(map[string]bool, len(a.PortablePaths))
+	local := make(map[string]bool, len(a.MachineLocalPaths))
+
+	declare := func(kind string, paths []string, into map[string]bool) {
+		for _, raw := range paths {
+			p := strings.TrimSpace(raw)
+			if p == "" {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent %s has an empty path", kind)})
+				continue
+			}
+			for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+				if seg == ".." {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("agent %s path %q contains a .. segment", kind, p)})
+					break
+				}
+			}
+			into[filepath.ToSlash(filepath.Clean(strings.TrimSuffix(p, "/")))] = true
+		}
+	}
+	declare("portable_paths", a.PortablePaths, portable)
+	declare("machine_local_paths", a.MachineLocalPaths, local)
+
+	for p := range portable {
+		if local[p] {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("agent path %q is declared both portable and machine-local", p)})
+		}
+	}
 	return problems
 }
