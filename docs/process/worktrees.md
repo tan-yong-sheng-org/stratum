@@ -26,7 +26,7 @@ agent sees. Worktrees are how that is avoided.
    `origin/main`, and which has no uncommitted changes, may be removed:**
 
    ```
-   git -C .worktrees/<task-name> status --porcelain     # must be empty
+   git -C .worktrees/<task-name> status --porcelain --ignored   # must be empty
    git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/develop || \
    git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/main
    git worktree remove .worktrees/<task-name>
@@ -36,7 +36,15 @@ agent sees. Worktrees are how that is avoided.
    `--is-ancestor` checks must exit 0. The `||` is deliberate: it makes the
    whole check one exit status, so it can be run as a single gate.
 
-   Two things explain this form:
+   Three things explain this form:
+
+   - **Why `--ignored`.** `git status --porcelain` reports tracked changes and
+     non-ignored untracked files, but it hides anything gitignored - and this
+     repo gitignores local-only state that exists nowhere else: `auth.json`
+     (secret values), `*.local.json`, `locks/`, `dist/`. `git worktree
+     remove` silently deletes those, so without `--ignored` a worktree can
+     pass the gate and still lose state that is not in any commit. The
+     `--ignored` flag is what makes them surface before removal.
 
    - **Why not `git log origin/develop..HEAD`.** Every PR here merges with a
      **squash**, so the merge commit on `origin/develop` is not an ancestor of
