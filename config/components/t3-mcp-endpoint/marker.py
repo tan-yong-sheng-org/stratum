@@ -14,6 +14,8 @@ imports.
 import fcntl
 import json
 import os
+import shutil
+import tempfile
 
 # Injected by endpoint.py.
 _env = None
@@ -90,17 +92,39 @@ def read_marker():
         pass
     return out
 
+def _umask():
+    """Read the process umask without leaving it changed."""
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
 def write_marker(owned):
     path = marker_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        # Written to a temporary file and moved into place, so a reader
-        # never sees a half-written marker.
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            for (agent, name), url in sorted(owned.items()):
-                handle.write("%s\t%s\t%s\n" % (agent, name, url))
-        os.replace(tmp, path)
+        # Written to a private temporary file and moved into place, so a
+        # reader never sees a half-written marker and a planted symlink at
+        # a predictable temp path cannot redirect the write outside the
+        # state directory.
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path),
+                                   prefix=".entries.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                for (agent, name), url in sorted(owned.items()):
+                    handle.write("%s\t%s\t%s\n" % (agent, name, url))
+                handle.flush()
+                os.fsync(handle.fileno())
+            if os.path.exists(path):
+                shutil.copymode(path, tmp)
+            else:
+                os.chmod(tmp, 0o666 & ~_umask())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     except OSError as exc:
         _warn("could not write %s: %s" % (path, exc))
 
