@@ -38,7 +38,7 @@ artifacts. There is nothing to install first. The fixture lives in a
 `mktemp` directory that the feature scripts remove when they exit, so a
 full `run-all.sh` pass leaves nothing in `/tmp`; proof artifacts are the
 only thing that survives. The operator's own `HOME` is never touched:
-the harness redirects it to the fixture before the CLI runs.
+a feature script points `HOME` at the fixture before it runs the CLI.
 
 `scripts/harness.sh` sets the environment the feature scripts read:
 
@@ -57,8 +57,14 @@ rather than running it, so the variables land in your shell:
 ```
 . .agents/skills/verify-stratum/scripts/harness.sh
 . "$RUN_DIR/env.sh"
-"$STRATUM_BIN" status "$FIXTURE"
+HOME="$FIXTURE_HOME" "$STRATUM_BIN" status "$FIXTURE"
 ```
+
+Sourcing the harness deliberately does **not** change your shell: it does
+not turn on `-euo pipefail`, and it does not repoint `HOME`. Pass
+`HOME="$FIXTURE_HOME"` per command, as above, so the CLI reads the
+fixture instead of your real dotfiles while the rest of your shell keeps
+working normally.
 
 `harness.sh` prints the path of `env.sh` as its last line, so a script
 that cannot source it can do:
@@ -66,6 +72,7 @@ that cannot source it can do:
 ```
 ENV_FILE=$(.agents/skills/verify-stratum/scripts/harness.sh | tail -1)
 . "$ENV_FILE"
+HOME="$FIXTURE_HOME" "$STRATUM_BIN" status "$FIXTURE"
 ```
 
 Cleanup differs between the two hand-driving forms. Sourcing

@@ -21,7 +21,25 @@
 #   STRATUM_REPO   repo root (default: two levels above this script)
 #   EVIDENCE_DIR   where proof artifacts go (default: $STRATUM_REPO/.pi/verify-evidence)
 
-set -euo pipefail
+# How this file was entered.
+#
+#   executed  - the operator ran harness.sh as a command. The fixture has
+#               to outlive the process, so env.sh carries it.
+#   script    - a feature script sourced it (STRATUM_VERIFY_SCRIPT=1).
+#   hand      - the operator sourced it to drive the CLI by hand.
+#
+# When sourced, the caller's shell options must not be touched: `set -e`
+# in an interactive shell ends it on the next non-zero command. The
+# feature scripts already set their own options before sourcing, so the
+# harness does not need to.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  set -euo pipefail
+  VERIFY_HARNESS_MODE=executed
+elif [ "${STRATUM_VERIFY_SCRIPT:-}" = 1 ]; then
+  VERIFY_HARNESS_MODE=script
+else
+  VERIFY_HARNESS_MODE=hand
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_DIR="$(dirname "$SCRIPT_DIR")"
@@ -46,7 +64,7 @@ cleanup() {
     "${TMPDIR:-/tmp}"/stratum-verify-*) rm -rf -- "$RUN_DIR" ;;
   esac
 }
-if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+if [ "$VERIFY_HARNESS_MODE" != executed ]; then
   trap cleanup EXIT
 fi
 
@@ -112,8 +130,15 @@ components = ["marker"]
 EOF
 echo '{}' > "$FIXTURE/auth.json"
 
-export HOME="$FIXTURE_HOME"
 export STRATUM_MARKER_DIR="$MARKER_DIR"
+
+# Only a feature script redirects HOME. When the operator sources the
+# harness by hand, redirecting HOME in their shell would point every
+# later command at the fixture, and the EXIT trap would delete what
+# they wrote. The hand-driving recipe passes HOME per command instead.
+if [ "$VERIFY_HARNESS_MODE" = script ]; then
+  export HOME="$FIXTURE_HOME"
+fi
 
 cat > "$RUN_DIR/env.sh" <<EOF
 # source this to reuse the fixture
@@ -126,7 +151,6 @@ export FIXTURE_HOME="$FIXTURE_HOME"
 export MARKER_DIR="$MARKER_DIR"
 export STRATUM_MARKER_DIR="$MARKER_DIR"
 export RUN_ID="$RUN_ID"
-export HOME="$FIXTURE_HOME"
 EOF
 
 printf 'fixture ready\n'
