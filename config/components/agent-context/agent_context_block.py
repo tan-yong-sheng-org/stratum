@@ -46,12 +46,18 @@ def merge_agents_md(dst, block, root):
     symlinked AGENTS.md - including a dangling one, which os.path.exists
     reports as absent - would otherwise have its target created or
     rewritten outside the agent's own tree.
+
+    A dangling link whose target lies INSIDE the tree is not refused: the
+    target is simply not there yet, and creating it is what every other
+    destination does. Refusing it would mean an agent whose dotfiles link
+    points at a file the control plane has not shipped yet never gets the
+    block at all - while the tree it would be written into is the agent's
+    own. Only a link that leaves the tree is refused.
     """
-    if os.path.islink(dst) and not os.path.exists(os.path.realpath(dst)):
+    resolved = os.path.realpath(dst)
+    if not inside(resolved, root):
         return "skipped"
-    if not inside(os.path.realpath(dst), root):
-        return "skipped"
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    os.makedirs(os.path.dirname(resolved), exist_ok=True)
     existing = ""
     if os.path.exists(dst):
         with open(dst) as f:

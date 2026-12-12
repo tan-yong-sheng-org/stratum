@@ -103,14 +103,35 @@ behind forever. A retired managed block is stripped from the agent's
 instructions the control plane no longer ships, and the record is the only
 proof that the block was ours.
 
+A file the agent has edited since keeps its record, whether the edit
+came to a dotfile or to a skill. The ownership proof is never dropped
+while the file it describes survives: dropping it would orphan the file -
+no later uninstall could hash-match it - and the agent would keep loading
+a skill or reading a dotfile the control plane no longer ships. Only a
+file that is gone retires its record.
+
+A key read back from the receipt is never joined onto a destination
+before it has been checked. The receipt is plain JSON in the user's own
+state directory, and the agent runs as that same user, so a key like
+`../.ssh/id_rsa` or an absolute path could name a file outside the
+agent's tree - and it would carry the digest of that file, which defeats
+the ownership proof. Such a key is refused and its record dropped: it
+names a path the control plane never wrote.
+
 A symlinked destination is never written through. The destination is
 resolved and checked against the resolved target root, so a skills or
 dotfiles entry that points outside the agent's own tree is skipped rather
-than overwriting the file it points at. A dangling symlink is refused for
-the same reason: copying into it would create the file outside the agent's
-tree. The `AGENTS.md` merge runs the same check, because it is the one
-destination written without going through `safe_copy`; a link that leaves
-the tree is skipped with a warning and nothing is recorded. The uninstall
+than overwriting the file it points at. A dangling symlink whose target
+lies outside the tree is refused for the same reason: copying into it
+would create the file outside the agent's tree. The `AGENTS.md` merge runs
+the same check, because it is the one destination written without going
+through `safe_copy`; a link that leaves the tree is skipped with a warning
+and nothing is recorded. A dangling link whose target lies INSIDE the tree
+is not refused, though: the target is simply not there yet, and creating
+it is what every other destination does. Refusing it would mean an agent
+whose dotfiles link points at a file the control plane has not shipped yet
+never receives the managed block, while the tree it would be written into
+is the agent's own. The uninstall
 applies the same containment rule when it strips the block: a path that
 resolves outside the resolved dotfiles root is left alone and its record
 kept, so `stratum apply` never rewrites or deletes a file the agent does

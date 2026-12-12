@@ -26,6 +26,7 @@ from agent_context_io import (
     load_receipt,
     remove_owned,
     safe_copy,
+    safe_rel,
     save_receipt,
     sha256_file,
     state_dir,
@@ -186,6 +187,13 @@ def converge_dotfiles(name, dst, portable_dotfiles, receipt):
             if rel in owned:
                 continue
             if not isinstance(entry, dict):
+                continue
+            if not safe_rel(rel):
+                # A key that escapes the agent's tree is not ours to act
+                # on: the receipt is user-writable JSON, and joining it
+                # onto dst would delete a file outside the tree. The
+                # record is dropped - it names a path we never wrote.
+                print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
                 continue
             prov = entry.get("prov")
             p = os.path.join(dst, rel)

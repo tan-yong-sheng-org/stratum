@@ -30,6 +30,7 @@ from agent_context_lib import (
     inside,
     load_receipt,
     remove_owned,
+    safe_rel,
     save_receipt,
     sha256_file,
     state_dir,
@@ -103,11 +104,33 @@ def install(src_root):
                                 # would delete through the very link the copy
                                 # refused to follow.
                                 continue
+                            if not safe_rel(rel):
+                                # A key that escapes the agent's tree names a
+                                # file we never wrote. The receipt is
+                                # user-writable JSON, so joining it onto dst
+                                # would delete a file outside the tree. The
+                                # record is dropped; nothing is touched.
+                                print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
+                                merged.pop(rel, None)
+                                continue
                             p = os.path.join(dst, rel)
-                            if os.path.isfile(p) and sha256_file(p) == digest:
+                            if not os.path.isfile(p):
+                                # The file is gone: the record retired with
+                                # it, so nothing is left to prove ownership.
+                                merged.pop(rel, None)
+                                continue
+                            if sha256_file(p) == digest:
                                 remove_owned(p)
                                 print(f"    [ok] {name}: removed retired skill {rel}")
-                            merged.pop(rel, None)
+                                merged.pop(rel, None)
+                                continue
+                            # The agent edited it: the file stays on disk, so
+                            # its record must stay too - the same rule the
+                            # dotfiles retirement follows. Dropping it here
+                            # would orphan the file: no later uninstall could
+                            # hash-match it, and the agent would keep loading
+                            # a skill the control plane no longer ships.
+                            merged[rel] = digest
                 merged.update(owned)
                 entry["skills"] = merged
                 save_receipt(receipt)
@@ -180,6 +203,14 @@ def uninstall(src_root):
             root = expand(skills)
             removed = 0
             for rel, digest in cats["skills"].items():
+                if not safe_rel(rel):
+                    # A key that escapes the agent's tree names a file we
+                    # never wrote. The receipt is user-writable JSON, so
+                    # joining it onto the skills dir would delete a file
+                    # outside the tree. Nothing is touched and the record
+                    # is dropped: it names a path we never owned.
+                    print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
+                    continue
                 p = os.path.join(root, rel)
                 if not os.path.isfile(p):
                     # The file is gone: nothing of ours is left to protect,
@@ -211,6 +242,14 @@ def uninstall(src_root):
             kept = {}
             removed = 0
             for rel, entry in cats["dotfiles"].items():
+                if not safe_rel(rel):
+                    # A key that escapes the agent's tree names a file we
+                    # never wrote. The receipt is user-writable JSON, so
+                    # joining it onto the dotfiles dir would delete a file
+                    # outside the tree. Nothing is touched and the record
+                    # is dropped: it names a path we never owned.
+                    print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
+                    continue
                 prov = entry.get("prov") if isinstance(entry, dict) else entry
                 if prov == "managed-block":
                     if block_unproven and os.path.isfile(agents_md):

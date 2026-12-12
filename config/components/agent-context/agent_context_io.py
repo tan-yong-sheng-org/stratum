@@ -126,6 +126,23 @@ def walk_files(src):
     return sorted(files), errors
 
 
+def safe_rel(rel):
+    """True when rel is a relative path that stays inside its tree.
+
+    A walk cannot produce an escaping path, but the RECEIPT can: it is
+    plain JSON in the user's own state directory, and the agent runs as
+    that same user, so a skill could plant a key like "../.ssh/id_rsa" or
+    an absolute path. Joining such a key onto the destination would drop
+    the destination entirely, and the hash the receipt supplies defeats
+    the ownership proof, so the next apply would delete an arbitrary file
+    with the control plane's authority. Every key read back from the
+    receipt must pass this guard before it is joined onto anything.
+    """
+    if not rel or os.path.isabs(rel):
+        return False
+    parts = rel.replace(os.sep, "/").split("/")
+    return ".." not in parts
+
 def safe_copy(src, dst, root):
     """Copy src to dst, refusing to write through a link that leaves root.
 
