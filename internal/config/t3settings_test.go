@@ -239,9 +239,19 @@ func TestSettingsConvergeRejectsNonOwnedKey(t *testing.T) {
 		t.Errorf("failure does not name the problem: %s", output)
 	}
 	// The file the script was pointed at is left as it was: the script
-	// exits before it writes.
-	if _, ok := out["providerInstances"]; !ok {
-		t.Error("the rejected run changed the file")
+	// exits before it writes. Compare the whole value, not just the
+	// key's presence - a regression that wrote {} before failing would
+	// leave the key present but the machine-local state clobbered.
+	got, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("the rejected run changed the file:\n got %s\nwant %s", got, want)
 	}
 }
 

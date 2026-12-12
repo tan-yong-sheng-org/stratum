@@ -349,9 +349,9 @@ STRATUM_T3_SETTINGS_DIR="$SETTINGS_DIR" \
 # array. The table form carries per-machine provider environment (issue
 # #82): a custom endpoint, an API key staged as a secret, a second
 # account's config dir. provider-env.py does the merge.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 enable_providers="${STRATUM_COMPONENT_ENABLE_PROVIDERS:-}"
 if [ -n "$enable_providers" ] && [ -d "$SETTINGS_DIR" ]; then
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   python3 "$SCRIPT_DIR/provider-env.py" "$SETTINGS"
 elif [ -n "$enable_providers" ]; then
   echo "    [WARN] $SETTINGS_DIR does not exist; skipping enable_providers" >&2
