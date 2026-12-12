@@ -1,4 +1,8 @@
-.pi/
+# .pi/ holds local run state (feedback loop, evidence, session logs). The
+# skills under it are committed: they are the repo's verification source
+# and every agent and CI job needs them.
+.pi/*
+!.pi/skills/
 node_modules/
 dist/
 *.test

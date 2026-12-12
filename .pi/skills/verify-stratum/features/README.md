@@ -1,0 +1,88 @@
+# stratum verification map
+
+This directory is the maintained source for verifying the user-facing
+behavior of `stratum`. Read the index before driving the CLI, then use the
+matching feature file as the recipe.
+
+`stratum` is a CLI. There is no GUI, no server, no port. The harness is a
+shell script that runs the built binary against a disposable fleet config
+and captures stdout, stderr and exit codes as evidence.
+
+## What this map is, and what it is not
+
+The map owns **how to drive** a feature and **what observable end state
+proves it works**. It does not own *what the feature does*: that is
+`docs/design/implemented/` and `docs/adr/`. When the two disagree, the
+design docs describe the behavior and this map describes the drive. A
+behavior the code no longer has is a regression to report, not a map entry
+to rewrite.
+
+## Baseline preconditions
+
+- `go` on `PATH` and the repo checkout under test.
+- `scripts/harness.sh` builds the binary from the working tree, so the
+  evidence describes the code as it is now, not a stale build.
+- The fixture fleet config has one machine (`testbox`) on the `local`
+  origin, with one component (`marker`) whose install script writes a
+  file. The file is the observable side effect.
+- `HOME` is redirected to the run's scratch dir, so `~/.stratum` on the
+  operator's machine is never read or written.
+- Every run starts from a fresh fixture. Nothing carries over between
+  runs.
+- Never drive an instance that this run did not start.
+
+## Driving conventions
+
+- Run every recipe from the baseline state unless its preconditions say
+  otherwise. Re-run `scripts/harness.sh` between recipes that mutate it.
+- Treat every command as literal. Keep quoted names and flags unchanged.
+- Proof is the command, its stdout, its stderr and its exit code. The
+  harness writes all four into the evidence directory.
+- A side effect is proof only when it is observed, not when the CLI said
+  `ok`. The marker file is read after the apply.
+- Report an unreachable path with the attempted command and the unmet
+  precondition. Do not report a skipped entry point as verified through a
+  different path.
+- Never weaken a recipe to make it pass. A failing recipe is a finding.
+
+## Proof and skip reporting
+
+- Each feature script prints one `[PASS]`/`[FAIL]` line per assertion and
+  ends with a tally. `scripts/run-all.sh` prints the totals per feature.
+- Proof artifacts live in `.pi/verify-evidence/<run-id>/<feature>/`:
+  `<step>.cmd` (the command), `<step>.stdout`, `<step>.stderr`,
+  `<step>.exit`. They survive teardown; the scratch fixture does not.
+- Record the feature ID and the entry point used with every artifact.
+- Do not report a skipped entry point as verified through a different path.
+
+## Feature entry contract
+
+Each feature file starts with an H1 title and one paragraph describing the
+user-visible behavior. It then uses exactly four H2 sections in this
+order.
+
+1. `Sub-features` lists short IDs with one line for each behavior.
+2. `How to get to it (user POV)` lists the commands a user runs.
+3. `Driving it with stratum` gives the recipe, with preconditions.
+4. `Gotchas` lists what makes a recipe fail and what must not be done to
+   make it pass.
+
+## Features
+
+| File | User-visible behavior |
+|---|---|
+| [config.md](config.md) | validate a config directory, see the resolved fleet |
+| [plan-apply.md](plan-apply.md) | preview deploy steps, run them, see the component's effect |
+| [status-doctor.md](status-doctor.md) | see fleet state, run the checks, find the orphans |
+| [plugins-kit.md](plugins-kit.md) | take ownership of a plugin, compare it, put it back |
+| [origin-verbs.md](origin-verbs.md) | the local origin's shell verbs and their exit codes |
+
+## Not covered here
+
+- Real hosts: the `instabox`, `ssh` and `altare` origins, and the
+  components that install real software. Those need credentials and a
+  provider account, so they are not part of the local pass.
+- The client axis (`t3`, `herdr-app`): linking needs the vendor CLI and a
+  Labs gate, so it is not part of the local pass.
+- `stratum delete`: it prompts, and it destroys a machine. It is driven by
+  hand, never in the automated pass.

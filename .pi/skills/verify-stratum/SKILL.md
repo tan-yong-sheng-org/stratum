@@ -1,0 +1,99 @@
+---
+name: verify-stratum
+description: "Drive the stratum CLI and the local origin's shell verbs the way an operator does, and capture proof (stdout, stderr, exit code, side effect). Use for /verify-stratum, 'verify stratum', 'prove the CLI behaves', or when a change touches cmd/stratum, internal/apply, internal/plan, internal/status, or config/origins/*."
+---
+
+# Verify stratum
+
+`stratum` is a Go CLI that manages a fleet of coding-agent hosts from one
+config directory. Its user-visible surface is the command line: verbs,
+their output, their exit codes, and the side effects they leave on a
+host. The plugins under `config/` are shell scripts whose exit codes are
+a contract with the Go kit.
+
+This skill proves that surface without a real host, a real provider
+account or any credential: the `local` origin is the operator's own
+machine, so a whole fleet config can be driven locally.
+
+Read `features/README.md` before driving anything. It is the index, and
+it holds the preconditions, the proof standard and the feature list.
+
+## Launch and drive
+
+Run the whole pass:
+
+```
+.pi/skills/verify-stratum/scripts/run-all.sh
+```
+
+Run one feature:
+
+```
+.pi/skills/verify-stratum/scripts/verify-plan-apply.sh
+```
+
+The scripts are the harness. They build the binary from the working
+tree, lay out a disposable fixture, drive the CLI, and write proof
+artifacts. There is nothing to install first and nothing to clean up
+after: the fixture lives in a `mktemp` directory and the operator's own
+`HOME` is never touched.
+
+`scripts/harness.sh` sets the environment the feature scripts read:
+
+| Variable | Meaning |
+|---|---|
+| `STRATUM_REPO` | the repo under test |
+| `STRATUM_BIN` | the binary built from it |
+| `FIXTURE` | the disposable fleet config directory |
+| `FIXTURE_HOME` | the fake `HOME` the CLI runs against |
+| `MARKER_DIR` | where the fixture component's side effect lands |
+| `EVIDENCE_DIR` | where proof artifacts are written |
+
+To drive a command by hand with the same fixture:
+
+```
+.pi/skills/verify-stratum/scripts/harness.sh
+. "$RUN_DIR/env.sh"
+"$STRATUM_BIN" status "$FIXTURE"
+```
+
+## The fixture
+
+One machine, `testbox`, on the `local` origin, with one component,
+`marker`. The marker component's install script writes
+`$STRATUM_MARKER_DIR/marker.txt`. That file is the observable side
+effect: proof that the apply path really ran the script, not just that
+the CLI printed `ok`.
+
+Every run starts from a fresh fixture. Nothing carries over.
+
+## Proof standard
+
+- The command, its stdout, its stderr and its exit code are the proof.
+  The harness writes all four to
+  `.pi/verify-evidence/<run-id>/<feature>/<step>.{cmd,stdout,stderr,exit}`.
+- A side effect is proof only when it is observed afterwards, never when
+  the CLI said `ok`.
+- A recipe that fails is a finding. Never weaken a recipe to make it
+  pass, and never narrow a precondition to hide a failure.
+- Report an unreachable path with the attempted command and the unmet
+  precondition. A skipped entry point is not a verified one.
+- Exit codes are part of the contract. `1` is often "problems found"
+  (`inventory`) and is not a crash.
+
+## What this skill does not cover
+
+Real hosts (`instabox`, `ssh`, `altare`), the components that install
+real software, the client axis (`t3`, `herdr-app`), and `stratum delete`.
+Those need credentials, a provider account or a prompt, so they are not
+part of the local pass. Drive them by hand when a change touches them,
+and say in the report that the local pass did not cover them.
+
+## When a recipe fails
+
+1. Read the evidence artifact, not the summary line.
+2. Decide whether the product broke or the recipe did. A recipe that
+   asserts an output shape the product never promised is a recipe bug:
+   fix the recipe and say so.
+3. A product failure is a regression to report, not to patch from here.
+4. Never edit product code from a verification run.

@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# harness.sh - build stratum and lay out the fixture the feature scripts drive.
+#
+# Usage: scripts/harness.sh [feature-id]
+#
+# Builds the binary from the repo under test, then creates a disposable
+# fixture:
+#
+#   RUN_DIR/fixture/        a fleet config directory (local origin + a
+#                           marker component whose install script writes a
+#                           file, so a side effect can be observed)
+#   RUN_DIR/home/           the HOME the CLI runs against (so the real
+#                           ~/.stratum is never touched)
+#   RUN_DIR/marker/         where the marker component's side effect lands
+#   EVIDENCE_DIR/            proof artifacts, kept after teardown
+#
+# The fixture is rebuilt on every run: it is scratch state, never a
+# fixture of the day. Proof artifacts are the only thing that survives.
+#
+# Environment:
+#   STRATUM_REPO   repo root (default: two levels above this script)
+#   EVIDENCE_DIR   where proof artifacts go (default: $STRATUM_REPO/.pi/verify-evidence)
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SKILL_DIR="$(dirname "$SCRIPT_DIR")"
+
+: "${STRATUM_REPO:=$(cd "$SKILL_DIR/../../.." && pwd)}"
+: "${EVIDENCE_DIR:=$STRATUM_REPO/.pi/verify-evidence}"
+: "${RUN_ID:=$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+
+export STRATUM_REPO EVIDENCE_DIR RUN_ID
+
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-$RUN_ID-XXXXXX")"
+export RUN_DIR
+export FIXTURE="$RUN_DIR/fixture"
+export FIXTURE_HOME="$RUN_DIR/home"
+export MARKER_DIR="$RUN_DIR/marker"
+
+mkdir -p "$EVIDENCE_DIR/$RUN_ID" "$FIXTURE_HOME" "$MARKER_DIR"
+export EVIDENCE_DIR="$EVIDENCE_DIR/$RUN_ID"
+
+# The binary under test. Built fresh so the evidence describes the working
+# tree, not a stale binary.
+export STRATUM_BIN="$RUN_DIR/stratum"
+printf 'building stratum from %s\n' "$STRATUM_REPO"
+( cd "$STRATUM_REPO" && go build -o "$STRATUM_BIN" ./cmd/stratum )
+
+# The fixture config directory: the repo's own schema plus the local origin
+# plugin, so the CLI has something real to validate and drive.
+mkdir -p "$FIXTURE"/{origins,components,clients,schema}
+cp -R "$STRATUM_REPO/config/schema/." "$FIXTURE/schema/"
+cp -R "$STRATUM_REPO/config/origins/local" "$FIXTURE/origins/"
+
+# The marker component: a minimal install/uninstall pair whose only job is
+# to leave an observable file behind. It proves the apply path really ran
+# the script, not just that the CLI printed "ok".
+mkdir -p "$FIXTURE/components/marker"
+cat > "$FIXTURE/components/marker/component.toml" <<'EOF'
+name = "marker"
+description = "Verification fixture component."
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+runtime = "bare"
+install = "install.sh"
+uninstall = "uninstall.sh"
+probe = "true"
+EOF
+cat > "$FIXTURE/components/marker/install.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "marker installed" > "$STRATUM_MARKER_DIR/marker.txt"
+EOF
+cat > "$FIXTURE/components/marker/uninstall.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+rm -f "$STRATUM_MARKER_DIR/marker.txt"
+EOF
+chmod +x "$FIXTURE/components/marker/install.sh" "$FIXTURE/components/marker/uninstall.sh"
+
+cat > "$FIXTURE/config.toml" <<'EOF'
+[kit]
+version = 1
+default_runtime = "bare"
+
+[origins.here]
+type = "local"
+
+[machines.testbox]
+origin = "here"
+components = ["marker"]
+
+[secrets]
+EOF
+echo '{}' > "$FIXTURE/auth.json"
+
+export HOME="$FIXTURE_HOME"
+export STRATUM_MARKER_DIR="$MARKER_DIR"
+
+cat > "$RUN_DIR/env.sh" <<EOF
+# source this to reuse the fixture
+export STRATUM_REPO="$STRATUM_REPO"
+export RUN_DIR="$RUN_DIR"
+export EVIDENCE_DIR="$EVIDENCE_DIR"
+export STRATUM_BIN="$STRATUM_BIN"
+export FIXTURE="$FIXTURE"
+export FIXTURE_HOME="$FIXTURE_HOME"
+export MARKER_DIR="$MARKER_DIR"
+export STRATUM_MARKER_DIR="$MARKER_DIR"
+export RUN_ID="$RUN_ID"
+export HOME="$FIXTURE_HOME"
+EOF
+
+printf 'fixture ready\n'
+printf '  repo      %s\n' "$STRATUM_REPO"
+printf '  binary    %s\n' "$STRATUM_BIN"
+printf '  fixture   %s\n' "$FIXTURE"
+printf '  evidence  %s\n' "$EVIDENCE_DIR"
