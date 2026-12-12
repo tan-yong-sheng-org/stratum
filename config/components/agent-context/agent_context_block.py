@@ -125,9 +125,8 @@ def strip_block(path, root):
         # removed, not the symlink: remove has link semantics, so removing
         # the path would delete the operator's own link while the block we
         # wrote stays behind in the target. The link is removed with it,
-        # for the reason remove_owned gives: a dangling link left in the
-        # agent's tree resolves outside the target, so the next install
-        # would refuse it and the file could never be converged again.
+        # so the uninstall leaves no dangling pointer behind: a link with
+        # no target is not a thing the operator asked for either.
         os.remove(os.path.realpath(path))
         if os.path.islink(path):
             os.remove(path)

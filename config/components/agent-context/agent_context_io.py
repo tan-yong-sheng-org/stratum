@@ -63,9 +63,9 @@ def remove_owned(path):
     the hash matched. Removing the resolved target removes the file that
     actually holds our content.
 
-    The link itself is removed too, once its target is gone. A dangling
-    link left behind would be judged as resolving outside the target by
-    the next install, so the file could never be converged again.
+    The link itself is removed too, once its target is gone, so the
+    uninstall leaves no dangling pointer behind: a link with no target is
+    not a thing the operator asked for either.
     """
     if os.path.islink(path):
         os.remove(os.path.realpath(path))

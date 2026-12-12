@@ -140,9 +140,9 @@ outright. For a link whose target IS inside the tree, the resolved target
 is removed rather than the link, because `remove` has link semantics:
 removing the link would leave the content the component wrote behind in
 whatever it points at, with its ownership record dropped because the hash
-matched. The link is removed with it: a dangling link left in the agent's
-tree would be judged as resolving outside the target by the next install,
-so the file could never be converged again. A path that is not a regular
+matched. The link is removed with it, so the uninstall leaves no dangling
+pointer behind: a link with no target is not a thing the operator asked
+for either. A path that is not a regular
 file at all - a directory named `AGENTS.md` - is skipped rather than
 opened, because reading it would raise and abort the whole uninstall; it
 is treated like a missing path, so its record goes with it.
