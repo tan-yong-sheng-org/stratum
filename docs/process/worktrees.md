@@ -23,28 +23,47 @@ agent sees. Worktrees are how that is avoided.
    branch collisions and untracked debris accumulate.
 
 3. **A worktree whose branch is already merged into `origin/develop` or
-   `origin/main`, and which has no uncommitted changes, may be removed:**
+   `origin/main`, and which has no uncommitted changes, may be removed.**
+   Copy this block as one piece; the removal lives inside the `if`:
 
+   ```sh
+   wt=.worktrees/<task-name>
+
+   if [ -n "$(git -C "$wt" status --porcelain --ignored)" ]; then
+     echo "refusing: uncommitted or gitignored files remain in $wt"
+   elif git -C "$wt" merge-base --is-ancestor HEAD origin/develop ||
+        git -C "$wt" merge-base --is-ancestor HEAD origin/main; then
+     git worktree remove "$wt"
+   else
+     echo "refusing: $wt is not merged into origin/develop or origin/main; see step 4"
+   fi
    ```
-   git -C .worktrees/<task-name> status --porcelain --ignored   # must be empty
-   git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/develop || \
-   git -C .worktrees/<task-name> merge-base --is-ancestor HEAD origin/main
-   git worktree remove .worktrees/<task-name>
-   ```
 
-   The status line must be empty, and **at least one** of the two
-   `--is-ancestor` checks must exit 0. The `||` is deliberate: it makes the
-   whole check one exit status, so it can be run as a single gate.
+   The removal runs only when **both** conditions hold: the status line is
+   empty, and at least one ancestor check passes. Nothing else in the block
+   removes anything.
 
-   Three things explain this form:
+   - The `if` is what gates the removal. The `||` inside it does one job: it
+     merges the two ancestor checks into a single exit status, so "merged into
+     either origin" is one test. A `||` between separate lines would **not**
+     gate anything - a shell runs each line in turn whatever the last one
+     returned, so a bare `git worktree remove` on the next line deletes before
+     the checks have decided anything. Keep the removal inside the `if`.
+
+   - The status test reads the output rather than trusting a comment. `git
+     status --porcelain` exits 0 whether or not the tree is dirty, so a
+     comment saying "must be empty" enforces nothing; only the `-n` test on
+     its output does.
+
+   Four things explain the checks:
 
    - **Why `--ignored`.** `git status --porcelain` reports tracked changes and
      non-ignored untracked files, but it hides anything gitignored - and this
      repo gitignores local-only state that exists nowhere else: `auth.json`
      (secret values), `*.local.json`, `locks/`, `dist/`. `git worktree
-     remove` silently deletes those, so without `--ignored` a worktree can
-     pass the gate and still lose state that is not in any commit. The
-     `--ignored` flag is what makes them surface before removal.
+     remove` refuses a worktree with modified or untracked files but does not
+     count ignored ones, so it will remove a worktree and take that state with
+     it. The `--ignored` flag is what makes it surface first.
 
    - **Why not `git log origin/develop..HEAD`.** Every PR here merges with a
      **squash**, so the merge commit on `origin/develop` is not an ancestor of
@@ -57,11 +76,16 @@ agent sees. Worktrees are how that is avoided.
      develop is far ahead of main, and main has commits develop does not. A
      branch merged into one is not in the other, so testing only `develop`
      would refuse to remove a worktree whose work landed in `main` but not in
-     `develop`. Merged into either one means the work is upstream and the
-     local copy is disposable.
+     `develop`. Merged into either one means the work is upstream.
 
-   If neither check passes, the branch carries work that exists nowhere
-   else. Go to step 4.
+   - **What is actually lost.** `git worktree remove` does not delete the
+     branch, so commits already made stay reachable from it. What disappears is
+     the checkout, everything uncommitted in it, and everything gitignored -
+     the `locks/` that describe a fleet, the `auth.json` that holds secret
+     values, a `dist/` build. That is why the status test comes first.
+
+   If the `else` branch is taken, the worktree is not disposable by this rule.
+   Go to step 4.
 
 4. **A worktree with unmerged commits or uncommitted changes is never
    removed without an explicit approval that names the paths.** Removing a
