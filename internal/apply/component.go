@@ -82,6 +82,7 @@ func componentEnv(d *config.Doc, merged map[string]any, extras map[string]string
 		env["STRATUM_COMPONENT_"+envKey(k)] = envValue(v)
 	}
 	applyAgentMCPEnv(env, d, merged)
+	applyAgentPathsEnv(env, d, merged)
 	for k, v := range extras {
 		env[k] = v
 	}
