@@ -20,7 +20,7 @@ func TestStringReportsAStampedVersion(t *testing.T) {
 	old := version
 	t.Cleanup(func() { version = old })
 
-	for _, want := range []string{"0.1.0", "0.2.0-dev.1", "v0.1.0-3-gabc1234"} {
+	for _, want := range []string{"0.1.0", "0.2.0-dev.1", "v0.1.0-89-g0c3de9a"} {
 		version = want
 		if got := String(); got != want {
 			t.Errorf("a stamped build must report %q, got %q", want, got)

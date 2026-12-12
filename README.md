@@ -80,7 +80,7 @@ go build -ldflags "-X github.com/tan-yong-sheng/stratum/internal/buildinfo.versi
 understands:
 
 ```
-stratum v0.1.0-3-gabc1234 (config format 1)
+stratum v0.1.0-89-g0c3de9a (config format 1)
 ```
 
 ## Design record

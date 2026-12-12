@@ -25,8 +25,8 @@
 //
 //	go build -ldflags "-X github.com/tan-yong-sheng/stratum/internal/buildinfo.version=$(git describe --tags --always --dirty)" ./cmd/stratum
 //
-// which yields "v0.1.0-3-gabc1234" for a build three commits past
-// v0.1.0, and "v0.1.0-3-gabc1234-dirty" when the tree is dirty.
+// which yields "v0.1.0-89-g0c3de9a" for a build 89 commits past
+// v0.1.0, and "v0.1.0-89-g0c3de9a-dirty" when the tree is dirty.
 package buildinfo
 
 // version is the release version of this build. It is empty in a build
