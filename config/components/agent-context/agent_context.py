@@ -106,12 +106,8 @@ def install(src_root):
                                 continue
                             if not inside_tree(rel, dst):
                                 # A key that escapes the agent's tree names a
-                                # file we never wrote. The receipt is
-                                # user-writable JSON, so joining it onto dst
-                                # would delete a file outside the tree - and
-                                # it can escape through a link inside the
-                                # tree, not only through "..". The record is
-                                # dropped; nothing is touched.
+                                # file we never wrote: see inside_tree. The
+                                # record is dropped; nothing is touched.
                                 print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
                                 merged.pop(rel, None)
                                 continue
@@ -207,10 +203,7 @@ def uninstall(src_root):
             for rel, digest in cats["skills"].items():
                 if not inside_tree(rel, root):
                     # A key that escapes the agent's tree names a file we
-                    # never wrote. The receipt is user-writable JSON, so
-                    # joining it onto the skills dir would delete a file
-                    # outside the tree. Nothing is touched and the record
-                    # is dropped: it names a path we never owned.
+                    # never wrote: see inside_tree. The record is dropped.
                     print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
                     continue
                 p = os.path.join(root, rel)
@@ -246,10 +239,7 @@ def uninstall(src_root):
             for rel, entry in cats["dotfiles"].items():
                 if not inside_tree(rel, dotfiles_root):
                     # A key that escapes the agent's tree names a file we
-                    # never wrote. The receipt is user-writable JSON, so
-                    # joining it onto the dotfiles dir would delete a file
-                    # outside the tree. Nothing is touched and the record
-                    # is dropped: it names a path we never owned.
+                    # never wrote: see inside_tree. The record is dropped.
                     print(f"    [warn] {name}: {rel} is not a path inside the agent's tree, record dropped")
                     continue
                 prov = entry.get("prov") if isinstance(entry, dict) else entry
