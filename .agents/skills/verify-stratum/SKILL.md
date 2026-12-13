@@ -92,12 +92,25 @@ STRATUM_REPO=$PWD .agents/skills/verify-stratum/scripts/probe-shell-leak.sh \
   /tmp/old-harness.sh
 ```
 
-The probe needs GNU `timeout` to bound one check: it sources the
-harness twice in a separate process, because a harness whose trap
-recurses hangs or crashes the shell at exit. Where `timeout` is not
-installed - macOS ships no `timeout` by default - the probe exits 2 and
-says `INCONCLUSIVE` rather than reporting a clean result it did not
-earn. It never treats a check it could not run as a pass.
+The probe needs `setsid` to run its two check processes in their own
+process group: a harness whose EXIT trap hangs leaves a grandchild
+holding the output pipe open, which would hang the probe itself and
+leave it able to report nothing at all. Where `setsid` is not
+installed the probe exits 2 and says `INCONCLUSIVE` rather than
+reporting a clean result it did not earn. It never treats a check it
+could not run as a pass.
+
+Both checks are bounded, because each source of the real harness runs a
+`go build` and a cold build cache can take several seconds per source.
+The bounds are 45 seconds for the single-source check and 60 seconds
+for the re-source check (`SOURCE_BOUND` and `RESOURCE_BOUND` override
+them). The bound alone does not decide the verdict: the child writes a
+marker after each source returns and one from its EXIT trap, so the
+three markers separate a shell that reached its exit from one that was
+killed while still working, and from one whose trap then hung. A slow
+host must never turn a correct harness into a reported leak; where the
+check could not observe what it set out to observe it reports
+`INCONCLUSIVE` and exits 2.
 
 Sourcing the harness by hand also fails loudly. The caller's shell has
 no `errexit`, so the harness checks the build and the fixture setup

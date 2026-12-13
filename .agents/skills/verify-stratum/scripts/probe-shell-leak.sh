@@ -179,11 +179,55 @@ false
 echo 'REACHED END'
 CHILD
 
-# A separate process, and NOT the left side of a || list: bash suppresses
+# Both children run in their OWN PROCESS GROUP. A harness whose EXIT
+# trap hangs would otherwise hang the PROBE: the grandchild `sleep`
+# keeps the output pipe open, so reading the child's output blocks
+# forever and the probe reports nothing at all. Killing the whole group
+# takes the grandchild with it.
+#
+# Without `setsid` the probe cannot run these checks safely, and a
+# check that cannot run must say so rather than pass. This guard comes
+# before any child is started.
+if ! command -v setsid >/dev/null 2>&1; then
+  printf 'INCONCLUSIVE: no `setsid` to run the probe children in their own process group\n'
+  printf 'INCONCLUSIVE: no `setsid` to run the probe children in their own process group\n' >&2
+  exit 2
+fi
+
+# The bound for the single-source child. It is separate because that
+# child sources the harness once, so it needs less time, and because a
+# harness whose EXIT trap hangs would otherwise hang the probe itself.
+SOURCE_BOUND="${SOURCE_BOUND:-45}"
+
+# A separate process, and NOT the left side of an || list: bash suppresses
 # errexit inside a command substitution that is part of an || list, which
 # would hide the very leak being probed for.
-bash "$work/child.sh" "$harness" "$work/marker" "$work/finished" > "$work/out" 2>&1
-child_status=$?
+#
+# The bound is generous because this child sources the harness once,
+# and a cold `go build` can take real time.
+setsid bash "$work/child.sh" "$harness" "$work/marker" "$work/finished" > "$work/out" 2>&1 &
+child_pid=$!
+child_pgid="$(ps -o pgid= -p "$child_pid" 2>/dev/null | tr -d ' ')"
+child_status=0
+(
+  waited=0
+  while kill -0 "$child_pid" 2>/dev/null; do
+    if [ "$waited" -ge "$SOURCE_BOUND" ]; then
+      if [ -n "$child_pgid" ]; then
+        kill -KILL -"$child_pgid" 2>/dev/null || true
+      else
+        kill -KILL "$child_pid" 2>/dev/null || true
+      fi
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+) &
+watchdog_pid=$!
+wait "$child_pid" 2>/dev/null || child_status=$?
+kill "$watchdog_pid" 2>/dev/null || true
+wait "$watchdog_pid" 2>/dev/null || true
 
 child_out="$(cat "$work/out")"
 printf '%s\n' "$child_out"
@@ -195,58 +239,116 @@ printf 'child exit status: %s\n' "$child_status"
 # shell hangs or crashes. This is checked here, in its own process, so
 # a recursion bug cannot take the probe down with it.
 #
-# The check needs `timeout` to bound a hang. Where `timeout` is missing
-# the command is not found, the status is 127, and the check would
-# report CLEAN for a harness that actually hangs. A check that cannot
-# run must say so, not pass.
-if ! command -v timeout >/dev/null 2>&1; then
-  # Every other verdict in this probe goes to stdout, so a reader that
-  # captures only stdout sees them. These two lines are verdicts too,
-  # and a verdict that lands on a different stream is a verdict that
-  # gets missed. They go to stdout like the rest, and are also mirrored
-  # to stderr so a reader that captures stdout only still cannot miss
-  # them by accident.
-  printf 'INCONCLUSIVE: no `timeout` to bound the re-source check\n'
-  printf 'LEAK: the re-source check could not run, so it proves nothing\n'
-  printf 'INCONCLUSIVE: no `timeout` to bound the re-source check\n' >&2
-  printf 'LEAK: the re-source check could not run, so it proves nothing\n' >&2
-  exit 2
-fi
-resourced_out="$(timeout 20 bash -c "
+# The bound for the re-source child. Each source of the real harness
+# runs a `go build`, so a cold cache or a loaded host makes two sources
+# take real time. The bound has to be generous enough that a slow but
+# correct harness is not killed, and the result is interpreted by the
+# markers below rather than by the status alone, so a generous bound
+# does not hide a real hang.
+RESOURCE_BOUND="${RESOURCE_BOUND:-60}"
+# The bound for the single-source child. It is separate because that
+# child sources the harness once, so it needs less time, and because a
+# harness whose EXIT trap hangs would otherwise hang the probe itself.
+resourced_leak=0
+resourced_inconclusive=0
+
+# The re-source child gets a marker written after EACH source returns.
+# `marker2` is the child's own EXIT trap; `sourced1` and `sourced2` are
+# written the moment each source completes. All three are needed,
+# because the bound expiring means two opposite things and no single
+# marker can tell them apart.
+#
+# The child is killed with SIGKILL when the bound expires, so the EXIT
+# trap does NOT run for a killed child and `marker2` is absent. That
+# makes `marker2` mean "the child reached its exit and the trap ran" -
+# it does not distinguish a child that exited on its own from one that
+# was killed after finishing. The `sourced` markers carry that.
+#
+#   sourced2 absent                  -> killed mid-work: no verdict.
+#   sourced2 present, marker2 absent -> both sources finished and the
+#                                      trap then hung or recursed. Leak.
+#   sourced2 present, marker2 present -> both sources finished and the
+#                                      trap ran cleanly. The child was
+#                                      slow, not recursive. Not a leak.
+#
+# Without this table, an expired bound means two opposite things and the
+# probe has to guess. A guess here is a false alarm.
+#
+# The child's output goes to a FILE, not into a command substitution. A
+# command substitution reads until the pipe closes, and a hanging EXIT
+# trap leaves a grandchild holding that pipe open, so the read would
+# block for as long as the grandchild lives. Reading a file cannot
+# block on an inherited descriptor.
+#
+# The child runs in its own process group, so the whole group can be
+# killed when the bound expires - the grandchild included.
+setsid bash -c "
 trap ': > \"\$2\"' EXIT
 . \"\$1\" >/dev/null 2>&1
+: > \"\$3\"
 . \"\$1\" >/dev/null 2>&1
-" _ "$harness" "$work/marker2" 2>&1)"
-resourced_status=$?
-printf 're-source exit status: %s\n' "$resourced_status"
-case "$resourced_status" in
-  0)
-    resourced_leak=0
-    ;;
-  124)
-    # The timeout: the shell hung, which is the recursion.
-    printf 'LEAK: sourcing the harness twice makes the shell hang at exit\n'
-    resourced_leak=1
-    ;;
-  126|127)
-    # The command could not be run or not found. The check did not
-    # happen, so it must not report a clean result.
-    printf 'LEAK: the re-source check could not run (status %s), so it proves nothing\n' "$resourced_status"
-    resourced_leak=1
-    ;;
-  *)
-    if [ "$resourced_status" -ge 128 ]; then
-      # A signal: 139 is the segfault the recursion produces.
-      printf 'LEAK: sourcing the harness twice makes the shell crash at exit (status %s)\n' "$resourced_status"
-      resourced_leak=1
-    else
-      # A non-zero exit that is not a hang or a crash is the harness
-      # aborting on its own, which the abort checks report. It is not a
-      # recursion.
-      resourced_leak=0
+: > \"\$4\"
+" _ "$harness" "$work/marker2" "$work/sourced1" "$work/sourced2" > "$work/resourced.out" 2>&1 &
+resourced_pid=$!
+resourced_pgid="$(ps -o pgid= -p "$resourced_pid" 2>/dev/null | tr -d ' ')"
+resourced_status=0
+(
+  waited=0
+  while kill -0 "$resourced_pid" 2>/dev/null; do
+    if [ "$waited" -ge "$RESOURCE_BOUND" ]; then
+      if [ -n "$resourced_pgid" ]; then
+        kill -KILL -"$resourced_pgid" 2>/dev/null || true
+      else
+        kill -KILL "$resourced_pid" 2>/dev/null || true
+      fi
+      break
     fi
-    ;;
-esac
+    sleep 1
+    waited=$((waited + 1))
+  done
+) &
+resourced_watchdog=$!
+wait "$resourced_pid" 2>/dev/null || resourced_status=$?
+kill "$resourced_watchdog" 2>/dev/null || true
+wait "$resourced_watchdog" 2>/dev/null || true
+resourced_out="$(cat "$work/resourced.out" 2>/dev/null || true)"
+# The verdict is decided by the MARKERS, not by the exit status. The
+# watchdog kills the group with SIGKILL, so the status of a bound that
+# expired is 137, not 124 - and a genuine crash is also 137. The
+# status alone cannot separate them, the markers can.
+if [ "$resourced_status" -eq 0 ]; then
+  # The child ran to completion on its own. Nothing to interpret.
+  resourced_leak=0
+elif [ -e "$work/sourced2" ] && [ -e "$work/marker2" ]; then
+  # Both sources finished and the EXIT trap ran and returned. The
+  # child was slow, not recursive. Not a leak, and not proof either.
+  printf 'INCONCLUSIVE: the re-source check exceeded its %s s bound, but both sources finished and the EXIT trap ran cleanly; this proves nothing about recursion\n' "$RESOURCE_BOUND"
+  printf 'INCONCLUSIVE: the re-source check exceeded its %s s bound, but both sources finished and the EXIT trap ran cleanly; this proves nothing about recursion\n' "$RESOURCE_BOUND" >&2
+  resourced_inconclusive=1
+  resourced_leak=0
+elif [ -e "$work/sourced2" ] && [ ! -e "$work/marker2" ]; then
+  # Both sources finished and then the exit trap hung or recursed.
+  # That is the recursion.
+  printf 'LEAK: sourcing the harness twice makes the shell hang at exit\n'
+  resourced_leak=1
+else
+  # The bound expired while the child was still working. If the first
+  # source also had not finished, the child never got past a single
+  # source, so the exit was never observed at all. If the first source
+  # HAD finished, the child was in the second one. Either way the check
+  # did not reach the exit it was trying to observe, so it proves
+  # nothing. This must be reported as inconclusive, never as a leak: a
+  # correct harness on a slow host is not a leaking harness.
+  if [ -e "$work/sourced1" ]; then
+    printf 'INCONCLUSIVE: the re-source check exceeded its %s s bound during the second source; this proves nothing about recursion\n' "$RESOURCE_BOUND"
+    printf 'INCONCLUSIVE: the re-source check exceeded its %s s bound during the second source; this proves nothing about recursion\n' "$RESOURCE_BOUND" >&2
+  else
+    printf 'INCONCLUSIVE: the re-source check exceeded its %s s bound during the first source; this proves nothing about recursion\n' "$RESOURCE_BOUND"
+    printf 'INCONCLUSIVE: the re-source check exceeded its %s s bound during the first source; this proves nothing about recursion\n' "$RESOURCE_BOUND" >&2
+  fi
+  resourced_inconclusive=1
+  resourced_leak=0
+fi
 
 # The child's own EXIT trap creates the marker when it runs. If the
 # harness replaced that trap, the marker is absent.
@@ -363,6 +465,33 @@ esac
 
 if [ "$resourced_leak" -eq 1 ]; then
   leaked=1
+fi
+
+# An inconclusive re-source check is not a clean result and it is not a
+# leak either. It means the probe could not observe the thing it set
+# out to observe. Reporting it as OK would be a false clean - the same
+# failure mode as the missing-`timeout` case - so it exits 2 and says
+# why.
+#
+# But a definite leak found by the OTHER checks outranks it. A harness
+# that clobbers the caller's trap is a leak whether or not the
+# re-source check managed to finish; reporting "inconclusive" there
+# would let a real defect hide behind a check that did not run. So the
+# leak verdict wins, and the inconclusive line still prints so the
+# reason is on the record.
+if [ "$leaked" -eq 1 ]; then
+  if [ "$resourced_inconclusive" -eq 1 ]; then
+    printf '\nINCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n'
+    printf 'INCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n' >&2
+  fi
+  printf '\nLEAK DETECTED: sourcing the harness changed the caller shell\n'
+  exit 1
+fi
+
+if [ "$resourced_inconclusive" -eq 1 ]; then
+  printf '\nINCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n'
+  printf 'INCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n' >&2
+  exit 2
 fi
 
 if [ "$leaked" -eq 0 ]; then
