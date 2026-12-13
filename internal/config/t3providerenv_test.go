@@ -371,6 +371,12 @@ func TestEnableProvidersSecretForcesPrivateMode(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		`STRATUM_COMPONENT_ENABLE_PROVIDERS=[{"driver": "claudeAgent", "environment": [{"name": "A", "secret": "anthropic-token"}]}]`,
 		"STRATUM_SECRETS_DIR="+secretsDir,
+		// provider-env.py skips a provider whose CLI is not on PATH, so
+		// without a stand-in the secret is never written and the file
+		// keeps the mode it was created with. The test would then assert
+		// nothing about the secret, and pass or fail depending on
+		// whether the machine happens to have the real CLI.
+		"PATH="+fakeCLIPath(t, "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run failed: %v\n%s", err, out)
