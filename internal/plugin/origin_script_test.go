@@ -389,14 +389,40 @@ func TestInstaboxUsageRejectsUnreadableResponses(t *testing.T) {
 }
 
 // A readable usage body is normalized and printed.
+//
+// Every field gets a DISTINCT value. The kit's create preflight reads only
+// limits.maxMachines, so if usage.sh ever swapped the machine and quota
+// mappings, or pulled maxMachines from the top-level machines key, the
+// quota gate would compare the wrong number. Equal or unasserted values
+// would let that swap pass unnoticed, so each field is asserted on its own.
 func TestInstaboxUsagePrintsNormalizedReport(t *testing.T) {
-	stdout, stderr, exit := usageWith(t, `{"machines":3,"snapshots":1,"limits":{"maxMachines":3,"maxSnapshots":5}}`, 200)
+	stdout, stderr, exit := usageWith(t, `{"machines":7,"snapshots":1,"limits":{"maxMachines":3,"maxSnapshots":5}}`, 200)
 	if exit != 0 {
 		t.Fatalf("usage exited %d: %s", exit, stderr)
 	}
-	for _, want := range []string{`"machines": 3`, `"maxMachines": 3`, `"maxRunning": 2`} {
+	for _, want := range []string{
+		`"machines": 7`,
+		`"snapshots": 1`,
+		`"maxMachines": 3`,
+		`"maxSnapshots": 5`,
+		`"maxRunning": 2`,
+	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("usage output %q does not carry %s", stdout, want)
+		}
+	}
+	// Each field must appear with ITS OWN value: a mapping swap moves the
+	// number, so the value alone is what proves the key it came from.
+	for _, wrong := range []string{
+		`"machines": 3`,
+		`"machines": 1`,
+		`"maxMachines": 7`,
+		`"maxMachines": 1`,
+		`"snapshots": 5`,
+		`"maxSnapshots": 1`,
+	} {
+		if strings.Contains(stdout, wrong) {
+			t.Errorf("usage output %q carries %s, which belongs to another field", stdout, wrong)
 		}
 	}
 }
