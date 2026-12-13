@@ -53,9 +53,9 @@ for index, entry in enumerate(providers):
         driver = entry
         environment = None
         declares_environment = False
-        # A plain driver name says nothing about the environment, so an
-        # existing one is left alone. Only a table that names a driver
-        # without an environment key DROPS the environment it declared.
+        # A plain driver name declares nothing. It does not say the
+        # environment was dropped either - it says nothing at all about
+        # the environment, so an existing one is left alone.
         drops_environment = False
     elif isinstance(entry, dict):
         driver = entry.get("driver", "")
@@ -133,7 +133,10 @@ for index, entry in enumerate(providers):
             continue
         existing["environment"] = env_out
     elif drops_environment and "environment" in existing:
-        # The fleet dropped the environment it used to declare.
+        # The fleet dropped the environment it used to declare. Only a
+        # table without an environment key says that: a plain driver
+        # name says nothing about the environment at all, so it must not
+        # be read as a request to delete one.
         del existing["environment"]
 
     existing["enabled"] = True

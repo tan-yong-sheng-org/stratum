@@ -75,6 +75,14 @@ enable_providers = ["pi"]
 #   model = "gpt-5"
 settings = {}
 
+# Secrets the provider environment may reference. Each binding stages the
+# fleet's secret value as a file in STRATUM_SECRETS_DIR so install.sh can
+# read it without the value passing through argv. Add one entry per secret
+# name used in enable_providers' `secret` field.
+#
+# [secret_bindings.anthropic-token]
+# file = "anthropic-token"
+
 # Whether the T3 server sends product telemetry. Upstream enables it by
 # default outside CI, so a stratum-provisioned VM would report events the
 # operator never asked for. "off" writes T3CODE_TELEMETRY_ENABLED=false
@@ -99,11 +107,3 @@ telemetry = "off"
 # operator chose, and stratum does not silently change it. Set it per
 # machine through [machines.<name>.overrides.t3].
 default_runtime_mode = "unset"
-
-# Secrets the provider environment may reference. Each binding stages the
-# fleet's secret value as a file in STRATUM_SECRETS_DIR so install.sh can
-# read it without the value passing through argv. Add one entry per secret
-# name used in enable_providers' `secret` field.
-#
-# [secret_bindings.anthropic-token]
-# file = "anthropic-token"

@@ -82,11 +82,11 @@ func runEnableProviders(t *testing.T, settings map[string]any, providersJSON str
 
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
-		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
-		"STRATUM_SECRETS_DIR="+secretsDir,
 		// The stand-in CLIs come first, so the provider branch is
 		// always taken whatever the host has installed.
 		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -176,11 +176,11 @@ func TestEnableProvidersMissingSecretFails(t *testing.T) {
 	}
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
-		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
-		"STRATUM_SECRETS_DIR="+secretsDir,
 		// The stand-in CLIs come first, so the provider branch is
 		// always taken whatever the host has installed.
 		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -235,11 +235,11 @@ func runProviderEnv(t *testing.T, settings map[string]any, providersJSON string,
 	}
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
-		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
-		"STRATUM_SECRETS_DIR="+secretsDir,
 		// The stand-in CLIs come first, so the provider branch is
 		// always taken whatever the host has installed.
 		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
 	out, runErr := cmd.CombinedOutput()
 	code := 0
@@ -277,11 +277,11 @@ func TestEnableProvidersRotatedSecretReachesSettings(t *testing.T) {
 	}
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
-		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
-		"STRATUM_SECRETS_DIR="+secretsDir,
 		// The stand-in CLIs come first, so the provider branch is
 		// always taken whatever the host has installed.
 		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("first run failed: %v\n%s", err, out)
@@ -292,11 +292,11 @@ func TestEnableProvidersRotatedSecretReachesSettings(t *testing.T) {
 	}
 	cmd = exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
-		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
-		"STRATUM_SECRETS_DIR="+secretsDir,
 		// The stand-in CLIs come first, so the provider branch is
 		// always taken whatever the host has installed.
 		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
+		"STRATUM_SECRETS_DIR="+secretsDir,
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("second run failed: %v\n%s", err, out)
@@ -409,7 +409,12 @@ func TestEnableProvidersSecretForcesPrivateMode(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		`STRATUM_COMPONENT_ENABLE_PROVIDERS=[{"driver": "claudeAgent", "environment": [{"name": "A", "secret": "anthropic-token"}]}]`,
 		"STRATUM_SECRETS_DIR="+secretsDir,
-		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		// provider-env.py skips a provider whose CLI is not on PATH, so
+		// without a stand-in the secret is never written and the file
+		// keeps the mode it was created with. The test would then assert
+		// nothing about the secret, and pass or fail depending on
+		// whether the machine happens to have the real CLI.
+		"PATH="+fakeCLIPath(t, "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run failed: %v\n%s", err, out)
@@ -420,5 +425,57 @@ func TestEnableProvidersSecretForcesPrivateMode(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("settings.json mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+// A plain driver name must not erase an existing environment.
+//
+// The shipped config declares enable_providers = ["pi"], and the Go
+// side collapses an all-scalar list to the comma form. So every plain
+// name install runs this path - and the name says nothing at all
+// about the environment. Reading "no environment was declared" as
+// "the environment was dropped" deleted a provider's environment that
+// t3code or the operator had set, silently.
+//
+// Only a table without an environment key drops one.
+func TestEnableProvidersPlainDriverNameKeepsTheEnvironment(t *testing.T) {
+	settings := map[string]any{
+		"providerInstances": map[string]any{
+			"pi": map[string]any{
+				"driver": "pi", "enabled": true,
+				"environment": []any{map[string]any{"name": "PI_TOKEN", "value": "operator-set"}},
+			},
+		},
+	}
+	out := runEnableProviders(t, settings, `["pi"]`, nil)
+	inst := out["providerInstances"].(map[string]any)["pi"].(map[string]any)
+	env, ok := inst["environment"].([]any)
+	if !ok {
+		t.Fatalf("the plain driver name erased the provider environment: %v", inst)
+	}
+	if len(env) != 1 || env[0].(map[string]any)["value"] != "operator-set" {
+		t.Fatalf("the provider environment was changed: %v", env)
+	}
+}
+
+// The comma form is the same case: a plain name, so the environment
+// stays.
+func TestEnableProvidersCommaFormKeepsTheEnvironment(t *testing.T) {
+	settings := map[string]any{
+		"providerInstances": map[string]any{
+			"claudeAgent": map[string]any{
+				"driver": "claudeAgent", "enabled": true,
+				"environment": []any{map[string]any{"name": "A", "value": "keep"}},
+			},
+		},
+	}
+	out := runEnableProviders(t, settings, "claudeAgent", nil)
+	inst := out["providerInstances"].(map[string]any)["claudeAgent"].(map[string]any)
+	env, ok := inst["environment"].([]any)
+	if !ok {
+		t.Fatalf("the comma form erased the provider environment: %v", inst)
+	}
+	if len(env) != 1 || env[0].(map[string]any)["value"] != "keep" {
+		t.Fatalf("the provider environment was changed: %v", env)
 	}
 }
