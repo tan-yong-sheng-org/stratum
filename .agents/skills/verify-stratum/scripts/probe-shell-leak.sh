@@ -183,6 +183,15 @@ fi
 case "$child_out" in
   *'EXIT TRAP REMOVED'*) trap_verdict='EXIT TRAP REMOVED' ;;
 esac
+case "$child_out" in
+  *'SOURCE ABORTED'*)
+    # The harness never finished, so the trap check did not happen in
+    # any meaningful sense. Reporting a verdict here would put a
+    # clean-looking signal next to an aborted run - the same mistake
+    # the probe already stopped making for HOME and REACHED END.
+    trap_verdict='EXIT TRAP NOT CHECKED (the harness aborted)'
+    ;;
+esac
 printf '%s\n' "$trap_verdict"
 child_out="$child_out
 $trap_verdict"
