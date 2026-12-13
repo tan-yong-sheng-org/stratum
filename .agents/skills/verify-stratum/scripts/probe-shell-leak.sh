@@ -112,9 +112,8 @@ if [ "$source_status" -ne 0 ]; then
 fi
 after_trap="$(trap -p EXIT)"
 if [ -z "$after_trap" ]; then
+  # The harness removed the caller's EXIT trap outright.
   echo 'EXIT TRAP REMOVED'
-else
-  echo 'EXIT TRAP INSTALLED'
 fi
 printf 'flags=[%s]\n' "$-"
 case "$-" in
@@ -177,12 +176,16 @@ printf 'child exit status: %s\n' "$child_status"
 # The child's own EXIT trap creates the marker when it runs. If the
 # harness replaced that trap, the marker is absent.
 if [ -e "$work/marker" ]; then
-  child_out="$child_out
-EXIT TRAP PRESERVED"
+  trap_verdict='EXIT TRAP PRESERVED'
 else
-  child_out="$child_out
-EXIT TRAP REPLACED"
+  trap_verdict='EXIT TRAP REPLACED'
 fi
+case "$child_out" in
+  *'EXIT TRAP REMOVED'*) trap_verdict='EXIT TRAP REMOVED' ;;
+esac
+printf '%s\n' "$trap_verdict"
+child_out="$child_out
+$trap_verdict"
 
 leaked=0
 
