@@ -190,10 +190,10 @@ except ValueError as exc:
     sys.exit(f"    [FAIL] {path} is not valid JSON: {exc}; refusing to overwrite it")
 
 changed = False
-# The value settings.json holds RIGHT NOW, read from the file before
-# this run touched it. The in-memory settings dict is mutated before
-# the write, so it cannot answer this: a failed write leaves the file
-# holding the old value, and the record has to name that one.
+# What stratum last wrote into settings.json, read from the record before
+# this run rewrites it. The record names what STRATUM wrote, not what
+# settings.json happens to hold: the value in the file may be one the
+# OPERATOR set, and stratum never wrote it.
 stale_owned = False
 owned = read_owned()
 if mode == "unset":
@@ -285,9 +285,19 @@ try:
         # write commits - there is nothing to undo, and rewriting it
         # would replace a correct record with one the run had no
         # business changing.
+        #
+        # A record is only restored when it still names the value
+        # settings.json holds. A record that was already stale before
+        # this run - the operator changed the value since stratum wrote
+        # it - names a value the operator chose, and restoring it would
+        # re-arm the hazard the record exists to prevent: if the
+        # operator later picks that value again, a later unset sees
+        # current == owned and deletes the key, dropping the host to
+        # upstream's full-access with no approval gate. So a stale
+        # record is cleared instead of restored.
         if mode != "unset":
             try:
-                restore_owned(owned)
+                restore_owned(owned if owned == current else None)
             except BaseException:
                 pass
         raise
