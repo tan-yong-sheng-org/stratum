@@ -53,7 +53,26 @@ set -euo pipefail
 
 fail() { echo "    [FAIL] $*" >&2; exit 1; }
 
-SETTINGS_DIR="${STRATUM_T3_SETTINGS_DIR:-$HOME/.t3/userdata}"
+# The settings dir the server actually reads. Upstream reads
+# {baseDir}/userdata/settings.json and the base dir is T3CODE_HOME when
+# the operator set one, else ~/.t3 - so a hardcoded $HOME/.t3/userdata
+# pointed at a settings.json the server never reads whenever
+# T3CODE_HOME was set, and the write reported success while the machine
+# stayed on upstream's full-access default with no approval gate.
+#
+# install.sh resolves the base dir and passes it in as
+# STRATUM_T3_SETTINGS_DIR. When it is not passed - the script run on its
+# own - the same resolution applies here, so both paths agree.
+T3_BASE_DIR="${T3CODE_HOME:-$HOME/.t3}"
+# Upstream expands a leading ~ before using the value (its
+# expandHomePath), so T3CODE_HOME=~/t3 means $HOME/t3 there. A literal
+# "~" directory in the working directory would be a different path from
+# the one upstream reads.
+case "$T3_BASE_DIR" in
+  "~") T3_BASE_DIR="$HOME" ;;
+  "~/"*) T3_BASE_DIR="$HOME/${T3_BASE_DIR#\~/}" ;;
+esac
+SETTINGS_DIR="${STRATUM_T3_SETTINGS_DIR:-$T3_BASE_DIR/userdata}"
 SETTINGS="$SETTINGS_DIR/settings.json"
 
 # What stratum wrote into settings.json, so a later "unset" can tell its

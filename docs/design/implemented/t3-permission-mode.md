@@ -11,6 +11,7 @@ no surface for the setting at all.
 ## What upstream actually does
 
 The mode is `defaultRuntimeMode` in `{baseDir}/userdata/settings.json`
+(`baseDir` is `T3CODE_HOME` when the operator set one, else `~/.t3`)
 (`apps/server/src/serverSettings.ts`, `ServerSettings.defaultRuntimeMode`).
 Its decoding default is upstream's `DEFAULT_RUNTIME_MODE`, declared in
 `packages/contracts/src/providerPolicy.ts` as `"full-access"`. So a fresh
@@ -39,7 +40,7 @@ so the change takes effect without restarting the server.
   not silently change it.
 - `unset` removes a value STRATUM wrote, and only that. Stratum records
   the value it wrote in a sidecar file next to the settings
-  (`~/.t3/userdata/.stratum-default-runtime-mode`); `unset` deletes the
+  (`{baseDir}/userdata/.stratum-default-runtime-mode`); `unset` deletes the
   key only when the sidecar still matches what is in `settings.json`. A
   value the operator set, or changed after stratum wrote it, is left alone
   and reported as such. Without that rule `unset` would delete the
@@ -47,8 +48,14 @@ so the change takes effect without restarting the server.
   `full-access` default, with no approval gate.
 - An EMPTY value is a mistake, not a request to unset, and the install
   FAILS on it. An absent value falls back to `unset`.
+- The path is the BASE dir's userdata, not `$HOME/.t3/userdata`. Upstream
+  resolves its base dir from `T3CODE_HOME` when the operator set one, so a
+  write to a hardcoded `$HOME/.t3/userdata` lands in a settings.json
+  upstream never opens: the install prints `[OK]` and the machine stays
+  on upstream's `full-access` default with no approval gate. The same
+  silent loss the service.env path fix was about (issue #72).
 - A configured value is written as `defaultRuntimeMode` into
-  `~/.t3/userdata/settings.json`, through the same write-then-rename path
+  `{baseDir}/userdata/settings.json`, through the same write-then-rename path
   the component already uses for `linkedEnvironmentsEnabled`, preserving
   the file's mode and every other key.
 - `default_runtime_mode` is a `per_machine` key, so a fleet can run one

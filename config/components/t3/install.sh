@@ -275,7 +275,18 @@ fi
 # approval. See docs/design/proposals/headless-pairing.md section "Two things block
 # the link". Write-then-rename so a crash mid-dump cannot leave a
 # truncated settings.json behind.
-SETTINGS_DIR="$HOME/.t3/userdata"
+#
+# The state dir follows the base dir, not the home dir. Upstream reads
+# {baseDir}/userdata/settings.json and the base dir is T3CODE_HOME when
+# the operator set one, else ~/.t3. Writing to a hardcoded
+# $HOME/.t3/userdata put the file where upstream never looked when
+# T3CODE_HOME was set: the install printed "[OK]" and the machine stayed
+# on upstream's full-access default with no approval gate. The same
+# silent loss the service.env path fix was about (issue #72).
+#
+# The base dir is SERVICE_ENV_DIR, already resolved and expanded above
+# from T3CODE_HOME with the same ~ handling upstream applies.
+SETTINGS_DIR="$SERVICE_ENV_DIR/userdata"
 SETTINGS="$SETTINGS_DIR/settings.json"
 if [ -d "$SETTINGS_DIR" ] || mkdir -p "$SETTINGS_DIR" 2>/dev/null; then
   python3 - "$SETTINGS" <<'PY'

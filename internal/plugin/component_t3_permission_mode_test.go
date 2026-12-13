@@ -375,3 +375,121 @@ func TestInstallScriptWiresThePermissionMode(t *testing.T) {
 		t.Fatalf("the mode was not applied through the install.sh wiring: %v", doc)
 	}
 }
+
+// The permission mode has to land in the settings.json the server
+// actually reads.
+//
+// Upstream reads {baseDir}/userdata/settings.json, and the base dir is
+// T3CODE_HOME when the operator set one, else ~/.t3. A write to a
+// hardcoded $HOME/.t3/userdata therefore lands in a settings.json
+// upstream never opens whenever T3CODE_HOME is set: the install reports
+// success and the machine stays on upstream's full-access default with
+// no approval gate.
+//
+// So with T3CODE_HOME set, the key and the ownership sidecar must land
+// under that base dir - and NOT under $HOME/.t3/userdata.
+func TestPermissionModeWritesWhereTheServerReads(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "t3home")
+	userdata := filepath.Join(base, "userdata")
+	if err := os.MkdirAll(userdata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=approval-required",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("permission-mode.sh failed: %v\n%s", err, out)
+	}
+
+	// The settings the server reads must carry the key.
+	data, err := os.ReadFile(filepath.Join(userdata, "settings.json"))
+	if err != nil {
+		t.Fatalf("the mode did not land in the settings the server reads (%s): %v", userdata, err)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatalf("settings.json is not valid JSON: %v", err)
+	}
+	if settings[runtimeModeKey] != "approval-required" {
+		t.Fatalf("the server's settings hold %v, not approval-required", settings[runtimeModeKey])
+	}
+
+	// And the ownership sidecar must be next to it, or a later unset
+	// cannot tell stratum's own value from the operator's.
+	if _, err := os.Stat(filepath.Join(userdata, ".stratum-default-runtime-mode")); err != nil {
+		t.Fatalf("the ownership sidecar did not land beside the server's settings: %v", err)
+	}
+
+	// The path the server does NOT read must be untouched.
+	if _, err := os.Stat(filepath.Join(home, ".t3", "userdata", "settings.json")); err == nil {
+		t.Fatalf("the mode was written to %s, which the server never reads when T3CODE_HOME is set",
+			filepath.Join(home, ".t3", "userdata", "settings.json"))
+	}
+}
+
+// install.sh has to compute the settings directory the server reads,
+// not a hardcoded one.
+//
+// permission-mode.sh's own default follows T3CODE_HOME, so the script
+// alone cannot catch install.sh pointing at the wrong directory: the
+// hand-off overrides the script's resolution. This test takes the
+// directory computation out of install.sh and runs it, so the directory
+// install.sh computes is itself falsifiable.
+//
+// The bug it catches: install.sh hardcoded $HOME/.t3/userdata, so on a
+// host deployed with T3CODE_HOME set the key and the sidecar landed in
+// a settings.json upstream never opens - the install printed "[OK]" and
+// the machine stayed on upstream's full-access default with no approval
+// gate.
+func TestInstallScriptComputesTheSettingsDirectoryTheServerReads(t *testing.T) {
+	installPath, err := filepath.Abs("../../config/components/t3/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(installPath)
+	if err != nil {
+		t.Skipf("the t3 install script is not present: %v", err)
+	}
+	script := string(data)
+
+	// Take two pieces out of install.sh: the base-dir resolution (with
+	// the ~ expansion upstream also applies) and the settings-dir
+	// assignment. The rest of the script - the service.env migration
+	// and the unit install - is not what is under test.
+	baseStart := strings.Index(script, "\nSERVICE_ENV_DIR=")
+	baseEnd := strings.Index(script, "\nSERVICE_ENV=")
+	setStart := strings.Index(script, "\nSETTINGS_DIR=")
+	setEnd := strings.Index(script, "\nSETTINGS=\"$SETTINGS_DIR/settings.json\"")
+	if baseStart < 0 || baseEnd <= baseStart || setStart < 0 || setEnd <= setStart {
+		t.Fatalf("could not find the directory computation in install.sh")
+	}
+	block := script[baseStart+1:baseEnd] + "\n" + script[setStart+1:setEnd]
+
+	home := t.TempDir()
+	base := filepath.Join(home, "t3home")
+	cmd := exec.Command("bash", "-c", block+"\necho \"RESOLVED=$SETTINGS_DIR\"")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the directory computation from install.sh failed: %v\n%s", err, out)
+	}
+
+	// The directory it computes must be the one the server reads: the
+	// base dir upstream resolves, plus /userdata.
+	want := filepath.Join(base, "userdata")
+	if !strings.Contains(string(out), "RESOLVED="+want) {
+		t.Fatalf("install.sh computes %q, but the server reads %q:\n%s",
+			strings.TrimSpace(string(out)), want, script)
+	}
+}
