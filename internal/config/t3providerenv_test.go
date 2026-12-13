@@ -26,6 +26,28 @@ func enableProvidersPython(t *testing.T) string {
 	return readScript(t, filepath.Join("..", "..", "config", "components", "t3", "provider-env.py"))
 }
 
+// fakeCLIPath stages an executable stand-in for each named CLI and
+// returns a PATH that finds them.
+//
+// provider-env.py skips a provider whose CLI is not on PATH, so a test
+// that wants to exercise the provider branch has to provide one. Without
+// it the tests reach nothing on a machine that does not have the real
+// CLI - which is normal: the t3 component itself treats an absent CLI
+// as a skip, not a failure. A test that depends on the host having the
+// CLI installed proves nothing at all, because on a machine without it
+// the assertion is never reached and the test still passes.
+func fakeCLIPath(t *testing.T, names ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 // runEnableProviders runs the extracted Python block against a settings
 // file and a secrets dir, returning the resulting settings.json.
 func runEnableProviders(t *testing.T, settings map[string]any, providersJSON string, secrets map[string]string) map[string]any {
@@ -62,6 +84,9 @@ func runEnableProviders(t *testing.T, settings map[string]any, providersJSON str
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
+		// The stand-in CLIs come first, so the provider branch is
+		// always taken whatever the host has installed.
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -153,6 +178,9 @@ func TestEnableProvidersMissingSecretFails(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
+		// The stand-in CLIs come first, so the provider branch is
+		// always taken whatever the host has installed.
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -209,6 +237,9 @@ func runProviderEnv(t *testing.T, settings map[string]any, providersJSON string,
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
+		// The stand-in CLIs come first, so the provider branch is
+		// always taken whatever the host has installed.
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	out, runErr := cmd.CombinedOutput()
 	code := 0
@@ -248,6 +279,9 @@ func TestEnableProvidersRotatedSecretReachesSettings(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
+		// The stand-in CLIs come first, so the provider branch is
+		// always taken whatever the host has installed.
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("first run failed: %v\n%s", err, out)
@@ -260,6 +294,9 @@ func TestEnableProvidersRotatedSecretReachesSettings(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_ENABLE_PROVIDERS="+providersJSON,
 		"STRATUM_SECRETS_DIR="+secretsDir,
+		// The stand-in CLIs come first, so the provider branch is
+		// always taken whatever the host has installed.
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("second run failed: %v\n%s", err, out)
@@ -372,6 +409,7 @@ func TestEnableProvidersSecretForcesPrivateMode(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		`STRATUM_COMPONENT_ENABLE_PROVIDERS=[{"driver": "claudeAgent", "environment": [{"name": "A", "secret": "anthropic-token"}]}]`,
 		"STRATUM_SECRETS_DIR="+secretsDir,
+		"PATH="+fakeCLIPath(t, "pi", "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run failed: %v\n%s", err, out)
