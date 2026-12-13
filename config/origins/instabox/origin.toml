@@ -44,10 +44,11 @@ cli = "instabox"
 #                              it first when missing (idempotent)
 #   snapshot save|restore|list
 #   secrets select <name> ...  provider-side secret delivery
+#   usage [--json]             account usage and limits (normalized JSON)
 verbs = [
   "exists", "list", "create", "start", "stop", "delete", "info",
   "exec", "push", "pull", "ssh-config", "url",
-  "snapshot", "secrets",
+  "snapshot", "secrets", "usage",
 ]
 
 # Capabilities beyond the core lifecycle. Informational: status.sh shows
