@@ -27,6 +27,9 @@ Preconditions:
 - `STRATUM_BIN` points at the built binary and `HOME` points at the
   run's scratch home.
 
+  The harness leaves `HOME` alone when it is sourced by hand, so these
+  commands want `HOME="$FIXTURE_HOME"` in front of them.
+
 Recipe (`scripts/verify-config.sh`):
 
 - **Valid config.** Run `stratum config validate "$FIXTURE"`. Exit code

@@ -64,7 +64,14 @@ harness_fail() {
   printf 'harness: %s\n' "$1" >&2
 }
 
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-$RUN_ID-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-$RUN_ID-XXXXXX")" || {
+  harness_fail "cannot create a scratch directory under ${TMPDIR:-/tmp}"
+  return 1 2>/dev/null || exit 1
+}
+[ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ] || {
+  harness_fail "mktemp returned no usable scratch directory (got [$RUN_DIR])"
+  return 1 2>/dev/null || exit 1
+}
 export RUN_DIR
 
 # Each feature script sources this file and owns its fixture, so the scratch
@@ -79,7 +86,24 @@ cleanup() {
   esac
 }
 if [ "$VERIFY_HARNESS_MODE" != executed ]; then
-  trap cleanup EXIT
+  # The caller may already have an EXIT trap of its own. Remember its
+  # BODY and run it as well, so sourcing the harness does not silently
+  # discard it.
+  #
+  # `trap -p EXIT` prints the whole `trap -- 'body' EXIT` line. That
+  # line has to be re-installed, not evaluated, or the caller's trap
+  # would be replaced by itself and never run. So the body is taken out
+  # of the line and stored separately.
+  VERIFY_PREVIOUS_EXIT_TRAP=""
+  verify_previous_trap="$(trap -p EXIT)"
+  if [ -n "$verify_previous_trap" ]; then
+    verify_previous_body="${verify_previous_trap#trap -- }"
+    verify_previous_body="${verify_previous_body% EXIT}"
+    verify_previous_body="${verify_previous_body#\'}"
+    verify_previous_body="${verify_previous_body%\'}"
+    VERIFY_PREVIOUS_EXIT_TRAP="$verify_previous_body"
+  fi
+  trap 'cleanup; if [ -n "${VERIFY_PREVIOUS_EXIT_TRAP:-}" ]; then eval "$VERIFY_PREVIOUS_EXIT_TRAP"; fi' EXIT
 fi
 
 export FIXTURE="$RUN_DIR/fixture"
@@ -162,6 +186,14 @@ if [ "$VERIFY_HARNESS_MODE" = script ]; then
   export HOME="$FIXTURE_HOME"
 fi
 
+# The user plugin home is where `plugin eject` writes and `plugin reset`
+# deletes. It resolves from $STRATUM_USER_HOME, falling back to
+# ~/.stratum/plugins, so without this the hand-driving recipe would
+# write into the operator's real plugin home and reset would delete
+# from it. Pointing it at the fixture makes those verbs safe to drive by
+# hand with or without a HOME prefix.
+export STRATUM_USER_HOME="$FIXTURE_HOME/.stratum/plugins"
+
 cat > "$RUN_DIR/env.sh" <<EOF
 # source this to reuse the fixture
 export STRATUM_REPO="$STRATUM_REPO"
@@ -170,6 +202,7 @@ export EVIDENCE_DIR="$EVIDENCE_DIR"
 export STRATUM_BIN="$STRATUM_BIN"
 export FIXTURE="$FIXTURE"
 export FIXTURE_HOME="$FIXTURE_HOME"
+export STRATUM_USER_HOME="$STRATUM_USER_HOME"
 export MARKER_DIR="$MARKER_DIR"
 export STRATUM_MARKER_DIR="$MARKER_DIR"
 export RUN_ID="$RUN_ID"

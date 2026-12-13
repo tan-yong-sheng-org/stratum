@@ -30,6 +30,13 @@ Preconditions:
 - `scripts/harness.sh` has run. `HOME` is the run's scratch home, so the
   operator's own `~/.stratum/plugins` is untouched.
 
+  The harness points `STRATUM_USER_HOME` at the fixture's plugin
+  directory, which is where `plugin eject` writes and `plugin reset`
+  deletes. Those two verbs are therefore safe to drive by hand even
+  without a `HOME=` prefix. Other commands still want
+  `HOME="$FIXTURE_HOME"` in front of them, so the CLI reads the fixture
+  instead of the operator's real dotfiles.
+
 Recipe (`scripts/verify-plugins-kit.sh`):
 
 - **Empty.** Run `stratum plugin list "$FIXTURE"`. Exit code `0`; stdout

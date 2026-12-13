@@ -48,6 +48,7 @@ a feature script points `HOME` at the fixture before it runs the CLI.
 | `STRATUM_BIN` | the binary built from it |
 | `FIXTURE` | the disposable fleet config directory |
 | `FIXTURE_HOME` | the fake `HOME` the CLI runs against |
+| `STRATUM_USER_HOME` | the user plugin home the CLI reads and writes |
 | `MARKER_DIR` | where the fixture component's side effect lands |
 | `EVIDENCE_DIR` | where proof artifacts are written |
 
@@ -66,10 +67,17 @@ not turn on `-euo pipefail`, and it does not repoint `HOME`. Pass
 fixture instead of your real dotfiles while the rest of your shell keeps
 working normally.
 
-That promise is checkable, so check it rather than trusting it:
+The one thing the harness does point somewhere is the user plugin home.
+`plugin eject` writes there and `plugin reset` deletes from there, so the
+harness sets `STRATUM_USER_HOME` to the fixture's plugin directory. That
+way those two verbs are safe to drive by hand even if you forget the
+`HOME=` prefix.
+
+That promise is checkable, so check it rather than trusting it. Run it
+from the repo root, like the commands above:
 
 ```
-scripts/probe-shell-leak.sh
+.agents/skills/verify-stratum/scripts/probe-shell-leak.sh
 ```
 
 It exits 0 when sourcing the harness leaks nothing into the calling
@@ -80,7 +88,8 @@ repointed at the fixture. Point it at an older harness to see the leak:
 ```
 git show <old-sha>:.agents/skills/verify-stratum/scripts/harness.sh \
   > /tmp/old-harness.sh
-STRATUM_REPO=$PWD scripts/probe-shell-leak.sh /tmp/old-harness.sh
+STRATUM_REPO=$PWD .agents/skills/verify-stratum/scripts/probe-shell-leak.sh \
+  /tmp/old-harness.sh
 ```
 
 Sourcing the harness by hand also fails loudly. The caller's shell has

@@ -26,7 +26,9 @@ to rewrite.
   origin, with one component (`marker`) whose install script writes a
   file. The file is the observable side effect.
 - `HOME` is redirected to the run's scratch dir, so `~/.stratum` on the
-  operator's machine is never read or written.
+  operator's machine is never read or written. The user plugin home
+  (`STRATUM_USER_HOME`) is redirected to the fixture too, so `plugin
+  eject` and `plugin reset` cannot touch the operator's real plugins.
 - Every run starts from a fresh fixture. Nothing carries over between
   runs.
 - Never drive an instance that this run did not start.
