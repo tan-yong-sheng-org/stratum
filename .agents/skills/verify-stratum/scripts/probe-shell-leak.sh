@@ -14,12 +14,17 @@
 #
 # The harness is sourced by a CHILD bash process, not by this script, so
 # a leaked errexit kills the child instead of the probe and the probe's
-# own shell options are never at risk. The child prints three signals:
+# own shell options are never at risk. The child prints these signals:
 #
 #   flags=[...]        the shell option flags after sourcing
 #   HOME UNCHANGED     or HOME REDIRECTED: <path>
 #   REACHED END        printed only if the shell survived a failing
 #                      command; with errexit leaked it never appears
+#
+# The check covers every shell option a harness could leak, not just
+# errexit: `set -u` makes an unset variable an error, and `set -o
+# pipefail` changes the exit code of a pipeline. A harness that turns
+# any of them on in the caller's shell is leaking.
 #
 # Exit code 0 when the harness leaks nothing, 1 when it leaks. To see
 # the leak on an old harness, pass one:
@@ -52,6 +57,7 @@ trap 'rm -rf -- "$work"' EXIT
 cat > "$work/child.sh" <<'CHILD'
 set +u +e
 before_home="$HOME"
+before_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
 # shellcheck source=/dev/null
 . "$1" >/dev/null 2>&1
 printf 'flags=[%s]\n' "$-"
@@ -59,6 +65,16 @@ case "$-" in
   *e*) echo 'ERREXIT ON' ;;
   *) echo 'ERREXIT OFF' ;;
 esac
+case "$-" in
+  *u*) echo 'NOUNSET ON' ;;
+  *) echo 'NOUNSET OFF' ;;
+esac
+after_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
+if [ "$after_pipefail" = "$before_pipefail" ]; then
+  echo 'PIPEFAIL UNCHANGED'
+else
+  printf 'PIPEFAIL CHANGED: %s -> %s\n' "$before_pipefail" "$after_pipefail"
+fi
 if [ "$HOME" = "$before_home" ]; then
   echo 'HOME UNCHANGED'
 else
@@ -83,6 +99,20 @@ leaked=0
 case "$child_out" in
   *'ERREXIT ON'*)
     printf 'LEAK: the harness turned on errexit in the caller shell\n'
+    leaked=1
+    ;;
+esac
+
+case "$child_out" in
+  *'NOUNSET ON'*)
+    printf 'LEAK: the harness turned on nounset in the caller shell\n'
+    leaked=1
+    ;;
+esac
+
+case "$child_out" in
+  *'PIPEFAIL CHANGED:'*)
+    printf 'LEAK: the harness changed pipefail in the caller shell\n'
     leaked=1
     ;;
 esac

@@ -73,13 +73,22 @@ scripts/probe-shell-leak.sh
 ```
 
 It exits 0 when sourcing the harness leaks nothing into the calling
-shell, 1 when it does. Point it at an older harness to see the leak:
+shell, 1 when it does. It checks every shell option a harness could
+leak - `errexit`, `nounset` and `pipefail` - and whether `HOME` was
+repointed at the fixture. Point it at an older harness to see the leak:
 
 ```
 git show <old-sha>:.agents/skills/verify-stratum/scripts/harness.sh \
   > /tmp/old-harness.sh
 STRATUM_REPO=$PWD scripts/probe-shell-leak.sh /tmp/old-harness.sh
 ```
+
+Sourcing the harness by hand also fails loudly. The caller's shell has
+no `errexit`, so the harness checks the build and the fixture setup
+itself: if `go build` fails, the harness reports the failure and
+returns 1 instead of printing "fixture ready" and leaving
+`STRATUM_BIN` pointing at a binary that was never produced. The
+operator's shell survives that failure; only the harness stops.
 
 `harness.sh` prints the path of `env.sh` as its last line, so a script
 that cannot source it can do:

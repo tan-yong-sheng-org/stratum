@@ -50,6 +50,20 @@ SKILL_DIR="$(dirname "$SCRIPT_DIR")"
 
 export STRATUM_REPO EVIDENCE_DIR RUN_ID
 
+# Sourced by hand, the caller's shell keeps its own options, so the
+# harness cannot rely on errexit to stop at a failed step. Every step
+# that has to succeed is therefore checked explicitly, and a failure
+# aborts the harness instead of leaving a half-built fixture behind
+# that looks ready.
+#
+# The abort has to end the harness without ending the operator's shell.
+# Sourced (by a feature script or by hand), `return` leaves the sourced
+# file; executed, `return` is not allowed at the top level, so `exit`
+# takes over. The failure message goes to stderr before either.
+harness_fail() {
+  printf 'harness: %s\n' "$1" >&2
+}
+
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-$RUN_ID-XXXXXX")"
 export RUN_DIR
 
@@ -72,20 +86,28 @@ export FIXTURE="$RUN_DIR/fixture"
 export FIXTURE_HOME="$RUN_DIR/home"
 export MARKER_DIR="$RUN_DIR/marker"
 
-mkdir -p "$EVIDENCE_DIR/$RUN_ID" "$FIXTURE_HOME" "$MARKER_DIR"
+mkdir -p "$EVIDENCE_DIR/$RUN_ID" "$FIXTURE_HOME" "$MARKER_DIR" \
+  || { harness_fail "cannot create the evidence and fixture directories"; return 1 2>/dev/null || exit 1; }
 export EVIDENCE_DIR="$EVIDENCE_DIR/$RUN_ID"
 
 # The binary under test. Built fresh so the evidence describes the working
 # tree, not a stale binary.
 export STRATUM_BIN="$RUN_DIR/stratum"
 printf 'building stratum from %s\n' "$STRATUM_REPO"
-( cd "$STRATUM_REPO" && go build -o "$STRATUM_BIN" ./cmd/stratum )
+if ! ( cd "$STRATUM_REPO" && go build -o "$STRATUM_BIN" ./cmd/stratum ); then
+  harness_fail "the build failed, so there is no binary to drive"
+  return 1 2>/dev/null || exit 1
+fi
+[ -x "$STRATUM_BIN" ] || { harness_fail "the build left no binary at $STRATUM_BIN"; return 1 2>/dev/null || exit 1; }
 
 # The fixture config directory: the repo's own schema plus the local origin
 # plugin, so the CLI has something real to validate and drive.
-mkdir -p "$FIXTURE"/{origins,components,clients,schema}
-cp -R "$STRATUM_REPO/config/schema/." "$FIXTURE/schema/"
-cp -R "$STRATUM_REPO/config/origins/local" "$FIXTURE/origins/"
+mkdir -p "$FIXTURE"/{origins,components,clients,schema} \
+  || { harness_fail "cannot create the fixture directories"; return 1 2>/dev/null || exit 1; }
+cp -R "$STRATUM_REPO/config/schema/." "$FIXTURE/schema/" \
+  || { harness_fail "cannot copy config/schema into the fixture"; return 1 2>/dev/null || exit 1; }
+cp -R "$STRATUM_REPO/config/origins/local" "$FIXTURE/origins/" \
+  || { harness_fail "cannot copy config/origins/local into the fixture"; return 1 2>/dev/null || exit 1; }
 
 # The marker component: a minimal install/uninstall pair whose only job is
 # to leave an observable file behind. It proves the apply path really ran
