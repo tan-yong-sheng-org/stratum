@@ -112,6 +112,16 @@ host must never turn a correct harness into a reported leak; where the
 check could not observe what it set out to observe it reports
 `INCONCLUSIVE` and exits 2.
 
+That applies to the single-source check too. A harness that is merely
+slow is killed at the source bound, and a killed child leaves the same
+traces as one that terminated the shell - the "source did not finish"
+file is still there, and its EXIT-trap marker is still missing because
+it was killed rather than replaced. The probe records the bound expiry
+before the kill and uses that to tell the two apart, so the slow
+harness yields `INCONCLUSIVE` and exit 2 rather than a reported leak.
+A definite leak found by the other checks still wins: the probe reports
+the leak and exits 1 even when a bound expired elsewhere.
+
 Sourcing the harness by hand also fails loudly. The caller's shell has
 no `errexit`, so the harness checks the build and the fixture setup
 itself: if `go build` fails, the harness reports the failure and

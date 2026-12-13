@@ -55,7 +55,10 @@ to rewrite.
   checks are bounded at 45 s and 60 s (`SOURCE_BOUND` and
   `RESOURCE_BOUND` override them) and the markers written after each
   source decide the verdict, so a slow host yields `INCONCLUSIVE`
-  rather than a false leak.
+  rather than a false leak. The same applies to the single-source
+  check: a harness killed at the source bound leaves the same traces as
+  one that terminated the shell, so the probe records the expiry before
+  the kill and reports `INCONCLUSIVE` instead of a leak.
 
 ## Proof and skip reporting
 
