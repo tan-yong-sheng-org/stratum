@@ -380,8 +380,34 @@ resourced_out="$(cat "$work/resourced.out" 2>/dev/null || true)"
 # watchdog kills the group with SIGKILL, so the status of a bound that
 # expired is 137, not 124 - and a genuine crash is also 137. The
 # status alone cannot separate them, the markers can.
-if [ "$resourced_status" -eq 0 ]; then
-  # The child ran to completion on its own. Nothing to interpret.
+#
+# The markers are consulted FIRST, on every branch, including the
+# exit-0 one. A child that exited 0 with `marker2` absent has had its
+# EXIT trap replaced - that is a leak, and a clean exit status does not
+# make it clean. The status-0 branch used to skip the markers entirely,
+# so a harness that replaced the trap on the second source was
+# reported clean: the child replaced the trap, the child's own trap
+# never ran, and the probe never looked.
+if [ -e "$work/sourced2" ] && [ ! -e "$work/marker2" ]; then
+  # Both sources finished and the child's own EXIT trap never ran. Two
+  # different defects look like this, and the exit status tells them
+  # apart:
+  #
+  #   the child exited non-zero -> the trap hung or recursed;
+  #   the child exited zero       -> the trap was REPLACED, so the
+  #                                 child's own trap never ran.
+  #
+  # Both are the same leak as far as the caller is concerned: the
+  # caller's EXIT trap is gone.
+  if [ "$resourced_status" -eq 0 ]; then
+    printf 'LEAK: sourcing the harness twice leaves the shell without its EXIT trap\n'
+  else
+    printf 'LEAK: sourcing the harness twice makes the shell hang at exit\n'
+  fi
+  resourced_leak=1
+elif [ "$resourced_status" -eq 0 ]; then
+  # The child ran to completion on its own and its EXIT trap ran and
+  # returned. Nothing to interpret.
   resourced_leak=0
 elif [ -e "$work/sourced2" ] && [ -e "$work/marker2" ]; then
   # Both sources finished and the EXIT trap ran and returned. The
@@ -390,11 +416,6 @@ elif [ -e "$work/sourced2" ] && [ -e "$work/marker2" ]; then
   printf 'INCONCLUSIVE: the re-source check exceeded its %s s bound, but both sources finished and the EXIT trap ran cleanly; this proves nothing about recursion\n' "$RESOURCE_BOUND" >&2
   resourced_inconclusive=1
   resourced_leak=0
-elif [ -e "$work/sourced2" ] && [ ! -e "$work/marker2" ]; then
-  # Both sources finished and then the exit trap hung or recursed.
-  # That is the recursion.
-  printf 'LEAK: sourcing the harness twice makes the shell hang at exit\n'
-  resourced_leak=1
 else
   # The bound expired while the child was still working. If the first
   # source also had not finished, the child never got past a single
