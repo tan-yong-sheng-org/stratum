@@ -86,24 +86,40 @@ cleanup() {
   esac
 }
 if [ "$VERIFY_HARNESS_MODE" != executed ]; then
-  # The caller may already have an EXIT trap of its own. Remember its
-  # BODY and run it as well, so sourcing the harness does not silently
-  # discard it.
+  # The caller may already have an EXIT trap of its own. Remember it and
+  # run it as well, so sourcing the harness does not silently discard it.
   #
-  # `trap -p EXIT` prints the whole `trap -- 'body' EXIT` line. That
-  # line has to be re-installed, not evaluated, or the caller's trap
-  # would be replaced by itself and never run. So the body is taken out
-  # of the line and stored separately.
-  VERIFY_PREVIOUS_EXIT_TRAP=""
+  # Two traps are involved and bash will not chain them for us: a trap
+  # that is REPLACED while the EXIT trap runs is not run by bash. So the
+  # caller's trap is kept in its original `trap -- 'body' EXIT` form and
+  # re-installed in a subshell that then exits, which runs it exactly as
+  # the caller wrote it.
+  #
+  # The line is kept whole on purpose. `trap -p EXIT` prints the body
+  # quoted, with every embedded single quote escaped as '\''. Stripping
+  # those outer quotes leaves an unbalanced string whenever the caller's
+  # body contains a quote, and the eval then fails at exit.
+  #
+  # Re-sourcing the harness must not capture the harness's own trap as
+  # the caller's trap. That body references the saved line and would
+  # re-install itself, and the shell would recurse forever at exit. The
+  # harness's own trap carries the marker VERIFY_HARNESS_TRAP, so a
+  # captured line carrying it is recognised and the previously saved
+  # line is kept.
+  VERIFY_CHAINED_TRAP=': VERIFY_HARNESS_TRAP; cleanup; if [ -n "${VERIFY_PREVIOUS_EXIT_TRAP_LINE:-}" ]; then ( trap - EXIT; eval "$VERIFY_PREVIOUS_EXIT_TRAP_LINE"; exit ); fi'
   verify_previous_trap="$(trap -p EXIT)"
   if [ -n "$verify_previous_trap" ]; then
-    verify_previous_body="${verify_previous_trap#trap -- }"
-    verify_previous_body="${verify_previous_body% EXIT}"
-    verify_previous_body="${verify_previous_body#\'}"
-    verify_previous_body="${verify_previous_body%\'}"
-    VERIFY_PREVIOUS_EXIT_TRAP="$verify_previous_body"
+    case "$verify_previous_trap" in
+      *VERIFY_HARNESS_TRAP*)
+        # The harness's own trap from an earlier source. Keep the
+        # caller's trap that was saved then.
+        ;;
+      *)
+        VERIFY_PREVIOUS_EXIT_TRAP_LINE="$verify_previous_trap"
+        ;;
+    esac
   fi
-  trap 'cleanup; if [ -n "${VERIFY_PREVIOUS_EXIT_TRAP:-}" ]; then eval "$VERIFY_PREVIOUS_EXIT_TRAP"; fi' EXIT
+  trap "$VERIFY_CHAINED_TRAP" EXIT
 fi
 
 export FIXTURE="$RUN_DIR/fixture"

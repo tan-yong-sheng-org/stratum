@@ -86,21 +86,20 @@ before_home="$HOME"
 before_user_home="${STRATUM_USER_HOME:-}"
 before_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
 
-# The child installs an EXIT trap of its own before sourcing, so there
-# is something for the harness to preserve or throw away. The trap
-# creates a marker file. When the child exits, the parent checks the
-# marker: present means the child's trap still ran, absent means the
-# harness threw it away.
-#
-# This is behavioural on purpose. Comparing trap text would flag every
-# harness edit as a leak, because chaining rewrites the trap text.
+# The harness may TERMINATE the sourcing shell (an `exit N` in the
+# harness), in which case the source line below never returns and the
+# "source status" line is never printed. The child records that it did
+# not get past the source, so the parent can tell an exit-abort from a
+# harness that ran to the end.
 marker="$2"
 rm -f "$marker"
 trap ': > "$marker"' EXIT
+printf 'SOURCE NOT FINISHED\n' > "$3"
 
 # shellcheck source=/dev/null
 . "$1" >/dev/null 2>&1
 source_status=$?
+rm -f "$3"
 printf 'source status: %s\n' "$source_status"
 if [ "$source_status" -ne 0 ]; then
   # The harness aborted while being sourced. Stop here on purpose: it
@@ -135,8 +134,25 @@ if [ "$HOME" = "$before_home" ]; then
 else
   printf 'HOME REDIRECTED: %s\n' "$HOME"
 fi
-if [ "${STRATUM_USER_HOME:-}" = "$before_user_home" ]; then
-  echo 'USER PLUGIN HOME UNCHANGED'
+if [ -z "${STRATUM_USER_HOME:-}" ]; then
+  # No user plugin home at all. The harness is supposed to point this at
+  # the fixture: `plugin eject` writes there and `plugin reset` deletes
+  # from there, and with it unset they fall back to the operator's real
+  # ~/.stratum/plugins. An unset value is therefore NOT clean.
+  echo 'USER PLUGIN HOME NOT SET'
+elif [ -n "$before_user_home" ] && [ "${STRATUM_USER_HOME:-}" = "$before_user_home" ]; then
+  # The caller already had a user plugin home and the harness left it
+  # alone. That is only clean if it is inside the fixture.
+  case "$before_user_home" in
+    "${RUN_DIR:-}"/*)
+      if [ -n "${RUN_DIR:-}" ]; then
+        echo 'USER PLUGIN HOME UNCHANGED'
+      else
+        echo 'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'
+      fi
+      ;;
+    *) echo 'USER PLUGIN HOME IS OUTSIDE THE FIXTURE' ;;
+  esac
 else
   # Deliberately not "HOME REDIRECTED: ..." - the probe matches that
   # phrase to mean the caller's HOME was repointed, and a substring
@@ -166,12 +182,47 @@ CHILD
 # A separate process, and NOT the left side of a || list: bash suppresses
 # errexit inside a command substitution that is part of an || list, which
 # would hide the very leak being probed for.
-bash "$work/child.sh" "$harness" "$work/marker" > "$work/out" 2>&1
+bash "$work/child.sh" "$harness" "$work/marker" "$work/finished" > "$work/out" 2>&1
 child_status=$?
 
 child_out="$(cat "$work/out")"
 printf '%s\n' "$child_out"
 printf 'child exit status: %s\n' "$child_status"
+
+# The harness is also sourced a SECOND time in the same shell, and the
+# shell is then asked to exit. A harness whose EXIT trap captures its
+# own chained body on re-source makes that exit recurse forever - the
+# shell hangs or crashes. This is checked here, in its own process, so
+# a recursion bug cannot take the probe down with it.
+resourced_out="$(timeout 20 bash -c "
+trap ': > \"\$2\"' EXIT
+. \"\$1\" >/dev/null 2>&1
+. \"\$1\" >/dev/null 2>&1
+" _ "$harness" "$work/marker2" 2>&1)"
+resourced_status=$?
+printf 're-source exit status: %s\n' "$resourced_status"
+case "$resourced_status" in
+  0)
+    resourced_leak=0
+    ;;
+  124)
+    # The timeout: the shell hung, which is the recursion.
+    printf 'LEAK: sourcing the harness twice makes the shell hang at exit\n'
+    resourced_leak=1
+    ;;
+  *)
+    if [ "$resourced_status" -ge 128 ]; then
+      # A signal: 139 is the segfault the recursion produces.
+      printf 'LEAK: sourcing the harness twice makes the shell crash at exit (status %s)\n' "$resourced_status"
+      resourced_leak=1
+    else
+      # A non-zero exit that is not a hang or a crash is the harness
+      # aborting on its own, which the abort checks report. It is not a
+      # recursion.
+      resourced_leak=0
+    fi
+    ;;
+esac
 
 # The child's own EXIT trap creates the marker when it runs. If the
 # harness replaced that trap, the marker is absent.
@@ -192,12 +243,24 @@ case "$child_out" in
     trap_verdict='EXIT TRAP NOT CHECKED (the harness aborted)'
     ;;
 esac
+
+# The harness TERMINATED the sourcing shell, so the source line never
+# returned and no source status was printed. That is an abort too, and
+# it has to be labelled like one.
+if [ -e "$work/finished" ]; then
+  case "$trap_verdict" in
+    'EXIT TRAP PRESERVED')
+      # The child's own trap really did run, so this verdict is true -
+      # but a run that aborted is not a clean run, and the trap check
+      # did not happen. Say so.
+      trap_verdict='EXIT TRAP NOT CHECKED (the harness aborted)'
+      ;;
+  esac
+fi
+
 printf '%s\n' "$trap_verdict"
-child_out="$child_out
-$trap_verdict"
 
 leaked=0
-
 # A harness that aborted while being sourced is not clean. It stopped
 # before it finished, so the options and HOME it did not reach were
 # never changed - but the operator did not get a working harness
@@ -208,6 +271,13 @@ case "$child_out" in
     leaked=1
     ;;
 esac
+
+if [ -e "$work/finished" ]; then
+  printf 'LEAK: the harness terminated the shell while being sourced (exit %s)\n' "$child_status"
+  leaked=1
+fi
+child_out="$child_out
+$trap_verdict"
 
 case "$child_out" in
   *'ERREXIT ON'*)
@@ -238,8 +308,8 @@ case "$child_out" in
 esac
 
 case "$child_out" in
-  *'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'*)
-    printf 'LEAK: the harness pointed the user plugin home outside the fixture\n'
+  *'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'*|*'USER PLUGIN HOME NOT SET'*)
+    printf 'LEAK: the harness left the user plugin home pointing at a real home\n'
     leaked=1
     ;;
 esac
@@ -254,10 +324,22 @@ esac
 case "$child_out" in
   *'REACHED END'*) ;;
   *)
-    printf 'LEAK: the shell was aborted by a failing command after sourcing\n'
-    leaked=1
+    if [ -e "$work/finished" ]; then
+      # The source itself never returned; that abort is already
+      # reported above with its exit status. Reporting it a second
+      # time as a failure AFTER sourcing would misdescribe what
+      # happened.
+      :
+    else
+      printf 'LEAK: the shell was aborted by a failing command after sourcing\n'
+      leaked=1
+    fi
     ;;
 esac
+
+if [ "$resourced_leak" -eq 1 ]; then
+  leaked=1
+fi
 
 if [ "$leaked" -eq 0 ]; then
   printf '\nOK: sourcing the harness changed nothing in the caller shell\n'
