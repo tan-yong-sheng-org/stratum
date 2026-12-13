@@ -67,6 +67,32 @@ func (d *Doc) AgentsStratumConfigures(m Machine) []string {
 	return out
 }
 
+// providerDriverNames returns the driver names of an enable_providers
+// value. The value is either a list of driver names or a list of tables
+// carrying a driver and an environment array (issue #82), so a table
+// entry is read by its `driver` key. A table without one names nothing.
+func providerDriverNames(v any) []string {
+	items, ok := v.([]any)
+	if !ok {
+		return stringList(v)
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		switch entry := item.(type) {
+		case string:
+			if entry != "" {
+				out = append(out, entry)
+			}
+		case map[string]any:
+			driver, _ := entry["driver"].(string)
+			if driver != "" {
+				out = append(out, driver)
+			}
+		}
+	}
+	return out
+}
+
 // AgentHomeGaps returns agents installed and configured on the machine that
 // T3 enables as provider instances and whose contract declares an isolated
 // home. Provider instance names in `enable_providers` match agent component
@@ -93,7 +119,7 @@ func (d *Doc) AgentHomeGaps(m Machine) []AgentHomeGap {
 	}
 
 	var gaps []AgentHomeGap
-	for _, agentName := range stringList(t3Config["enable_providers"]) {
+	for _, agentName := range providerDriverNames(t3Config["enable_providers"]) {
 		if !installed[agentName] || !configured[agentName] {
 			continue
 		}

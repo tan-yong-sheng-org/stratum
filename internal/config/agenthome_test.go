@@ -119,3 +119,21 @@ func TestValidateAgentContractClientHomePath(t *testing.T) {
 		})
 	}
 }
+
+// A table-form enable_providers entry names its driver in a `driver`
+// key (issue #82). The isolated-home warning must still fire for it, or
+// the multi-account providers that form exists for lose the warning.
+func TestAgentHomeGapsAcceptsTableFormProviders(t *testing.T) {
+	d, m := agentHomeFixture(true)
+	d.Components["t3"].Config["enable_providers"] = []any{
+		map[string]any{"driver": "pi", "environment": []any{}},
+	}
+
+	gaps := d.AgentHomeGaps(m)
+	if len(gaps) != 1 {
+		t.Fatalf("AgentHomeGaps = %v, want 1 gap", gaps)
+	}
+	if gaps[0].Agent != "pi" || gaps[0].Client != "t3" {
+		t.Fatalf("gap = %+v, want agent pi enabled by t3", gaps[0])
+	}
+}
