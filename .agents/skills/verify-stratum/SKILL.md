@@ -128,6 +128,19 @@ Every run starts from a fresh fixture. Nothing carries over.
   precondition. A skipped entry point is not a verified one.
 - Exit codes are part of the contract. `1` is often "problems found"
   (`inventory`) and is not a crash.
+- A verifier that reports success must be shown able to fail. A check
+  that has never gone red is not evidence that the thing it checks
+  works - it may be evidence that the check cannot fail. Prove each new
+  check against the unfixed code first, and keep that proof next to the
+  check so it can be re-run.
+
+  The failure this catches is the harness reporting success while the
+  thing it claimed to have built was not there: a binary path pointing
+  at a file that was never produced, a probe that checked one condition
+  and missed the two next to it. Both of those shipped here once, in
+  the form of a "fixture ready" message printed after a build that had
+  failed, and a leak probe that looked at `errexit` and passed a
+  harness that also leaked `nounset` and `pipefail`.
 
 ## What this skill does not cover
 
