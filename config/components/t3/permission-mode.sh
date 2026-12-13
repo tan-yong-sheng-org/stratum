@@ -128,6 +128,19 @@ def clear_owned():
     except OSError:
         pass
 
+def restore_owned(value):
+    """Put the ownership record back the way it was.
+
+    value is the text the record held before this run, or None if there
+    was no record. Restoring it is how a failed settings write is undone
+    on the record side: the record must name the value settings.json
+    still holds, never a value the settings no longer have.
+    """
+    if value is None:
+        clear_owned()
+    else:
+        write_owned(value)
+
 try:
     with open(path) as fh:
         settings = json.load(fh)
@@ -206,11 +219,42 @@ try:
         os.chmod(tmp, mode_bits)
     except OSError:
         pass
-    os.replace(tmp, path)
+    # The two record operations need opposite orders, because they
+    # protect against opposite failures.
+    #
+    # Writing the record (a non-unset apply) goes BEFORE the settings
+    # write commits. If the settings write then fails, the settings
+    # still hold the old value and the record already names the new
+    # one - stale. But the write of the record happens first, so a
+    # failure there leaves the settings untouched AND the record naming
+    # the value they still hold. A stale record must never survive: a
+    # later unset compares the current value against it, and a record
+    # matching an operator's later choice makes stratum delete a value
+    # it never wrote - dropping the fleet to upstream's full-access
+    # default with no approval gate.
+    #
+    # Dropping the record (an unset) goes AFTER the settings write
+    # commits. If it went first and the settings write then failed,
+    # the settings would still hold the value with no record of who
+    # wrote it, so a later unset would treat the value as the
+    # operator's own and the gate could never be removed again.
+    if mode != "unset":
+        write_owned(mode)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        # The settings write failed, so the settings still hold the old
+        # value. The record was already updated to the new one, so it
+        # must be put back: a record naming a value settings.json no
+        # longer holds is stale, and a later unset comparing against it
+        # can delete a value stratum never wrote.
+        try:
+            restore_owned(owned)
+        except BaseException:
+            pass
+        raise
     if mode == "unset":
         clear_owned()
-    else:
-        write_owned(mode)
     print(message)
 except BaseException:
     try:

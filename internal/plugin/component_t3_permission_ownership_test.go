@@ -443,3 +443,84 @@ func pythonPath(t *testing.T) string {
 	}
 	return p
 }
+
+// A failed settings write must not leave the ownership record naming a
+// value the settings no longer hold. The record is written before the
+// settings write commits, so a failure between the two would leave a
+// stale record - and a stale record that happens to match an operator's
+// later choice lets a later unset delete a value stratum never wrote,
+// dropping the fleet to upstream's full-access default with no
+// approval gate.
+func TestPermissionModeRestoresTheSidecarWhenTheWriteFails(t *testing.T) {
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3", "userdata")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(mode string) {
+		cmd := exec.Command("bash", permissionModeScript(t))
+		cmd.Env = []string{
+			"HOME=" + home,
+			"PATH=" + os.Getenv("PATH"),
+			"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=" + mode,
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("permission-mode.sh failed in mode %q: %v\n%s", mode, err, out)
+		}
+	}
+
+	run("approval-required")
+
+	// Break the settings write at the commit step.
+	broken := brokenPythonDir(t)
+
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + broken + ":" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=auto-accept-edits",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the script reported success although the settings write failed:\n%s", out)
+	}
+
+	// The settings still hold the value stratum wrote, so the record
+	// must name that same value. A record naming the value the failed
+	// write tried to set would be stale.
+	after := settingsJSON(t, home)
+	if after[runtimeModeKey] != "approval-required" {
+		t.Fatalf("the failed write changed the settings anyway: %v", after[runtimeModeKey])
+	}
+	record, err := os.ReadFile(ownedFilePath(t, home))
+	if err != nil {
+		t.Fatalf("the failed write dropped the ownership sidecar: %v", err)
+	}
+	if strings.TrimSpace(string(record)) != "approval-required" {
+		t.Fatalf("the record names %q, but the settings hold %q: a stale record can delete "+
+			"an operator's value", strings.TrimSpace(string(record)), after[runtimeModeKey])
+	}
+}
+
+// brokenPythonDir returns a directory whose python3 fails at the
+// os.replace that commits the settings write.
+func brokenPythonDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	sitecustomize := filepath.Join(dir, "sitecustomize.py")
+	body := "import os\n_real = os.replace\ndef _replace(src, dst, **kw):\n" +
+		"    if str(dst).endswith('settings.json'):\n" +
+		"        raise OSError(28, 'No space left on device')\n" +
+		"    return _real(src, dst, **kw)\nos.replace = _replace\n"
+	if err := os.WriteFile(sitecustomize, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	python := filepath.Join(dir, "python3")
+	shim := "#!/bin/sh\nPYTHONPATH=\"" + dir + ":$PYTHONPATH\" exec " + pythonPath(t) + " \"$@\"\n"
+	if err := os.WriteFile(python, []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
