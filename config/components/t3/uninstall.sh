@@ -165,18 +165,37 @@ fi
 # unset semantics. It is given the settings dir, so it looks in the
 # same place the install wrote.
 SETTINGS_DIR="$SERVICE_ENV_DIR/userdata"
-if [ -f "$SETTINGS_DIR/.stratum-default-runtime-mode" ]; then
+RECORD="$SETTINGS_DIR/.stratum-default-runtime-mode"
+if [ -f "$RECORD" ]; then
   # The unset path in permission-mode.sh removes the key only when the
   # sidecar still names what settings.json holds, so an operator's own
   # value survives and only stratum's is taken back.
+  unset_ok=0
   if [ -f "$(dirname "$0")/permission-mode.sh" ]; then
-    STRATUM_T3_SETTINGS_DIR="$SETTINGS_DIR" \
-      STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=unset \
-      bash "$(dirname "$0")/permission-mode.sh" || true
+    if STRATUM_T3_SETTINGS_DIR="$SETTINGS_DIR" \
+         STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=unset \
+         bash "$(dirname "$0")/permission-mode.sh"; then
+      unset_ok=1
+    fi
   fi
-  # The sidecar goes even when the script could not run: it is stratum's
-  # own record, and a record that outlives the install makes a later
-  # install overwrite the operator's value as if stratum owned it.
-  rm -f "$SETTINGS_DIR/.stratum-default-runtime-mode"
-  echo "    [OK] removed the permission mode and its ownership record"
+  # The KEY decides, not the exit status. permission-mode.sh clears the
+  # record itself when it removes the key, so the record is only ever
+  # still there after a run that did NOT remove the key: a failed
+  # write, or a value the operator now owns.
+  #
+  # Dropping the record then would leave defaultRuntimeMode in
+  # settings.json with no record of who wrote it, so the next unset
+  # treats it as the operator's own and never removes the gate. The
+  # record is kept instead, so a later unset can still remove the
+  # mode.
+  if grep -q -F '"defaultRuntimeMode"' "$SETTINGS_DIR/settings.json" 2>/dev/null; then
+    if [ "$unset_ok" -eq 1 ]; then
+      echo "    [..] left the permission mode in settings.json; it is not the value stratum set"
+    else
+      echo "    [WARN] could not remove the permission mode; its ownership record was kept so it can still be unset" >&2
+    fi
+  else
+    rm -f "$RECORD"
+    echo "    [OK] removed the permission mode and its ownership record"
+  fi
 fi

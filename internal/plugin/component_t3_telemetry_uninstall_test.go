@@ -168,3 +168,135 @@ func TestT3UninstallRemovesThePermissionModeRecord(t *testing.T) {
 		t.Errorf("the permission mode is still in the settings after uninstall.sh:\n%s", data)
 	}
 }
+
+// The uninstall must not drop the ownership record while the permission
+// mode is still in settings.json.
+//
+// A record that outlives its value is the exact hazard the record
+// exists to prevent: with defaultRuntimeMode still in settings.json
+// and no record naming it, the next unset treats the value as the
+// operator's own and leaves it alone - so the permission gate can
+// never be taken back.
+//
+// The removal fails when the settings write cannot commit. The
+// uninstall must notice that the key is still there and keep the
+// record, so a later unset can still remove the mode.
+func TestT3UninstallKeepsThePermissionModeRecordWhenTheModeSurvives(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "t3code")
+	userdata := filepath.Join(base, "userdata")
+	if err := os.MkdirAll(userdata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=approval-required",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("writing the permission mode failed: %v\n%s", err, out)
+	}
+	record := filepath.Join(userdata, ".stratum-default-runtime-mode")
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("the ownership record was not written: %v", err)
+	}
+
+	marker := filepath.Join(home, ".rb-installed-t3")
+	if err := os.WriteFile(marker, []byte("1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Break the settings write, so the unset cannot remove the key.
+	broken := brokenPythonDir(t)
+	cmd = exec.Command("bash", uninstallScript(t), "1.0.0")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + broken + ":" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("uninstall.sh failed: %v\n%s", err, out)
+	}
+
+	// The mode is still there, so the record must be too.
+	settings := filepath.Join(userdata, "settings.json")
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatalf("the settings file is gone: %v", err)
+	}
+	if !strings.Contains(string(data), "defaultRuntimeMode") {
+		t.Fatalf("the permission mode was removed although the write was broken: %s", data)
+	}
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("the ownership record was dropped while the mode was still in "+
+			"settings.json: a later unset would treat it as the operator's own and "+
+			"never remove the gate: %v", err)
+	}
+}
+
+// The uninstall removes a stale record even when permission-mode.sh is
+// not there to run.
+//
+// The record is the fallback the uninstall has when the unset script
+// cannot run: a record that outlives the install makes a later install
+// overwrite the operator's value as if stratum still owned it. Here
+// settings.json holds no permission mode at all, so the record names
+// nothing and is pure staleness.
+//
+// The script is missing rather than broken on purpose: this is the
+// path where the uninstall's own removal is the only thing that runs.
+func TestT3UninstallRemovesAStaleRecordWithoutTheUnsetScript(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "t3code")
+	userdata := filepath.Join(base, "userdata")
+	if err := os.MkdirAll(userdata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// A record with no key behind it: the value is long gone.
+	record := filepath.Join(userdata, ".stratum-default-runtime-mode")
+	if err := os.WriteFile(record, []byte("approval-required"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(userdata, "settings.json")
+	if err := os.WriteFile(settings, []byte("{\"other\": true}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	marker := filepath.Join(home, ".rb-installed-t3")
+	if err := os.WriteFile(marker, []byte("1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Copy the uninstall script somewhere without its sibling, so the
+	// unset path cannot run.
+	dir := t.TempDir()
+	data, err := os.ReadFile(uninstallScript(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alone := filepath.Join(dir, "uninstall.sh")
+	if err := os.WriteFile(alone, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", alone, "1.0.0")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("uninstall.sh failed: %v\n%s", err, out)
+	}
+
+	if _, err := os.Stat(record); err == nil {
+		t.Fatalf("uninstall.sh left a stale ownership record behind: a later install " +
+			"would overwrite the operator's value as if stratum still owned it")
+	}
+}
