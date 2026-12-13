@@ -122,6 +122,14 @@ harness yields `INCONCLUSIVE` and exit 2 rather than a reported leak.
 A definite leak found by the other checks still wins: the probe reports
 the leak and exits 1 even when a bound expired elsewhere.
 
+The markers decide the re-source check, not the child's exit status. A
+child that exits 0 has not necessarily kept the caller's EXIT trap: a
+harness that replaces that trap on the second source leaves the child's
+own trap unrun and still exits 0, because the replacement returns
+cleanly. So the probe consults the markers first, on every branch, and
+reads "both sources finished but the child's EXIT trap never ran" as a
+leak whatever the exit status was.
+
 Sourcing the harness by hand also fails loudly. The caller's shell has
 no `errexit`, so the harness checks the build and the fixture setup
 itself: if `go build` fails, the harness reports the failure and
