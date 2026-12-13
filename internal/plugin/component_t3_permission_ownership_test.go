@@ -524,3 +524,57 @@ func brokenPythonDir(t *testing.T) string {
 	}
 	return dir
 }
+
+// The invariant the record must always hold: it names the value
+// settings.json holds. A record that names something else is stale, and
+// a stale record is the hazard - a later unset compares the current
+// value against it, and a record matching an operator's later choice
+// makes stratum delete a value it never wrote.
+//
+// So a failed settings write must not merely fail: it must leave the
+// record agreeing with settings.json, even when the record was ALREADY
+// stale before the run.
+func TestPermissionModeLeavesTheRecordAgreeingWithSettingsAfterAFailedWrite(t *testing.T) {
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3", "userdata")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(t3dir, "settings.json")
+
+	// The settings hold approval-required; the record names something
+	// else, so it is stale before this run even starts.
+	if err := os.WriteFile(settingsPath,
+		[]byte(`{"defaultRuntimeMode": "approval-required"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ownedFilePath(t, home),
+		[]byte("auto-accept-edits\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	broken := brokenPythonDir(t)
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + broken + ":" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=full-access",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the script reported success although the settings write failed:\n%s", out)
+	}
+
+	after := settingsJSON(t, home)
+	if after[runtimeModeKey] != "approval-required" {
+		t.Fatalf("the failed write changed the settings anyway: %v", after[runtimeModeKey])
+	}
+	record, err := os.ReadFile(ownedFilePath(t, home))
+	if err != nil {
+		t.Fatalf("the failed write dropped the ownership sidecar: %v", err)
+	}
+	if strings.TrimSpace(string(record)) != after[runtimeModeKey] {
+		t.Fatalf("the record names %q but settings.json holds %q: a stale record can delete "+
+			"an operator's value", strings.TrimSpace(string(record)), after[runtimeModeKey])
+	}
+}

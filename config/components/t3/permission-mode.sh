@@ -128,18 +128,31 @@ def clear_owned():
     except OSError:
         pass
 
-def restore_owned(value):
-    """Put the ownership record back the way it was.
+def restore_owned_for(settings_value):
+    """Leave the ownership record consistent with settings.json.
 
-    value is the text the record held before this run, or None if there
-    was no record. Restoring it is how a failed settings write is undone
-    on the record side: the record must name the value settings.json
-    still holds, never a value the settings no longer have.
+    The record names the value stratum wrote, so it may only name the
+    value settings.json holds. After a failed settings write the
+    settings still hold their old value, and the record may name
+    something else - a stale record, which is the hazard: a later
+    unset compares the current value against it, so a record matching
+    an operator's later choice makes stratum delete a value it never
+    wrote, dropping the fleet to upstream's full-access default with no
+    approval gate.
+
+    So the record is put back to the value settings.json actually holds.
+    If that value cannot be recorded, the record is removed instead: a
+    missing record makes a later unset treat the value as the
+    operator's own and leave it alone, which fails toward keeping the
+    gate rather than toward deleting it.
     """
-    if value is None:
+    if settings_value is None:
         clear_owned()
-    else:
-        write_owned(value)
+        return
+    try:
+        write_owned(settings_value)
+    except BaseException:
+        clear_owned()
 
 try:
     with open(path) as fh:
@@ -154,6 +167,13 @@ except ValueError as exc:
     sys.exit(f"    [FAIL] {path} is not valid JSON: {exc}; refusing to overwrite it")
 
 changed = False
+# The value settings.json holds RIGHT NOW, read from the file before
+# this run touched it. The in-memory settings dict is mutated before
+# the write, so it cannot answer this: a failed write leaves the file
+# holding the old value, and the record has to name that one.
+file_value = None
+if key in settings:
+    file_value = settings.get(key)
 # Whether the ownership record must be dropped. The record names what
 # stratum WROTE, so it is only true while settings.json still holds
 # that value. A record that names something else is stale, and a stale
@@ -243,15 +263,19 @@ try:
     try:
         os.replace(tmp, path)
     except BaseException:
-        # The settings write failed, so the settings still hold the old
-        # value. The record was already updated to the new one, so it
-        # must be put back: a record naming a value settings.json no
-        # longer holds is stale, and a later unset comparing against it
-        # can delete a value stratum never wrote.
-        try:
-            restore_owned(owned)
-        except BaseException:
-            pass
+        # The settings write failed, so settings.json still holds the
+        # value it held before this run. If this run had rewritten the
+        # record, it must be put back to what settings.json actually
+        # holds - never left naming the value the failed write tried to
+        # set. If this run had not touched the record - the unset path
+        # clears it only after the write commits - there is nothing to
+        # undo, and rewriting it would replace a correct record with
+        # one this run had no business changing.
+        if mode != "unset":
+            try:
+                restore_owned_for(file_value)
+            except BaseException:
+                pass
         raise
     if mode == "unset":
         clear_owned()
