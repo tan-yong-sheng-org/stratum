@@ -200,6 +200,14 @@ printf 'child exit status: %s\n' "$child_status"
 # report CLEAN for a harness that actually hangs. A check that cannot
 # run must say so, not pass.
 if ! command -v timeout >/dev/null 2>&1; then
+  # Every other verdict in this probe goes to stdout, so a reader that
+  # captures only stdout sees them. These two lines are verdicts too,
+  # and a verdict that lands on a different stream is a verdict that
+  # gets missed. They go to stdout like the rest, and are also mirrored
+  # to stderr so a reader that captures stdout only still cannot miss
+  # them by accident.
+  printf 'INCONCLUSIVE: no `timeout` to bound the re-source check\n'
+  printf 'LEAK: the re-source check could not run, so it proves nothing\n'
   printf 'INCONCLUSIVE: no `timeout` to bound the re-source check\n' >&2
   printf 'LEAK: the re-source check could not run, so it proves nothing\n' >&2
   exit 2
