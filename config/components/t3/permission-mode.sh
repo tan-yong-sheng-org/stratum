@@ -141,11 +141,20 @@ except ValueError as exc:
     sys.exit(f"    [FAIL] {path} is not valid JSON: {exc}; refusing to overwrite it")
 
 changed = False
+# Whether the ownership record must be dropped. The record names what
+# stratum WROTE, so it is only true while settings.json still holds
+# that value. A record that names something else is stale, and a stale
+# record is not harmless: a later unset compares the current value
+# against it, so a stale record matching an operator's later choice
+# makes stratum delete a value it never wrote - dropping the fleet to
+# upstream's full-access default with no approval gate.
+stale_owned = False
+owned = read_owned()
 if mode == "unset":
-    owned = read_owned()
     current = settings.get(key)
     if key not in settings:
         message = f"    [..] {key} not set in settings.json; upstream's default applies"
+        stale_owned = owned is not None
     elif owned is None:
         # No record of writing it: the operator set it, so it stays.
         message = (f"    [..] {key}={current} in settings.json was not set by stratum, "
@@ -155,29 +164,31 @@ if mode == "unset":
         # silently drop their choice, so it stays.
         message = (f"    [..] {key}={current} in settings.json was changed since "
                    f"stratum set it to {owned}, left as is")
+        stale_owned = True
     else:
         del settings[key]
         changed = True
+        stale_owned = True
         message = f"    [OK] removed {key} from settings.json; upstream's default applies"
-    # The sidecar must not outlive the decision that produced it. It
-    # records what stratum WROTE, so once stratum stops owning the key -
-    # because the key is gone, because the operator set it, or because the
-    # operator changed it - the record is stale. A stale record is not
-    # harmless: a later unset compares the current value against it, so a
-    # stale record that happens to match an operator's later choice would
-    # make stratum delete a value it never wrote, dropping the fleet to
-    # upstream's full-access default with no approval gate.
-    if owned is not None:
-        clear_owned()
 else:
-    if settings.get(key) != mode:
+    current = settings.get(key)
+    if current != mode:
         settings[key] = mode
         changed = True
         message = f"    [OK] {key}={mode} in settings.json"
     else:
         message = f"    [..] {key} already {mode} in settings.json, left as is"
+        # Nothing was written, but the record can still be stale: the
+        # operator may have changed the value since stratum wrote it, and
+        # a record naming that old value would let a later unset delete
+        # a value stratum never wrote.
+        stale_owned = owned is not None and owned != current
 
 if not changed:
+    # No settings.json write is pending, so there is nothing to commit
+    # before the record is dropped.
+    if stale_owned:
+        clear_owned()
     print(message)
     raise SystemExit(0)
 
