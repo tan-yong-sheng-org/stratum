@@ -433,7 +433,11 @@ func TestEnableProvidersCommaFormKeepsTheEnvironment(t *testing.T) {
 	}
 	out := runEnableProviders(t, settings, "claudeAgent", nil)
 	inst := out["providerInstances"].(map[string]any)["claudeAgent"].(map[string]any)
-	if _, ok := inst["environment"]; !ok {
+	env, ok := inst["environment"].([]any)
+	if !ok {
 		t.Fatalf("the comma form erased the provider environment: %v", inst)
+	}
+	if len(env) != 1 || env[0].(map[string]any)["value"] != "keep" {
+		t.Fatalf("the provider environment was changed: %v", env)
 	}
 }
