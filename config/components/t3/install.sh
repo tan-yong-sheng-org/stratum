@@ -194,6 +194,14 @@ set_service_env() {
 set_service_env T3CODE_HOST 127.0.0.1
 set_service_env T3CODE_PORT 3773
 
+# Telemetry: upstream enables product analytics by default outside CI, so
+# every machine the kit provisions would send events unless the operator
+# said otherwise. The decision and the upstream evidence are in
+# telemetry.sh; the ownership path it uses is the same one the bind
+# address above uses, so `stratum delete` removes the key again.
+SERVICE_ENV="$SERVICE_ENV" SERVICE_ENV_KEYS="$SERVICE_ENV_KEYS" \
+  bash "$(dirname "$0")/telemetry.sh"
+
 # PATH drop-in: a user unit starts with a minimal PATH, so provider CLIs
 # (pi, node) under the user's home would be invisible to the T3 server it
 # launches. Upstream's unit does not set PATH and refuses it in
@@ -267,7 +275,18 @@ fi
 # approval. See docs/design/proposals/headless-pairing.md section "Two things block
 # the link". Write-then-rename so a crash mid-dump cannot leave a
 # truncated settings.json behind.
-SETTINGS_DIR="$HOME/.t3/userdata"
+#
+# The state dir follows the base dir, not the home dir. Upstream reads
+# {baseDir}/userdata/settings.json and the base dir is T3CODE_HOME when
+# the operator set one, else ~/.t3. Writing to a hardcoded
+# $HOME/.t3/userdata put the file where upstream never looked when
+# T3CODE_HOME was set: the install printed "[OK]" and the machine stayed
+# on upstream's full-access default with no approval gate. The same
+# silent loss the service.env path fix was about (issue #72).
+#
+# The base dir is SERVICE_ENV_DIR, already resolved and expanded above
+# from T3CODE_HOME with the same ~ handling upstream applies.
+SETTINGS_DIR="$SERVICE_ENV_DIR/userdata"
 SETTINGS="$SETTINGS_DIR/settings.json"
 if [ -d "$SETTINGS_DIR" ] || mkdir -p "$SETTINGS_DIR" 2>/dev/null; then
   python3 - "$SETTINGS" <<'PY'
@@ -312,6 +331,11 @@ PY
 else
   echo "    [WARN] could not create $SETTINGS_DIR; skipping the Labs gate" >&2
 fi
+
+# The server's default agent permission mode; the decision and the
+# upstream evidence are in permission-mode.sh.
+STRATUM_T3_SETTINGS_DIR="$SETTINGS_DIR" \
+  bash "$(dirname "$0")/permission-mode.sh"
 
 # Enable provider instances listed in enable_providers when their CLI is
 # present. T3 Code disables several providers by default (pi, opencode,
