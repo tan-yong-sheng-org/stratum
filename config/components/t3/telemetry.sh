@@ -80,7 +80,13 @@ set_owned() {
     # ON while the log says the fleet owns it. Say what was found and
     # what was asked for, and let the operator decide.
     local found
-    found="$(grep -m1 "^${key}=" "$SERVICE_ENV" | cut -d= -f2- || true)"
+    # The EFFECTIVE assignment, not the first one. systemd and
+    # readServiceEnvironment both resolve a duplicated key last-wins, so
+    # the first assignment in the file is not the value the server
+    # actually sees. Reading the first match would report "already set
+    # to the requested value, left as is" while the effective value was
+    # the other one - telemetry left on behind a success line.
+    found="$(grep "^${key}=" "$SERVICE_ENV" | tail -1 | cut -d= -f2- || true)"
     if [ "$found" = "$value" ]; then
       # The operator's value already IS the value the fleet asked for,
       # so there is nothing to change and nothing to disagree about.

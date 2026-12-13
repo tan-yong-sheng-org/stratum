@@ -159,6 +159,16 @@ if mode == "unset":
         del settings[key]
         changed = True
         message = f"    [OK] removed {key} from settings.json; upstream's default applies"
+    # The sidecar must not outlive the decision that produced it. It
+    # records what stratum WROTE, so once stratum stops owning the key -
+    # because the key is gone, because the operator set it, or because the
+    # operator changed it - the record is stale. A stale record is not
+    # harmless: a later unset compares the current value against it, so a
+    # stale record that happens to match an operator's later choice would
+    # make stratum delete a value it never wrote, dropping the fleet to
+    # upstream's full-access default with no approval gate.
+    if owned is not None:
+        clear_owned()
 else:
     if settings.get(key) != mode:
         settings[key] = mode

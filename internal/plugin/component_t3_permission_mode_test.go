@@ -53,6 +53,13 @@ func runPermissionMode(t *testing.T, value string) (string, string, error) {
 	return home, string(out), err
 }
 
+// ownedFilePath returns the path of the ownership sidecar in a fake
+// home: the record of what stratum wrote into settings.json.
+func ownedFilePath(t *testing.T, home string) string {
+	t.Helper()
+	return filepath.Join(home, ".t3", "userdata", ".stratum-default-runtime-mode")
+}
+
 // settingsJSON returns the parsed settings.json in a fake home.
 func settingsJSON(t *testing.T, home string) map[string]any {
 	t.Helper()

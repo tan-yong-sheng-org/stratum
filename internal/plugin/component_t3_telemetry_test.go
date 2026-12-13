@@ -225,6 +225,42 @@ func TestT3RefusesAnUnownedTelemetryKey(t *testing.T) {
 	}
 }
 
+// A duplicated key in service.env is resolved LAST-wins by systemd and
+// by readServiceEnvironment, so the effective assignment is the last
+// one. If the check reads the first match instead, it can report
+// "already set to the value the fleet asked for, left as is" - a
+// success - while the value the server actually sees is the other one,
+// and telemetry stays on.
+func TestT3ReadsTheEffectiveTelemetryAssignment(t *testing.T) {
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The key appears twice. The fleet asked for telemetry off, which
+	// is the FIRST assignment; the effective one is the second.
+	serviceEnvPath := filepath.Join(t3dir, "service.env")
+	content := telemetryEnv + "=false\n" + telemetryEnv + "=true\n"
+	if err := os.WriteFile(serviceEnvPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", telemetryScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_TELEMETRY=off",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the script accepted a key whose effective value is not the requested one:\n%s", out)
+	}
+	// The operator's effective value must not be silently overwritten.
+	if got := serviceEnv(t, home); !strings.Contains(got, "true") {
+		t.Errorf("the operator's effective value was changed: %s", got)
+	}
+}
+
 // A service.env whose last line has no newline must not get the flag
 // glued onto it, or readServiceEnvironment never sees the flag and
 // telemetry stays on.
