@@ -53,6 +53,10 @@ for index, entry in enumerate(providers):
         driver = entry
         environment = None
         declares_environment = False
+        # A plain driver name says nothing about the environment, so an
+        # existing one is left alone. Only a table that names a driver
+        # without an environment key DROPS the environment it declared.
+        drops_environment = False
     elif isinstance(entry, dict):
         driver = entry.get("driver", "")
         environment = entry.get("environment")
@@ -61,6 +65,7 @@ for index, entry in enumerate(providers):
         # it. A plain driver name declares nothing, so an existing
         # environment is left alone.
         declares_environment = "environment" in entry
+        drops_environment = not declares_environment
     else:
         # Never echo the entry: it may carry a literal credential.
         print(f'    [SKIP] enable_providers entry {index} is not a string or table', file=sys.stderr)
@@ -127,7 +132,7 @@ for index, entry in enumerate(providers):
         if existing.get("environment") == env_out and existing.get("enabled") is True:
             continue
         existing["environment"] = env_out
-    elif environment is None and "environment" in existing:
+    elif drops_environment and "environment" in existing:
         # The fleet dropped the environment it used to declare.
         del existing["environment"]
 

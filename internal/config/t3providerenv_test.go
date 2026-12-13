@@ -295,6 +295,32 @@ func TestEnableProvidersDropsRemovedEnvironment(t *testing.T) {
 	}
 }
 
+// A plain driver name says nothing about the environment, so an existing
+// one is left alone. The shipped enable_providers = ["pi"] is a plain
+// name, and it must not silently wipe what t3code or the operator set.
+func TestEnableProvidersPlainNameKeepsExistingEnvironment(t *testing.T) {
+	settings := map[string]any{
+		"providerInstances": map[string]any{
+			"pi": map[string]any{
+				"driver": "pi", "enabled": true,
+				"environment": []any{map[string]any{"name": "A", "value": "kept"}},
+			},
+		},
+	}
+	out := runEnableProviders(t, settings, `["pi"]`, nil)
+	inst := out["providerInstances"].(map[string]any)["pi"].(map[string]any)
+	env, ok := inst["environment"].([]any)
+	if !ok {
+		t.Fatalf("the plain driver name dropped the existing environment: %v", inst)
+	}
+	if len(env) != 1 {
+		t.Fatalf("environment has %d entries, want 1", len(env))
+	}
+	if got := env[0].(map[string]any)["value"]; got != "kept" {
+		t.Errorf("environment value = %v, want the existing one", got)
+	}
+}
+
 // An empty staged secret is fatal, not an empty credential.
 func TestEnableProvidersEmptySecretFails(t *testing.T) {
 	out, code := runProviderEnv(t, map[string]any{},
