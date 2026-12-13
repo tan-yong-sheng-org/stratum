@@ -150,3 +150,33 @@ if [ -f "$SERVICE_ENV_KEYS" ]; then
   # overwrite operator values as if stratum still owned them.
   rm -f "$SERVICE_ENV_KEYS"
 fi
+
+# The permission mode and its ownership sidecar go too. The sidecar
+# says "stratum wrote this value", so leaving it behind makes a later
+# install overwrite the operator's own choice as if stratum still owned
+# it - and a later unset would then delete a value stratum never wrote.
+#
+# The sidecar sits next to the settings the server reads, so it follows
+# the base dir. The key itself is only removed when the sidecar still
+# names what settings.json holds - the same rule the "unset" path uses,
+# so an operator's own value is not deleted.
+#
+# The key is removed by permission-mode.sh itself, which owns the
+# unset semantics. It is given the settings dir, so it looks in the
+# same place the install wrote.
+SETTINGS_DIR="$SERVICE_ENV_DIR/userdata"
+if [ -f "$SETTINGS_DIR/.stratum-default-runtime-mode" ]; then
+  # The unset path in permission-mode.sh removes the key only when the
+  # sidecar still names what settings.json holds, so an operator's own
+  # value survives and only stratum's is taken back.
+  if [ -f "$(dirname "$0")/permission-mode.sh" ]; then
+    STRATUM_T3_SETTINGS_DIR="$SETTINGS_DIR" \
+      STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=unset \
+      bash "$(dirname "$0")/permission-mode.sh" || true
+  fi
+  # The sidecar goes even when the script could not run: it is stratum's
+  # own record, and a record that outlives the install makes a later
+  # install overwrite the operator's value as if stratum owned it.
+  rm -f "$SETTINGS_DIR/.stratum-default-runtime-mode"
+  echo "    [OK] removed the permission mode and its ownership record"
+fi

@@ -98,3 +98,73 @@ func TestT3UninstallRemovesTheTelemetryKey(t *testing.T) {
 		t.Errorf("uninstall.sh left the ownership file behind")
 	}
 }
+
+// The permission mode and its ownership sidecar have to go with the
+// uninstall.
+//
+// The sidecar says "stratum wrote this value". Left behind, a later
+// install overwrites the operator's own choice as if stratum still
+// owned it, and a later unset deletes a value stratum never wrote -
+// the operator's approval gate, silently.
+//
+// uninstall.sh removes $HOME/.t3 outright when the kit installed the
+// server, so the sidecar is written under a base dir OUTSIDE that
+// directory - the same shape as a host that set T3CODE_HOME elsewhere -
+// so "the directory is gone" cannot stand in for "the record was
+// removed".
+func TestT3UninstallRemovesThePermissionModeRecord(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "t3code")
+	userdata := filepath.Join(base, "userdata")
+	if err := os.MkdirAll(userdata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The install writes the mode and the record into the settings the
+	// server reads.
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=approval-required",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("writing the permission mode failed: %v\n%s", err, out)
+	}
+	record := filepath.Join(userdata, ".stratum-default-runtime-mode")
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("the ownership record was not written: %v", err)
+	}
+
+	// uninstall.sh only removes what this kit installed, so the marker
+	// has to be there.
+	marker := filepath.Join(home, ".rb-installed-t3")
+	if err := os.WriteFile(marker, []byte("1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd = exec.Command("bash", uninstallScript(t), "1.0.0")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("uninstall.sh failed: %v\n%s", err, out)
+	}
+
+	if _, err := os.Stat(record); err == nil {
+		t.Errorf("uninstall.sh left the ownership record behind")
+	}
+	// The key itself goes too: it is stratum's own value, and the
+	// server reads it.
+	data, err := os.ReadFile(filepath.Join(userdata, "settings.json"))
+	if err != nil {
+		t.Fatalf("the settings did not survive the uninstall: %v", err)
+	}
+	if strings.Contains(string(data), runtimeModeKey) {
+		t.Errorf("the permission mode is still in the settings after uninstall.sh:\n%s", data)
+	}
+}
