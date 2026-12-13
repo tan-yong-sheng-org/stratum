@@ -42,10 +42,12 @@ from different keys" is therefore not a special case to code: it is what
 `max_parallel_creates = 2` does, with the per-account cap coming from the
 provider's own quota.
 
-Known gap, deliberately left: the gate counts creates, it does not read the
-provider's quota first. A quota preflight (`/v1/usage` per account) would make
-"would exceed maxMachines" a refusal before the call rather than an error
-after it. Deferred until a usage verb exists in the origin plugin.
+Quota preflight (issue #87): when the origin declares a `usage` verb, apply
+reads the account's usage before sending the create and refuses with a typed
+`quotaErr` when the account is at its machine limit. The refusal defers the
+machine (like a cooldown) so the fleet continues, but writes no cooldown
+record - a quota does not expire on its own. An origin without the verb
+skips the preflight, exactly like the create guard's `list` check.
 
 ## Cooldowns as state (2026-12-06)
 
@@ -60,8 +62,9 @@ origin work is cooling down creation until 2026-12-07T10:51:08Z: idle
 ```
 
 A successful create clears the record. Only cooldown markers trigger this; a
-quota error still fails with the provider's message and records nothing, so a
-real config mistake is never hidden behind a timer.
+quota refusal is a different fact (the account is full, not paused) and is
+handled by the preflight above, not by a cooldown record, so a real config
+mistake is never hidden behind a timer.
 
 The local record can outlive the provider's lock (the vendor may lift it
 early), which is why the message names the file: deleting it is the escape.
