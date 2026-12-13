@@ -525,31 +525,31 @@ func brokenPythonDir(t *testing.T) string {
 	return dir
 }
 
-// The invariant the record must always hold: it names the value
-// settings.json holds. A record that names something else is stale, and
-// a stale record is the hazard - a later unset compares the current
-// value against it, and a record matching an operator's later choice
-// makes stratum delete a value it never wrote.
+// A failed settings write must not fabricate an ownership record.
 //
-// So a failed settings write must not merely fail: it must leave the
-// record agreeing with settings.json, even when the record was ALREADY
-// stale before the run.
-func TestPermissionModeLeavesTheRecordAgreeingWithSettingsAfterAFailedWrite(t *testing.T) {
+// The record names the value STRATUM wrote. Restoring it to whatever
+// settings.json holds would be wrong when that value is one the
+// OPERATOR set: the record would claim ownership of the operator's
+// choice, and a later unset - which deletes the key when the record
+// still names what settings.json holds - would delete the operator's
+// approval gate and drop the host to upstream's full-access default
+// with no gate at all.
+//
+// The sequence this test walks: the operator sets approval-required in
+// the app (no record), the fleet configures a different mode, the
+// settings write fails, and the next apply with the shipped "unset"
+// default must leave the operator's value alone.
+func TestPermissionModeDoesNotFabricateARecordAfterAFailedWrite(t *testing.T) {
 	home := t.TempDir()
 	t3dir := filepath.Join(home, ".t3", "userdata")
 	if err := os.MkdirAll(t3dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	settingsPath := filepath.Join(t3dir, "settings.json")
 
-	// The settings hold approval-required; the record names something
-	// else, so it is stale before this run even starts.
-	if err := os.WriteFile(settingsPath,
+	// The operator set this; stratum never wrote it, so there is no
+	// record.
+	if err := os.WriteFile(filepath.Join(t3dir, "settings.json"),
 		[]byte(`{"defaultRuntimeMode": "approval-required"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(ownedFilePath(t, home),
-		[]byte("auto-accept-edits\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -565,16 +565,75 @@ func TestPermissionModeLeavesTheRecordAgreeingWithSettingsAfterAFailedWrite(t *t
 		t.Fatalf("the script reported success although the settings write failed:\n%s", out)
 	}
 
+	// No record may be invented for a value stratum never wrote.
+	if _, err := os.Stat(ownedFilePath(t, home)); err == nil {
+		record, _ := os.ReadFile(ownedFilePath(t, home))
+		t.Fatalf("the failed write fabricated an ownership record naming %q, which the "+
+			"operator set: a later unset would delete their approval gate",
+			strings.TrimSpace(string(record)))
+	}
+
+	// And the next apply must leave the operator's value alone.
+	cmd = exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=unset",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the unset failed: %v\n%s", err, out)
+	}
 	after := settingsJSON(t, home)
 	if after[runtimeModeKey] != "approval-required" {
-		t.Fatalf("the failed write changed the settings anyway: %v", after[runtimeModeKey])
+		t.Fatalf("the operator's approval gate was deleted: settings.json holds %v",
+			after[runtimeModeKey])
 	}
+}
+
+// A failed settings write must put the record back to what it named
+// before the run, not to what settings.json holds.
+//
+// When the record names stratum's own value and the settings still hold
+// it, the record must survive the failed write unchanged: the value is
+// still stratum's. Restoring the value settings.json holds instead
+// would be right only by luck - it is the same value here, but it is
+// the record's own value that is being restored, and the two differ
+// whenever the operator changed the setting after stratum wrote it.
+func TestPermissionModeRestoresTheRecordItOwnedAfterAFailedWrite(t *testing.T) {
+	home := t.TempDir()
+	t3dir := filepath.Join(home, ".t3", "userdata")
+	if err := os.MkdirAll(t3dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The settings hold what stratum wrote, and the record names it.
+	if err := os.WriteFile(filepath.Join(t3dir, "settings.json"),
+		[]byte(`{"defaultRuntimeMode": "approval-required"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ownedFilePath(t, home),
+		[]byte("approval-required\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	broken := brokenPythonDir(t)
+	cmd := exec.Command("bash", permissionModeScript(t))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + broken + ":" + os.Getenv("PATH"),
+		"STRATUM_COMPONENT_DEFAULT_RUNTIME_MODE=full-access",
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the script reported success although the settings write failed:\n%s", out)
+	}
+
 	record, err := os.ReadFile(ownedFilePath(t, home))
 	if err != nil {
 		t.Fatalf("the failed write dropped the ownership sidecar: %v", err)
 	}
-	if strings.TrimSpace(string(record)) != after[runtimeModeKey] {
-		t.Fatalf("the record names %q but settings.json holds %q: a stale record can delete "+
-			"an operator's value", strings.TrimSpace(string(record)), after[runtimeModeKey])
+	if strings.TrimSpace(string(record)) != "approval-required" {
+		t.Fatalf("the record names %q, not the value stratum owned (%q)",
+			strings.TrimSpace(string(record)), "approval-required")
 	}
 }

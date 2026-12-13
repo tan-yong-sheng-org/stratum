@@ -147,29 +147,33 @@ def clear_owned():
     except OSError:
         pass
 
-def restore_owned_for(settings_value):
-    """Leave the ownership record consistent with settings.json.
+def restore_owned(previous_owned):
+    """Put the ownership record back to what it was before this run.
 
-    The record names the value stratum wrote, so it may only name the
-    value settings.json holds. After a failed settings write the
-    settings still hold their old value, and the record may name
-    something else - a stale record, which is the hazard: a later
-    unset compares the current value against it, so a record matching
-    an operator's later choice makes stratum delete a value it never
-    wrote, dropping the fleet to upstream's full-access default with no
-    approval gate.
+    The record names the value STRATUM wrote, so it may only ever name
+    a value stratum wrote. A failed settings write leaves settings.json
+    holding its old value, and the record has to go back to what it
+    named before this run - not to whatever settings.json happens to
+    hold.
 
-    So the record is put back to the value settings.json actually holds.
-    If that value cannot be recorded, the record is removed instead: a
+    Recording the value settings.json holds would be wrong: that value
+    may be one the OPERATOR set, and stratum never wrote it. A record
+    naming it claims ownership of the operator's choice, and a later
+    unset - which deletes the key when the record still names what
+    settings.json holds - would delete the operator's approval gate and
+    drop the host to upstream's full-access default with no gate at all.
+    That is the failure the record exists to prevent.
+
+    So: the previously owned value comes back, or nothing does. A
     missing record makes a later unset treat the value as the
     operator's own and leave it alone, which fails toward keeping the
     gate rather than toward deleting it.
     """
-    if settings_value is None:
+    if previous_owned is None:
         clear_owned()
         return
     try:
-        write_owned(settings_value)
+        write_owned(previous_owned)
     except BaseException:
         clear_owned()
 
@@ -190,16 +194,6 @@ changed = False
 # this run touched it. The in-memory settings dict is mutated before
 # the write, so it cannot answer this: a failed write leaves the file
 # holding the old value, and the record has to name that one.
-file_value = None
-if key in settings:
-    file_value = settings.get(key)
-# Whether the ownership record must be dropped. The record names what
-# stratum WROTE, so it is only true while settings.json still holds
-# that value. A record that names something else is stale, and a stale
-# record is not harmless: a later unset compares the current value
-# against it, so a stale record matching an operator's later choice
-# makes stratum delete a value it never wrote - dropping the fleet to
-# upstream's full-access default with no approval gate.
 stale_owned = False
 owned = read_owned()
 if mode == "unset":
@@ -284,15 +278,16 @@ try:
     except BaseException:
         # The settings write failed, so settings.json still holds the
         # value it held before this run. If this run had rewritten the
-        # record, it must be put back to what settings.json actually
-        # holds - never left naming the value the failed write tried to
-        # set. If this run had not touched the record - the unset path
-        # clears it only after the write commits - there is nothing to
-        # undo, and rewriting it would replace a correct record with
-        # one this run had no business changing.
+        # record, it must go back to what it named before this run -
+        # never to whatever settings.json holds, which may be a value
+        # the operator set and stratum never wrote. If this run had not
+        # touched the record - the unset path clears it only after the
+        # write commits - there is nothing to undo, and rewriting it
+        # would replace a correct record with one the run had no
+        # business changing.
         if mode != "unset":
             try:
-                restore_owned_for(file_value)
+                restore_owned(owned)
             except BaseException:
                 pass
         raise
