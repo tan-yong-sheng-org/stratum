@@ -22,7 +22,13 @@ import (
 
 // quotaUsageTimeout bounds the usage preflight. A usage call that
 // hangs must not hang the apply run.
-const quotaUsageTimeout = 30 * time.Second
+//
+// It is a var, not a const, so a test can shorten it. The bound the
+// fleet actually runs with is the 30s below; a test that has to wait
+// the whole production budget out to observe a timeout pays that cost
+// on every run of the suite, and a test that waits it out with a loose
+// upper bound cannot tell a 30s timeout from a 60s one.
+var quotaUsageTimeout = 30 * time.Second
 
 // quotaErr is a machine whose create was refused because the origin's
 // account is at its machine limit.

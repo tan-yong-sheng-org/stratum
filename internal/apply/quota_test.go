@@ -229,13 +229,25 @@ func TestCheckQuotaTimesOutOnAStuckUsageVerb(t *testing.T) {
 	_ = config.Machine{Origin: &instance}
 	scriptPath := filepath.Join(pluginDir, "origin.sh")
 
+	// Shorten the bound so the test does not pay the production
+	// preflight budget on every run of the suite. The bound under test
+	// is the one the fleet uses, 30s; what this test observes is that
+	// the preflight GIVES UP at whichever bound it was given, so the
+	// deadline here is a stand-in, not a change of behaviour.
+	restore := quotaUsageTimeout
+	quotaUsageTimeout = 2 * time.Second
+	t.Cleanup(func() { quotaUsageTimeout = restore })
+
 	start := time.Now()
 	err := checkQuota(d, "fake-acct", "fake", scriptPath, map[string]string{}, "box")
 	if err != nil {
 		t.Fatalf("a stuck usage verb refused the create: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > 90*time.Second {
-		t.Errorf("the preflight took %v; it must be bounded", elapsed)
+	// A tight bound: the preflight must give up close to the deadline
+	// it was given, not merely before some loose limit. The slack
+	// covers the WaitDelay the capture adds on top of the deadline.
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Errorf("the preflight took %v against a 2s deadline; it must be bounded", elapsed)
 	}
 }
 
