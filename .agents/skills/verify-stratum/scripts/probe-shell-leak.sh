@@ -16,10 +16,19 @@
 # a leaked errexit kills the child instead of the probe and the probe's
 # own shell options are never at risk. The child prints these signals:
 #
+#   source status: N     the exit status of the source itself. This is
+#                        the signal that catches a harness which ABORTED
+#                        while being sourced: such a harness never
+#                        reached the steps that would change the
+#                        options or HOME, so the shell looks untouched
+#                        and every other signal reads clean.
 #   flags=[...]        the shell option flags after sourcing
 #   HOME UNCHANGED     or HOME REDIRECTED: <path>
 #   REACHED END        printed only if the shell survived a failing
 #                      command; with errexit leaked it never appears
+#
+# Read the source status, not the other signals, to decide whether the
+# harness actually finished.
 #
 # The check covers every shell option a harness could leak, not just
 # errexit: `set -u` makes an unset variable an error, and `set -o
@@ -62,6 +71,14 @@ before_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
 . "$1" >/dev/null 2>&1
 source_status=$?
 printf 'source status: %s\n' "$source_status"
+if [ "$source_status" -ne 0 ]; then
+  # The harness aborted while being sourced. Stop here on purpose: it
+  # never reached the steps that would change the options or HOME, so
+  # printing HOME UNCHANGED and REACHED END would describe a shell that
+  # looks clean when the operator actually got no working harness.
+  echo 'SOURCE ABORTED'
+  exit "$source_status"
+fi
 printf 'flags=[%s]\n' "$-"
 case "$-" in
   *e*) echo 'ERREXIT ON' ;;
@@ -103,8 +120,7 @@ leaked=0
 # never changed - but the operator did not get a working harness
 # either. The probe must not read that as success.
 case "$child_out" in
-  *'source status: 0'*) ;;
-  *)
+  *'SOURCE ABORTED'*)
     printf 'LEAK: the harness aborted while being sourced (see source status)\n'
     leaked=1
     ;;
