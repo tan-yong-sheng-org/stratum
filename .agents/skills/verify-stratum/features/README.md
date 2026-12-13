@@ -58,7 +58,10 @@ to rewrite.
   rather than a false leak. The same applies to the single-source
   check: a harness killed at the source bound leaves the same traces as
   one that terminated the shell, so the probe records the expiry before
-  the kill and reports `INCONCLUSIVE` instead of a leak. The markers
+  the kill and reports `INCONCLUSIVE` instead of a leak. Evidence the
+  child actually printed - `ERREXIT ON`, `HOME REDIRECTED:` and the
+  rest - stays admissible even when the bound fired, so a real leak is
+  never reported as `INCONCLUSIVE`. The markers
   decide the re-source check rather than the child's exit status: a
   child that exits 0 has not necessarily kept the caller's EXIT trap.
 

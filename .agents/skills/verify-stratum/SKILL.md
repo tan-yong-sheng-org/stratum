@@ -100,6 +100,14 @@ installed the probe exits 2 and says `INCONCLUSIVE` rather than
 reporting a clean result it did not earn. It never treats a check it
 could not run as a pass.
 
+The probe turns job control off before starting them, so the
+backgrounded `setsid` never forks and the pid it holds is the session
+leader `setsid` created - which is also its process-group id, known
+before the child runs an instruction. That is what the probe kills,
+so a hung grandchild dies with its parent. The probe never kills a
+process group whose id is its own, and never the id `0`, which to
+`kill(2)` means "the caller's own group".
+
 Both checks are bounded, because each source of the real harness runs a
 `go build` and a cold build cache can take several seconds per source.
 The bounds are 45 seconds for the single-source check and 60 seconds
@@ -119,8 +127,15 @@ file is still there, and its EXIT-trap marker is still missing because
 it was killed rather than replaced. The probe records the bound expiry
 before the kill and uses that to tell the two apart, so the slow
 harness yields `INCONCLUSIVE` and exit 2 rather than a reported leak.
-A definite leak found by the other checks still wins: the probe reports
-the leak and exits 1 even when a bound expired elsewhere.
+
+The bound expiry only discards the conclusions that depend on an
+ABSENCE - a missing marker, a missing "reached the end", a source line
+that never returned. Evidence the child actually printed stays
+admissible: if it printed `ERREXIT ON` or `HOME REDIRECTED:`, it really
+did observe that, and being killed afterwards does not un-observe it.
+So a harness that leaks an option and then hangs is still reported as
+a leak, not as `INCONCLUSIVE`. A definite leak always wins over an
+inconclusive check, whichever check found it.
 
 The markers decide the re-source check, not the child's exit status. A
 child that exits 0 has not necessarily kept the caller's EXIT trap: a

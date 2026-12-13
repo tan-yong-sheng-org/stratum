@@ -91,32 +91,75 @@ own_pgid="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d '[:space:]')"
 
 # Kill a child and everything it spawned.
 #
-# The child reports its own process-group id: it is the session leader
-# that `setsid` created, so its pid IS the group id. The probe reads
-# that file instead of asking `ps` for the id right after starting the
-# child. That `ps` read is a race - the child may not have reached
-# setsid() yet, in which case its group id is still the probe's OWN
-# group, and killing that group kills the probe itself, with no
-# verdict and no work directory left behind.
+# THE GROUP ID IS THE CHILD'S OWN PID. Job control is off (see `set +m`
+# above), so the backgrounded `setsid` is not already a process-group
+# leader, so `setsid` never forks: it execs in place. The pid the
+# shell captured in `$!` IS therefore the pid of the session leader
+# `setsid` created, and a session leader is also its own
+# process-group leader. So the group id is known BEFORE the child runs
+# a single instruction, with no read to race.
 #
-# The group id is only used when it differs from the probe's own group
-# id AND a group with that id really exists. If either check fails,
-# only the direct child is killed. That is weaker - a grandchild could
-# survive - but it can never take the probe down with it.
+# The earlier version asked `ps` for the child's group id right after
+# forking. That is a race: the child may not have reached setsid() yet,
+# in which case its group id is still the probe's OWN group, and
+# killing that group kills the probe itself, with no verdict and no
+# work directory left behind.
+#
+# The child also writes its own group id to a file. That file is
+# CONFIRMATION, not the source of truth: it is written by the child
+# after it starts, so it may not exist yet when the bound expires. If
+# it exists and disagrees with the pid, that is an anomaly worth
+# reporting rather than a reason to silently downgrade the kill.
+#
+# A group is only killed when all of these hold: the id is a plain
+# positive number, it is not the probe's own group, and a group with
+# that id really exists. If any check fails, only the direct child is
+# killed. That is weaker - a grandchild could survive - but it can
+# never take the probe down with it.
+#
+# The id `0` is rejected explicitly. `kill -KILL -0` signals the
+# CALLER'S OWN process group, which is the probe itself - the exact
+# failure this function exists to prevent - so `0` must never reach a
+# group kill. It would otherwise pass an emptiness test, differ from
+# the probe's own group id, and pass an existence test, because
+# `kill -0 -0` succeeds.
 kill_child_group() {
   target_pid="$1"
   target_pgid_file="$2"
-  target_group=''
+  target_group="$target_pid"
+
+  # Confirmation only. A disagreement is an anomaly, not a reason to
+  # change which group gets killed: the pid is the authority here.
   if [ -r "$target_pgid_file" ]; then
-    target_group="$(cat "$target_pgid_file" 2>/dev/null | tr -d '[:space:]')"
+    reported_group="$(cat "$target_pgid_file" 2>/dev/null | tr -d '[:space:]')"
+    if [ -n "$reported_group" ] && [ "$reported_group" != "$target_pid" ]; then
+      printf 'ANOMALY: the child reported group %s but its pid is %s; killing the group named by the pid\n' \
+        "$reported_group" "$target_pid" >&2
+    fi
   fi
+
   # With no known own group id there is nothing to compare against, so
   # no group is killed at all - only the direct child.
   if [ -z "$own_pgid" ]; then
     kill -KILL "$target_pid" 2>/dev/null || true
     return 0
   fi
-  if [ -n "$target_group" ] && [ "$target_group" != "$own_pgid" ] \
+
+  # The group id must be a plain positive number. `0` means "the
+  # caller's own group" to kill(2), and anything non-numeric is not a
+  # group id at all.
+  case "$target_group" in
+    ''|*[!0-9]*)
+      kill -KILL "$target_pid" 2>/dev/null || true
+      return 0
+      ;;
+  esac
+  if [ "$target_group" -le 0 ]; then
+    kill -KILL "$target_pid" 2>/dev/null || true
+    return 0
+  fi
+
+  if [ "$target_group" != "$own_pgid" ] \
      && kill -0 -"$target_group" 2>/dev/null; then
     kill -KILL -"$target_group" 2>/dev/null || true
     return 0
@@ -482,83 +525,91 @@ fi
 printf '%s\n' "$trap_verdict"
 
 # Did the SOURCE check itself finish? A child the watchdog killed at the
-# source bound produced NO usable signal: its trap marker is missing
-# because it was killed, not because the harness replaced the trap; it
-# left the "SOURCE NOT FINISHED" file behind because it was killed, not
-# because the harness terminated the shell. Every single-source
-# conclusion below is therefore unreadable in that case.
+# source bound produced no usable signal for the conclusions that are
+# based on ABSENCE: its trap marker is missing because it was killed,
+# not because the harness replaced the trap; it left the "SOURCE NOT
+# FINISHED" file behind because it was killed, not because the harness
+# terminated the shell; and it never reached "REACHED END" for the same
+# reason. Those conclusions are therefore unreadable when the bound
+# fired, and they are skipped.
 #
-# So the single-source verdict is not COMPUTED at all in that case -
-# the whole block below is skipped, rather than each check consulting
-# the bound marker on its own. One mechanism, not five.
+# But a conclusion based on POSITIVE evidence stays admissible. If the
+# child printed "ERREXIT ON" or "HOME REDIRECTED:", it really did
+# observe that, and the fact that it was killed afterwards does not
+# un-observe it. Discarding that would report a real leak as
+# INCONCLUSIVE - the same way an inconclusive check must never hide a
+# definite one.
 source_inconclusive=0
 if [ "$source_bound_hit" -eq 1 ]; then
   source_inconclusive=1
 fi
 
 leaked=0
-if [ "$source_inconclusive" -eq 0 ]; then
-  # A harness that aborted while being sourced is not clean. It stopped
-  # before it finished, so the options and HOME it did not reach were
-  # never changed - but the operator did not get a working harness
-  # either. The probe must not read that as success.
-  case "$child_out" in
-    *'SOURCE ABORTED'*)
-      printf 'LEAK: the harness aborted while being sourced (see source status)\n'
-      leaked=1
-      ;;
-  esac
 
+# --- Positive evidence: admissible whether or not the bound fired ---
+#
+# The child prints these only after the source line returned, so
+# seeing one means it was genuinely observed.
+case "$child_out" in
+  *'SOURCE ABORTED'*)
+    printf 'LEAK: the harness aborted while being sourced (see source status)\n'
+    leaked=1
+    ;;
+esac
+
+child_out="$child_out
+$trap_verdict"
+
+case "$child_out" in
+  *'ERREXIT ON'*)
+    printf 'LEAK: the harness turned on errexit in the caller shell\n'
+    leaked=1
+    ;;
+esac
+
+case "$child_out" in
+  *'NOUNSET ON'*)
+    printf 'LEAK: the harness turned on nounset in the caller shell\n'
+    leaked=1
+    ;;
+esac
+
+case "$child_out" in
+  *'PIPEFAIL CHANGED:'*)
+    printf 'LEAK: the harness changed pipefail in the caller shell\n'
+    leaked=1
+    ;;
+esac
+
+case "$child_out" in
+  *'EXIT TRAP REPLACED'*|*'EXIT TRAP REMOVED'*)
+    printf 'LEAK: the harness replaced the caller EXIT trap\n'
+    leaked=1
+    ;;
+esac
+
+case "$child_out" in
+  *'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'*|*'USER PLUGIN HOME NOT SET'*)
+    printf 'LEAK: the harness left the user plugin home pointing at a real home\n'
+    leaked=1
+    ;;
+esac
+
+case "$child_out" in
+  *'HOME REDIRECTED:'*)
+    printf 'LEAK: the harness repointed HOME at the fixture\n'
+    leaked=1
+    ;;
+esac
+
+# --- Absence-based conclusions: only when the source check finished ---
+if [ "$source_inconclusive" -eq 0 ]; then
   # The harness terminated the sourcing shell: the source line never
   # returned, so the caller shell was killed by the harness.
   if [ -e "$work/finished" ]; then
     printf 'LEAK: the harness terminated the shell while being sourced (exit %s)\n' "$child_status"
     leaked=1
   fi
-  child_out="$child_out
-$trap_verdict"
-
-  case "$child_out" in
-    *'ERREXIT ON'*)
-      printf 'LEAK: the harness turned on errexit in the caller shell\n'
-      leaked=1
-      ;;
-  esac
-
-  case "$child_out" in
-    *'NOUNSET ON'*)
-      printf 'LEAK: the harness turned on nounset in the caller shell\n'
-      leaked=1
-      ;;
-  esac
-
-  case "$child_out" in
-    *'PIPEFAIL CHANGED:'*)
-      printf 'LEAK: the harness changed pipefail in the caller shell\n'
-      leaked=1
-      ;;
-  esac
-
-  case "$child_out" in
-    *'EXIT TRAP REPLACED'*|*'EXIT TRAP REMOVED'*)
-      printf 'LEAK: the harness replaced the caller EXIT trap\n'
-      leaked=1
-      ;;
-  esac
-
-  case "$child_out" in
-    *'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'*|*'USER PLUGIN HOME NOT SET'*)
-      printf 'LEAK: the harness left the user plugin home pointing at a real home\n'
-      leaked=1
-      ;;
-  esac
-
-  case "$child_out" in
-    *'HOME REDIRECTED:'*)
-      printf 'LEAK: the harness repointed HOME at the fixture\n'
-      leaked=1
-      ;;
-  esac
 
   case "$child_out" in
     *'REACHED END'*) ;;
