@@ -194,6 +194,16 @@ printf 'child exit status: %s\n' "$child_status"
 # own chained body on re-source makes that exit recurse forever - the
 # shell hangs or crashes. This is checked here, in its own process, so
 # a recursion bug cannot take the probe down with it.
+#
+# The check needs `timeout` to bound a hang. Where `timeout` is missing
+# the command is not found, the status is 127, and the check would
+# report CLEAN for a harness that actually hangs. A check that cannot
+# run must say so, not pass.
+if ! command -v timeout >/dev/null 2>&1; then
+  printf 'INCONCLUSIVE: no `timeout` to bound the re-source check\n' >&2
+  printf 'LEAK: the re-source check could not run, so it proves nothing\n' >&2
+  exit 2
+fi
 resourced_out="$(timeout 20 bash -c "
 trap ': > \"\$2\"' EXIT
 . \"\$1\" >/dev/null 2>&1
@@ -208,6 +218,12 @@ case "$resourced_status" in
   124)
     # The timeout: the shell hung, which is the recursion.
     printf 'LEAK: sourcing the harness twice makes the shell hang at exit\n'
+    resourced_leak=1
+    ;;
+  126|127)
+    # The command could not be run or not found. The check did not
+    # happen, so it must not report a clean result.
+    printf 'LEAK: the re-source check could not run (status %s), so it proves nothing\n' "$resourced_status"
     resourced_leak=1
     ;;
   *)

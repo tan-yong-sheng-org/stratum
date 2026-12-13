@@ -48,7 +48,9 @@ to rewrite.
 - Never weaken a recipe to make it pass. A failing recipe is a finding.
 - `scripts/probe-shell-leak.sh` checks that sourcing the harness leaves
   the calling shell alone. It is not a feature recipe, but it is the
-  check that keeps the hand-driving recipe safe to use.
+  check that keeps the hand-driving recipe safe to use. It needs GNU
+  `timeout` for its re-source check; without it the probe exits 2 with
+  `INCONCLUSIVE` instead of reporting a result it did not earn.
 
 ## Proof and skip reporting
 

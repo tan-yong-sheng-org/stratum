@@ -92,6 +92,13 @@ STRATUM_REPO=$PWD .agents/skills/verify-stratum/scripts/probe-shell-leak.sh \
   /tmp/old-harness.sh
 ```
 
+The probe needs GNU `timeout` to bound one check: it sources the
+harness twice in a separate process, because a harness whose trap
+recurses hangs or crashes the shell at exit. Where `timeout` is not
+installed - macOS ships no `timeout` by default - the probe exits 2 and
+says `INCONCLUSIVE` rather than reporting a clean result it did not
+earn. It never treats a check it could not run as a pass.
+
 Sourcing the harness by hand also fails loudly. The caller's shell has
 no `errexit`, so the harness checks the build and the fixture setup
 itself: if `go build` fails, the harness reports the failure and
