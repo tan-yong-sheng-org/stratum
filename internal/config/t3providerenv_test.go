@@ -383,3 +383,51 @@ func TestEnableProvidersSecretForcesPrivateMode(t *testing.T) {
 		t.Errorf("settings.json mode = %v, want 0600", info.Mode().Perm())
 	}
 }
+
+// A plain driver name must not erase an existing environment.
+//
+// The shipped config declares enable_providers = ["pi"], and the Go
+// side collapses an all-scalar list to the comma form. So every plain
+// name install runs this path - and the name says nothing at all
+// about the environment. Reading "no environment was declared" as
+// "the environment was dropped" deleted a provider's environment that
+// t3code or the operator had set, silently.
+//
+// Only a table without an environment key drops one.
+func TestEnableProvidersPlainDriverNameKeepsTheEnvironment(t *testing.T) {
+	settings := map[string]any{
+		"providerInstances": map[string]any{
+			"pi": map[string]any{
+				"driver": "pi", "enabled": true,
+				"environment": []any{map[string]any{"name": "PI_TOKEN", "value": "operator-set"}},
+			},
+		},
+	}
+	out := runEnableProviders(t, settings, `["pi"]`, nil)
+	inst := out["providerInstances"].(map[string]any)["pi"].(map[string]any)
+	env, ok := inst["environment"].([]any)
+	if !ok {
+		t.Fatalf("the plain driver name erased the provider environment: %v", inst)
+	}
+	if len(env) != 1 || env[0].(map[string]any)["value"] != "operator-set" {
+		t.Fatalf("the provider environment was changed: %v", env)
+	}
+}
+
+// The comma form is the same case: a plain name, so the environment
+// stays.
+func TestEnableProvidersCommaFormKeepsTheEnvironment(t *testing.T) {
+	settings := map[string]any{
+		"providerInstances": map[string]any{
+			"claudeAgent": map[string]any{
+				"driver": "claudeAgent", "enabled": true,
+				"environment": []any{map[string]any{"name": "A", "value": "keep"}},
+			},
+		},
+	}
+	out := runEnableProviders(t, settings, "claudeAgent", nil)
+	inst := out["providerInstances"].(map[string]any)["claudeAgent"].(map[string]any)
+	if _, ok := inst["environment"]; !ok {
+		t.Fatalf("the comma form erased the provider environment: %v", inst)
+	}
+}
