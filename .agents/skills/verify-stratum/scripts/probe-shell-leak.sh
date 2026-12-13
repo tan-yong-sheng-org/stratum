@@ -60,6 +60,8 @@ before_home="$HOME"
 before_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
 # shellcheck source=/dev/null
 . "$1" >/dev/null 2>&1
+source_status=$?
+printf 'source status: %s\n' "$source_status"
 printf 'flags=[%s]\n' "$-"
 case "$-" in
   *e*) echo 'ERREXIT ON' ;;
@@ -95,6 +97,18 @@ printf '%s\n' "$child_out"
 printf 'child exit status: %s\n' "$child_status"
 
 leaked=0
+
+# A harness that aborted while being sourced is not clean. It stopped
+# before it finished, so the options and HOME it did not reach were
+# never changed - but the operator did not get a working harness
+# either. The probe must not read that as success.
+case "$child_out" in
+  *'source status: 0'*) ;;
+  *)
+    printf 'LEAK: the harness aborted while being sourced (see source status)\n'
+    leaked=1
+    ;;
+esac
 
 case "$child_out" in
   *'ERREXIT ON'*)
