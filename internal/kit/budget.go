@@ -116,9 +116,17 @@ func budgetWalk(rep *BudgetReport, dir, prefix string) error {
 			return err
 		}
 		if d.IsDir() {
+			// A __pycache__ directory holds only build output, so it is
+			// skipped whole rather than walked.
+			if d.Name() == "__pycache__" {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
+			return nil
+		}
+		if isGeneratedArtefact(d.Name()) {
 			return nil
 		}
 		info, err := d.Info()
@@ -137,6 +145,22 @@ func budgetWalk(rep *BudgetReport, dir, prefix string) error {
 		})
 		return nil
 	})
+}
+
+// isGeneratedArtefact reports whether a file name is build output rather
+// than source.
+//
+// Python writes a compiled copy of every module it imports next to the
+// module, so a plugin directory can carry a __pycache__ directory that no
+// one wrote by hand and that the kit would happily copy onto a host. Such
+// a file is not source and must not count against the budget: it is
+// regenerated on the host, and its size is an accident of the Python
+// version that ran last.
+//
+// The name is the only signal available: the gate walks a directory tree
+// without consulting git, so it cannot ask what is tracked.
+func isGeneratedArtefact(name string) bool {
+	return strings.HasSuffix(name, ".pyc") || strings.HasSuffix(name, ".pyo")
 }
 
 // FormatBudget renders a budget report for a human.
