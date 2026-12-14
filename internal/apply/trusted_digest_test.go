@@ -162,47 +162,83 @@ func TestRuleUsesTheRealSystemTool(t *testing.T) {
 // TestRuleRefusesACallerOwnedCandidate is the owner check. A tool the
 // caller owns can be rewritten by the caller to report any digest, so it
 // proves nothing about the file.
+//
+// The test drives the OWNER CHECK itself, not the whole rule. Running
+// the whole rule against a caller-owned candidate does not test the
+// owner check: the ancestor walk refuses such a candidate too, for the
+// same answer, so deleting the owner check leaves the test green.
+//
+// Here the check is called on its own, with the reference principal
+// pinned to uid 0 and the caller not being uid 0. The caller-owned
+// candidate is then refused on its OWNER, and the root-owned control is
+// accepted, so the test can tell the two apart.
 func TestRuleRefusesACallerOwnedCandidate(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the caller is root here; ownership cannot be distinguished")
 	}
-	// The base must NOT be world-writable, or the ancestor walk refuses
-	// on the BASE before the owner of the candidate is ever read, and
-	// the test cannot tell the two checks apart. t.TempDir() lives
-	// under /tmp, which is 1777 on most systems, so it refuses for the
-	// wrong reason. trustedTestDir puts the scratch directory under a
-	// base whose own ancestors are trusted.
 	dir := trustedTestDir(t)
 	tool := filepath.Join(dir, "sha256sum")
-	want := strings.Repeat("a", 64)
-	makeTool(t, tool, want)
-	got, rc := digestOf(t, []string{tool}, "/etc/hostname")
-	if rc == "0" {
-		t.Errorf("a caller-owned candidate must be refused, but it produced %q", got)
+	makeTool(t, tool, strings.Repeat("a", 64))
+
+	got := toolOwnerVerdict(t, tool)
+	if got != "REFUSED" {
+		t.Errorf("a caller-owned candidate must be refused on its owner, got %q", got)
 	}
-	if got != "" {
-		t.Errorf("a refused candidate must produce no digest, got %q", got)
+}
+
+// TestToolOwnerCheckAcceptsATrustedTool is the control for the test
+// above.
+//
+// Without it the test above could pass because the check refuses
+// everything, and would prove nothing about ownership. A tool owned by
+// the reference principal must be ACCEPTED by the same check.
+func TestToolOwnerCheckAcceptsATrustedTool(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the caller is root here; ownership cannot be distinguished")
+	}
+	// A root-owned, non-writable tool: /usr/bin/sha256sum on an
+	// ordinary system.
+	tool := "/usr/bin/sha256sum"
+	if _, err := os.Stat(tool); err != nil {
+		t.Skipf("no system digest tool to use as a control: %v", err)
+	}
+	got := toolOwnerVerdict(t, tool)
+	if got != "ACCEPTED" {
+		t.Errorf("a reference-owned candidate must be accepted, got %q; the owner check cannot discriminate", got)
 	}
 }
 
 // TestRuleRefusesACallerOwnedDirectory: a tool inside a directory the
 // caller owns can be replaced by the caller at any time.
+//
+// Like the candidate test, this drives the DIRECTORY check on its own.
+// The whole rule would refuse such a candidate for the ancestor walk
+// too, so the whole rule cannot tell which check refused it.
 func TestRuleRefusesACallerOwnedDirectory(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the caller is root here; ownership cannot be distinguished")
 	}
-	// A trusted base, for the same reason as the test above: under /tmp
-	// the walk refuses on the base, not on the candidate's own
-	// directory, so the test would pass for the wrong reason.
 	dir := trustedTestDir(t)
-	tool := filepath.Join(dir, "sha256sum")
-	makeTool(t, tool, strings.Repeat("a", 64))
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, rc := digestOf(t, []string{tool}, "/etc/hostname")
-	if rc == "0" {
-		t.Errorf("a candidate in a caller-owned directory must be refused, but it produced %q", got)
+	got := dirOwnerVerdict(t, dir)
+	if got != "REFUSED" {
+		t.Errorf("a caller-owned directory must be refused on its owner, got %q", got)
+	}
+}
+
+// TestDirOwnerCheckAcceptsATrustedDirectory is the control for the test
+// above: a reference-owned directory must be ACCEPTED by the same
+// check, so the test above cannot pass because the check refuses
+// everything.
+func TestDirOwnerCheckAcceptsATrustedDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the caller is root here; ownership cannot be distinguished")
+	}
+	got := dirOwnerVerdict(t, "/usr/bin")
+	if got != "ACCEPTED" {
+		t.Errorf("a reference-owned directory must be accepted, got %q; the check cannot discriminate", got)
 	}
 }
 
