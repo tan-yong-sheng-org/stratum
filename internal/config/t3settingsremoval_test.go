@@ -231,3 +231,90 @@ func TestSettingsConvergeUnsetKeepsTheRecordForTheKeyItLeft(t *testing.T) {
 		t.Fatalf("the record kept the key that was removed: %v", record)
 	}
 }
+
+// TestSettingsConvergeUnsetKeepsTheRecordWhenTheSettingsWriteFails: the
+// removal writes the settings file FIRST and clears the ownership record
+// only after the rename succeeds.
+//
+// If the record went first and the settings write then failed, the
+// settings would still hold the fleet key and the resolved secret while
+// the record was already gone. The uninstall would report that the
+// settings and the record were removed, and a later healthy converge
+// would see the fleet value still in place, report "already converged"
+// and never restore the record - so the ownership of that key was lost
+// for good. The record has to survive a failed removal.
+func TestSettingsConvergeUnsetKeepsTheRecordWhenTheSettingsWriteFails(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	recordPath := filepath.Join(dir, ".stratum-owned-settings")
+	if _, err := os.Stat(recordPath); err != nil {
+		t.Fatalf("the converge wrote no ownership record: %v", err)
+	}
+
+	// The settings rename fails. In the removal path the settings write
+	// is the FIRST os.replace, so the stub fails that one; the ownership
+	// record's own rename never runs.
+	runner := filepath.Join(dir, "runner.py")
+	stub := "import os,sys,runpy\n" +
+		"_replace = os.replace\n" +
+		"_calls = 0\n" +
+		"def boom(*a, **kw):\n" +
+		"    global _calls\n" +
+		"    _calls += 1\n" +
+		"    if _calls == 1:\n" +
+		"        raise OSError(28, 'No space left on device')\n" +
+		"    return _replace(*a, **kw)\n" +
+		"os.replace = boom\n" +
+		"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
+		"runpy.run_path(sys.argv[0], run_name='__main__')\n"
+	if err := os.WriteFile(runner, []byte(stub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unset := exec.Command("python3", runner, pyPath, settingsPath)
+	unset.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the removal should have failed:\n%s", out)
+	}
+
+	// The record must survive: it is what still names the fleet value
+	// that is in the settings file.
+	recordData, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatalf("the ownership record was dropped by a failed removal: %v\n%s", err, out)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(recordData, &record); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := record["favorites"]; !ok {
+		t.Fatalf("the record lost the key the failed removal was taking back: %v", record)
+	}
+	// The settings still hold the fleet value, so a later converge can
+	// still see it and take it back.
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "fleet-fav" {
+		t.Fatalf("the failed removal changed the settings: %v\n%s", parsed, data)
+	}
+}
