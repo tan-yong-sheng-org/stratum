@@ -236,21 +236,21 @@ func TestSettingsConvergeLeavesNoTempFileOnFailure(t *testing.T) {
 	// created and holds the settings content at that point, so a script
 	// without the cleanup leaves it beside the user's settings file.
 	//
-	// Only the SECOND os.replace fails. The first one is the ownership
-	// record's rename, which happens before the settings temp file
-	// exists: a stub that fails every call exits 9 at the record write,
-	// never creates the settings temp file, and the assertions below
-	// would pass with the cleanup block deleted.
+	// The stub fails the rename whose TARGET is settings.json, so it
+	// fails the settings write whichever order the script writes in.
+	// The ownership record is committed AFTER the settings rename, so
+	// its ABSENCE proves the run failed at the settings rename and did
+	// not leave a record naming a value that never landed - a record
+	// written before the settings rename names a fleet value the file
+	// never got, and the removal path could then never match it, so
+	// the key would be kept forever.
 	runner := filepath.Join(dir, "runner.py")
 	stub := "import os,sys,runpy\n" +
 		"_replace = os.replace\n" +
-		"_calls = 0\n" +
-		"def boom(*a, **kw):\n" +
-		"    global _calls\n" +
-		"    _calls += 1\n" +
-		"    if _calls == 2:\n" +
+		"def boom(src, dst, *a, **kw):\n" +
+		"    if str(dst).endswith('settings.json'):\n" +
 		"        raise OSError(13, 'Permission denied')\n" +
-		"    return _replace(*a, **kw)\n" +
+		"    return _replace(src, dst, *a, **kw)\n" +
 		"os.replace = boom\n" +
 		"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
 		"runpy.run_path(sys.argv[0], run_name='__main__')\n"
@@ -265,13 +265,19 @@ func TestSettingsConvergeLeavesNoTempFileOnFailure(t *testing.T) {
 	if runErr == nil {
 		t.Fatalf("the failed settings write was reported as success: %s", out)
 	}
-	// The ownership record is written BEFORE the settings temp file, so
-	// its presence proves the run got past the record write and failed
-	// at the settings rename - the case the cleanup block covers. A
-	// crash before that point would leave no record, and the assertions
-	// below would pass with the cleanup block deleted.
-	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); err != nil {
-		t.Fatalf("the ownership record is missing, so the run did not reach the settings write: %v\n%s", err, out)
+	// The ownership record is committed AFTER the settings rename, so
+	// its ABSENCE proves the run failed at the settings rename and did
+	// not leave a record naming a value that never landed.
+	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); !os.IsNotExist(err) {
+		t.Fatalf("the ownership record survived a failed settings write: %v\n%s", err, out)
+	}
+	// The settings are untouched: they still hold what they held.
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "{}" {
+		t.Fatalf("the settings changed despite the failed write: %s", data)
 	}
 
 	entries, err := os.ReadDir(dir)
@@ -280,11 +286,63 @@ func TestSettingsConvergeLeavesNoTempFileOnFailure(t *testing.T) {
 	}
 	for _, e := range entries {
 		// The ownership record is the record's own file, not a leftover
-		// temp file: it is written before the settings rename, and its
-		// presence is what proves the run reached the settings write.
+		// temp file.
 		if e.Name() != "settings.json" && e.Name() != "settings-converge.py" &&
 			e.Name() != "runner.py" && e.Name() != ".stratum-owned-settings" {
 			t.Errorf("a temp file was left behind: %s (output %s)", e.Name(), out)
 		}
+	}
+}
+
+// A record that cannot be written AFTER the settings landed must not
+// leave the settings holding the fleet value with no record of who
+// wrote it. The run reports that nothing was changed, so the settings
+// are put back.
+func TestSettingsConvergePutsTheSettingsBackWhenTheRecordCannotBeWritten(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	original := `{"defaultModelSelection":{"model":"operator-model"}}`
+	if err := os.WriteFile(settingsPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The ownership record's rename fails: the settings have been
+	// written by then.
+	runner := filepath.Join(dir, "runner.py")
+	stub := "import os,sys,runpy\n" +
+		"_replace = os.replace\n" +
+		"def boom(src, dst, *a, **kw):\n" +
+		"    if str(dst).endswith('.stratum-owned-settings'):\n" +
+		"        raise OSError(13, 'Permission denied')\n" +
+		"    return _replace(src, dst, *a, **kw)\n" +
+		"os.replace = boom\n" +
+		"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
+		"runpy.run_path(sys.argv[0], run_name='__main__')\n"
+	if err := os.WriteFile(runner, []byte(stub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("python3", runner, pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_SETTINGS="+`{"defaultModelSelection":{"model":"gpt-5"}}`)
+	out, runErr := cmd.CombinedOutput()
+	if runErr == nil {
+		t.Fatalf("the failed record write was reported as success: %s", out)
+	}
+	exitErr, ok := runErr.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 9 {
+		t.Fatalf("exit %v, want 9 for a record that cannot be written: %s", runErr, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != original {
+		t.Fatalf("the settings were not put back: %s", data)
 	}
 }

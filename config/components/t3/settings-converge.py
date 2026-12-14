@@ -283,12 +283,33 @@ except ValueError as e:
     print(f"    [FAIL] {path} is not a valid settings file: {e}", file=sys.stderr)
     sys.exit(8)
 
-changed = [k for k, v in wanted.items() if k not in settings or settings[k] != v]
-
 # The record of what stratum wrote, and of what was there before its
 # first write. It is read before anything changes, so a failed run
 # leaves the record exactly as it was.
 owned = read_owned(path)
+
+changed = [k for k, v in wanted.items() if k not in settings or settings[k] != v]
+
+# A key stratum wrote before, whose value in settings.json is no longer
+# the one stratum wrote: the operator has taken it over.
+#
+# Such a key must NOT be overwritten. Overwriting it destroys the
+# operator's later choice with no failure anywhere, and the record -
+# which still names the operator's ORIGINAL value - makes a later
+# removal give THAT value back, so the value the operator chose after
+# stratum's write is lost for good.
+#
+# The fleet value does not win here. Ownership is decided by who wrote
+# the value that is in the file, not by who declared it.
+operator_owned = []
+for key in changed:
+    entry = owned.get(key)
+    if entry is None:
+        continue
+    if value_digest(settings.get(key)) != entry.get("written"):
+        operator_owned.append(key)
+changed = [k for k in changed if k not in operator_owned]
+
 
 if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0"):
     # REMOVAL. Take back only what stratum wrote.
@@ -430,6 +451,9 @@ if not changed:
                       file=sys.stderr)
                 sys.exit(11)
     print("    [OK] t3 settings already converged")
+    if operator_owned:
+        print("    [..] left the fleet settings the operator owns: "
+              + ", ".join(sorted(operator_owned)))
     sys.exit(0)
 
 # What the operator's value was, before stratum overwrote it. It is
@@ -478,14 +502,20 @@ except OSError:
 if wrote_secret:
     mode = 0o600
 
-# The record goes BEFORE the settings write commits, for the reason
-# permission-mode.sh writes its record first: a failed settings write
-# then leaves the settings holding the old value and the record naming
-# the new one - stale. But the record is written first, so a failure
-# there leaves the settings untouched AND the record naming the value
-# they still hold. A stale record must never survive: a removal compares
-# the current value against it, and a record matching an operator's
-# later choice makes stratum delete a value it never wrote.
+# The SETTINGS are written first, and the record is committed only after
+# the rename succeeds - the same order the removal path uses.
+#
+# The record-first order was wrong here too. If the record went first and
+# the settings write then failed, the settings still held the operator's
+# value while the record already named the fleet value stratum was about
+# to write: the removal path compares the current value against the
+# record's digest, can never match, and keeps the key FOREVER - so
+# uninstall.sh reports on every run that stratum left a fleet setting
+# it never wrote, and the operator's value can never be taken back.
+#
+# Writing the settings first makes the failure the other way round: a
+# failed rename leaves the settings holding the operator's value AND the
+# record naming what stratum wrote before, so the ownership survives.
 new_owned = dict(owned)
 for key in changed:
     # The record holds a DIGEST of the value, not the value: the record
@@ -498,11 +528,15 @@ for key in changed:
         "previous_present": previous_present[key],
     }
 
+# The settings as they are now, so a failed record write can put them
+# back. Without this the settings would hold the fleet value with no
+# record of who wrote it.
+before = None
 try:
-    write_owned(path, new_owned)
-except OSError as e:
-    print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
-    sys.exit(9)
+    with open(path) as fh:
+        before = fh.read()
+except (OSError, UnicodeDecodeError):
+    before = None
 
 d = os.path.dirname(path) or "."
 fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
@@ -523,4 +557,26 @@ except BaseException:
     except OSError:
         pass
     raise
+
+# The settings are in place. Now the record is committed. If it cannot
+# be written the settings are put back: the run reports that nothing was
+# changed, so nothing may be changed.
+try:
+    write_owned(path, new_owned)
+except OSError as e:
+    print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
+    if before is not None:
+        restore = os.path.join(d, ".settings.restore." + os.path.basename(path))
+        try:
+            with open(restore, "w") as fh:
+                fh.write(before)
+            os.replace(restore, path)
+        except OSError:
+            try:
+                os.unlink(restore)
+            except OSError:
+                pass
+    print("    [..] the settings were put back; nothing was changed", file=sys.stderr)
+    sys.exit(9)
+
 print("    [OK] t3 settings converged: " + ", ".join(sorted(changed)))  # names only, never values
