@@ -20,7 +20,19 @@ else
   # ~/.t3. Leaving it behind makes the next apply believe t3 is
   # installed, and every run of it exits 127.
   rm -f "$HOME/.local/bin/t3"
-  rm -rf "$HOME/.t3"
+  # The tree holds the runtime and, under userdata, the server's own
+  # state: settings.json and the database. Those belong to the operator,
+  # and the permission-mode and fleet-settings cleanup below needs
+  # settings.json in place to take back only the values stratum wrote -
+  # deleting the tree first would destroy the operator's values and
+  # leave that cleanup unreachable. So the runtime goes and userdata
+  # stays, the way pi, codex and magpie leave their config directories
+  # alone; STRATUM_PURGE is what removes the operator's data too.
+  if [ "${STRATUM_PURGE:-false}" = "true" ]; then
+    rm -rf "$HOME/.t3"
+  elif [ -d "$HOME/.t3" ]; then
+    find "$HOME/.t3" -mindepth 1 -maxdepth 1 ! -name userdata -exec rm -rf -- {} +
+  fi
   rm -f "$HOME/.rb-installed-t3"
   echo "    [OK] t3 removed"
 fi
