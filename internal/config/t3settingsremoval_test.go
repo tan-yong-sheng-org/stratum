@@ -96,6 +96,63 @@ func TestSettingsConvergeUnsetLeavesTheOperatorsOwnValue(t *testing.T) {
 	}
 }
 
+// TestSettingsConvergeUnsetRemovesADeclaredSecretWithoutASecretsDir: a
+// removal is not run with STRATUM_SECRETS_DIR - `stratum delete` builds
+// the environment without it (internal/apply/delete.go adds only
+// STRATUM_PURGE, unlike component.go). A removal does not use the
+// declaration at all: it takes back what the sidecar records. So the
+// removal must not resolve the secrets the declaration names, or it
+// exits 5 before the removal is reached and every fleet setting
+// declared with {secret = NAME} survives `stratum delete`.
+func TestSettingsConvergeUnsetRemovesADeclaredSecretWithoutASecretsDir(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretsDir := filepath.Join(dir, "secrets")
+	if err := os.Mkdir(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "tok"), []byte("sekret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	declared := `{"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_SETTINGS="+declared,
+		"STRATUM_SECRETS_DIR="+secretsDir)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	// The removal runs the way `stratum delete` runs it: the declaration
+	// is still in the environment, but the secrets directory is not.
+	unset := exec.Command("python3", pyPath, settingsPath)
+	unset.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_SETTINGS="+declared,
+		"STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := parsed["textGenerators"]; ok {
+		t.Fatalf("the declared secret survived the removal: %v\n%s", parsed, data)
+	}
+}
+
 // TestSettingsConvergeUnsetRemovesNothingWithoutARecord: with no record
 // there is nothing of stratum's in the file, so nothing is removed.
 func TestSettingsConvergeUnsetRemovesNothingWithoutARecord(t *testing.T) {

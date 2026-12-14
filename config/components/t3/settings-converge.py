@@ -141,7 +141,17 @@ unset = os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("
 if not raw and not unset:
     sys.exit(0)
 wanted = {}
-if raw:
+# A removal does not use the declaration at all: it reads the sidecar
+# and gives the operator back what stratum wrote. So the declaration is
+# not parsed and the secrets it names are not resolved on this path.
+#
+# That matters because a removal is not run with the secrets directory:
+# `stratum delete` builds the environment without STRATUM_SECRETS_DIR
+# (internal/apply/delete.go adds only STRATUM_PURGE, unlike
+# component.go), so a declaration naming a secret would fail resolution
+# with exit 5 before the removal was ever reached - and every fleet
+# setting declared with {secret = NAME} would survive `stratum delete`.
+if not unset:
     try:
         wanted = json.loads(raw)
     except ValueError as e:
@@ -161,7 +171,7 @@ if raw:
 # config; it must be {"secret": NAME}, read from STRATUM_SECRETS_DIR.
 secrets_dir = os.environ.get("STRATUM_SECRETS_DIR", "")
 gens = wanted.get("textGenerators")
-if gens is not None:
+if gens is not None and not unset:
     items = gens.values() if isinstance(gens, dict) else gens if isinstance(gens, list) else None
     if items is None:
         print("    [FAIL] textGenerators must be a table or array", file=sys.stderr)
