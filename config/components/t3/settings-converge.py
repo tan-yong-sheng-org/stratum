@@ -166,8 +166,19 @@ if gens is not None:
     if items is None:
         print("    [FAIL] textGenerators must be a table or array", file=sys.stderr)
         sys.exit(1)
-    for gen in items:
-        if not isinstance(gen, dict) or gen.get("apiKey") in (None, ""):
+    for index, gen in enumerate(items):
+        if not isinstance(gen, dict):
+            # A generator entry that is not a table cannot be read for
+            # its apiKey, so it cannot be checked for a credential. It is
+            # refused rather than skipped: writing it into settings.json
+            # and reporting success breaks the contract that an unknown
+            # answer must not look like a success.
+            where = f"entry {index}" if isinstance(gens, list) else "an entry"
+            print(f"    [FAIL] textGenerators {where} is not a table;"
+                  " every generator must be a table with its apiKey",
+                  file=sys.stderr)
+            sys.exit(1)
+        if gen.get("apiKey") in (None, ""):
             # An absent or empty apiKey is a keyless endpoint: allowed.
             continue
         key = gen["apiKey"]
