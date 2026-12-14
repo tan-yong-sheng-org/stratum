@@ -48,13 +48,18 @@ func runSettingsConvergeRaw(t *testing.T, content string, declared string) (stri
 // machine-local keys the script promises to preserve (providerInstances,
 // linkedEnvironmentsEnabled) would be destroyed by a write that replaces
 // the file with the declared keys only.
+//
+// The exit code is asserted, not just "not zero": the contract says an
+// unparseable file is 8, and a crash (an AttributeError, say) also exits
+// non-zero while leaving the file alone. Only the documented code proves
+// the refusal branch ran.
 func TestSettingsConvergeRefusesUnparseableSettings(t *testing.T) {
 	original := "THIS IS NOT JSON {{{"
 	after, out, code := runSettingsConvergeRaw(t, original,
 		`{"defaultModelSelection":{"model":"gpt-5"}}`)
 
-	if code == 0 {
-		t.Fatalf("an unparseable settings.json was accepted (exit 0): %s", out)
+	if code != 8 {
+		t.Fatalf("exit %d, want 8 for an unparseable settings.json: %s", code, out)
 	}
 	if after != original {
 		t.Fatalf("the unparseable file was rewritten:\ngot:  %q\nwant: %q", after, original)
@@ -67,13 +72,19 @@ func TestSettingsConvergeRefusesUnparseableSettings(t *testing.T) {
 // Valid JSON that is not an object is the same hazard: json.load
 // succeeds, so the script must check the shape and fail closed rather
 // than treat the content as empty.
+//
+// The exit code is asserted, not just "not zero". A crash satisfies a
+// non-zero check: dropping the shape guard leaves the script compiling
+// but dying with an AttributeError, which exits 1 and still leaves the
+// file alone - the test would pass while the documented code 8 never
+// ran.
 func TestSettingsConvergeRefusesNonObjectSettings(t *testing.T) {
 	for _, content := range []string{"[1,2,3]", `"a string"`, "null", "42"} {
 		after, out, code := runSettingsConvergeRaw(t, content,
 			`{"defaultModelSelection":{"model":"gpt-5"}}`)
 
-		if code == 0 {
-			t.Errorf("non-object settings %q was accepted (exit 0): %s", content, out)
+		if code != 8 {
+			t.Errorf("non-object settings %q exited %d, want 8: %s", content, code, out)
 		}
 		if after != content {
 			t.Errorf("the non-object file %q was rewritten to %q", content, after)
@@ -85,24 +96,20 @@ func TestSettingsConvergeRefusesNonObjectSettings(t *testing.T) {
 // either: the script writes a temp file and renames it over the target,
 // so a failure to read would destroy a file the script never saw.
 //
-// The fixture depends on the runner's uid. Root can read a file with
-// mode 000, so the file IS readable there and the script converges -
-// the test cannot make an unreadable file for root. The refusal path
-// still exists and is exercised by the invalid-content tests, so the
-// root case is skipped rather than asserted false.
+// The fixture is a DIRECTORY, not a mode-000 file. open() on a
+// directory fails with EISDIR for every uid, root included, so the
+// refusal branch stays exercised on the container runners where uid 0
+// is the norm - a mode-000 file is readable by root and would have to be
+// skipped exactly where the branch matters most.
+//
+// The path is not a file, so the script must not have replaced it either:
+// the directory must still be there.
 func TestSettingsConvergeRefusesUnreadableSettings(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read a file with mode 000, so this fixture cannot be built")
-	}
 	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(settingsPath, []byte("{}"), 0o000); err != nil {
+	if err := os.Mkdir(settingsPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(settingsPath, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(settingsPath, 0o644)
 
 	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
 	pyPath := filepath.Join(dir, "settings-converge.py")
@@ -114,15 +121,23 @@ func TestSettingsConvergeRefusesUnreadableSettings(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_SETTINGS="+`{"defaultModelSelection":{"model":"gpt-5"}}`)
 	out, runErr := cmd.CombinedOutput()
-	if runErr == nil {
-		t.Fatalf("an unreadable settings.json was accepted (exit 0): %s", out)
+	code := 0
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(runErr, &exitErr) {
+			t.Fatalf("script did not exit normally: %v\n%s", runErr, out)
+		}
+		code = exitErr.ExitCode()
+	}
+	if code != 7 {
+		t.Fatalf("exit %d, want 7 for an unreadable settings.json: %s", code, out)
 	}
 	info, err := os.Stat(settingsPath)
 	if err != nil {
-		t.Fatalf("the settings file is gone: %v", err)
+		t.Fatalf("the settings path is gone: %v", err)
 	}
-	if info.Size() != 2 {
-		t.Fatalf("the unreadable file was rewritten: %d bytes", info.Size())
+	if !info.IsDir() {
+		t.Fatalf("the unreadable path was replaced by a file")
 	}
 }
 
