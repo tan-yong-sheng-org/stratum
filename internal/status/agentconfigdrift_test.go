@@ -88,7 +88,14 @@ verbs = ["exists"]
 		if err := os.Chmod(filepath.Join(binDir, "sha256sum"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		origin += "  export PATH=\"$(dirname \"$0\")/../../fakebin:$PATH\"\n"
+		origin += "  stub=\"$(cd \"$(dirname \"$0\")/../../fakebin\" && pwd)\"\n" +
+			"  export PATH=\"$stub:$PATH\"\n" +
+			// The probe runs as `bash -lc`, so the profile files are
+			// sourced after this environment. A Debian-style /etc/profile
+			// resets PATH, which would take the stub off it and leave the
+			// real digest succeeding where the fixture needs a failure.
+			// ~/.profile runs last, so the stub is put back there.
+			"  printf 'export PATH=\"%s:$PATH\"\\n' \"$stub\" > \"$HOME/.profile\"\n"
 	}
 	origin += "  exec \"$@\"\n" +
 		"fi\n" +

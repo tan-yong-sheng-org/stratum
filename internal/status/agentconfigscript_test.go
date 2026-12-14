@@ -158,6 +158,97 @@ func TestAgentConfigHashFailures(t *testing.T) {
 	}
 }
 
+// loginShellEnv is the environment for running the probe the way the
+// remote does, through `bash -lc`.
+//
+// HOME is set for the shell itself, and the stub directory is put on the
+// PATH in the environment and again in ~/.profile. A login shell sources
+// the profile files after its environment, and a Debian-style
+// /etc/profile resets PATH; ~/.profile is what runs after it, so the stub
+// is still ahead of the real tool whichever profile files exist.
+func loginShellEnv(t *testing.T, home, binDir string) []string {
+	t.Helper()
+	if binDir != "" {
+		profile := "export PATH=" + shellEscape(binDir) + ":$PATH\n"
+		if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "PATH=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	path := os.Getenv("PATH")
+	if binDir != "" {
+		path = binDir + string(os.PathListSeparator) + path
+	}
+	return append(env, "HOME="+home, "PATH="+path)
+}
+
+// TestAgentConfigHashScriptReportsADirectoryHashFailure: the directory
+// branch is the one the shipped portable paths use (skills/, extensions/),
+// and its pipeline's status used to be cut's, so a failing sha256sum still
+// left the digest of empty input - a real, well-formed hash that compares
+// equal across equally broken machines. The failure must reach ERROR, and
+// the same tree must still hash for real when the digest tool works, so
+// the assertion cannot be satisfied by a fixture that never hashes.
+func TestAgentConfigHashScriptReportsADirectoryHashFailure(t *testing.T) {
+	home := t.TempDir()
+	skills := filepath.Join(home, ".pi", "agent", "skills")
+	if err := os.MkdirAll(filepath.Join(skills, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, "sub", "a.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
+	script := agentConfigHashScript(agent)
+	const key = "$HOME/.pi/agent/skills"
+	run := func(env []string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "-lc", script)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("script failed: %v\n%s", err, out)
+		}
+		return parseAgentConfigOutput(string(out))[key]
+	}
+
+	// The healthy control runs first, before any stub exists.
+	if got := run(loginShellEnv(t, home, "")); got == agentConfigHashError || got == "" {
+		t.Fatalf("a healthy directory hashed as %q", got)
+	}
+
+	binDir := filepath.Join(home, "fakebin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The stub fails only when it is asked to hash a file, which is what
+	// the find walk does. The digest of that walk's output takes no
+	// arguments and still works, so the directory branch is left with a
+	// well-formed digest of empty input unless the failure is caught -
+	// the exact shape a partial read produces on a real machine.
+	realDigest, err := exec.LookPath("sha256sum")
+	if err != nil {
+		t.Skipf("sha256sum is not available: %v", err)
+	}
+	stub := filepath.Join(binDir, "sha256sum")
+	body := "#!/bin/sh\n" +
+		"if [ \"$#\" -gt 0 ]; then echo 'sha256sum: cannot read' >&2; exit 1; fi\n" +
+		"exec " + shellEscape(realDigest) + " \"$@\"\n"
+	if err := os.WriteFile(stub, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(loginShellEnv(t, home, binDir)); got != agentConfigHashError {
+		t.Fatalf("directory with a failing digest = %q, want %s", got, agentConfigHashError)
+	}
+}
+
 // TestAgentConfigHashScriptReportsHashFailure: a path that exists but
 // cannot be hashed must print the ERROR sentinel, not an empty hash, so the
 // parser can tell it apart from MISSING.
@@ -192,8 +283,8 @@ func TestAgentConfigHashScriptReportsHashFailure(t *testing.T) {
 
 	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"config.json", "skills"}}
 	script := agentConfigHashScript(agent)
-	cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
-	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd := exec.Command("bash", "-lc", script)
+	cmd.Env = loginShellEnv(t, home, binDir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("script failed: %v\n%s", err, out)

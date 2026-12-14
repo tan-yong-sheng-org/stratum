@@ -172,6 +172,13 @@ func agentConfigPathKey(agent *config.AgentContract, p string) string {
 //   - The declared path is printed through printf with an escaped label,
 //     so a path containing a quote or a dollar sign cannot break out of the
 //     quoting and run as shell on the target.
+//   - A failed digest must reach the ERROR sentinel. A pipeline's status
+//     is its last command's, so without pipefail a sha256sum that fails
+//     inside a directory walk still leaves cut's success, and the
+//     directory gets the digest of empty (or partial) input - a real,
+//     well-formed hash that compares equal across equally broken
+//     machines. pipefail is set for the directory branch only: the file
+//     branch below reports a failed digest through its empty $h.
 func agentConfigHashScript(agent *config.AgentContract) string {
 	paths := agentConfigPortablePaths(agent)
 	if len(paths) == 0 {
@@ -186,7 +193,7 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 		expr := remotePathExpr(p)
 		label := shellEscape(p)
 		script.WriteString(fmt.Sprintf(
-			`if [ -d %s ]; then h=$(cd %s && find . -type f -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1) || h="ERROR"; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sha256sum %s 2>/dev/null | cut -d' ' -f1); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
+			`if [ -d %s ]; then h=$(set -o pipefail; cd %s && find . -type f -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1) || h="ERROR"; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sha256sum %s 2>/dev/null | cut -d' ' -f1); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
 `,
 			expr, expr, label, expr, expr, label, label,
 		))
