@@ -151,14 +151,20 @@ func TestCheckAgentConfigDriftStillComparesThePathsThatHashed(t *testing.T) {
 		t.Fatalf("the unhashable path was not reported: %+v", r)
 	}
 	// The path that hashed is still compared: there is a finding for it.
+	//
+	// The finding must belong to machine "a", the machine whose hash
+	// failed. Machine "b" alone satisfies a path-only check, so a check
+	// that does not name the machine passes even when the failing
+	// machine was dropped wholesale - which is the regression this test
+	// exists to catch.
 	found := false
 	for _, f := range r.Findings {
-		if f.Path == "$HOME/.pi/agent/config.json" && f.Hash != "" {
+		if f.Machine == "a" && f.Path == "$HOME/.pi/agent/config.json" && f.Hash != "" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("the path that hashed was not compared: %+v", r.Findings)
+		t.Fatalf("the failing machine's hashed path was not compared: %+v", r.Findings)
 	}
 }
 
