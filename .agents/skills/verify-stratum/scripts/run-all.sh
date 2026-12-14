@@ -15,6 +15,7 @@ FEATURES=(
   plugins-kit
   origin-verbs
   probe
+  probe-portability
 )
 
 overall=0

@@ -77,6 +77,19 @@ to rewrite.
   probe has been wrong - a forking `setsid`, a child that reports the
   wrong process group, a child that reports none, and a source-bound
   kill that must not become a trap-replacement leak.
+- `scripts/verify-probe-portability.sh` regression-tests the probe suite
+  for the platforms it was not written on. The suite may run on macOS,
+  where three constructs behave differently: `mktemp` can fail and an
+  unguarded assignment empties the scratch directory, so every path
+  built from it collapses to the filesystem root; `sed -i` is GNU-only,
+  and BSD sed treats the substitution as a backup suffix and leaves the
+  file UNMUTATED, so the case that depends on the mutation would test
+  the wrong thing and pass for the wrong reason; and a Basic Regular
+  Expression has no alternation, so `\|` is an undefined escape that
+  matches neither alternative. Each case drives the real suite with a
+  shim that reproduces the other platform's behaviour, and the shims
+  are created by the test rather than committed, so there is one source
+  of truth for what the suite does.
 - The probe is split by responsibility, because a file that holds
   everything is a file nobody can change safely:
   `probe-shell-leak.sh` drives the checks, `probe-lib.sh` owns the

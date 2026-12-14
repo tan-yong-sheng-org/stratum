@@ -39,6 +39,14 @@ broken probe cannot pass unnoticed:
 .agents/skills/verify-stratum/scripts/verify-probe.sh
 ```
 
+The `probe-portability` feature regression-tests the probe suite for
+the platforms it was not written on, so a suite that only works on
+GNU/Linux cannot pass unnoticed:
+
+```
+.agents/skills/verify-stratum/scripts/verify-probe-portability.sh
+```
+
 The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
 artifacts. There is nothing to install first. The fixture lives in a
