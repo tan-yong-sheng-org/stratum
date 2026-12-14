@@ -18,7 +18,14 @@ Exit codes are the contract; an unknown answer must not look like a "no".
      {"secret": NAME} so it never lives in fleet config
   4  an apiKey is not a usable secret reference
   5  the referenced secret is not staged in STRATUM_SECRETS_DIR
+  6  the referenced secret is staged but empty
+  7  the existing settings file could not be read
+  8  the existing settings file is not valid JSON
 Only a secret's NAME is ever printed, never its value.
+
+An ABSENT settings file is empty and is created. A PRESENT one that
+cannot be read or parsed is never replaced: the machine-local keys this
+script promises to preserve would be lost, and the run reports success.
 """
 
 import json, os, sys, tempfile
