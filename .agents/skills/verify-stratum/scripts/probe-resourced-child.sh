@@ -29,11 +29,13 @@
 
 set +u +e
 # The probe kills this child's whole process group when the bound
-# expires, so it needs the group's id. The child reports it from in
-# here: job control put this shell in its own process group, so this
-# shell's pid IS its process-group id. Reporting it from in here means
-# the probe never has to guess it, and there is no race.
-printf '%s\n' "$$" > "$5"
+# expires, so it needs the group's id. The child asks the KERNEL which
+# group it really belongs to and reports that. Reporting "$$" would be
+# a tautology - the probe compares the report against the child's own
+# pid, so a child writing its own pid always agrees with itself, even
+# when job control failed to put it in its own group and the group it
+# would kill is really the probe's own.
+printf '%s\n' "$(ps -o pgid= -p $$ 2>/dev/null | tr -d '[:space:]')" > "$5"
 trap ': > "$2"' EXIT
 . "$1" >/dev/null 2>&1
 : > "$3"

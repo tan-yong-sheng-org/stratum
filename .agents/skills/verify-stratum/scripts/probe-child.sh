@@ -37,13 +37,19 @@ before_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
 # not get past the source, so the parent can tell an exit-abort from a
 # harness that ran to the end.
 # The probe kills this child's whole process group when the source
-# bound expires, so it needs the group's id. The child reports it from
-# in here: job control put this shell in its own process group, so this
-# shell's pid IS its process-group id. Reporting it from in here means
-# the probe never has to guess it, and there is no race - a read taken
-# by the probe right after starting the child can catch it before the
-# child has been put in its group yet.
-printf '%s\n' "$$" > "$4"
+# bound expires, so it needs the group's id. The child asks the KERNEL
+# which group it really belongs to and reports that.
+#
+# Reporting "$$" would be a tautology: the probe compares this report
+# against the child's own pid, so a child writing its own pid always
+# agrees with itself, whatever group it is actually in. The failure
+# that matters is exactly the one a tautology cannot catch - job
+# control failed to place the child in its own group, so the child's
+# real group is the probe's own group, `kill -KILL -"$$"` finds no
+# such group and silently degrades to a direct kill, and the
+# grandchild of a hanging EXIT trap survives. Asking the kernel from
+# inside the child has no launch race and cannot lie.
+printf '%s\n' "$(ps -o pgid= -p $$ 2>/dev/null | tr -d '[:space:]')" > "$4"
 
 marker="$2"
 rm -f "$marker"

@@ -19,6 +19,20 @@ SKILL_DIR="$(dirname "$SCRIPT_DIR")"
 PROBE="${PROBE_OVERRIDE:-$SCRIPT_DIR/probe-shell-leak.sh}"
 HARNESS="$SCRIPT_DIR/harness.sh"
 
+# The check child that goes with the probe under test.
+#
+# The child is part of the probe: it is the thing that reports the
+# process group. When PROBE_OVERRIDE points at an OLDER probe, the
+# child from THIS directory would be a different implementation from
+# the one that probe actually runs, and the suite would be comparing
+# mismatched halves - the old probe against the new child - and would
+# pass for the wrong reason. So the child is taken from the probe's
+# own directory, and falls back to this one when the probe sits
+# elsewhere.
+PROBE_DIR="$(cd "$(dirname "$PROBE")" && pwd)"
+CHILD="$PROBE_DIR/probe-child.sh"
+[ -f "$CHILD" ] || CHILD="$SCRIPT_DIR/probe-child.sh"
+
 # The repository root, so a mutated copy of the probe still builds the
 # CLI from THIS repository. Three levels up: verify-stratum -> skills
 # -> .agents -> the repository root.
@@ -78,21 +92,55 @@ check() {
   fi
 }
 
+# check_grep <name> <pattern> <file> <detail>
+#
+# Asserts that the file contains the pattern.
+#
+# The grep status has to be captured HERE, not by the caller. `check`
+# ends in a printf, so the `$?` after a `check` call is that call's
+# status - always 0 - and never the grep's. An assertion written as
+#
+#   grep -q PATTERN FILE
+#   check 'name' "$?"
+#
+# therefore asserts on the PREVIOUS check's status and can never fail:
+# the suite would still report [PASS] for a probe that had stopped
+# printing its verdict entirely. This helper runs the grep and asserts
+# on what it actually returned.
+check_grep() {
+  if grep -q -- "$2" "$3" 2>/dev/null; then
+    check "$1" 0 "$4"
+  else
+    check "$1" 1 "$4"
+  fi
+}
+
+# check_no_grep <name> <pattern> <file> <detail>
+#
+# Asserts that the file does NOT contain the pattern.
+check_no_grep() {
+  if grep -q -- "$2" "$3" 2>/dev/null; then
+    check "$1" 1 "$4"
+  else
+    check "$1" 0 "$4"
+  fi
+}
+
 # ---------------------------------------------------------------------------
 # Case 1: a clean harness must be reported clean, with exit 0.
 # ---------------------------------------------------------------------------
 printf '\n=== clean harness is clean\n'
 run_probe "$WORK/clean.out" "$PROBE" "$HARNESS"
 status=$?
-grep -q '^OK: sourcing the harness changed nothing in the caller shell$' "$WORK/clean.out"
 check 'clean harness exits 0' "$([ "$status" -eq 0 ] && echo 0 || echo 1)" "exit status was $status"
-check 'clean harness says OK' "$?" "output was: $(tail -3 "$WORK/clean.out")"
+check_grep 'clean harness says OK' '^OK: sourcing the harness changed nothing in the caller shell$' \
+  "$WORK/clean.out" "output was: $(tail -3 "$WORK/clean.out")"
 
-grep -q '^OK: sourcing the harness changed nothing in the caller shell$' "$WORK/clean.out.err"
-check 'clean verdict is on stderr too' "$?" "stderr was: $(cat "$WORK/clean.out.err")"
+check_grep 'clean verdict is on stderr too' '^OK: sourcing the harness changed nothing in the caller shell$' \
+  "$WORK/clean.out.err" "stderr was: $(cat "$WORK/clean.out.err")"
 
-grep -q 'ANOMALY' "$WORK/clean.out"
-check 'a clean run reports no anomaly' "$([ $? -ne 0 ] && echo 0 || echo 1)" "output was: $(grep ANOMALY "$WORK/clean.out")"
+check_no_grep 'a clean run reports no anomaly' 'ANOMALY' \
+  "$WORK/clean.out" "output was: $(grep ANOMALY "$WORK/clean.out")"
 
 # ---------------------------------------------------------------------------
 # Case 2: a leaking harness must be reported as a leak, with exit 1.
@@ -106,8 +154,8 @@ EOF
 run_probe "$WORK/clobber.out" "$PROBE" "$WORK/clobber.sh"
 status=$?
 check 'clobbering harness exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"
-grep -q '^LEAK DETECTED: sourcing the harness changed the caller shell$' "$WORK/clobber.out"
-check 'clobbering harness is reported as a leak' "$?" "output was: $(tail -3 "$WORK/clobber.out")"
+check_grep 'clobbering harness is reported as a leak' '^LEAK DETECTED: sourcing the harness changed the caller shell$' \
+  "$WORK/clobber.out" "output was: $(tail -3 "$WORK/clobber.out")"
 
 # ---------------------------------------------------------------------------
 # Case 3: the probe must not need `setsid`.
@@ -130,10 +178,9 @@ EOF
 chmod +x "$WORK/forkbin/setsid"
 run_probe "$WORK/fork.out" "$PROBE" "$HARNESS" "PATH=$WORK/forkbin:$PATH"
 status=$?
-grep -q '^OK: sourcing the harness changed nothing in the caller shell$' "$WORK/fork.out"
 check 'forking setsid: clean harness still exits 0' "$([ "$status" -eq 0 ] && echo 0 || echo 1)" "exit status was $status; output was: $(tail -5 "$WORK/fork.out")"
-grep -q '^OK: sourcing the harness changed nothing in the caller shell$' "$WORK/fork.out"
-check 'forking setsid: clean harness still says OK' "$?" "output was: $(tail -5 "$WORK/fork.out")"
+check_grep 'forking setsid: clean harness still says OK' '^OK: sourcing the harness changed nothing in the caller shell$' \
+  "$WORK/fork.out" "output was: $(tail -5 "$WORK/fork.out")"
 
 # ---------------------------------------------------------------------------
 # Case 4: the probe must not call `setsid` AT ALL.
@@ -159,8 +206,9 @@ chmod +x "$WORK/recordsetsid/setsid"
 run_probe "$WORK/nosetsid.out" "$PROBE" "$HARNESS" "PATH=$WORK/recordsetsid:$PATH" "SETSID_CALLS=$WORK/setsid-calls.log"
 status=$?
 check 'the probe does not call setsid' "$([ ! -s "$WORK/setsid-calls.log" ] && echo 0 || echo 1)" "setsid was called: $(cat "$WORK/setsid-calls.log")"
-grep -q '^OK: sourcing the harness changed nothing in the caller shell$' "$WORK/nosetsid.out"
 check 'a probe that never calls setsid still exits 0' "$([ "$status" -eq 0 ] && echo 0 || echo 1)" "exit status was $status; output was: $(tail -5 "$WORK/nosetsid.out")"
+check_grep 'a probe that never calls setsid still says OK' '^OK: sourcing the harness changed nothing in the caller shell$' \
+  "$WORK/nosetsid.out" "output was: $(tail -5 "$WORK/nosetsid.out")"
 
 # ---------------------------------------------------------------------------
 # Case 5: a child that reports the WRONG process group must be
@@ -172,12 +220,15 @@ check 'a probe that never calls setsid still exits 0' "$([ "$status" -eq 0 ] && 
 # group it would kill. Reporting that as clean is a false clean.
 #
 # The substitute child is the real check child with one line changed:
-# it reports a group id that is not its own.
+# it reports a group id that is not its own. The line is matched in
+# either form - the current child asks the kernel for its group, the
+# older one reported its own pid - so the same red case works against
+# both.
 # ---------------------------------------------------------------------------
 printf '\n=== a wrong process-group report is inconclusive, not clean\n'
-sed 's|^printf .%s\\n. "\$\$" > "\$4"$|printf "%s\\n" "$(( $$ + 1 ))" > "$4"|' \
-  "$SCRIPT_DIR/probe-child.sh" > "$WORK/child-wrong-group.sh"
-if cmp -s "$WORK/child-wrong-group.sh" "$SCRIPT_DIR/probe-child.sh"; then
+sed -E 's@^printf .*(ps -o pgid=.*|"\$\$") > "\$4"$@printf "%s\\n" "$(( $$ + 1 ))" > "$4"@' \
+  "$CHILD" > "$WORK/child-wrong-group.sh"
+if cmp -s "$WORK/child-wrong-group.sh" "$CHILD"; then
   check 'the wrong-group child was built' 1 'the sed pattern did not match the check child source'
 else
   check 'the wrong-group child was built' 0 ''
@@ -185,12 +236,12 @@ fi
 run_probe_with_child "$WORK/wronggroup.out" "$WORK/child-wrong-group.sh"
 status=$?
 check 'wrong group report exits 2' "$([ "$status" -eq 2 ] && echo 0 || echo 1)" "exit status was $status; output was: $(tail -5 "$WORK/wronggroup.out")"
-grep -q '^ANOMALY: the source child reported group' "$WORK/wronggroup.out"
-check 'wrong group report says ANOMALY' "$?" "output was: $(tail -5 "$WORK/wronggroup.out")"
-grep -q '^INCONCLUSIVE: a check child did not confirm the process group' "$WORK/wronggroup.out"
-check 'wrong group report says INCONCLUSIVE' "$?" "output was: $(tail -5 "$WORK/wronggroup.out")"
-grep -q '^OK: sourcing the harness changed nothing in the caller shell$' "$WORK/wronggroup.out"
-check 'wrong group report is NOT reported as clean' "$([ $? -ne 0 ] && echo 0 || echo 1)" "output was: $(tail -5 "$WORK/wronggroup.out")"
+check_grep 'wrong group report says ANOMALY' '^ANOMALY: the source child reported group' \
+  "$WORK/wronggroup.out" "output was: $(tail -5 "$WORK/wronggroup.out")"
+check_grep 'wrong group report says INCONCLUSIVE' '^INCONCLUSIVE: a check child did not confirm the process group' \
+  "$WORK/wronggroup.out" "output was: $(tail -5 "$WORK/wronggroup.out")"
+check_no_grep 'wrong group report is NOT reported as clean' '^OK: sourcing the harness changed nothing in the caller shell$' \
+  "$WORK/wronggroup.out" "output was: $(tail -5 "$WORK/wronggroup.out")"
 
 # ---------------------------------------------------------------------------
 # Case 6: a child that reports NO process group must be INCONCLUSIVE.
@@ -199,9 +250,9 @@ check 'wrong group report is NOT reported as clean' "$([ $? -ne 0 ] && echo 0 ||
 # is not evidence of the thing the probe claims to have checked.
 # ---------------------------------------------------------------------------
 printf '\n=== a missing process-group report is inconclusive, not clean\n'
-sed 's|^printf .%s\\n. "\$\$" > "\$4"$|: > "$4"|' \
-  "$SCRIPT_DIR/probe-child.sh" > "$WORK/child-no-group.sh"
-if cmp -s "$WORK/child-no-group.sh" "$SCRIPT_DIR/probe-child.sh"; then
+sed -E 's@^printf .*(ps -o pgid=.*|"\$\$") > "\$4"$@: > "$4"@' \
+  "$CHILD" > "$WORK/child-no-group.sh"
+if cmp -s "$WORK/child-no-group.sh" "$CHILD"; then
   check 'the missing-group child was built' 1 'the sed pattern did not match the check child source'
 else
   check 'the missing-group child was built' 0 ''
@@ -209,10 +260,57 @@ fi
 run_probe_with_child "$WORK/nogroup.out" "$WORK/child-no-group.sh"
 status=$?
 check 'missing group report exits 2' "$([ "$status" -eq 2 ] && echo 0 || echo 1)" "exit status was $status; output was: $(tail -5 "$WORK/nogroup.out")"
-grep -q '^ANOMALY: the source child did not report its process group' "$WORK/nogroup.out"
-check 'missing group report says ANOMALY' "$?" "output was: $(tail -5 "$WORK/nogroup.out")"
-grep -q '^OK: sourcing the harness changed nothing in the caller shell$' "$WORK/nogroup.out"
-check 'missing group report is NOT reported as clean' "$([ $? -ne 0 ] && echo 0 || echo 1)" "output was: $(tail -5 "$WORK/nogroup.out")"
+check_grep 'missing group report says ANOMALY' '^ANOMALY: the source child did not report its process group' \
+  "$WORK/nogroup.out" "output was: $(tail -5 "$WORK/nogroup.out")"
+check_no_grep 'missing group report is NOT reported as clean' '^OK: sourcing the harness changed nothing in the caller shell$' \
+  "$WORK/nogroup.out" "output was: $(tail -5 "$WORK/nogroup.out")"
+
+# ---------------------------------------------------------------------------
+# Case 6b: a child that was NOT placed in its own process group must be
+# INCONCLUSIVE, not clean.
+#
+# This is the case a self-reported "$$" cannot catch. The child writes
+# its own pid, the probe compares that report against that same pid,
+# and the two always agree - whatever group the child is really in. So
+# a child that job control failed to place in its own group passes the
+# check, and the probe reports clean for a run whose group it cannot
+# prove: `kill -KILL -"$child_pid"` would find no such group and
+# degrade to a direct kill, leaving the grandchild of a hanging EXIT
+# trap alive.
+#
+# The red case mutates the LAUNCH, not the child: job control is
+# turned off, so the child stays in the probe's own group. The child
+# then reports the group it is REALLY in - read from the kernel - and
+# that report disagrees with the pid the probe holds. The old
+# implementation, whose child reported "$$", cannot see the
+# disagreement at all, and reports clean.
+# ---------------------------------------------------------------------------
+printf '\n=== a child that is not in its own process group is inconclusive\n'
+
+# A copy of the whole probe directory, with job control removed from
+# the launch. Copying the directory keeps the probe's own sibling
+# files - probe-lib.sh, probe-child.sh, probe-verdict.sh - together,
+# so the mutated probe is a coherent whole.
+probe_copy="$WORK/probe-no-monitor"
+mkdir -p "$probe_copy"
+for f in "$PROBE_DIR"/probe-*.sh; do
+  cp "$f" "$probe_copy/"
+done
+sed -i 's/^  set -m$/  : # job control removed: the child stays in the probe'"'"'s group/' \
+  "$probe_copy/probe-lib.sh"
+if grep -q 'job control removed' "$probe_copy/probe-lib.sh"; then
+  check 'the no-monitor probe was built' 0 ''
+else
+  check 'the no-monitor probe was built' 1 'the sed pattern did not match probe-lib.sh'
+fi
+
+run_probe "$WORK/notowngroup.out" "$probe_copy/probe-shell-leak.sh" "$HARNESS"
+status=$?
+check 'a child outside its own group exits 2' "$([ "$status" -eq 2 ] && echo 0 || echo 1)" "exit status was $status; output was: $(tail -5 "$WORK/notowngroup.out")"
+check_grep 'a child outside its own group says ANOMALY' '^ANOMALY: the source child reported group' \
+  "$WORK/notowngroup.out" "output was: $(tail -5 "$WORK/notowngroup.out")"
+check_no_grep 'a child outside its own group is NOT reported as clean' '^OK: sourcing the harness changed nothing in the caller shell$' \
+  "$WORK/notowngroup.out" "output was: $(tail -5 "$WORK/notowngroup.out")"
 
 # ---------------------------------------------------------------------------
 # Case 7: after a source-bound kill, the probe must NOT claim the EXIT
@@ -231,12 +329,12 @@ sleep 30
 EOF
 run_probe "$WORK/slow.out" "$PROBE" "$WORK/slow.sh" "SOURCE_BOUND=3" "RESOURCE_BOUND=3"
 status=$?
-grep -q '^EXIT TRAP NOT CHECKED (the harness was killed at the source bound)$' "$WORK/slow.out"
-check 'a killed child reports the trap as not checked' "$?" "output was: $(tail -5 "$WORK/slow.out")"
-grep -q 'EXIT TRAP REPLACED' "$WORK/slow.out"
-check 'a killed child is NOT reported as trap-replaced' "$([ $? -ne 0 ] && echo 0 || echo 1)" "output was: $(tail -5 "$WORK/slow.out")"
-grep -q '^INCONCLUSIVE: the source check exceeded its 3 s bound and was killed' "$WORK/slow.out"
-check 'a killed child is inconclusive' "$?" "output was: $(tail -5 "$WORK/slow.out")"
+check_grep 'a killed child reports the trap as not checked' '^EXIT TRAP NOT CHECKED (the harness was killed at the source bound)$' \
+  "$WORK/slow.out" "output was: $(tail -5 "$WORK/slow.out")"
+check_no_grep 'a killed child is NOT reported as trap-replaced' 'EXIT TRAP REPLACED' \
+  "$WORK/slow.out" "output was: $(tail -5 "$WORK/slow.out")"
+check_grep 'a killed child is inconclusive' '^INCONCLUSIVE: the source check exceeded its 3 s bound and was killed' \
+  "$WORK/slow.out" "output was: $(tail -5 "$WORK/slow.out")"
 check 'a killed child exits 2' "$([ "$status" -eq 2 ] && echo 0 || echo 1)" "exit status was $status"
 
 # ---------------------------------------------------------------------------
@@ -251,8 +349,8 @@ check 'a killed child exits 2' "$([ "$status" -eq 2 ] && echo 0 || echo 1)" "exi
 # expires and the probe still returns a verdict rather than dying.
 # ---------------------------------------------------------------------------
 printf '\n=== the probe survives its own bound kill\n'
-grep -q 'EXIT TRAP NOT CHECKED' "$WORK/slow.out"
-check 'the bound-kill path produced a verdict' "$?" "output was: $(tail -5 "$WORK/slow.out")"
+check_grep 'the bound-kill path produced a verdict' 'EXIT TRAP NOT CHECKED' \
+  "$WORK/slow.out" "output was: $(tail -5 "$WORK/slow.out")"
 
 # ---------------------------------------------------------------------------
 # Case 9: a harness that hangs at exit must be reported, and the probe
@@ -265,8 +363,8 @@ sleep 30
 EOF
 run_probe "$WORK/hang.out" "$PROBE" "$WORK/hang.sh" "SOURCE_BOUND=5" "RESOURCE_BOUND=5"
 status=$?
-grep -q 'EXIT TRAP NOT CHECKED\|LEAK DETECTED' "$WORK/hang.out"
-check 'a hanging harness produces a verdict' "$?" "output was: $(tail -5 "$WORK/hang.out")"
+check_grep 'a hanging harness produces a verdict' 'EXIT TRAP NOT CHECKED\|LEAK DETECTED' \
+  "$WORK/hang.out" "output was: $(tail -5 "$WORK/hang.out")"
 check 'a hanging harness does not hang the probe' "$([ "$status" -ne 124 ] && echo 0 || echo 1)" "exit status was $status"
 
 printf '\nprobe regression work dir: %s\n' "$WORK"
