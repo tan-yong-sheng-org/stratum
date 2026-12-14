@@ -559,3 +559,101 @@ portable_paths = ["config.json"]
 // agentDriftFixture builds a kit with one local origin whose adapter runs the
 // probe in a given home directory, so the hash probe really runs and the
 // comparison really compares.
+
+// TestAgentConfigHashScriptFallsBackToShasum: the probe must not assume
+// GNU coreutils. On a host without sha256sum (macOS, BSD, minimal
+// images) the directory walk failed under pipefail and the file branch
+// came back empty, so every portable path reported the ERROR sentinel
+// and the machine was skipped from the drift comparison entirely - the
+// fleet report then said nothing about it while looking healthy.
+//
+// The fallback is the one the repo's own installers use
+// (config/components/magpie/install.sh): shasum -a 256.
+func TestAgentConfigHashScriptFallsBackToShasum(t *testing.T) {
+	home := t.TempDir()
+	skills := filepath.Join(home, ".pi", "agent", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
+	script := agentConfigHashScript(agent)
+	const key = "$HOME/.pi/agent/skills"
+	run := func(env []string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "-lc", script)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("script failed: %v\n%s", err, out)
+		}
+		return parseAgentConfigOutput(string(out))[key]
+	}
+
+	// The healthy control runs first, before any stub exists.
+	healthy := run(loginShellEnv(t, home, ""))
+	if healthy == agentConfigHashError || healthy == "" {
+		t.Fatalf("a healthy directory hashed as %q", healthy)
+	}
+
+	realDigest, err := exec.LookPath("sha256sum")
+	if err != nil {
+		t.Skipf("sha256sum is not available: %v", err)
+	}
+
+	// A PATH that holds every tool the probe needs EXCEPT sha256sum.
+	// The tools are symlinked into the stub directory so the probe
+	// still finds them; sha256sum is deliberately absent, which is the
+	// state of a host without GNU coreutils.
+	binDir := filepath.Join(home, "fakebin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"sh", "find", "sort", "cut"} {
+		real, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s is not available: %v", tool, err)
+		}
+		if err := os.Symlink(real, filepath.Join(binDir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The shasum stand-in computes the same digest with the real
+	// sha256sum, so its output is comparable with the healthy control.
+	shasum := filepath.Join(binDir, "shasum")
+	body := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"-a\" ]; then shift 2; fi\n" +
+		"exec " + shellEscape(realDigest) + " \"$@\"\n"
+	if err := os.WriteFile(shasum, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The login shell sources the system profile, which resets PATH, so
+	// the stub directory is put on PATH by the profile in the home
+	// directory - the file that runs last. The PATH is absolute and
+	// complete: it names only the stub directory, so the real
+	// sha256sum cannot be found.
+	profile := "export PATH=" + shellEscape(binDir) + "\n"
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "PATH=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "HOME="+home, "PATH="+binDir)
+
+	got := run(env)
+	if got == agentConfigHashError || got == "" {
+		t.Fatalf("the probe reported %q with no sha256sum on PATH, want a real digest", got)
+	}
+	if got != healthy {
+		t.Fatalf("the fallback digest %q differs from the healthy control %q", got, healthy)
+	}
+}

@@ -179,6 +179,20 @@ func agentConfigPathKey(agent *config.AgentContract, p string) string {
 //     well-formed hash that compares equal across equally broken
 //     machines. pipefail is set for the directory branch only: the file
 //     branch below reports a failed digest through its empty $h.
+//
+// hashToolCommand is the shell snippet that runs the host's SHA-256
+// tool: GNU coreutils' sha256sum, or shasum -a 256 where there is none
+// (macOS, BSD, minimal images).
+//
+// The probe must not assume GNU coreutils. Without the fallback the
+// directory walk fails under pipefail and the file branch comes back
+// empty, so every portable path reports the ERROR sentinel and the
+// machine is skipped from the drift comparison entirely - the fleet
+// report says nothing about it and the failure looks like a healthy
+// machine. The repo's own installers use the same fallback
+// (config/components/magpie/install.sh), so the probe follows them.
+const hashToolCommand = `if command -v sha256sum >/dev/null 2>&1; then exec sha256sum "$@"; else exec shasum -a 256 "$@"; fi`
+
 func agentConfigHashScript(agent *config.AgentContract) string {
 	paths := agentConfigPortablePaths(agent)
 	if len(paths) == 0 {
@@ -193,9 +207,9 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 		expr := remotePathExpr(p)
 		label := shellEscape(p)
 		script.WriteString(fmt.Sprintf(
-			`if [ -d %s ]; then h=$(set -o pipefail; cd %s && find . -type f -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1) || h="ERROR"; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sha256sum %s 2>/dev/null | cut -d' ' -f1); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
+			`if [ -d %s ]; then h=$(set -o pipefail; cd %s && find . -type f -exec sh -c '%s' sh {} + 2>/dev/null | LC_ALL=C sort | sh -c '%s' | cut -d' ' -f1) || h="ERROR"; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sh -c '%s' sh %s 2>/dev/null | cut -d' ' -f1); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
 `,
-			expr, expr, label, expr, expr, label, label,
+			expr, expr, hashToolCommand, hashToolCommand, label, expr, hashToolCommand, expr, label, label,
 		))
 	}
 	return script.String()
