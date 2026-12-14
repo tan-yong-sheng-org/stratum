@@ -5,6 +5,12 @@
 // shell can source, and a receipt naming every file the kit put there. The
 // receipt is what makes the teardown safe - only what the receipt names is
 // removed, and only from the paths it names.
+//
+// The teardown also has to decide whether machine.env still holds the bytes
+// apply wrote. That decision runs a digest tool ON THE TARGET, so the tool
+// itself has to be trusted: a digest tool that lies makes an edited
+// machine.env look unchanged, and the teardown then deletes it. The trust
+// rule is in trusted_digest.go; it is the same rule #98 needs.
 
 package apply
 
@@ -98,9 +104,7 @@ func applySecretEnv(mc *ctx, secretsDir string) error {
 }
 
 // kitEnvInstallScript installs the staged machine.env, appends the canonical
-// .profile line once, and writes the kit receipt. The receipt travels as
-// STRATUM_KIT_RECEIPT (the origin forwards STRATUM_* vars) so the landing and
-// its record are written by one remote script.
+// .profile line if it is not there yet, and writes the kit receipt.
 func kitEnvInstallScript(remoteTmp string) string {
 	return "set -e\n" +
 		"dir=\"$HOME/" + kitLandingDir + "\"\n" +
@@ -149,8 +153,17 @@ func teardownKitLandings(mc *ctx) error {
 // and the profile line come from the receipt, so they are validated before
 // being interpolated into shell. The .profile line is removed only when it
 // still matches byte-for-byte: an operator edit wins.
+//
+// The digest tool that decides whether machine.env still matches the receipt
+// is chosen by trustedDigestShell, so the decision cannot be made by a
+// stand-in planted on the target. The commands that carry the decision out
+// are pinned to absolute paths for the same reason.
 func kitTeardownScript(r kitReceipt) (string, error) {
 	var sb strings.Builder
+	// Pin the file-mutating commands first: without them the teardown
+	// cannot remove anything, and it must say so rather than pretend it
+	// did. A missing helper exits 127, which the caller reports.
+	sb.WriteString(trustedFileHelpers())
 	if e := r.MachineEnv; e != nil {
 		for _, p := range []string{e.Path, e.Profile} {
 			if !safeRelPath(p) {
@@ -166,25 +179,36 @@ func kitTeardownScript(r kitReceipt) (string, error) {
 		profileEdit := ""
 		if e.ProfileLine != "" && !strings.Contains(e.ProfileLine, "'") {
 			q := shellQuote(e.ProfileLine)
-			profileEdit = "if [ -f \"$HOME/" + e.Profile + "\" ] && grep -qxF -- " + q + " \"$HOME/" + e.Profile + "\"; then " +
-				"grep -vxF -- " + q + " \"$HOME/" + e.Profile + "\" > \"$HOME/" + e.Profile + ".stratum.tmp\" && " +
-				"mv \"$HOME/" + e.Profile + ".stratum.tmp\" \"$HOME/" + e.Profile + "\"; fi; "
+			// grep -v exits 1 when it selects no line, which happens when
+			// the profile held only the canonical line. The old
+			// `grep ... && mv ...` chain then never moved the temp file and
+			// left the canonical line in place. Branch on the status
+			// instead: either the rewrite happened or it did not.
+			profileEdit = "if [ -f \"$HOME/" + e.Profile + "\" ] && \"$stratum_grep\" -qxF -- " + q + " \"$HOME/" + e.Profile + "\"; then " +
+				"if \"$stratum_grep\" -vxF -- " + q + " \"$HOME/" + e.Profile + "\" > \"$HOME/" + e.Profile + ".stratum.tmp\"; then " +
+				"\"$stratum_mv\" \"$HOME/" + e.Profile + ".stratum.tmp\" \"$HOME/" + e.Profile + "\"; " +
+				"else \"$stratum_rm\" -f \"$HOME/" + e.Profile + ".stratum.tmp\"; fi; fi; "
 		}
 		envPath := `"$HOME/` + e.Path + `"`
 		receiptPath := `"$HOME/` + kitLandingDir + "/" + kitReceiptName + `"`
+		// The digest tool is chosen and vetted on the target by the trust
+		// rule. If it cannot be trusted, the file is left alone: a
+		// teardown that cannot verify must not delete.
+		digest := trustedDigestRule(trustedDigestCandidates) + trustedDigestShell(envPath)
 		// Preserve an operator-edited machine.env. Keep its receipt too so
 		// uninstall-only leaves a recovery trail instead of orphaning it.
 		sb.WriteString("remove_receipt=1; if [ -f " + envPath + " ]; then " +
-			"if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum " + envPath + " | cut -d' ' -f1); " +
-			"if [ \"$actual\" = " + shellQuote(e.SHA256) + " ]; then rm -f " + envPath + "; " +
+			digest +
+			"if [ -z \"$actual\" ]; then " +
+			"printf '%s\\n' '[warn] no trusted sha256 tool; leaving machine.env and the kit receipt in place' >&2; remove_receipt=0; " +
+			"elif [ \"$actual\" = " + shellQuote(e.SHA256) + " ]; then \"$stratum_rm\" -f " + envPath + "; " +
 			profileEdit +
 			"else printf '%s\\n' '[warn] machine.env changed; leaving it and the kit receipt in place' >&2; remove_receipt=0; fi; " +
-			"else printf '%s\\n' '[warn] sha256sum unavailable; leaving machine.env and the kit receipt in place' >&2; remove_receipt=0; fi; " +
 			"else " + profileEdit + "fi; ")
-		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then rm -f " + receiptPath + "; rmdir \"$HOME/" + kitLandingDir + `" 2>/dev/null || true; fi`)
+		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then \"$stratum_rm\" -f " + receiptPath + "; \"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true; fi")
 	} else {
-		sb.WriteString("rm -f \"$HOME/" + kitLandingDir + "/" + kitReceiptName + "\"; ")
-		sb.WriteString("rmdir \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true")
+		sb.WriteString("\"$stratum_rm\" -f \"$HOME/" + kitLandingDir + "/" + kitReceiptName + "\"; ")
+		sb.WriteString("\"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true")
 	}
 	return sb.String(), nil
 }
