@@ -26,6 +26,7 @@ Exit codes are the contract; an unknown answer must not look like a "no".
      what stratum owns is unknown and nothing was changed
   11 the settings file holds a credential and its mode could not be
      tightened to 0600
+  12 the settings file could not be written, so nothing was changed
 Only a secret's NAME is ever printed, never its value.
 
 An ABSENT settings file is empty and is created. A PRESENT one that
@@ -155,6 +156,33 @@ def clear_owned(path):
         os.unlink(owned_file_for(path))
     except OSError:
         pass
+
+def restore_owned(path, prior):
+    """Put the ownership record back the way it was before this run.
+
+    The record is committed BEFORE the settings are written, so a
+    settings write that fails has to take that back: a record naming a
+    value the settings never got makes the removal path compare the
+    current value against a digest it can never match, and keep the key
+    FOREVER. `prior` is the record's bytes as they were, or None when
+    there was no record.
+    """
+    if prior is None:
+        clear_owned(path)
+        return
+    target = owned_file_for(path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".owned-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(prior)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def settings_hold_a_secret(settings):
@@ -396,8 +424,9 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
     if settings_hold_a_secret(settings):
         mode = 0o600
     d = os.path.dirname(path) or "."
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
+    tmp = None
     try:
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
         with os.fdopen(fd, "w") as fh:
             json.dump(settings, fh, indent=2)
             fh.write("\n")
@@ -406,11 +435,25 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
         except OSError:
             pass
         os.replace(tmp, path)
+    except OSError as e:
+        # A failed write must not leave the settings content behind in a
+        # temp file next to the user's settings directory, and the
+        # failure gets its own exit code so the caller can tell an
+        # unwritable settings directory from an unusable settings file.
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        print(f"    [FAIL] cannot write {path}: {e}", file=sys.stderr)
+        print("    [..] the settings were not changed", file=sys.stderr)
+        sys.exit(12)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
         raise
 
     # The settings are written and carry the operator's value back. Now
@@ -502,20 +545,31 @@ except OSError:
 if wrote_secret:
     mode = 0o600
 
-# The SETTINGS are written first, and the record is committed only after
-# the rename succeeds - the same order the removal path uses.
+# The RECORD is committed FIRST, and the settings are written only after
+# it lands - the reverse of the order this file used to use.
 #
-# The record-first order was wrong here too. If the record went first and
-# the settings write then failed, the settings still held the operator's
-# value while the record already named the fleet value stratum was about
-# to write: the removal path compares the current value against the
-# record's digest, can never match, and keeps the key FOREVER - so
-# uninstall.sh reports on every run that stratum left a fleet setting
-# it never wrote, and the operator's value can never be taken back.
+# The old order (settings, then record) had a window: a crash between
+# the two writes left the settings holding the fleet credential and NO
+# record at all. The next converge read no record, found the value
+# already equal to the fleet value, reported "already converged" and
+# wrote nothing - so the fleet credential sat in the settings with no
+# ownership evidence, and the removal path saw nothing of stratum's and
+# left it there for good.
 #
-# Writing the settings first makes the failure the other way round: a
-# failed rename leaves the settings holding the operator's value AND the
-# record naming what stratum wrote before, so the ownership survives.
+# Writing the record first closes that window: a crash between the two
+# writes leaves the record naming the fleet value while the settings
+# still hold the operator's value. The next converge reads the record,
+# sees the operator's value is NOT the value the record names, and so
+# knows the operator has taken the key over - and the removal path still
+# knows what to give back.
+#
+# The naive record-first order has the mirror failure: if the settings
+# write then fails, the record names a fleet value the settings never
+# got, so the removal path can never match it and keeps the key
+# FOREVER. So the record is taken back when the settings write fails -
+# the PRIOR record is restored unchanged, not merely the new one
+# removed: a record that existed before this run carries the operator's
+# original value, and dropping it would lose that value for good.
 new_owned = dict(owned)
 for key in changed:
     # The record holds a DIGEST of the value, not the value: the record
@@ -528,9 +582,7 @@ for key in changed:
         "previous_present": previous_present[key],
     }
 
-# The settings as they are now, so a failed record write can put them
-# back. Without this the settings would hold the fleet value with no
-# record of who wrote it.
+# The settings as they are now, so a failed write can put them back.
 before = None
 try:
     with open(path) as fh:
@@ -538,28 +590,59 @@ try:
 except (OSError, UnicodeDecodeError):
     before = None
 
-# The mode the restored file must carry. The restore writes a NEW file
-# and renames it over the settings, so without an explicit chmod the
-# mode is whatever the umask says - a settings file that held a
-# credential at 0600 would come back 0644 (or wider) and the run would
-# report "nothing was changed" over a file that is now readable by
-# everyone. The mode is taken from the file being restored, and a
-# credential in it forces 0600.
-restore_mode = 0o600
+# The ownership record's EXACT bytes as they are now, so a failed
+# settings write can put the record back the way it was. The bytes
+# matter, not just the parsed table: the record may hold the operator's
+# original value, and a record that loses it loses that value for good.
+prior_record = None
 try:
-    restore_mode = os.stat(path).st_mode & 0o777
-except OSError:
-    restore_mode = 0o600
+    with open(owned_file_for(path), "rb") as fh:
+        prior_record = fh.read()
+except FileNotFoundError:
+    prior_record = None
+except OSError as e:
+    print(f"    [FAIL] cannot read the ownership record "
+          f"{owned_file_for(path)}: {e}", file=sys.stderr)
+    sys.exit(10)
+
+# The credential-mode rule runs BEFORE the record is written. The
+# record now goes first, so a crash between the two writes leaves the
+# settings holding whatever they held before this run - and if that was
+# a credential, the file has to already be owner-only by then, not
+# after the settings write that may never happen.
 if before is not None:
     try:
-        if settings_hold_a_secret(json.loads(before)):
-            restore_mode = 0o600
+        on_disk = json.loads(before)
     except (ValueError, TypeError):
-        pass
+        on_disk = None
+    if isinstance(on_disk, dict) and settings_hold_a_secret(on_disk):
+        try:
+            current_mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            current_mode = 0o600
+        if current_mode & 0o077:
+            try:
+                os.chmod(path, 0o600)
+            except OSError as e:
+                print(f"    [FAIL] cannot tighten the mode of {path} to 0600: {e}",
+                      file=sys.stderr)
+                sys.exit(11)
 
 d = os.path.dirname(path) or "."
-fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
+
+# The RECORD goes first. If it cannot be written the settings are never
+# touched, so there is nothing to put back: the run reports that
+# nothing was changed, and nothing was.
 try:
+    write_owned(path, new_owned)
+except OSError as e:
+    print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
+    print("    [..] the settings were not changed", file=sys.stderr)
+    sys.exit(9)
+
+tmp = None
+try:
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
     with os.fdopen(fd, "w") as fh:
         json.dump(settings, fh, indent=2)
         fh.write("\n")
@@ -568,38 +651,41 @@ try:
     except OSError:
         pass
     os.replace(tmp, path)
-except BaseException:
+except OSError as e:
     # A failed write must not leave the settings content behind in a
     # temp file next to the user's settings directory.
-    try:
-        os.unlink(tmp)
-    except OSError:
-        pass
-    raise
-
-# The settings are in place. Now the record is committed. If it cannot
-# be written the settings are put back: the run reports that nothing was
-# changed, so nothing may be changed.
-try:
-    write_owned(path, new_owned)
-except OSError as e:
-    print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
-    if before is not None:
-        restore = os.path.join(d, ".settings.restore." + os.path.basename(path))
+    if tmp is not None:
         try:
-            with open(restore, "w") as fh:
-                fh.write(before)
-            try:
-                os.chmod(restore, restore_mode)
-            except OSError:
-                pass
-            os.replace(restore, path)
+            os.unlink(tmp)
         except OSError:
-            try:
-                os.unlink(restore)
-            except OSError:
-                pass
-    print("    [..] the settings were put back; nothing was changed", file=sys.stderr)
-    sys.exit(9)
+            pass
+    # The settings were NOT written, so the record that was just written
+    # names a value the settings never got. It is taken back: the PRIOR
+    # record is restored unchanged, not merely the new one removed. A
+    # record that existed before this run carries the operator's
+    # original value, and dropping it would lose that value for good.
+    try:
+        restore_owned(path, prior_record)
+    except OSError as re:
+        print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
+        print(f"    [FAIL] cannot put the ownership record back: {re}",
+              file=sys.stderr)
+        print("    [..] the settings were not changed", file=sys.stderr)
+        sys.exit(12)
+    # The settings were NOT written, so nothing was changed. The
+    # failure gets its own exit code: an uncaught OSError used to end
+    # as exit 1 with a traceback, and exit 1 is "the declared settings
+    # are unusable" - the caller could not tell a broken settings file
+    # from an unwritable directory.
+    print(f"    [FAIL] cannot write {path}: {e}", file=sys.stderr)
+    print("    [..] the settings were not changed", file=sys.stderr)
+    sys.exit(12)
+except BaseException:
+    if tmp is not None:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    raise
 
 print("    [OK] t3 settings converged: " + ", ".join(sorted(changed)))  # names only, never values
