@@ -1,0 +1,159 @@
+package kit
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// The token budget for a shipped plugin file.
+//
+// The number a human cares about is the token count: how much of a model's
+// context the file eats when it is read. The budget counts bytes, because
+// bytes are what the filesystem can measure exactly, and converts them to
+// tokens with a fixed ratio.
+//
+// The limits are the same ones the repository's file gate already applies
+// to any changed file: a file may not exceed 5000 tokens, and a file over
+// 4000 tokens is close enough to the limit to be worth splitting before it
+// gets there.
+const (
+	// BudgetBytesPerToken is the byte-to-token ratio used for the budget.
+	BudgetBytesPerToken = 4
+	// BudgetMaxBytes is the largest a shipped plugin file may be: 5000
+	// tokens.
+	BudgetMaxBytes = 5000 * BudgetBytesPerToken
+	// BudgetWarnBytes is the size at which a file is reported as close to
+	// the limit: 4000 tokens.
+	BudgetWarnBytes = 4000 * BudgetBytesPerToken
+)
+
+// BudgetTokens converts a byte count into the token count the budget
+// measures. It rounds up, so a file is never reported as smaller than the
+// context it actually takes.
+func BudgetTokens(bytes int) int {
+	return (bytes + BudgetBytesPerToken - 1) / BudgetBytesPerToken
+}
+
+// BudgetFile is one shipped file, measured against the budget.
+type BudgetFile struct {
+	// Path is the file's path relative to the kit source root.
+	Path string
+	// Bytes is the file's size.
+	Bytes int
+	// Tokens is the file's size in tokens.
+	Tokens int
+}
+
+// BudgetReport is the result of measuring a kit source against the budget.
+type BudgetReport struct {
+	// Files holds every shipped file, largest first.
+	Files []BudgetFile
+	// Over holds the files that exceed the limit.
+	Over []BudgetFile
+	// Warn holds the files that are close to the limit.
+	Warn []BudgetFile
+}
+
+// BudgetExceeded reports whether any shipped file is over the limit.
+func (r *BudgetReport) BudgetExceeded() bool {
+	return len(r.Over) > 0
+}
+
+// Budget measures every file the kit ships from source.
+//
+// The shipped set is the plugin axes and the schema axis: the directories
+// under origins/, components/ and clients/, and everything under schema/.
+// A file that sits directly in an axis directory is not shipped - the kit
+// copies plugin directories, not loose axis files - so it is not measured.
+func Budget(source string) (*BudgetReport, error) {
+	rep := &BudgetReport{}
+
+	for _, axis := range Axes {
+		dirs, err := pluginDirs(filepath.Join(source, axis))
+		if err != nil {
+			return nil, fmt.Errorf("source %s: %w", axis, err)
+		}
+		for _, dir := range dirs {
+			if err := budgetWalk(rep, filepath.Join(source, axis, dir), filepath.Join(axis, dir)); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	schemaDir := filepath.Join(source, SchemaAxis)
+	if st, err := os.Stat(schemaDir); err == nil && st.IsDir() {
+		if err := budgetWalk(rep, schemaDir, SchemaAxis); err != nil {
+			return nil, err
+		}
+	}
+
+	sort.Slice(rep.Files, func(i, j int) bool {
+		if rep.Files[i].Bytes != rep.Files[j].Bytes {
+			return rep.Files[i].Bytes > rep.Files[j].Bytes
+		}
+		return rep.Files[i].Path < rep.Files[j].Path
+	})
+	for _, f := range rep.Files {
+		switch {
+		case f.Bytes > BudgetMaxBytes:
+			rep.Over = append(rep.Over, f)
+		case f.Bytes > BudgetWarnBytes:
+			rep.Warn = append(rep.Warn, f)
+		}
+	}
+	return rep, nil
+}
+
+// budgetWalk measures every regular file under dir, recording it under the
+// given path prefix.
+func budgetWalk(rep *BudgetReport, dir, prefix string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		size := int(info.Size())
+		rep.Files = append(rep.Files, BudgetFile{
+			Path:   filepath.ToSlash(filepath.Join(prefix, rel)),
+			Bytes:  size,
+			Tokens: BudgetTokens(size),
+		})
+		return nil
+	})
+}
+
+// FormatBudget renders a budget report for a human.
+func FormatBudget(rep *BudgetReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "token budget: %d shipped file(s), %d over the limit, %d close to it\n",
+		len(rep.Files), len(rep.Over), len(rep.Warn))
+	if len(rep.Files) > 0 {
+		fmt.Fprintf(&b, "  largest: %s (%d tokens)\n", rep.Files[0].Path, rep.Files[0].Tokens)
+	}
+	for _, f := range rep.Warn {
+		fmt.Fprintf(&b, "  close  %s: %d tokens (limit %d)\n",
+			f.Path, f.Tokens, BudgetMaxBytes/BudgetBytesPerToken)
+	}
+	for _, f := range rep.Over {
+		fmt.Fprintf(&b, "  OVER   %s: %d tokens (limit %d)\n",
+			f.Path, f.Tokens, BudgetMaxBytes/BudgetBytesPerToken)
+	}
+	return b.String()
+}

@@ -1,0 +1,166 @@
+package kit
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestBudgetTokensRoundsUp pins the byte-to-token conversion. Rounding up
+// matters: a file must never be reported as smaller than the context it
+// actually takes.
+func TestBudgetTokensRoundsUp(t *testing.T) {
+	cases := []struct {
+		bytes int
+		want  int
+	}{
+		{0, 0},
+		{1, 1},
+		{4, 1},
+		{5, 2},
+		{BudgetMaxBytes, BudgetMaxBytes / BudgetBytesPerToken},
+		{BudgetMaxBytes + 1, BudgetMaxBytes/BudgetBytesPerToken + 1},
+	}
+	for _, c := range cases {
+		if got := BudgetTokens(c.bytes); got != c.want {
+			t.Errorf("BudgetTokens(%d) = %d, want %d", c.bytes, got, c.want)
+		}
+	}
+}
+
+// TestBudgetMeasuresShippedFiles covers what the kit ships and what it
+// does not: plugin directories under the axes, everything under schema/,
+// and not the loose files that sit directly in an axis directory.
+func TestBudgetMeasuresShippedFiles(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/install.sh", "#!/bin/sh\n")
+	writeFile(t, src, "components/pi/lib/helper.sh", "#!/bin/sh\n")
+	writeFile(t, src, "clients/t3/link.sh", "#!/bin/sh\n")
+	writeFile(t, src, "origins/ssh/origin.sh", "#!/bin/sh\n")
+	writeFile(t, src, "schema/config.schema.json", "{}")
+	// A loose file in an axis directory is not a plugin directory, so the
+	// kit does not ship it.
+	writeFile(t, src, "origins/README.md", "notes\n")
+
+	rep, err := Budget(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range rep.Files {
+		got[f.Path] = true
+	}
+	want := []string{
+		"components/pi/install.sh",
+		"components/pi/lib/helper.sh",
+		"clients/t3/link.sh",
+		"origins/ssh/origin.sh",
+		"schema/config.schema.json",
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("budget must measure %s", w)
+		}
+	}
+	if got["origins/README.md"] {
+		t.Error("a loose file in an axis directory is not shipped and must not be measured")
+	}
+	if len(rep.Files) != len(want) {
+		t.Errorf("measured %d file(s), want %d: %v", len(rep.Files), len(want), rep.Files)
+	}
+}
+
+// TestBudgetFlagsOverAndNearTheLimit covers the three verdicts: over the
+// limit, close to it, and comfortably inside.
+func TestBudgetFlagsOverAndNearTheLimit(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/over.sh", strings.Repeat("a", BudgetMaxBytes+1))
+	writeFile(t, src, "components/pi/near.sh", strings.Repeat("b", BudgetWarnBytes+1))
+	writeFile(t, src, "components/pi/small.sh", "tiny\n")
+
+	rep, err := Budget(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.BudgetExceeded() {
+		t.Error("a file over the limit must make the report exceed the budget")
+	}
+	if len(rep.Over) != 1 {
+		t.Fatalf("over-limit files = %v, want exactly components/pi/over.sh", rep.Over)
+	}
+	if rep.Over[0].Path != "components/pi/over.sh" {
+		t.Errorf("over-limit file = %s, want components/pi/over.sh", rep.Over[0].Path)
+	}
+	if rep.Over[0].Tokens != BudgetMaxBytes/BudgetBytesPerToken+1 {
+		t.Errorf("over-limit token count = %d, want %d",
+			rep.Over[0].Tokens, BudgetMaxBytes/BudgetBytesPerToken+1)
+	}
+	if len(rep.Warn) != 1 || rep.Warn[0].Path != "components/pi/near.sh" {
+		t.Errorf("near-limit files = %v, want components/pi/near.sh", rep.Warn)
+	}
+}
+
+// TestBudgetFilesAreOrderedLargestFirst makes the report read top-down.
+func TestBudgetFilesAreOrderedLargestFirst(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/small.sh", "a\n")
+	writeFile(t, src, "components/pi/big.sh", strings.Repeat("c", 1000))
+
+	rep, err := Budget(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Files) != 2 {
+		t.Fatalf("measured %d file(s), want 2", len(rep.Files))
+	}
+	if rep.Files[0].Path != "components/pi/big.sh" {
+		t.Errorf("largest file = %s, want components/pi/big.sh", rep.Files[0].Path)
+	}
+}
+
+// TestFormatBudgetNamesTheOffendingFile makes sure a report a human reads
+// names the file that broke the budget, not just a count.
+func TestFormatBudgetNamesTheOffendingFile(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/over.sh", strings.Repeat("a", BudgetMaxBytes+1))
+
+	rep, err := Budget(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := FormatBudget(rep)
+	if !strings.Contains(out, "components/pi/over.sh") {
+		t.Errorf("report must name the over-limit file, got:\n%s", out)
+	}
+	if !strings.Contains(out, "OVER") {
+		t.Errorf("report must mark the over-limit file, got:\n%s", out)
+	}
+}
+
+// TestShippedPluginFilesStayWithinBudget is the repository gate: every file
+// the kit ships out of this repo's own config/ directory must fit the
+// token budget. A file that grows past the limit fails here, and the fix
+// is to split the file, not to trim it.
+//
+// The repo's config directory is the kit source the fleet installs from.
+func TestShippedPluginFilesStayWithinBudget(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Skipf("no config directory to measure: %v", err)
+	}
+
+	rep, err := Budget(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.BudgetExceeded() {
+		for _, f := range rep.Over {
+			t.Errorf("%s is %d tokens, over the %d token limit; split the file",
+				f.Path, f.Tokens, BudgetMaxBytes/BudgetBytesPerToken)
+		}
+	}
+}

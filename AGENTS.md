@@ -42,3 +42,11 @@ Module `github.com/tan-yong-sheng/stratum`.
   checks only the ones the kit knows.
 - Tests live next to the code (`*_test.go`); the suite is
   `go test ./...` (~920 tests).
+- **Shipped plugin files have a token budget: 5000 tokens (20000 bytes)
+  max, 4000 tokens is the warning line.** Every file the kit ships
+  (`config/origins/*/`, `config/components/*/`, `config/clients/*/`,
+  `config/schema/`) is measured by `TestShippedPluginFilesStayWithinBudget`
+  in `internal/kit`. A file over the limit fails the build: **split it into
+  a sibling module, do not trim it** - see
+  `config/components/agent-context/` for the worked example. Run
+  `go run ./cmd/stratum kit budget config` to see the current standings.

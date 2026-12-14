@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/kit"
 )
 
 // kitFixture builds a config directory with its own kit plugins and returns
@@ -112,6 +113,42 @@ func TestKitSyncRefusesSelfSync(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "same directory") {
 		t.Errorf("error = %q, want it to say the directories are the same", err)
+	}
+}
+
+// TestKitBudgetPassesOnAFittingSource checks that the budget command
+// succeeds and reports when every shipped file fits.
+func TestKitBudgetPassesOnAFittingSource(t *testing.T) {
+	dir := kitFixture(t)
+	t.Setenv("STRATUM_KIT_DIR", "")
+	t.Setenv("STRATUM_KIT_SOURCE", "")
+
+	out := captureStdout(t, func() {
+		if err := kitBudget(dir); err != nil {
+			t.Fatalf("kitBudget: %v", err)
+		}
+	})
+	if !strings.Contains(out, "token budget") {
+		t.Errorf("output missing the budget line:\n%s", out)
+	}
+}
+
+// TestKitBudgetFailsOnAnOversizeFile checks that a shipped file over the
+// limit fails the command, so the gate can be run on a kit source.
+func TestKitBudgetFailsOnAnOversizeFile(t *testing.T) {
+	dir := kitFixture(t)
+	t.Setenv("STRATUM_KIT_DIR", "")
+	t.Setenv("STRATUM_KIT_SOURCE", "")
+
+	// A file one byte over the limit.
+	writeKitFile(t, dir, "components/pi/big.sh", strings.Repeat("a", kit.BudgetMaxBytes+1))
+
+	err := kitBudget(dir)
+	if err == nil {
+		t.Fatal("an oversize shipped file must fail the budget")
+	}
+	if !strings.Contains(err.Error(), "over the token limit") {
+		t.Errorf("error = %q, want it to say a file is over the token limit", err)
 	}
 }
 
