@@ -365,6 +365,17 @@ elif [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ]; then
   echo "    [WARN] $SETTINGS_DIR does not exist; skipping settings" >&2
 fi
 
+# The server read settings.json when it started, which was before the
+# blocks above wrote it. The permission mode, the provider enablement and
+# the fleet settings would then never reach the running server while the
+# install reports [OK]. Restart it once, here, so the deploy applies
+# what it converged.
+#
+# restart.sh is the same script the kit runs when a component
+# invalidates this one, so a host with no systemctl or no unit is
+# skipped rather than failed - there is nothing to restart there.
+bash "$SCRIPT_DIR/restart.sh" || fail "could not restart the t3code service; the converged settings would not reach the server"
+
 # Register the declared project. project.sh no-ops when the machine does
 # not declare project_path, and converges idempotently when it does:
 # upstream `t3 serve` never auto-bootstraps a project, so without this a
