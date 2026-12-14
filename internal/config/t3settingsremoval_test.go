@@ -1,0 +1,176 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// TestSettingsConvergeUnsetGivesTheOperatorValueBack: the removal path
+// takes back what stratum wrote and puts the operator's own value back.
+func TestSettingsConvergeUnsetGivesTheOperatorValueBack(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-fav"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	unset := exec.Command("python3", pyPath, settingsPath)
+	unset.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-fav" {
+		t.Fatalf("the operator's value was not given back: %v\n%s", parsed, data)
+	}
+	// The record is gone with the value it named.
+	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); !os.IsNotExist(err) {
+		t.Fatalf("the ownership record survived the removal: %v", err)
+	}
+}
+
+// TestSettingsConvergeUnsetLeavesTheOperatorsOwnValue: a value the
+// operator changed after stratum wrote it is NOT stratum's to take back.
+func TestSettingsConvergeUnsetLeavesTheOperatorsOwnValue(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	// The operator edits the value.
+	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-edited"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unset := exec.Command("python3", pyPath, settingsPath)
+	unset.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-edited" {
+		t.Fatalf("the operator's own value was taken back: %v\n%s", parsed, data)
+	}
+	// The record is kept, so a later removal can still try.
+	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); err != nil {
+		t.Fatalf("the ownership record was dropped: %v", err)
+	}
+}
+
+// TestSettingsConvergeUnsetRemovesNothingWithoutARecord: with no record
+// there is nothing of stratum's in the file, so nothing is removed.
+func TestSettingsConvergeUnsetRemovesNothingWithoutARecord(t *testing.T) {
+	parsed, _, output := runSettingsConvergeOwned(t,
+		`{"favorites":["someone-elses"]}`,
+		[]string{"STRATUM_COMPONENT_SETTINGS_UNSET=1"})
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "someone-elses" {
+		t.Fatalf("a value with no record was removed: %v\n%s", parsed, output)
+	}
+}
+
+// TestSettingsConvergeUnsetKeepsTheRecordForTheKeyItLeft: when the
+// removal takes one key back and leaves another (the operator changed
+// it), the record must keep the key that was left. Losing it means a
+// later removal no longer knows that the value is the operator's, and
+// the next install overwrites it as if stratum still owned it.
+func TestSettingsConvergeUnsetKeepsTheRecordForTheKeyItLeft(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(),
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"],"defaultModelSelection":{"model":"gpt-5"}}`)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	// The operator edits one of the two keys.
+	if err := os.WriteFile(settingsPath,
+		[]byte(`{"favorites":["operator-edited"],"defaultModelSelection":{"model":"gpt-5"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unset := exec.Command("python3", pyPath, settingsPath)
+	unset.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	// The key stratum's value still held was taken back.
+	if _, ok := parsed["defaultModelSelection"]; ok {
+		t.Fatalf("the key stratum set was not removed: %v", parsed)
+	}
+	// The key the operator owns survived.
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-edited" {
+		t.Fatalf("the operator's own value was taken back: %v", parsed)
+	}
+	// The record still names the key that was left.
+	recordData, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
+	if err != nil {
+		t.Fatalf("the ownership record was dropped: %v", err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(recordData, &record); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := record["favorites"]; !ok {
+		t.Fatalf("the record lost the key that was left: %v", record)
+	}
+	if _, ok := record["defaultModelSelection"]; ok {
+		t.Fatalf("the record kept the key that was removed: %v", record)
+	}
+}
