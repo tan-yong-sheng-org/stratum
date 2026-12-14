@@ -366,7 +366,16 @@ func TestSettingsConvergeRefusesNonObjectSettings(t *testing.T) {
 // A settings.json that exists but cannot be read must not be replaced
 // either: the script writes a temp file and renames it over the target,
 // so a failure to read would destroy a file the script never saw.
+//
+// The fixture depends on the runner's uid. Root can read a file with
+// mode 000, so the file IS readable there and the script converges -
+// the test cannot make an unreadable file for root. The refusal path
+// still exists and is exercised by the invalid-content tests, so the
+// root case is skipped rather than asserted false.
 func TestSettingsConvergeRefusesUnreadableSettings(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a file with mode 000, so this fixture cannot be built")
+	}
 	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, "settings.json")
 	if err := os.WriteFile(settingsPath, []byte("{}"), 0o000); err != nil {
@@ -517,5 +526,409 @@ func TestSettingsConvergeLeavesNoTempFileOnFailure(t *testing.T) {
 			e.Name() != "runner.py" {
 			t.Errorf("a temp file was left behind: %s (output %s)", e.Name(), out)
 		}
+	}
+}
+
+// TestSettingsConvergeWritesADeclaredNull: a declared null is a value the
+// operator asked for, so it must be written. The comparison used
+// `settings.get(k) != v`, and get() returns None for a MISSING key, so a
+// declared null compared equal to absent: the key was never written and
+// the run reported "already converged".
+func TestSettingsConvergeWritesADeclaredNull(t *testing.T) {
+	parsed, output, err := runSettingsConverge(t,
+		map[string]any{},
+		`{"favorites": null}`)
+	if err != nil {
+		t.Fatalf("settings-converge.py failed: %v\n%s", err, output)
+	}
+	v, ok := parsed["favorites"]
+	if !ok {
+		t.Fatalf("the declared null was not written: %s", output)
+	}
+	if v != nil {
+		t.Fatalf("favorites = %v, want null", v)
+	}
+}
+
+// TestSettingsConvergeKeepsANullThatIsAlreadyThere: a declared null that
+// the file already holds is converged, not rewritten. The fix must not
+// turn every null into a change.
+func TestSettingsConvergeKeepsANullThatIsAlreadyThere(t *testing.T) {
+	parsed, output, err := runSettingsConverge(t,
+		map[string]any{"favorites": nil},
+		`{"favorites": null}`)
+	if err != nil {
+		t.Fatalf("settings-converge.py failed: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "already converged") {
+		t.Fatalf("a null that was already there was treated as a change: %s", output)
+	}
+	if _, ok := parsed["favorites"]; !ok {
+		t.Fatalf("the null was dropped: %s", output)
+	}
+}
+
+// runSettingsConvergeWithMode runs the script against a settings file
+// created with the given mode, and returns the mode the file has after.
+func runSettingsConvergeWithMode(t *testing.T, mode os.FileMode, initial string, declared string, secrets map[string]string) (os.FileMode, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(initial), mode); err != nil {
+		t.Fatal(err)
+	}
+	secretsDir := filepath.Join(dir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range secrets {
+		if err := os.WriteFile(filepath.Join(secretsDir, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_SETTINGS="+declared,
+		"STRATUM_SECRETS_DIR="+secretsDir,
+	)
+	out, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		t.Fatalf("the script failed: %v\n%s", runErr, out)
+	}
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm(), string(out)
+}
+
+// TestSettingsConvergeTightensTheModeWhenItWritesASecret: a file that
+// holds a resolved credential must not stay world-readable, whatever mode
+// it had. This is the rule provider-env.py already applies to a staged
+// secret.
+func TestSettingsConvergeTightensTheModeWhenItWritesASecret(t *testing.T) {
+	mode, out := runSettingsConvergeWithMode(t, 0o644, "{}",
+		`{"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`,
+		map[string]string{"tok": "sekret"})
+	if mode != 0o600 {
+		t.Fatalf("mode = %o, want 600: the file holds a resolved secret\n%s", mode, out)
+	}
+}
+
+// TestSettingsConvergeKeepsTheModeWhenThereIsNoSecret: a file with no
+// credential in it keeps the operator's mode. The secret rule must not
+// tighten every settings.json.
+func TestSettingsConvergeKeepsTheModeWhenThereIsNoSecret(t *testing.T) {
+	mode, out := runSettingsConvergeWithMode(t, 0o644, "{}",
+		`{"favorites":[{"provider":"codex"}]}`, nil)
+	if mode != 0o644 {
+		t.Fatalf("mode = %o, want 644: there is no secret in this file\n%s", mode, out)
+	}
+}
+
+// TestSettingsConvergeTightensTheModeForAnExistingSecret: a file that
+// already holds a token must not become world-readable again just because
+// this run had nothing new to write. The rule is about the CONTENT, not
+// about what this run resolved.
+func TestSettingsConvergeTightensTheModeForAnExistingSecret(t *testing.T) {
+	mode, out := runSettingsConvergeWithMode(t, 0o644,
+		`{"textGenerators":{"g":{"apiKey":"old-token"}}}`,
+		`{"favorites":[{"provider":"codex"}]}`, nil)
+	if mode != 0o600 {
+		t.Fatalf("mode = %o, want 600: the file still holds a token\n%s", mode, out)
+	}
+}
+
+// TestSettingsConvergeKeepsTheModeForADeclaredEmptyKey: a declared empty
+// apiKey is a keyless endpoint, not a credential, so the mode is left
+// alone.
+func TestSettingsConvergeKeepsTheModeForADeclaredEmptyKey(t *testing.T) {
+	mode, out := runSettingsConvergeWithMode(t, 0o644, "{}",
+		`{"textGenerators":{"g":{"apiKey":""}}}`, nil)
+	if mode != 0o644 {
+		t.Fatalf("mode = %o, want 644: a declared empty apiKey is a keyless endpoint\n%s", mode, out)
+	}
+}
+
+// runSettingsConvergeOwned runs settings-converge.py against a settings
+// file in a directory the test owns, and returns the settings, the
+// output and the sidecar the script wrote.
+func runSettingsConvergeOwned(t *testing.T, initial string, env []string) (map[string]any, map[string]any, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(), env...)
+	out, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		t.Fatalf("settings-converge.py failed: %v\n%s", runErr, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("settings.json is not valid JSON: %v\n%s", err, data)
+	}
+	record := map[string]any{}
+	ownedData, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
+	if err == nil {
+		if err := json.Unmarshal(ownedData, &record); err != nil {
+			t.Fatalf("the ownership record is not valid JSON: %v\n%s", err, ownedData)
+		}
+	}
+	return parsed, record, string(out)
+}
+
+// TestSettingsConvergeRecordsWhatItWrote: converging overwrites the
+// operator's value for a fleet-owned key. Without a record of what
+// stratum wrote, nothing can tell that value from one the operator set,
+// and a later removal cannot know what is safe to take back.
+func TestSettingsConvergeRecordsWhatItWrote(t *testing.T) {
+	_, record, output := runSettingsConvergeOwned(t,
+		`{"favorites":["operator-fav"]}`,
+		[]string{`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`})
+	if len(record) == 0 {
+		t.Fatalf("nothing was recorded: %s", output)
+	}
+	entry, ok := record["favorites"].(map[string]any)
+	if !ok {
+		t.Fatalf("favorites was not recorded: %v", record)
+	}
+	if entry["written"] == nil {
+		t.Fatalf("the value stratum wrote was not recorded: %v", entry)
+	}
+	// The operator's value before stratum's first write is what a later
+	// removal has to put back.
+	previous, ok := entry["previous"].([]any)
+	if !ok || len(previous) != 1 || previous[0] != "operator-fav" {
+		t.Fatalf("the operator's value was not recorded: %v", entry)
+	}
+}
+
+// TestSettingsConvergeKeepsTheOriginalOperatorValue: a SECOND converge
+// must not overwrite the record of the operator's original value with
+// the fleet value stratum itself wrote. The record names the value the
+// operator had, so that a removal can give it back.
+func TestSettingsConvergeKeepsTheOriginalOperatorValue(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-fav"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, declared := range []string{
+		`{"favorites":["fleet-fav-1"]}`,
+		`{"favorites":["fleet-fav-2"]}`,
+	} {
+		cmd := exec.Command("python3", pyPath, settingsPath)
+		cmd.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS="+declared)
+		out, runErr := cmd.CombinedOutput()
+		if runErr != nil {
+			t.Fatalf("settings-converge.py failed: %v\n%s", runErr, out)
+		}
+	}
+	recordData, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
+	if err != nil {
+		t.Fatalf("the ownership record is missing: %v", err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(recordData, &record); err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := record["favorites"].(map[string]any)
+	if !ok {
+		t.Fatalf("favorites was not recorded: %v", record)
+	}
+	previous, ok := entry["previous"].([]any)
+	if !ok || len(previous) != 1 || previous[0] != "operator-fav" {
+		t.Fatalf("the record was overwritten by a later converge: %v", entry)
+	}
+}
+
+// TestSettingsConvergeUnsetGivesTheOperatorValueBack: the removal path
+// takes back what stratum wrote and puts the operator's own value back.
+func TestSettingsConvergeUnsetGivesTheOperatorValueBack(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-fav"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	unset := exec.Command("python3", pyPath, settingsPath)
+	unset.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-fav" {
+		t.Fatalf("the operator's value was not given back: %v\n%s", parsed, data)
+	}
+	// The record is gone with the value it named.
+	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); !os.IsNotExist(err) {
+		t.Fatalf("the ownership record survived the removal: %v", err)
+	}
+}
+
+// TestSettingsConvergeUnsetLeavesTheOperatorsOwnValue: a value the
+// operator changed after stratum wrote it is NOT stratum's to take back.
+func TestSettingsConvergeUnsetLeavesTheOperatorsOwnValue(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	// The operator edits the value.
+	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-edited"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unset := exec.Command("python3", pyPath, settingsPath)
+	unset.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-edited" {
+		t.Fatalf("the operator's own value was taken back: %v\n%s", parsed, data)
+	}
+	// The record is kept, so a later removal can still try.
+	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); err != nil {
+		t.Fatalf("the ownership record was dropped: %v", err)
+	}
+}
+
+// TestSettingsConvergeUnsetRemovesNothingWithoutARecord: with no record
+// there is nothing of stratum's in the file, so nothing is removed.
+func TestSettingsConvergeUnsetRemovesNothingWithoutARecord(t *testing.T) {
+	parsed, _, output := runSettingsConvergeOwned(t,
+		`{"favorites":["someone-elses"]}`,
+		[]string{"STRATUM_COMPONENT_SETTINGS_UNSET=1"})
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "someone-elses" {
+		t.Fatalf("a value with no record was removed: %v\n%s", parsed, output)
+	}
+}
+
+// TestSettingsConvergeUnsetKeepsTheRecordForTheKeyItLeft: when the
+// removal takes one key back and leaves another (the operator changed
+// it), the record must keep the key that was left. Losing it means a
+// later removal no longer knows that the value is the operator's, and
+// the next install overwrites it as if stratum still owned it.
+func TestSettingsConvergeUnsetKeepsTheRecordForTheKeyItLeft(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	converge := exec.Command("python3", pyPath, settingsPath)
+	converge.Env = append(os.Environ(),
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"],"defaultModelSelection":{"model":"gpt-5"}}`)
+	if out, err := converge.CombinedOutput(); err != nil {
+		t.Fatalf("the converge failed: %v\n%s", err, out)
+	}
+	// The operator edits one of the two keys.
+	if err := os.WriteFile(settingsPath,
+		[]byte(`{"favorites":["operator-edited"],"defaultModelSelection":{"model":"gpt-5"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unset := exec.Command("python3", pyPath, settingsPath)
+	unset.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	out, err := unset.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the removal failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	// The key stratum's value still held was taken back.
+	if _, ok := parsed["defaultModelSelection"]; ok {
+		t.Fatalf("the key stratum set was not removed: %v", parsed)
+	}
+	// The key the operator owns survived.
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-edited" {
+		t.Fatalf("the operator's own value was taken back: %v", parsed)
+	}
+	// The record still names the key that was left.
+	recordData, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
+	if err != nil {
+		t.Fatalf("the ownership record was dropped: %v", err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(recordData, &record); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := record["favorites"]; !ok {
+		t.Fatalf("the record lost the key that was left: %v", record)
+	}
+	if _, ok := record["defaultModelSelection"]; ok {
+		t.Fatalf("the record kept the key that was removed: %v", record)
 	}
 }
