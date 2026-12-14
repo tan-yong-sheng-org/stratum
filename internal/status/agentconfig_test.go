@@ -282,3 +282,91 @@ func TestAgentConfigPortablePathsProbeWhatTheyResolve(t *testing.T) {
 		t.Errorf("the resolved path is not what gets probed:\n%s", script)
 	}
 }
+
+// TestEvaluateAgentConfigIgnoresTheHashErrorSentinel: the ERROR sentinel
+// is how a hash failure is detected, not a content hash. If it voted in
+// the reference it could become the fleet reference, and a probe failure
+// would be reported as a clean match (or as drift against the sentinel)
+// instead of a problem.
+func TestEvaluateAgentConfigIgnoresTheHashErrorSentinel(t *testing.T) {
+	paths := []string{"config.json"}
+
+	// One machine failed to hash the path. The other two agree. The
+	// sentinel must not become the reference.
+	machines := []agentConfigMachine{
+		{Name: "failed", Hashes: map[string]string{"config.json": agentConfigHashError},
+			Unhashed: map[string]bool{"config.json": true}},
+		{Name: "a", Hashes: map[string]string{"config.json": hash64("a")}},
+		{Name: "b", Hashes: map[string]string{"config.json": hash64("a")}},
+	}
+
+	got := evaluateAgentConfig("pi", paths, machines)
+	for _, f := range got {
+		if f.Reference == agentConfigHashError {
+			t.Fatalf("%s took the ERROR sentinel as the fleet reference", f.Machine)
+		}
+		if f.Hash == agentConfigHashError {
+			t.Fatalf("%s reported the ERROR sentinel as a digest", f.Machine)
+		}
+	}
+	// The failed machine contributes no finding: nothing was compared for
+	// it, so it is neither a match nor drift nor missing.
+	for _, f := range got {
+		if f.Machine == "failed" {
+			t.Fatalf("the failed machine produced a finding: %+v", f)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected two findings for the machines that hashed, got %d: %+v",
+			len(got), got)
+	}
+	for _, f := range got {
+		if f.State != AgentConfigMatch {
+			t.Errorf("%s state = %s, want match (the two healthy machines agree)", f.Machine, f.State)
+		}
+		if f.Reference != hash64("a") {
+			t.Errorf("%s reference = %q, want %q", f.Machine, f.Reference, hash64("a"))
+		}
+	}
+}
+
+// TestEvaluateAgentConfigTheSentinelNeverBecomesTheReference: when the
+// sentinel is in the majority, the reference must still be a real digest
+// or empty. A fleet must never converge on a probe failure.
+func TestEvaluateAgentConfigTheSentinelNeverBecomesTheReference(t *testing.T) {
+	paths := []string{"config.json"}
+	// Every machine failed to hash the path, so there is no digest at all
+	// and no fleet source.
+	machines := []agentConfigMachine{
+		{Name: "a", Hashes: map[string]string{"config.json": agentConfigHashError},
+			Unhashed: map[string]bool{"config.json": true}},
+		{Name: "b", Hashes: map[string]string{"config.json": agentConfigHashError},
+			Unhashed: map[string]bool{"config.json": true}},
+	}
+
+	got := evaluateAgentConfig("pi", paths, machines)
+	if len(got) != 0 {
+		t.Fatalf("expected no findings when nothing could be hashed, got %+v", got)
+	}
+
+	// And the reference function itself refuses the sentinel outright.
+	if ref := agentConfigReference([]string{agentConfigHashError, agentConfigHashError}); ref != "" {
+		t.Fatalf("agentConfigReference returned %q for a sentinel-only vote, want empty", ref)
+	}
+	// A sentinel beside one real digest must not outvote it. The
+	// sentinel does not count at all, so the one real digest IS the
+	// strict majority of the digests that were actually computed.
+	ref := agentConfigReference([]string{agentConfigHashError, agentConfigHashError, hash64("a")})
+	if ref != hash64("a") {
+		t.Fatalf("agentConfigReference returned %q, want %q (the only real digest)",
+			ref, hash64("a"))
+	}
+
+	// And a sentinel beside two DISAGREEING digests must not break the
+	// tie by voting.
+	ref = agentConfigReference([]string{agentConfigHashError, hash64("a"), hash64("b")})
+	if ref != "" {
+		t.Fatalf("agentConfigReference returned %q, want empty (the two digests "+
+			"disagree and the sentinel does not vote)", ref)
+	}
+}

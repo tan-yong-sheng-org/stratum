@@ -349,6 +349,21 @@ portable_paths = ["config.json"]
 	if !found {
 		t.Fatalf("the healthy machine was not hashed: %+v", r.Findings)
 	}
+	// The skipped machine must contribute NOTHING. The adapter exports
+	// the same home for every machine, so without the skip guard "down"
+	// would hash to the identical digest: two matching findings, no
+	// problems and no drift, and every check above would still pass. The
+	// guard this test is named after is only covered by counting the
+	// findings.
+	if len(r.Findings) != 1 {
+		t.Fatalf("expected one finding for the healthy machine only, got %d: %+v",
+			len(r.Findings), r.Findings)
+	}
+	for _, f := range r.Findings {
+		if f.Machine == "down" {
+			t.Fatalf("the skipped machine contributed a finding: %+v", f)
+		}
+	}
 }
 
 // TestCheckAgentConfigDriftHashesTheHealthyMachine is the CONTROL for the

@@ -196,3 +196,96 @@ func TestCheckAgentConfigDriftFindsDriftOnAHashedPath(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference: the
+// end-to-end guard for the ERROR sentinel. One machine's config.json
+// cannot be hashed, the other two agree on a digest. The sentinel must
+// not reach the comparison, or it can be voted as the fleet reference:
+// the failed path would then be reported as a "match" carrying "ERROR"
+// in the hash column, and the machines that did hash would be reported
+// as drift against the sentinel.
+//
+// This runs the real probe through a real origin adapter, so the
+// sentinel is produced by the script rather than injected.
+func TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference(t *testing.T) {
+	homeA := t.TempDir()
+	homeB := t.TempDir()
+	homeC := t.TempDir()
+
+	// B and C agree; A's skills directory cannot be read.
+	for _, home := range []string{homeA, homeB, homeC} {
+		agentDir := filepath.Join(home, ".pi", "agent")
+		if err := os.MkdirAll(agentDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, home := range []string{homeB, homeC} {
+		agentDir := filepath.Join(home, ".pi", "agent")
+		if err := os.WriteFile(filepath.Join(agentDir, "config.json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A has config.json too, but its skills directory is unreadable.
+	if err := os.WriteFile(filepath.Join(homeA, ".pi", "agent", "config.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skills := filepath.Join(homeA, ".pi", "agent", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hi\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(skills, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(skills, 0o755)
+
+	d := agentDriftFixture(t, map[string]string{"a": homeA, "b": homeB, "c": homeC})
+
+	r, err := checkAgentConfigDrift(d, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The failure is reported as a problem.
+	if len(r.Problems) == 0 {
+		t.Fatalf("the unhashable path was not reported: %+v", r)
+	}
+	// No finding may carry the sentinel, in any column.
+	for _, f := range r.Findings {
+		if f.Hash == agentConfigHashError {
+			t.Errorf("%s reported the ERROR sentinel as its hash: %+v", f.Machine, f)
+		}
+		if f.Reference == agentConfigHashError {
+			t.Errorf("%s took the ERROR sentinel as the fleet reference: %+v", f.Machine, f)
+		}
+	}
+	// The failed machine's config.json hashed fine, so it IS compared. But
+	// the failed SKILLS path must not appear as a finding at all: it was
+	// present, so it is not missing, and nothing was compared, so it is
+	// not drift.
+	for _, f := range r.Findings {
+		if f.Path == "$HOME/.pi/agent/skills" && f.Machine == "a" {
+			t.Errorf("the failed path produced a finding: %+v", f)
+		}
+	}
+	// The other two machines genuinely have no skills directory, so their
+	// MISSING findings are correct and stay.
+	missing := 0
+	for _, f := range r.Findings {
+		if f.Path == "$HOME/.pi/agent/skills" && f.State == AgentConfigMissing {
+			missing++
+		}
+	}
+	if missing != 2 {
+		t.Errorf("expected two missing findings for the machines without a skills "+
+			"directory, got %d: %+v", missing, r.Findings)
+	}
+	// No machine may report drift against a sentinel, and the three
+	// machines that hashed config.json must all agree.
+	for _, f := range r.Findings {
+		if f.Path == "$HOME/.pi/agent/config.json" && f.State != AgentConfigMatch {
+			t.Errorf("%s reported %s for config.json: %+v", f.Machine, f.State, f)
+		}
+	}
+}
