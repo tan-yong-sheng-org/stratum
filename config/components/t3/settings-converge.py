@@ -22,6 +22,10 @@ Exit codes are the contract; an unknown answer must not look like a "no".
   7  the existing settings file could not be read
   8  the existing settings file is not valid JSON
   9  the ownership record could not be written, so nothing was changed
+  10 the ownership record exists but could not be read or parsed, so
+     what stratum owns is unknown and nothing was changed
+  11 the settings file holds a credential and its mode could not be
+     tightened to 0600
 Only a secret's NAME is ever printed, never its value.
 
 An ABSENT settings file is empty and is created. A PRESENT one that
@@ -74,17 +78,39 @@ def read_owned(path):
     """What stratum last wrote for each owned key, or {} if never.
 
     The record names a DIGEST of the value stratum wrote, so that a
-    later removal can tell its own value from one the operator set. A
-    record that cannot be read or parsed is treated as no record:
-    without it, a removal removes nothing, which is the safe direction.
+    later removal can tell its own value from one the operator set.
+
+    A record that EXISTS but cannot be read or parsed is fatal (exit
+    10), not "no record". Treating it as no record looked safe but was
+    not: the converge then recorded the operator's value as the fleet
+    value it had just found, so a later removal gave the fleet value
+    back and cleared the record - the injected setting survived
+    `stratum delete` while the run reported success. A missing record
+    is a different thing: there is nothing to know, and that is a
+    normal first run.
     """
     try:
         with open(owned_file_for(path)) as fh:
             record = json.load(fh)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except OSError as e:
+        print(f"    [FAIL] cannot read the ownership record "
+              f"{owned_file_for(path)}: {e}", file=sys.stderr)
+        sys.exit(10)
+    except ValueError as e:
+        print(f"    [FAIL] the ownership record {owned_file_for(path)} "
+              f"is not valid JSON: {e}", file=sys.stderr)
+        sys.exit(10)
     if not isinstance(record, dict):
-        return {}
+        print(f"    [FAIL] the ownership record {owned_file_for(path)} "
+              f"is not a table", file=sys.stderr)
+        sys.exit(10)
+    for key, entry in record.items():
+        if not isinstance(entry, dict):
+            print(f"    [FAIL] the ownership record {owned_file_for(path)} "
+                  f"does not describe {key} as a table", file=sys.stderr)
+            sys.exit(10)
     return record
 
 
@@ -271,21 +297,53 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
     # record names. If the operator changed it since, the value is theirs
     # and stays. The key's previous value is put back, and a key the
     # operator never had is removed rather than set to an empty value.
-    removed, kept = [], []
+    #
+    # A key the record names that is NOT in settings.json any more has
+    # no value left to take back, so it is not stratum's to keep
+    # owning: leaving its entry in the record keeps the uninstaller on
+    # the "stratum still owns something" branch for a setting that is
+    # already gone.
+    removed, kept, absent = [], [], []
     for key, entry in owned.items():
         if key not in settings:
+            absent.append(key)
             continue
         if value_digest(settings.get(key)) != entry.get("written"):
             kept.append(key)
             continue
-        previous = entry.get("previous", None)
-        if previous is None:
-            settings.pop(key, None)
+        # An operator's value that was EXPLICITLY null and a key the
+        # operator never had are different things. The record says
+        # which: previous_present is true when the key was there, even
+        # when its value was null. An older record without that flag
+        # falls back to "a previous value that is not null means the
+        # key was there".
+        present = entry.get("previous_present")
+        if present is None:
+            present = entry.get("previous", None) is not None
+        if present:
+            settings[key] = entry.get("previous", None)
         else:
-            settings[key] = previous
+            settings.pop(key, None)
         removed.append(key)
 
+    # What the record keeps naming after this run: only the keys whose
+    # value the operator owns now. The keys taken back and the keys that
+    # are already gone are dropped from it.
+    remaining = {k: v for k, v in owned.items() if k in kept}
+
     if not removed:
+        # Nothing to take back, but the record still has to say what it
+        # owns. A record whose keys are all gone is cleared: keeping it
+        # would leave the uninstaller reporting that stratum still owns
+        # settings that are not there.
+        try:
+            if remaining:
+                write_owned(path, remaining)
+            elif owned:
+                clear_owned(path)
+        except OSError as e:
+            print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
+            sys.exit(9)
         if kept:
             print("    [..] left the fleet settings in settings.json: "
                   + ", ".join(sorted(kept))
@@ -338,7 +396,6 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
     # the record can go: it names what stratum wrote, and that is what
     # has just been taken back.
     try:
-        remaining = {k: v for k, v in owned.items() if k not in removed}
         if remaining:
             write_owned(path, remaining)
         else:
@@ -355,6 +412,23 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
     sys.exit(0)
 
 if not changed:
+    # A file that holds a credential must not stay readable by everyone,
+    # even when this run had nothing to write. The write path below
+    # tightens the mode; the already-converged path has to do the same
+    # or a file left at 0644 by an earlier run (or by the operator)
+    # keeps a token readable by everyone.
+    if settings_hold_a_secret(settings):
+        try:
+            mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            mode = 0o600
+        if mode & 0o077:
+            try:
+                os.chmod(path, 0o600)
+            except OSError as e:
+                print(f"    [FAIL] cannot tighten the mode of {path} to 0600: {e}",
+                      file=sys.stderr)
+                sys.exit(11)
     print("    [OK] t3 settings already converged")
     sys.exit(0)
 
@@ -363,11 +437,21 @@ if not changed:
 # must not overwrite the record of the operator's original value with
 # the fleet value stratum itself wrote.
 previous = {}
+previous_present = {}
 for key in changed:
     if key in owned:
-        previous[key] = owned[key].get("previous", None)
+        entry = owned[key]
+        previous[key] = entry.get("previous", None)
+        present = entry.get("previous_present")
+        if present is None:
+            present = entry.get("previous", None) is not None
+        previous_present[key] = bool(present)
     else:
+        # The operator's own value, and whether the key was there at
+        # all: a key the operator set to null was there, and a removal
+        # has to put that null back rather than drop the key.
         previous[key] = settings.get(key, None)
+        previous_present[key] = key in settings
 
 settings.update(wanted)
 
@@ -408,7 +492,11 @@ for key in changed:
     # only has to tell stratum's own value from the operator's, and an
     # owned value can be a credential. The settings file already holds
     # it; the record must not hold a second copy.
-    new_owned[key] = {"written": value_digest(wanted[key]), "previous": previous[key]}
+    new_owned[key] = {
+        "written": value_digest(wanted[key]),
+        "previous": previous[key],
+        "previous_present": previous_present[key],
+    }
 
 try:
     write_owned(path, new_owned)
