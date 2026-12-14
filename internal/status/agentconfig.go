@@ -180,18 +180,73 @@ func agentConfigPathKey(agent *config.AgentContract, p string) string {
 //     machines. pipefail is set for the directory branch only: the file
 //     branch below reports a failed digest through its empty $h.
 //
-// hashToolCommand is the shell snippet that runs the host's SHA-256
-// tool: GNU coreutils' sha256sum, or shasum -a 256 where there is none
-// (macOS, BSD, minimal images).
+// The TRUSTED ABSOLUTE paths come first. A name-resolved sha256sum is
+// whatever the caller's PATH finds first, and the PATH is not always
+// the operator's: config/components/magpie/install.sh prepends
+// $HOME/.local/bin, which the operator owns, and the probe runs as the
+// invoking user. A tool found that way reports whatever it likes, so
+// the digest it produces is the operator's, not the file's - and a
+// tampered file hashes to the value the operator chose.
 //
-// The probe must not assume GNU coreutils. Without the fallback the
-// directory walk fails under pipefail and the file branch comes back
-// empty, so every portable path reports the ERROR sentinel and the
-// machine is skipped from the drift comparison entirely - the fleet
-// report says nothing about it and the failure looks like a healthy
-// machine. The repo's own installers use the same fallback
-// (config/components/magpie/install.sh), so the probe follows them.
-const hashToolCommand = `if command -v sha256sum >/dev/null 2>&1; then exec sha256sum "$@"; else exec shasum -a 256 "$@"; fi`
+// A fixed list can leave out a host whose tools live somewhere else,
+// so the name-resolved lookup is kept as the fallback for exactly that
+// case - but a name-resolved tool is only used when the invoking user
+// CANNOT write it. The tool the probe runs has to report the file's
+// digest; one the caller can replace reports whatever it likes, and the
+// drift comparison then compares the caller's choice against the
+// fleet's expected value and calls it drifted.
+//
+// The order is what matters: a host that has the tool at a trusted path
+// never reaches the name-resolved branch, so nothing user-writable can
+// shadow it there.
+//
+// The two lists are variables so a test can point them at a fixture
+// directory: the failure-injection fixtures have to replace the tool
+// the probe RUNS, and after this change the tool the probe runs is
+// the trusted one, not the one PATH would name.
+var (
+	hashToolTrustedSHA256 = []string{
+		"/usr/bin/sha256sum",
+		"/bin/sha256sum",
+		"/usr/local/bin/sha256sum",
+	}
+	hashToolTrustedShasum = []string{
+		"/usr/bin/shasum",
+		"/bin/shasum",
+		"/usr/local/bin/shasum",
+	}
+)
+
+// hashToolCommand is the shell snippet that runs the host's SHA-256
+// tool. It is built from the trusted lists above, so a test can point
+// them at a fixture.
+//
+// The snippet is run by `sh -c`, so it stays within POSIX sh: the
+// trust test for the name-resolved fallback is the file being one the
+// invoking user cannot write, which POSIX test(1) can answer with -w.
+// The case this leaves open - a file the user owns but has made
+// read-only - is not worth a dependency on ls or id inside the probe:
+// a user who owns a digest tool can write it again at any time, and
+// the trusted list covers every host that has the tool in the usual
+// place.
+func hashToolCommand() string {
+	var b strings.Builder
+	b.WriteString("for t in")
+	for _, p := range hashToolTrustedSHA256 {
+		b.WriteString(" " + shellDoubleQuote(p))
+	}
+	b.WriteString(`; do if [ -x "$t" ]; then exec "$t" "$@"; fi; done; for t in`)
+	for _, p := range hashToolTrustedShasum {
+		b.WriteString(" " + shellDoubleQuote(p))
+	}
+	b.WriteString(`; do if [ -x "$t" ]; then exec "$t" -a 256 "$@"; fi; done; ` +
+		`p=$(command -v sha256sum 2>/dev/null) || p=""; ` +
+		`if [ -n "$p" ] && [ -f "$p" ] && [ ! -w "$p" ]; then exec "$p" "$@"; fi; ` +
+		`p=$(command -v shasum 2>/dev/null) || p=""; ` +
+		`if [ -n "$p" ] && [ -f "$p" ] && [ ! -w "$p" ]; then exec "$p" -a 256 "$@"; fi; ` +
+		`echo "no SHA-256 tool found" >&2; exit 127`)
+	return b.String()
+}
 
 func agentConfigHashScript(agent *config.AgentContract) string {
 	paths := agentConfigPortablePaths(agent)
@@ -206,10 +261,11 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 		// it must not be resolved against the config dir a second time.
 		expr := remotePathExpr(p)
 		label := shellEscape(p)
+		tool := hashToolCommand()
 		script.WriteString(fmt.Sprintf(
 			`if [ -d %s ]; then h=$(set -o pipefail; cd %s && find . -type f -exec sh -c '%s' sh {} + 2>/dev/null | LC_ALL=C sort | sh -c '%s' | cut -d' ' -f1) || h="ERROR"; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sh -c '%s' sh %s 2>/dev/null | cut -d' ' -f1); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
 `,
-			expr, expr, hashToolCommand, hashToolCommand, label, expr, hashToolCommand, expr, label, label,
+			expr, expr, tool, tool, label, expr, tool, expr, label, label,
 		))
 	}
 	return script.String()
@@ -237,4 +293,15 @@ func remotePathExpr(p string) string {
 // shellEscape escapes a string for safe use in a shell command.
 func shellEscape(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// shellDoubleQuote quotes a string for the shell WITHOUT using a single
+// quote.
+//
+// The digest-tool snippet is embedded in the probe script inside a
+// single-quoted `sh -c '...'`, so a single quote inside it would end the
+// enclosing quote early and turn the rest of the snippet into shell
+// words. The snippet therefore stays single-quote-free.
+func shellDoubleQuote(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
 }

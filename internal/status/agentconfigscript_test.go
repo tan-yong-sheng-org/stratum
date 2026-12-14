@@ -206,11 +206,10 @@ func TestAgentConfigHashScriptReportsADirectoryHashFailure(t *testing.T) {
 	}
 
 	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
-	script := agentConfigHashScript(agent)
 	const key = "$HOME/.pi/agent/skills"
 	run := func(env []string) string {
 		t.Helper()
-		cmd := exec.Command("bash", "-lc", script)
+		cmd := exec.Command("bash", "-lc", agentConfigHashScript(agent))
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -244,6 +243,7 @@ func TestAgentConfigHashScriptReportsADirectoryHashFailure(t *testing.T) {
 	if err := os.WriteFile(stub, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	useTrustedHashTool(t, stub, filepath.Join(binDir, "shasum"))
 	if got := run(loginShellEnv(t, home, binDir)); got != agentConfigHashError {
 		t.Fatalf("directory with a failing digest = %q, want %s", got, agentConfigHashError)
 	}
@@ -280,10 +280,10 @@ func TestAgentConfigHashScriptReportsHashFailure(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 'sha256sum: cannot read' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	useTrustedHashTool(t, stub, filepath.Join(binDir, "shasum"))
 
 	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"config.json", "skills"}}
-	script := agentConfigHashScript(agent)
-	cmd := exec.Command("bash", "-lc", script)
+	cmd := exec.Command("bash", "-lc", agentConfigHashScript(agent))
 	cmd.Env = loginShellEnv(t, home, binDir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -631,11 +631,18 @@ func TestAgentConfigHashScriptFallsBackToShasum(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The probe runs a TRUSTED ABSOLUTE tool, so a host without
+	// GNU coreutils is modelled by pointing the trusted sha256sum list
+	// at a path that does not exist - the tool is genuinely absent, and
+	// the probe has to fall through to the trusted shasum.
+	//
+	// The PATH is not what decides this any more: the stub directory is
+	// still put on PATH so the probe finds sh, find, sort and cut.
+	useTrustedHashTool(t, filepath.Join(binDir, "sha256sum-absent"), shasum)
+
 	// The login shell sources the system profile, which resets PATH, so
 	// the stub directory is put on PATH by the profile in the home
-	// directory - the file that runs last. The PATH is absolute and
-	// complete: it names only the stub directory, so the real
-	// sha256sum cannot be found.
+	// directory - the file that runs last.
 	profile := "export PATH=" + shellEscape(binDir) + "\n"
 	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
 		t.Fatal(err)
@@ -651,9 +658,254 @@ func TestAgentConfigHashScriptFallsBackToShasum(t *testing.T) {
 
 	got := run(env)
 	if got == agentConfigHashError || got == "" {
-		t.Fatalf("the probe reported %q with no sha256sum on PATH, want a real digest", got)
+		t.Fatalf("the probe reported %q with no sha256sum available, want a real digest", got)
 	}
 	if got != healthy {
 		t.Fatalf("the fallback digest %q differs from the healthy control %q", got, healthy)
+	}
+}
+
+// TestAgentConfigHashScriptIgnoresAPathShadowedHashTool: the digest
+// tool must be found at a TRUSTED ABSOLUTE path, not by name.
+//
+// A name-resolved sha256sum is whatever the caller's PATH finds first.
+// The PATH is not always the operator's: config/components/magpie/install.sh
+// prepends $HOME/.local/bin, which the operator owns, and the probe runs
+// as the invoking user. A tool found that way reports whatever it likes,
+// so the digest it produces is the operator's, not the file's - a tampered
+// file hashes to the value the operator chose, and the drift comparison
+// compares that against the fleet's expected value and calls it drifted.
+//
+// The test puts a sha256sum on PATH that returns a fixed, wrong digest,
+// and the probe must not use it: the digest has to be the real one,
+// computed by the trusted tool.
+func TestAgentConfigHashScriptIgnoresAPathShadowedHashTool(t *testing.T) {
+	home := t.TempDir()
+	skills := filepath.Join(home, ".pi", "agent", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "hello\n"
+	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
+	script := agentConfigHashScript(agent)
+	const key = "$HOME/.pi/agent/skills"
+	run := func(env []string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "-lc", script)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("script failed: %v\n%s", err, out)
+		}
+		return parseAgentConfigOutput(string(out))[key]
+	}
+
+	// The healthy control runs first, before any stub exists.
+	healthy := run(loginShellEnv(t, home, ""))
+	if healthy == agentConfigHashError || healthy == "" {
+		t.Fatalf("a healthy directory hashed as %q", healthy)
+	}
+
+	// The trusted tool is pinned to the real sha256sum, so this test
+	// measures the SHADOWING and not where the host happens to keep
+	// its digest tool.
+	realDigest, err := exec.LookPath("sha256sum")
+	if err != nil {
+		t.Skipf("sha256sum is not available: %v", err)
+	}
+	useTrustedHashTool(t, realDigest, filepath.Join(home, "absent-shasum"))
+
+	// The stub directory holds a sha256sum that always reports the
+	// same wrong digest. It is FIRST on PATH, so a name-resolved lookup
+	// finds it.
+	binDir := filepath.Join(home, "fakebin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"sh", "find", "sort", "cut"} {
+		real, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s is not available: %v", tool, err)
+		}
+		if err := os.Symlink(real, filepath.Join(binDir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const shadowDigest = "0000000000000000000000000000000000000000000000000000000000000000"
+	// The stub behaves like sha256sum: with file arguments it reports
+	// one line per file, and with none it READS ALL OF STDIN - which is
+	// how the directory branch uses it. The stdin drain matters: a stub
+	// that exits without reading leaves the writer with a SIGPIPE, and
+	// the pipeline's own status is what the probe reads, so the
+	// fixture would report a pipeline failure instead of the shadowed
+	// digest it is meant to show.
+	stub := "#!/bin/sh\n" +
+		"if [ $# -gt 0 ]; then\n" +
+		"  for f in \"$@\"; do echo " + shadowDigest + "  $f; done\n" +
+		"else\n" +
+		"  while IFS= read -r _line; do :; done\n" +
+		"  echo " + shadowDigest + "  -\n" +
+		"fi\n"
+	if err := os.WriteFile(filepath.Join(binDir, "sha256sum"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A shasum stub too, so the fallback branch cannot be reached by
+	// accident and reported as the shadowed value.
+	shasumStub := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"-a\" ]; then shift 2; fi\n" +
+		"if [ $# -gt 0 ]; then\n" +
+		"  for f in \"$@\"; do echo " + shadowDigest + "  $f; done\n" +
+		"else\n" +
+		"  while IFS= read -r _line; do :; done\n" +
+		"  echo " + shadowDigest + "  -\n" +
+		"fi\n"
+	if err := os.WriteFile(filepath.Join(binDir, "shasum"), []byte(shasumStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The login shell sources the system profile, which resets PATH, so
+	// the stub directory is put on PATH by the profile in the home
+	// directory - the file that runs last.
+	profile := "export PATH=" + shellEscape(binDir) + "\n"
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "PATH=") {
+			continue
+		}
+	}
+	env = append(env, "HOME="+home, "PATH="+binDir)
+
+	got := run(env)
+	if got == shadowDigest {
+		t.Fatalf("the probe used the sha256sum found on PATH: the digest %q is the shadowed one", got)
+	}
+	if got != healthy {
+		t.Fatalf("the digest %q differs from the healthy control %q: the probe did not use the trusted tool", got, healthy)
+	}
+}
+
+// useTrustedHashTool points the probe's trusted digest-tool list at a
+// fixture, and restores the real lists when the test ends.
+//
+// The probe runs a TRUSTED ABSOLUTE tool, not the one PATH would name,
+// so a fixture that injects a failure through PATH no longer reaches the
+// stage it is meant to exercise. This helper replaces the tool the probe
+// runs, which is the same stage from the other side: the script is built
+// in this process, so the list it names is the list that runs.
+func useTrustedHashTool(t *testing.T, sha256Path, shasumPath string) {
+	t.Helper()
+	oldSHA, oldShasum := hashToolTrustedSHA256, hashToolTrustedShasum
+	t.Cleanup(func() {
+		hashToolTrustedSHA256 = oldSHA
+		hashToolTrustedShasum = oldShasum
+	})
+	hashToolTrustedSHA256 = []string{sha256Path}
+	hashToolTrustedShasum = []string{shasumPath}
+}
+
+// TestAgentConfigHashScriptRefusesAUserWritableNameResolvedHashTool:
+// the name-resolved fallback may only run a tool the invoking user
+// CANNOT write.
+//
+// The trusted absolute list covers every host that keeps its digest tool
+// in the usual place. A host that keeps it elsewhere reaches the
+// name-resolved fallback, and there the PATH decides - and the PATH is
+// not always the operator's: config/components/magpie/install.sh
+// prepends $HOME/.local/bin, which the operator owns, and the probe
+// runs as the invoking user. A tool the user can write reports whatever
+// it likes, so the digest it produces is the user's, not the file's.
+//
+// The probe must refuse that tool rather than run it: a digest from an
+// untrusted tool is worse than no digest, because no digest is the
+// ERROR sentinel and the machine is reported as unhashable, while a
+// wrong digest is a confident answer.
+func TestAgentConfigHashScriptRefusesAUserWritableNameResolvedHashTool(t *testing.T) {
+	home := t.TempDir()
+	skills := filepath.Join(home, ".pi", "agent", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
+	const key = "$HOME/.pi/agent/skills"
+	run := func(env []string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "-lc", agentConfigHashScript(agent))
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("script failed: %v\n%s", err, out)
+		}
+		return parseAgentConfigOutput(string(out))[key]
+	}
+
+	// The healthy control runs first, before any stub exists.
+	healthy := run(loginShellEnv(t, home, ""))
+	if healthy == agentConfigHashError || healthy == "" {
+		t.Fatalf("a healthy directory hashed as %q", healthy)
+	}
+
+	// The host has no digest tool at a trusted path, so the probe has
+	// to fall back to the name-resolved lookup.
+	useTrustedHashTool(t, filepath.Join(home, "absent-sha256sum"), filepath.Join(home, "absent-shasum"))
+
+	binDir := filepath.Join(home, "fakebin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"sh", "find", "sort", "cut"} {
+		real, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s is not available: %v", tool, err)
+		}
+		if err := os.Symlink(real, filepath.Join(binDir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const shadowDigest = "0000000000000000000000000000000000000000000000000000000000000000"
+	stub := "#!/bin/sh\n" +
+		"if [ $# -gt 0 ]; then\n" +
+		"  for f in \"$@\"; do echo " + shadowDigest + "  $f; done\n" +
+		"else\n" +
+		"  while IFS= read -r _line; do :; done\n" +
+		"  echo " + shadowDigest + "  -\n" +
+		"fi\n"
+	for _, name := range []string{"sha256sum", "shasum"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	profile := "export PATH=" + shellEscape(binDir) + "\n"
+	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "PATH=") {
+			continue
+		}
+	}
+	env = append(env, "HOME="+home, "PATH="+binDir)
+
+	got := run(env)
+	if got == shadowDigest {
+		t.Fatalf("the probe ran the user-writable sha256sum found on PATH: the digest %q is the shadowed one", got)
+	}
+	if got == healthy {
+		t.Fatalf("the probe reported the healthy digest %q, so it ran a tool it should have refused", got)
+	}
+	if got != agentConfigHashError {
+		t.Fatalf("the probe reported %q with only a user-writable digest tool, want %s", got, agentConfigHashError)
 	}
 }

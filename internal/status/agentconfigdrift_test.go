@@ -88,6 +88,12 @@ verbs = ["exists"]
 		if err := os.Chmod(filepath.Join(binDir, "sha256sum"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// The probe runs a TRUSTED ABSOLUTE digest tool, so a stub on
+		// the remote PATH never reaches the stage the fixture is meant
+		// to exercise. The probe script is built in this process, so
+		// pointing its trusted list at the stub replaces the tool the
+		// probe runs - the same stage, from the other side.
+		useTrustedHashTool(t, filepath.Join(binDir, "sha256sum"), filepath.Join(binDir, "shasum"))
 		origin += "  stub=\"$(cd \"$(dirname \"$0\")/../../fakebin\" && pwd)\"\n" +
 			"  export PATH=\"$stub:$PATH\"\n" +
 			// The probe runs as `bash -lc`, so the profile files are
