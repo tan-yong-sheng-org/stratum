@@ -153,3 +153,28 @@ func TestSettingsConvergeAllowsKeylessGenerator(t *testing.T) {
 // A key outside the allowlist is refused, and the file is left as it
 // was. The operator cannot clobber machine-local state through this
 // path.
+
+// TestSettingsConvergeRefusesANonTableGenerator: a generator entry that
+// is not a table cannot be read for its apiKey, so it cannot be checked
+// for a credential. It is refused rather than skipped: writing it into
+// settings.json and reporting success breaks the contract that an
+// unknown answer must not look like a success.
+func TestSettingsConvergeRefusesANonTableGenerator(t *testing.T) {
+	for name, declared := range map[string]string{
+		"array with a string entry": `{"textGenerators": ["gpt"]}`,
+		"array with a number entry": `{"textGenerators": [42]}`,
+		"table with a string entry": `{"textGenerators": {"g": "notatable"}}`,
+		"table with a null entry":   `{"textGenerators": {"g": null}}`,
+	} {
+		after, out, code := runSettingsConvergeRaw(t, `{}`, declared)
+		if code == 0 {
+			t.Errorf("%s was accepted (exit 0): %s", name, out)
+		}
+		if after != "{}" {
+			t.Errorf("%s was written into settings.json: %s", name, after)
+		}
+		if !strings.Contains(out, "textGenerators") {
+			t.Errorf("%s: the failure does not name the key: %s", name, out)
+		}
+	}
+}
