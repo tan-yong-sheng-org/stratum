@@ -24,11 +24,7 @@ func TestSettingsConvergeFailsWithItsOwnCodeWhenTheSettingsCannotBeWritten(t *te
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 
 	// The rename of the temp file onto the settings is what fails. The
 	// stub fails the rename whose TARGET is settings.json, so it fails
@@ -82,7 +78,8 @@ func TestSettingsConvergeFailsWithItsOwnCodeWhenTheSettingsCannotBeWritten(t *te
 	}
 	for _, e := range entries {
 		if e.Name() != "settings.json" && e.Name() != "settings-converge.py" &&
-			e.Name() != "runner.py" && e.Name() != ".stratum-owned-settings" {
+			e.Name() != "settings_owned.py" && e.Name() != "runner.py" &&
+			e.Name() != ".stratum-owned-settings" {
 			t.Errorf("a temp file was left behind: %s (output %s)", e.Name(), out)
 		}
 	}
@@ -102,16 +99,12 @@ func TestSettingsRemovalFailsWithItsOwnCodeWhenTheSettingsCannotBeWritten(t *tes
 	// The record names the value stratum wrote, so the removal path has
 	// something to take back. The digest is of the value as the record
 	// writes it, so the removal path recognises it as stratum's own.
-	record := `{"defaultModelSelection":{"written":"bdd69fb9b1e861bfd8c3965c470af66859fb06f7f69f580d2eb0d859a476bcc0","previous":null,"previous_present":false}}`
+	record := `{"version":2,"base_dir":"` + dir + `","owned":{"defaultModelSelection":{"written":"bdd69fb9b1e861bfd8c3965c470af66859fb06f7f69f580d2eb0d859a476bcc0","previous":null,"previous_present":false}}}`
 	if err := os.WriteFile(filepath.Join(dir, ".stratum-owned-settings"), []byte(record), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 
 	runner := filepath.Join(dir, "runner.py")
 	stub := "import os,sys,runpy\n" +

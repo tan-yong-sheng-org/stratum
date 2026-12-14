@@ -27,11 +27,7 @@ func runSettingsConvergeWithMode(t *testing.T, mode os.FileMode, initial string,
 			t.Fatal(err)
 		}
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_SETTINGS="+declared,

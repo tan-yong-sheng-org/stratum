@@ -61,11 +61,7 @@ func TestSettingsConvergeKeepsTheOwnershipRecordOwnerOnly(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_SETTINGS="+`{"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`,
@@ -102,11 +98,7 @@ func TestSettingsConvergeGivesTheOperatorsCredentialBackAndLeavesNoCopy(t *testi
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 
 	// The converge takes the key over with the fleet value.
 	cmd := exec.Command("python3", pyPath, settingsPath)

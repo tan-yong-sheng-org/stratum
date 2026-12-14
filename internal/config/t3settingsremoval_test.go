@@ -16,11 +16,7 @@ func TestSettingsConvergeUnsetGivesTheOperatorValueBack(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-fav"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	converge := exec.Command("python3", pyPath, settingsPath)
 	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
 	if out, err := converge.CombinedOutput(); err != nil {
@@ -58,11 +54,7 @@ func TestSettingsConvergeUnsetLeavesTheOperatorsOwnValue(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	converge := exec.Command("python3", pyPath, settingsPath)
 	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
 	if out, err := converge.CombinedOutput(); err != nil {
@@ -117,11 +109,7 @@ func TestSettingsConvergeUnsetRemovesADeclaredSecretWithoutASecretsDir(t *testin
 	if err := os.WriteFile(filepath.Join(secretsDir, "tok"), []byte("sekret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	declared := `{"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`
 	converge := exec.Command("python3", pyPath, settingsPath)
 	converge.Env = append(os.Environ(),
@@ -176,11 +164,7 @@ func TestSettingsConvergeUnsetKeepsTheRecordForTheKeyItLeft(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	converge := exec.Command("python3", pyPath, settingsPath)
 	converge.Env = append(os.Environ(),
 		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"],"defaultModelSelection":{"model":"gpt-5"}}`)
@@ -224,6 +208,7 @@ func TestSettingsConvergeUnsetKeepsTheRecordForTheKeyItLeft(t *testing.T) {
 	if err := json.Unmarshal(recordData, &record); err != nil {
 		t.Fatal(err)
 	}
+	record = ownedMarkerEntries(t, record)
 	if _, ok := record["favorites"]; !ok {
 		t.Fatalf("the record lost the key that was left: %v", record)
 	}
@@ -249,11 +234,7 @@ func TestSettingsConvergeUnsetKeepsTheRecordWhenTheSettingsWriteFails(t *testing
 	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	converge := exec.Command("python3", pyPath, settingsPath)
 	converge.Env = append(os.Environ(), `STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
 	if out, err := converge.CombinedOutput(); err != nil {
@@ -300,6 +281,7 @@ func TestSettingsConvergeUnsetKeepsTheRecordWhenTheSettingsWriteFails(t *testing
 	if err := json.Unmarshal(recordData, &record); err != nil {
 		t.Fatal(err)
 	}
+	record = ownedMarkerEntries(t, record)
 	if _, ok := record["favorites"]; !ok {
 		t.Fatalf("the record lost the key the failed removal was taking back: %v", record)
 	}

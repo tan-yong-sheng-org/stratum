@@ -34,7 +34,11 @@ else
     find "$HOME/.t3" -mindepth 1 -maxdepth 1 ! -name userdata -exec rm -rf -- {} +
   fi
   rm -f "$HOME/.rb-installed-t3"
-  echo "    [OK] t3 removed"
+  # The runtime is gone, but the fleet-settings cleanup below still has
+  # to run against settings.json, so the success line for the RUNTIME
+  # is printed after it. Printing it here would report a removed
+  # component while the fleet credential was still on disk.
+  runtime_removed=1
 fi
 
 # Lingering is only turned off if this deploy turned it on.
@@ -227,13 +231,47 @@ fi
 # place the install wrote.
 FLEET_SETTINGS="$SETTINGS_DIR/settings.json"
 FLEET_RECORD="$SETTINGS_DIR/.stratum-owned-settings"
+
+# The base directory the fleet value was ACTUALLY written into is named
+# by the ownership marker, not by the drop-in. The drop-in records the
+# T3CODE_HOME the service was configured with, while the install wrote
+# the settings under the T3CODE_HOME that was in the environment at the
+# time; when the two disagree, the uninstall cleans up one directory
+# and the fleet value stays in the other - and the run reports success.
+#
+# The marker is the only thing that knows where the value is, so it is
+# consulted before the removal, and the removal is aimed there.
+if [ -f "$FLEET_RECORD" ]; then
+  MARKER_BASE_DIR="$(python3 -c 'import json,sys
+try:
+    with open(sys.argv[1]) as fh:
+        record = json.load(fh)
+except Exception:
+    sys.exit(0)
+base = record.get("base_dir") if isinstance(record, dict) else None
+if isinstance(base, str) and base:
+    print(base)
+' "$FLEET_RECORD")"
+  if [ -n "$MARKER_BASE_DIR" ] && [ "$MARKER_BASE_DIR" != "$SERVICE_ENV_DIR" ]; then
+    FLEET_SETTINGS="$MARKER_BASE_DIR/userdata/settings.json"
+    FLEET_RECORD="$MARKER_BASE_DIR/userdata/.stratum-owned-settings"
+    SETTINGS_DIR="$MARKER_BASE_DIR/userdata"
+  fi
+fi
+
 if [ -f "$FLEET_RECORD" ]; then
   fleet_removed=0
+  fleet_failed=0
   if [ -f "$(dirname "$0")/settings-converge.py" ]; then
     if STRATUM_COMPONENT_SETTINGS_UNSET=1 \
+         STRATUM_T3_BASE_DIR="$(dirname "$SETTINGS_DIR")" \
          python3 "$(dirname "$0")/settings-converge.py" "$FLEET_SETTINGS"; then
       fleet_removed=1
+    else
+      fleet_failed=1
     fi
+  else
+    fleet_failed=1
   fi
   # The KEY decides, not the exit status. The removal path clears the
   # record itself when it takes the keys back, so the record is only
@@ -254,4 +292,25 @@ if [ -f "$FLEET_RECORD" ]; then
   else
     echo "    [OK] removed the fleet settings stratum set and its ownership record"
   fi
+
+  # A cleanup that did not COMPLETE must not be reported as a success.
+  #
+  # The record is still there and the fleet value is still in
+  # settings.json, so the fleet credential survives the uninstall. The
+  # run used to print "[OK] t3 removed" and exit 0, and the Go apply
+  # layer trusts the exit code alone, so `stratum delete` reported
+  # "[ok] component t3 uninstalled" while the credential was still
+  # there. The removal is not complete, so it exits nonzero.
+  if [ "$fleet_failed" -eq 1 ]; then
+    echo "    [FAIL] the fleet settings were not removed; the fleet credential is still in $FLEET_SETTINGS" >&2
+    exit 1
+  fi
+fi
+
+# The runtime is gone and the fleet settings that belonged to it are
+# gone, so the component is really removed. The success line comes
+# AFTER the cleanup, because a line printed before it described a
+# removal that had not happened yet.
+if [ "${runtime_removed:-0}" = "1" ]; then
+  echo "    [OK] t3 removed"
 fi

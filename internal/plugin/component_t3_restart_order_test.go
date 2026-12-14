@@ -13,10 +13,21 @@ import (
 // enablement and fleet settings would never reach the running server
 // while the install reports [OK].
 //
-// The install must restart the service once, AFTER the blocks that write
-// settings.json. A restart BEFORE them would restart the server into the
-// old state; no restart at all would leave the server serving what it
-// read at boot.
+// The install must restart the service once, AFTER every block that
+// writes settings.json. A restart BEFORE them would restart the server
+// into the old state; no restart at all would leave the server serving
+// what it read at boot.
+//
+// EVERY writer is checked, not only settings-converge.py: the permission
+// mode and the provider environment also write settings.json, and a
+// restart between them and the converge would leave the converge
+// unread.
+//
+// Every matching line is compared, not only the last one: a second
+// converge after the restart would mean the restart does not cover it,
+// and a second restart before the writers would mean the effective
+// restart precedes them. Recording only the last occurrence of each
+// marker measures neither.
 func TestInstallScriptRestartsAfterTheSettingsConverge(t *testing.T) {
 	installPath, err := filepath.Abs("../../config/components/t3/install.sh")
 	if err != nil {
@@ -28,35 +39,94 @@ func TestInstallScriptRestartsAfterTheSettingsConverge(t *testing.T) {
 	}
 	lines := strings.Split(string(data), "\n")
 
-	// The line that starts the service, the line that writes the fleet
-	// settings, and the line that restarts it.
-	serviceIdx, settingsIdx, restartIdx := -1, -1, -1
+	// Every line that writes the settings, and every line that restarts
+	// the service.
+	var serviceLines, permLines, providerLines, convergeLines, restartLines []int
+	var labsLines []int
+
+	// The Labs gate is an inline python heredoc that rewrites
+	// settings.json. It has no script name to match, so the block is
+	// found by its heredoc opener and every line of it counts as a
+	// writer.
+	labsStart, labsEnd := -1, -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if labsStart < 0 && strings.HasPrefix(trimmed, "python3 -") && strings.HasSuffix(trimmed, "<<'PY'") {
+			labsStart = i
+			continue
+		}
+		if labsStart >= 0 && labsEnd < 0 && trimmed == "PY" {
+			labsEnd = i
+			continue
+		}
+		if labsStart >= 0 && labsEnd < 0 {
+			labsLines = append(labsLines, i)
+		}
+	}
+
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(trimmed, "if t3 service install"):
-			serviceIdx = i
-		case strings.HasPrefix(trimmed, "python3 ") && strings.Contains(trimmed, "settings-converge.py"):
-			settingsIdx = i
-		case strings.HasPrefix(trimmed, "bash ") && strings.Contains(trimmed, "restart.sh"):
-			restartIdx = i
+			serviceLines = append(serviceLines, i)
+		case strings.Contains(trimmed, "permission-mode.sh"):
+			permLines = append(permLines, i)
+		case strings.Contains(trimmed, "provider-env.py"):
+			providerLines = append(providerLines, i)
+		case strings.Contains(trimmed, "settings-converge.py"):
+			convergeLines = append(convergeLines, i)
+		case strings.Contains(trimmed, "restart.sh"):
+			restartLines = append(restartLines, i)
 		}
 	}
-	if serviceIdx < 0 {
+
+	if len(serviceLines) == 0 {
 		t.Fatalf("install.sh never starts the t3 service")
 	}
-	if settingsIdx < 0 {
+	if len(convergeLines) == 0 {
 		t.Fatalf("install.sh never converges the fleet settings")
 	}
-	if restartIdx < 0 {
+	if len(permLines) == 0 {
+		t.Fatalf("install.sh never applies the permission mode, so the test would not cover that writer")
+	}
+	if len(providerLines) == 0 {
+		t.Fatalf("install.sh never writes the provider environment, so the test would not cover that writer")
+	}
+	if len(labsLines) == 0 {
+		t.Fatalf("install.sh has no Labs gate block, so the test would not cover that writer")
+	}
+	if len(restartLines) == 0 {
 		t.Fatalf("install.sh never restarts the t3 service, so the converged settings never reach the server")
 	}
-	if restartIdx < settingsIdx {
-		t.Fatalf("install.sh restarts the service at line %d, before the settings converge at line %d: the server would be restarted into the old state",
-			restartIdx+1, settingsIdx+1)
+
+	// EVERY writer must come before EVERY restart. Comparing the last
+	// writer with the first restart is not enough: a restart between two
+	// writers leaves the later one unread.
+	writers := map[string][]int{
+		"the Labs gate":            labsLines,
+		"the permission mode":      permLines,
+		"the provider environment": providerLines,
+		"the settings converge":    convergeLines,
 	}
-	if restartIdx < serviceIdx {
-		t.Fatalf("install.sh restarts the service at line %d, before the service starts at line %d",
-			restartIdx+1, serviceIdx+1)
+	for name, wl := range writers {
+		for _, w := range wl {
+			for _, r := range restartLines {
+				if r < w {
+					t.Fatalf("install.sh restarts the service at line %d, before %s writes the settings at line %d: the server would keep serving the old settings",
+						r+1, name, w+1)
+				}
+			}
+		}
+	}
+
+	// And every restart must come after the service starts, or the
+	// restart is of a service that is not up.
+	for _, r := range restartLines {
+		for _, s := range serviceLines {
+			if r < s {
+				t.Fatalf("install.sh restarts the service at line %d, before the service starts at line %d",
+					r+1, s+1)
+			}
+		}
 	}
 }

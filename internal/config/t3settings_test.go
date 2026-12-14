@@ -17,6 +17,31 @@ import (
 // These tests run the real script, so the contract is enforced by the
 // script itself.
 
+// stageSettingsConverge copies the t3 settings script into dir and
+// returns the path to it.
+//
+// The script is not one file: settings-converge.py imports the sibling
+// module settings_owned.py, which holds the ownership record. Copying
+// only the entrypoint would make every test fail on an ImportError
+// before it reached the behaviour under test, so the sibling travels
+// with it. The module is copied into the same directory, which is where
+// the script looks for it.
+func stageSettingsConverge(t *testing.T, dir string) string {
+	t.Helper()
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath,
+		[]byte(readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings_owned.py"),
+		[]byte(readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings_owned.py"))),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	return pyPath
+}
+
 // runSettingsConverge runs settings-converge.py against a settings file
 // with the given STRATUM_COMPONENT_SETTINGS value. It returns the
 // resulting settings.json and the script's combined output.
@@ -33,11 +58,7 @@ func runSettingsConverge(t *testing.T, settings map[string]any, declared string)
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS="+declared)

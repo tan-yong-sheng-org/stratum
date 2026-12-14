@@ -49,7 +49,36 @@ an empty value.
 """
 
 import json, os, sys, tempfile
-import hashlib
+
+# The ownership record - what stratum wrote into settings.json, and what
+# the operator's value was before that - lives in settings_owned.py, next
+# to this script. It is a sibling module so each file stays readable on
+# its own.
+#
+# The directory holding this script is put on sys.path explicitly rather
+# than relying on python3's own rule for it. python3 already puts the
+# script's directory first when a script is run directly, but this script
+# is also run through runpy by the tests that inject a failure, and
+# runpy does not add that directory - so the import would be lost exactly
+# where a failure has to be reported honestly.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Importing a sibling normally leaves a __pycache__ directory next to it.
+# This script runs on the host inside a directory the kit owns, and the
+# bytecode is not part of the component: it would be litter beside the
+# script, and it would be written a second time on every run. The
+# module is small, so it is simply not compiled to disk.
+sys.dont_write_bytecode = True
+
+from settings_owned import (
+    clear_owned,
+    owned_file_for,
+    read_owned,
+    resolve_base_dir,
+    restore_owned,
+    value_digest,
+    write_owned,
+)
 
 OWNED = {
     "favorites",
@@ -57,132 +86,10 @@ OWNED = {
     "defaultModelSelection",
     "fallbackModelSelection",
     "textGenerationModelSelection",
-    "reviewGuideModelSelection",
-    "textGenerators",
+    "reviewGuideModelSelection",    "textGenerators",
 }
 
 path = sys.argv[1]
-
-
-def owned_file_for(path):
-    """The sidecar that records what stratum wrote into settings.json.
-
-    It sits next to the settings file, the way permission-mode.sh's
-    .stratum-default-runtime-mode does, so both writers read and write
-    in the same place.
-    """
-    d = os.path.dirname(os.path.abspath(path))
-    return os.path.join(d, ".stratum-owned-settings")
-
-
-def read_owned(path):
-    """What stratum last wrote for each owned key, or {} if never.
-
-    The record names a DIGEST of the value stratum wrote, so that a
-    later removal can tell its own value from one the operator set.
-
-    A record that EXISTS but cannot be read or parsed is fatal (exit
-    10), not "no record". Treating it as no record looked safe but was
-    not: the converge then recorded the operator's value as the fleet
-    value it had just found, so a later removal gave the fleet value
-    back and cleared the record - the injected setting survived
-    `stratum delete` while the run reported success. A missing record
-    is a different thing: there is nothing to know, and that is a
-    normal first run.
-    """
-    try:
-        with open(owned_file_for(path)) as fh:
-            record = json.load(fh)
-    except FileNotFoundError:
-        return {}
-    except OSError as e:
-        print(f"    [FAIL] cannot read the ownership record "
-              f"{owned_file_for(path)}: {e}", file=sys.stderr)
-        sys.exit(10)
-    except ValueError as e:
-        print(f"    [FAIL] the ownership record {owned_file_for(path)} "
-              f"is not valid JSON: {e}", file=sys.stderr)
-        sys.exit(10)
-    if not isinstance(record, dict):
-        print(f"    [FAIL] the ownership record {owned_file_for(path)} "
-              f"is not a table", file=sys.stderr)
-        sys.exit(10)
-    for key, entry in record.items():
-        if not isinstance(entry, dict):
-            print(f"    [FAIL] the ownership record {owned_file_for(path)} "
-                  f"does not describe {key} as a table", file=sys.stderr)
-            sys.exit(10)
-    return record
-
-
-def value_digest(value):
-    """A digest of a settings value, for the ownership record.
-
-    The record only has to answer one question: is the value in
-    settings.json still the value stratum wrote? A digest answers that
-    without keeping the value itself.
-
-    That matters because an owned value can hold a credential. The
-    settings file already holds the resolved token, and a record holding
-    it too would put a SECOND copy of the credential on disk - in a file
-    whose whole job is to be written next to the settings and read by
-    whoever can read them. The digest is one way, so the record cannot
-    leak what the settings file is already obliged to hold.
-    """
-    encoded = json.dumps(value, sort_keys=True, default=str)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
-def write_owned(path, record):
-    """Record what stratum wrote, so a later removal can recognise it."""
-    target = owned_file_for(path)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".owned-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as fh:
-            json.dump(record, fh, indent=2)
-            fh.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, target)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def clear_owned(path):
-    try:
-        os.unlink(owned_file_for(path))
-    except OSError:
-        pass
-
-def restore_owned(path, prior):
-    """Put the ownership record back the way it was before this run.
-
-    The record is committed BEFORE the settings are written, so a
-    settings write that fails has to take that back: a record naming a
-    value the settings never got makes the removal path compare the
-    current value against a digest it can never match, and keep the key
-    FOREVER. `prior` is the record's bytes as they were, or None when
-    there was no record.
-    """
-    if prior is None:
-        clear_owned(path)
-        return
-    target = owned_file_for(path)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".owned-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(prior)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, target)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
 
 
 def settings_hold_a_secret(settings):
@@ -314,7 +221,8 @@ except ValueError as e:
 # The record of what stratum wrote, and of what was there before its
 # first write. It is read before anything changes, so a failed run
 # leaves the record exactly as it was.
-owned = read_owned(path)
+owned, marker_base_dir = read_owned(path)
+base_dir = resolve_base_dir(path)
 
 changed = [k for k, v in wanted.items() if k not in settings or settings[k] != v]
 
@@ -387,7 +295,7 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
         # settings that are not there.
         try:
             if remaining:
-                write_owned(path, remaining)
+                write_owned(path, remaining, base_dir)
             elif owned:
                 clear_owned(path)
         except OSError as e:
@@ -461,7 +369,7 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
     # has just been taken back.
     try:
         if remaining:
-            write_owned(path, remaining)
+            write_owned(path, remaining, base_dir)
         else:
             clear_owned(path)
     except OSError as e:
@@ -634,7 +542,7 @@ d = os.path.dirname(path) or "."
 # touched, so there is nothing to put back: the run reports that
 # nothing was changed, and nothing was.
 try:
-    write_owned(path, new_owned)
+    write_owned(path, new_owned, base_dir)
 except OSError as e:
     print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
     print("    [..] the settings were not changed", file=sys.stderr)

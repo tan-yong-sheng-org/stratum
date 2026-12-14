@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -18,11 +19,7 @@ func runSettingsConvergeRaw(t *testing.T, content string, declared string) (stri
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS="+declared)
@@ -111,11 +108,7 @@ func TestSettingsConvergeRefusesUnreadableSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
@@ -195,11 +188,7 @@ func TestSettingsConvergePreservesFileMode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
@@ -226,11 +215,7 @@ func TestSettingsConvergeLeavesNoTempFileOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	// The rename is what fails: the target is made un-renameable-over by
 	// replacing os.replace with a failing stub. The temp file has been
 	// created and holds the settings content at that point, so a script
@@ -288,7 +273,8 @@ func TestSettingsConvergeLeavesNoTempFileOnFailure(t *testing.T) {
 		// The ownership record is the record's own file, not a leftover
 		// temp file.
 		if e.Name() != "settings.json" && e.Name() != "settings-converge.py" &&
-			e.Name() != "runner.py" && e.Name() != ".stratum-owned-settings" {
+			e.Name() != "settings_owned.py" && e.Name() != "runner.py" &&
+			e.Name() != ".stratum-owned-settings" {
 			t.Errorf("a temp file was left behind: %s (output %s)", e.Name(), out)
 		}
 	}
@@ -306,11 +292,7 @@ func TestSettingsConvergePutsTheSettingsBackWhenTheRecordCannotBeWritten(t *test
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	// The ownership record's rename fails: the settings have been
 	// written by then.
 	runner := filepath.Join(dir, "runner.py")
@@ -347,104 +329,101 @@ func TestSettingsConvergePutsTheSettingsBackWhenTheRecordCannotBeWritten(t *test
 	}
 }
 
-// The settings that are put back must carry the mode they had. The
-// restore writes a new file and renames it over the settings, so
-// without an explicit chmod the mode is whatever the umask says: a
-// settings file that held a credential at 0600 would come back
-// readable by everyone while the run reported "nothing was changed".
+// The settings that are put back must carry the mode they had.
+//
+// The removal path rewrites settings.json with the operator's own value
+// and renames it into place. mkstemp creates 0600, so without an
+// explicit chmod the restored file's mode is the umask's: a settings
+// file that was 0644 would come back owner-only, and a credential file
+// that was 0600 would come back readable by everyone.
+//
+// The earlier version of this test injected a failure at the ownership
+// RECORD rename. The converge writes the record BEFORE the settings, so
+// that run died at the record write (exit 9) and never rewrote
+// settings.json at all - the mode it asserted was the mode of a file the
+// script never touched, and the test stayed green with the settings
+// write, its mode preservation or the credential rule removed.
+//
+// This version lets the writes SUCCEED, so the assertions are about the
+// file the script actually wrote.
 func TestSettingsConvergePutsTheSettingsBackWithTheirOwnMode(t *testing.T) {
 	for _, mode := range []os.FileMode{0o600, 0o640, 0o644} {
-		dir := t.TempDir()
-		settingsPath := filepath.Join(dir, "settings.json")
-		original := `{"defaultModelSelection":{"model":"operator-model"}}`
-		if err := os.WriteFile(settingsPath, []byte(original), mode); err != nil {
-			t.Fatal(err)
-		}
+		_, settingsPath, pyPath := t3RecordFixture(t, `{"defaultModelSelection":{"model":"operator-model"}}`)
 		if err := os.Chmod(settingsPath, mode); err != nil {
 			t.Fatal(err)
 		}
 
-		script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-		pyPath := filepath.Join(dir, "settings-converge.py")
-		if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-			t.Fatal(err)
+		out, code := t3RecordRun(t, pyPath, settingsPath,
+			`STRATUM_COMPONENT_SETTINGS={"defaultModelSelection":{"model":"gpt-5"}}`)
+		if code != 0 {
+			t.Fatalf("the converge failed with exit %d: %s", code, out)
 		}
-		runner := filepath.Join(dir, "runner.py")
-		stub := "import os,sys,runpy\n" +
-			"_replace = os.replace\n" +
-			"def boom(src, dst, *a, **kw):\n" +
-			"    if str(dst).endswith('.stratum-owned-settings'):\n" +
-			"        raise OSError(13, 'Permission denied')\n" +
-			"    return _replace(src, dst, *a, **kw)\n" +
-			"os.replace = boom\n" +
-			"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
-			"runpy.run_path(sys.argv[0], run_name='__main__')\n"
-		if err := os.WriteFile(runner, []byte(stub), 0o600); err != nil {
-			t.Fatal(err)
+		out, code = t3RecordRun(t, pyPath, settingsPath, "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+		if code != 0 {
+			t.Fatalf("the removal failed with exit %d: %s", code, out)
 		}
 
-		cmd := exec.Command("python3", runner, pyPath, settingsPath)
-		cmd.Env = append(os.Environ(),
-			"STRATUM_COMPONENT_SETTINGS="+`{"defaultModelSelection":{"model":"gpt-5"}}`)
-		out, runErr := cmd.CombinedOutput()
-		if runErr == nil {
-			t.Fatalf("the failed record write was reported as success: %s", out)
+		data, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			t.Fatal(err)
+		}
+		sel, _ := parsed["defaultModelSelection"].(map[string]any)
+		if sel == nil || sel["model"] != "operator-model" {
+			t.Fatalf("the operator's value was not put back: %s", data)
 		}
 		info, err := os.Stat(settingsPath)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := info.Mode().Perm(); got != mode {
-			t.Fatalf("the restored settings have mode %o, want %o: %s", got, mode, out)
+			t.Fatalf("the restored settings have mode %o, want %o", got, mode)
 		}
 	}
 }
 
-// A settings file that holds a credential must come back at 0600 even
-// if it was wide before: the restore may not make a token readable by
-// everyone.
+// A settings file that holds a CREDENTIAL must come back at 0600. The
+// operator's file may have been 0644 before stratum touched it; once it
+// holds a credential it must not be readable by everyone, and the
+// restore path writes a new file, so it has to apply that rule itself.
 func TestSettingsConvergePutsTheSettingsBackAt0600WhenTheyHoldACredential(t *testing.T) {
-	dir := t.TempDir()
-	settingsPath := filepath.Join(dir, "settings.json")
-	original := `{"textGenerators":{"g":{"apiKey":"tok"}},"defaultModelSelection":{"model":"operator-model"}}`
-	if err := os.WriteFile(settingsPath, []byte(original), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	_, settingsPath, pyPath := t3RecordFixture(t, `{"textGenerators":{"g":{"apiKey":"sk-OPERATOR-SECRET"}}}`)
 	if err := os.Chmod(settingsPath, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+	out, code := t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if code != 0 {
+		t.Fatalf("the converge failed with exit %d: %s", code, out)
+	}
+	// The operator widened the file after the converge. The removal
+	// writes the credential back, so the removal itself has to apply
+	// the credential rule: it cannot rely on the mode the converge
+	// happened to leave behind.
+	if err := os.Chmod(settingsPath, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runner := filepath.Join(dir, "runner.py")
-	stub := "import os,sys,runpy\n" +
-		"_replace = os.replace\n" +
-		"def boom(src, dst, *a, **kw):\n" +
-		"    if str(dst).endswith('.stratum-owned-settings'):\n" +
-		"        raise OSError(13, 'Permission denied')\n" +
-		"    return _replace(src, dst, *a, **kw)\n" +
-		"os.replace = boom\n" +
-		"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
-		"runpy.run_path(sys.argv[0], run_name='__main__')\n"
-	if err := os.WriteFile(runner, []byte(stub), 0o600); err != nil {
-		t.Fatal(err)
+	out, code = t3RecordRun(t, pyPath, settingsPath, "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	if code != 0 {
+		t.Fatalf("the removal failed with exit %d: %s", code, out)
 	}
 
-	cmd := exec.Command("python3", runner, pyPath, settingsPath)
-	cmd.Env = append(os.Environ(),
-		"STRATUM_COMPONENT_SETTINGS="+`{"defaultModelSelection":{"model":"gpt-5"}}`)
-	out, runErr := cmd.CombinedOutput()
-	if runErr == nil {
-		t.Fatalf("the failed record write was reported as success: %s", out)
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "sk-OPERATOR-SECRET") {
+		t.Fatalf("the operator's credential was not put back: %s", data)
 	}
 	info, err := os.Stat(settingsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("the restored settings have mode %o, want 0600: %s", got, out)
+		t.Fatalf("the restored credential settings have mode %o, want 0600", got)
 	}
 }
