@@ -70,6 +70,12 @@ func (r *BudgetReport) BudgetExceeded() bool {
 // A file that sits directly in an axis directory is not shipped - the kit
 // copies plugin directories, not loose axis files - so it is not measured.
 func Budget(source string) (*BudgetReport, error) {
+	// The source must exist and be a directory. Without this check a
+	// mistyped kit source yields an empty report and a zero exit, which
+	// silently disables the gate instead of failing it.
+	if st, err := os.Stat(source); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("kit source %s is not a directory", source)
+	}
 	rep := &BudgetReport{}
 
 	for _, axis := range Axes {
@@ -123,15 +129,27 @@ func budgetWalk(rep *BudgetReport, dir, prefix string) error {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
 		if isGeneratedArtefact(d.Name()) {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
 			return err
+		}
+		// A symlink is copied by the kit as the file it points at, so the
+		// bytes that reach the host are the target's, not the link's.
+		// Measuring the link itself would miss an oversize file.
+		if info.Mode()&fs.ModeSymlink != 0 {
+			target, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
+			info = target
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+		} else if !info.Mode().IsRegular() {
+			return nil
 		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {

@@ -138,6 +138,70 @@ func TestFormatBudgetNamesTheOffendingFile(t *testing.T) {
 	}
 }
 
+// TestBudgetFailsOnAMissingSource keeps a mistyped kit source from
+// silently disabling the gate. An empty report with a zero exit looks
+// like a clean budget.
+func TestBudgetFailsOnAMissingSource(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := Budget(src); err == nil {
+		t.Error("Budget must fail when the kit source is missing")
+	}
+}
+
+// TestBudgetFailsWhenTheSourceIsAFile keeps a kit source that is a file
+// rather than a directory from being read as an empty kit.
+func TestBudgetFailsWhenTheSourceIsAFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "kit")
+	if err := os.WriteFile(path, []byte("not a kit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Budget(path); err == nil {
+		t.Error("Budget must fail when the kit source is not a directory")
+	}
+}
+
+// TestBudgetMeasuresASymlinkedFile makes sure a symlink cannot carry an
+// oversize file past the gate. The kit copies the target's bytes, so
+// the target's size is what must be measured.
+func TestBudgetMeasuresASymlinkedFile(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/install.sh", "#!/bin/sh\n")
+
+	// The target is deliberately large; the link itself is tiny.
+	target := filepath.Join(src, "components", "pi", "big.sh")
+	if err := os.WriteFile(target, []byte(strings.Repeat("x", 5000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.sh")
+	if err := os.WriteFile(outside, []byte(strings.Repeat("x", 5000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, target); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	rep, err := Budget(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, f := range rep.Files {
+		if strings.HasSuffix(f.Path, "big.sh") {
+			found = true
+			if f.Bytes != 5000 {
+				t.Errorf("symlinked file measured %d bytes, want the target's 5000", f.Bytes)
+			}
+		}
+	}
+	if !found {
+		t.Error("the symlinked file was not measured at all")
+	}
+}
+
 // TestBudgetIgnoresGeneratedBytecode keeps build output out of the
 // budget. Python writes a compiled copy of every module it imports next
 // to the module, so a plugin directory can carry a __pycache__ that
