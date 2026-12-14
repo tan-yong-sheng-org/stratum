@@ -116,6 +116,9 @@ func TestTeardownRemovesUnchangedMachineEnv(t *testing.T) {
 // TestTeardownKeepsEditedMachineEnv is the safety property that matters
 // most: an operator edit must survive.
 func TestTeardownKeepsEditedMachineEnv(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root is refused as the reference principal")
+	}
 	home, sum := writeHome(t, "export TOKEN=abc\n")
 	edited := filepath.Join(home, ".config", "stratum", "machine.env")
 	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
@@ -142,6 +145,9 @@ func TestTeardownKeepsEditedMachineEnv(t *testing.T) {
 // The planted tool reports the RECEIPT's digest, so a teardown that used it
 // would delete an edited machine.env.
 func TestTeardownUsesNoPathFallback(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root is refused as the reference principal")
+	}
 	home, sum := writeHome(t, "export TOKEN=abc\n")
 	edited := filepath.Join(home, ".config", "stratum", "machine.env")
 	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
@@ -162,6 +168,9 @@ func TestTeardownUsesNoPathFallback(t *testing.T) {
 // rule must not consult PATH for anything the decision depends on, so the
 // verdict must be the same as with honest helpers.
 func TestTeardownIgnoresLyingHelpers(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root is refused as the reference principal")
+	}
 	home, sum := writeHome(t, "export TOKEN=abc\n")
 	edited := filepath.Join(home, ".config", "stratum", "machine.env")
 	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
@@ -193,6 +202,9 @@ func TestTeardownIgnoresLyingHelpers(t *testing.T) {
 // is the hostile case: the teardown's own decision to leave the file alone
 // must not be overridable by a program on PATH.
 func TestTeardownIgnoresALyingRm(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root is refused as the reference principal")
+	}
 	home, sum := writeHome(t, "export TOKEN=abc\n")
 	edited := filepath.Join(home, ".config", "stratum", "machine.env")
 	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
@@ -217,17 +229,19 @@ func TestTeardownIgnoresALyingRm(t *testing.T) {
 
 // TestTeardownUsesThePinnedRm is the discriminating test for the pinned rm.
 // In the branch where the profile held only the canonical line, the
-// teardown removes its temp file, so rm IS called. The planted rm records
-// that it was called; the real rm is used instead, so it never is.
+// rewrite is an EMPTY profile, so the temp file is moved over the
+// profile rather than removed. rm IS still called, to remove the
+// receipt. The planted rm records that it was called; the real rm is
+// used instead, so it never is.
 func TestTeardownUsesThePinnedRm(t *testing.T) {
 	home, sum := writeHome(t, "export TOKEN=abc\n")
 	// Remove machine.env so the teardown takes the "no machine.env"
-	// branch, which is the one that cleans up the profile temp file.
+	// branch, which is the one that rewrites the profile.
 	if err := os.Remove(filepath.Join(home, ".config", "stratum", "machine.env")); err != nil {
 		t.Fatal(err)
 	}
 	// The profile holds only the canonical line, so grep -vxF selects
-	// nothing and the teardown removes the temp file it wrote.
+	// nothing and the rewrite leaves the profile empty.
 	prof := filepath.Join(home, ".profile")
 	if err := os.WriteFile(prof, []byte(kitEnvProfileLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)

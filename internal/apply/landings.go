@@ -191,15 +191,29 @@ func kitTeardownScript(r kitReceipt) (string, error) {
 		profileEdit := ""
 		if e.ProfileLine != "" && !strings.Contains(e.ProfileLine, "'") {
 			q := shellQuote(e.ProfileLine)
-			// grep -v exits 1 when it selects no line, which happens when
+			// grep -v exits 1 when it selects NO line, which happens when
 			// the profile held only the canonical line. The old
 			// `grep ... && mv ...` chain then never moved the temp file and
 			// left the canonical line in place. Branch on the status
 			// instead: either the rewrite happened or it did not.
+			//
+			// But status 1 is NOT an error here. It means the profile
+			// held nothing but the canonical line, so the correct
+			// rewrite is an EMPTY profile, and the empty temp file is
+			// exactly that rewrite. Deleting it and leaving the
+			// canonical line behind would keep a landing that the
+			// teardown decided to remove, and the receipt would go
+			// with it: the landing is orphaned.
+			//
+			// So status 0 and status 1 both move the temp file over the
+			// profile, and only status 2 (a real error) refuses.
 			profileEdit = "if [ -f \"$HOME/" + e.Profile + "\" ] && \"$stratum_grep\" -qxF -- " + q + " \"$HOME/" + e.Profile + "\"; then " +
-				"if \"$stratum_grep\" -vxF -- " + q + " \"$HOME/" + e.Profile + "\" > \"$HOME/" + e.Profile + ".stratum.tmp\"; then " +
+				"\"$stratum_grep\" -vxF -- " + q + " \"$HOME/" + e.Profile + "\" > \"$HOME/" + e.Profile + ".stratum.tmp\"; " +
+				"stratum_grep_status=$?; " +
+				"if [ \"$stratum_grep_status\" -le 1 ]; then " +
 				"\"$stratum_mv\" \"$HOME/" + e.Profile + ".stratum.tmp\" \"$HOME/" + e.Profile + "\"; " +
-				"else \"$stratum_rm\" -f \"$HOME/" + e.Profile + ".stratum.tmp\"; fi; fi; "
+				"else \"$stratum_rm\" -f \"$HOME/" + e.Profile + ".stratum.tmp\"; " +
+				"echo 'cannot rewrite the profile' >&2; exit 1; fi; fi; "
 		}
 		envPath := `"$HOME/` + e.Path + `"`
 		receiptPath := `"$HOME/` + kitLandingDir + "/" + kitReceiptName + `"`
