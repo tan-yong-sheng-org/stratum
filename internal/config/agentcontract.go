@@ -340,16 +340,73 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 	return problems
 }
 
+// AgentConfigPathKey canonicalizes a declared agent config path so that two
+// spellings of the same path compare equal: a relative declaration
+// resolves against the agent's config dir, and the ~ and $HOME spellings
+// of the home directory collapse to one form.
+//
+// This is the ONE key for a declared path. The manifest validator and the
+// drift probe must agree on it: if they disagree, a path declared both
+// portable and machine-local can pass validation and then be dropped by
+// the probe, and the fleet would read clean for a path that is never
+// hashed. An empty declaration has no key.
+func AgentConfigPathKey(a *AgentContract, p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = agentRemotePath(a, p)
+	for _, prefix := range []string{"~/", "$HOME/"} {
+		if strings.HasPrefix(p, prefix) {
+			p = "$HOME/" + strings.TrimPrefix(p, prefix)
+			break
+		}
+	}
+	if p == "~" || p == "$HOME" {
+		p = "$HOME"
+	}
+	return normalizeAgentPath(p)
+}
+
+// agentRemotePath resolves a declared path against the agent's config dir
+// when it is relative, leaving ~ and $HOME forms alone for the shell to
+// expand.
+func agentRemotePath(a *AgentContract, p string) string {
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "~/") || p == "~" ||
+		strings.HasPrefix(p, "$") {
+		return p
+	}
+	return filepath.Join(a.ConfigDir, p)
+}
+
+// normalizeAgentPath makes two spellings of the same declared path compare
+// equal: "skills" and "skills/", "~/.pi/agent/skills" and its clean form.
+func normalizeAgentPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Clean(strings.TrimSuffix(p, "/")))
+}
+
 // validateAgentConfigPaths checks the two agent config path lists. They are
 // interpolated into a shell script that runs on every machine, so an empty
 // entry, a .. segment, or a path declared in both lists is a manifest bug
 // and is reported here rather than at probe time.
+//
+// The two lists are keyed by the SAME canonical key the drift probe uses
+// (AgentConfigPathKey). Keying them by their raw spelling would let a
+// manifest declare "config.json" as portable and "~/.pi/agent/config.json"
+// as machine-local: validation would see two different paths and pass,
+// while the probe would resolve both to one and silently drop the portable
+// entry. The path would then never be hashed and never reported, and the
+// fleet would read clean.
 func validateAgentConfigPaths(at string, a *AgentContract) []Problem {
 	var problems []Problem
-	portable := make(map[string]bool, len(a.PortablePaths))
-	local := make(map[string]bool, len(a.MachineLocalPaths))
+	portable := make(map[string]string, len(a.PortablePaths))
+	local := make(map[string]string, len(a.MachineLocalPaths))
 
-	declare := func(kind string, paths []string, into map[string]bool) {
+	declare := func(kind string, paths []string, into map[string]string) {
 		for _, raw := range paths {
 			p := strings.TrimSpace(raw)
 			if p == "" {
@@ -364,16 +421,22 @@ func validateAgentConfigPaths(at string, a *AgentContract) []Problem {
 					break
 				}
 			}
-			into[filepath.ToSlash(filepath.Clean(strings.TrimSuffix(p, "/")))] = true
+			key := AgentConfigPathKey(a, p)
+			if key == "" {
+				continue
+			}
+			if _, ok := into[key]; !ok {
+				into[key] = p
+			}
 		}
 	}
 	declare("portable_paths", a.PortablePaths, portable)
 	declare("machine_local_paths", a.MachineLocalPaths, local)
 
-	for p := range portable {
-		if local[p] {
+	for key, declared := range portable {
+		if other, ok := local[key]; ok {
 			problems = append(problems, Problem{at,
-				fmt.Sprintf("agent path %q is declared both portable and machine-local", p)})
+				fmt.Sprintf("agent path %q is declared both portable and machine-local (as %q)", declared, other)})
 		}
 	}
 	return problems

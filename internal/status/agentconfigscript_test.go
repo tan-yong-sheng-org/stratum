@@ -159,33 +159,41 @@ func TestAgentConfigHashFailures(t *testing.T) {
 }
 
 // TestAgentConfigHashScriptReportsHashFailure: a path that exists but
-// cannot be read must print the ERROR sentinel, not an empty hash, so the
+// cannot be hashed must print the ERROR sentinel, not an empty hash, so the
 // parser can tell it apart from MISSING.
+//
+// The failure is injected with a sha256sum stub on the PATH rather than
+// with a mode-000 file. A mode-000 file is unreadable for uid 1000 but
+// perfectly readable for root, so a fixture built that way has to skip
+// under root - and root is where the container runners are, which is
+// exactly where the failure path most needs exercising.
 func TestAgentConfigHashScriptReportsHashFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read mode-000 files")
-	}
 	home := t.TempDir()
 	agentDir := filepath.Join(home, ".pi", "agent")
-	skillsDir := filepath.Join(agentDir, "skills")
-	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(agentDir, "config.json")
-	if err := os.WriteFile(configPath, []byte("{}"), 0o000); err != nil {
+	// Both paths are plain files with ordinary permissions, so the only
+	// thing that can make them fail to hash is the stub.
+	for _, name := range []string{"config.json", "skills"} {
+		if err := os.WriteFile(filepath.Join(agentDir, name), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A digest tool that always fails, ahead of the real one on the PATH.
+	binDir := filepath.Join(home, "fakebin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(skillsDir, 0o000); err != nil {
+	stub := filepath.Join(binDir, "sha256sum")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 'sha256sum: cannot read' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		os.Chmod(configPath, 0o644)
-		os.Chmod(skillsDir, 0o755)
-	}()
 
 	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"config.json", "skills"}}
 	script := agentConfigHashScript(agent)
 	cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
+	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("script failed: %v\n%s", err, out)

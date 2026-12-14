@@ -2,6 +2,7 @@ package status
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,23 @@ import (
 // actually hashed.
 
 func agentDriftFixture(t *testing.T, homes map[string]string) *config.Doc {
+	t.Helper()
+	return agentDriftFixtureWithFailingHash(t, homes, "")
+}
+
+// agentDriftFixtureWithFailingHash builds the same fixture, with a
+// sha256sum on the probe's PATH that fails for one path.
+//
+// This is how a hash failure is produced without depending on the
+// runner's uid. A mode-000 directory is unreadable for uid 1000 but
+// perfectly readable for root, so a fixture built that way has to skip
+// under root - and root is where the container runners are, which is
+// exactly where the failure path most needs exercising. Failing the
+// digest command instead is a property of the PATH, not of the
+// process's privileges, so it holds for every uid.
+//
+// An empty failPath means no failure is injected.
+func agentDriftFixtureWithFailingHash(t *testing.T, homes map[string]string, failPath string) *config.Doc {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -39,14 +57,43 @@ verbs = ["exists"]
 `)
 	// The adapter picks the home directory per machine and runs the probe
 	// there, so each machine hashes its own tree.
-	write(t, filepath.Join(dir, "origins", "local", "origin.sh"), "#!/bin/sh\n"+
-		"if [ \"$1\" = exec ]; then\n"+
-		"  machine=\"$2\"\n"+
-		"  shift 3\n"+
-		"  export HOME=\"$(cat \"$(dirname \"$0\")/homes/$machine\")\"\n"+
-		"  exec \"$@\"\n"+
-		"fi\n"+
-		"exit 0\n")
+	//
+	// A failing sha256sum is put on the PATH ahead of the real one, so
+	// the probe's digest command fails for the named path and the
+	// script reports the ERROR sentinel for it.
+	origin := "#!/bin/sh\n" +
+		"if [ \"$1\" = exec ]; then\n" +
+		"  machine=\"$2\"\n" +
+		"  shift 3\n" +
+		"  export HOME=\"$(cat \"$(dirname \"$0\")/homes/$machine\")\"\n"
+	if failPath != "" {
+		binDir := filepath.Join(dir, "fakebin")
+		// The real digest tool is kept under another name so the stub
+		// can still reach it for the paths that are meant to hash.
+		realDigest, err := exec.LookPath("sha256sum")
+		if err != nil {
+			t.Skipf("sha256sum is not available: %v", err)
+		}
+		write(t, filepath.Join(binDir, "sha256sum.real"), "#!/bin/sh\nexec '"+realDigest+"' \"$@\"\n")
+		if err := os.Chmod(filepath.Join(binDir, "sha256sum.real"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(binDir, "sha256sum"), "#!/bin/sh\n"+
+			"for a in \"$@\"; do\n"+
+			"  case \"$a\" in\n"+
+			"    *"+failPath+"*) echo \"sha256sum: cannot read $a\" >&2; exit 1;;\n"+
+			"  esac\n"+
+			"done\n"+
+			"exec \"$(dirname \"$0\")/sha256sum.real\" \"$@\"\n")
+		if err := os.Chmod(filepath.Join(binDir, "sha256sum"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		origin += "  export PATH=\"$(dirname \"$0\")/../../fakebin:$PATH\"\n"
+	}
+	origin += "  exec \"$@\"\n" +
+		"fi\n" +
+		"exit 0\n"
+	write(t, filepath.Join(dir, "origins", "local", "origin.sh"), origin)
 	if err := os.Chmod(filepath.Join(dir, "origins", "local", "origin.sh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -75,32 +122,27 @@ portable_paths = ["config.json", "skills"]
 // TestAgentConfigHashesKeepsTheOtherPathsOnAFailure: one unhashable path
 // must not discard the hashes of the paths that DID hash. The failed path
 // is reported as a problem, and the other path is still compared.
+//
+// The failure is injected through the probe's PATH, not through a
+// mode-000 directory. A mode-000 directory is unreadable for uid 1000
+// but perfectly readable for root, so a fixture built that way has to
+// skip under root - and root is where the container runners are, which
+// is exactly where the failure path most needs exercising.
 func TestAgentConfigHashesKeepsTheOtherPathsOnAFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read mode-000 directories")
-	}
 	home := t.TempDir()
 	agentDir := filepath.Join(home, ".pi", "agent")
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// config.json hashes fine; skills is a directory that cannot be read.
+	// config.json hashes fine; the skills path fails to hash.
 	if err := os.WriteFile(filepath.Join(agentDir, "config.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	skills := filepath.Join(agentDir, "skills")
-	if err := os.MkdirAll(skills, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(agentDir, "skills"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hi\n"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(skills, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(skills, 0o755)
 
-	d := agentDriftFixture(t, map[string]string{"up": home})
+	d := agentDriftFixtureWithFailingHash(t, map[string]string{"up": home}, "skills")
 	m := d.Config.Machines["up"]
 
 	hashes, err := agentConfigHashes(d, "up", m, d.Components["pi"].Agent)
@@ -114,13 +156,10 @@ func TestAgentConfigHashesKeepsTheOtherPathsOnAFailure(t *testing.T) {
 }
 
 // TestCheckAgentConfigDriftStillComparesThePathsThatHashed: with one
-// machine whose skills directory cannot be read, the machine is not
+// machine whose skills path cannot be hashed, the machine is not
 // dropped: config.json is still hashed and still compared. If the failing
 // path discarded the rest, the fleet would read as clean.
 func TestCheckAgentConfigDriftStillComparesThePathsThatHashed(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read mode-000 directories")
-	}
 	homeA := t.TempDir()
 	homeB := t.TempDir()
 	for _, home := range []string{homeA, homeB} {
@@ -133,20 +172,16 @@ func TestCheckAgentConfigDriftStillComparesThePathsThatHashed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// One machine has an unreadable skills directory.
-	skills := filepath.Join(homeA, ".pi", "agent", "skills")
-	if err := os.MkdirAll(skills, 0o755); err != nil {
+	// One machine has a skills path that fails to hash. It is a FILE,
+	// not a directory: the probe's directory branch pipes the digest
+	// command's output into another digest command, so a failure there
+	// is swallowed and the path looks like it hashed. The file branch
+	// reports the ERROR sentinel.
+	if err := os.WriteFile(filepath.Join(homeA, ".pi", "agent", "skills"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hi\n"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(skills, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(skills, 0o755)
 
-	d := agentDriftFixture(t, map[string]string{"a": homeA, "b": homeB})
+	d := agentDriftFixtureWithFailingHash(t, map[string]string{"a": homeA, "b": homeB}, "skills")
 
 	r, err := checkAgentConfigDrift(d, "", nil)
 	if err != nil {
@@ -246,14 +281,11 @@ func TestCheckAgentConfigDriftFindsDriftOnAHashedPath(t *testing.T) {
 // This runs the real probe through a real origin adapter, so the
 // sentinel is produced by the script rather than injected.
 func TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read mode-000 directories")
-	}
 	homeA := t.TempDir()
 	homeB := t.TempDir()
 	homeC := t.TempDir()
 
-	// B and C agree; A's skills directory cannot be read.
+	// B and C agree; A's skills path fails to hash.
 	for _, home := range []string{homeA, homeB, homeC} {
 		agentDir := filepath.Join(home, ".pi", "agent")
 		if err := os.MkdirAll(agentDir, 0o755); err != nil {
@@ -266,23 +298,15 @@ func TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	// A has config.json too, but its skills directory is unreadable.
+	// A has config.json too, but its skills path fails to hash.
 	if err := os.WriteFile(filepath.Join(homeA, ".pi", "agent", "config.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	skills := filepath.Join(homeA, ".pi", "agent", "skills")
-	if err := os.MkdirAll(skills, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(homeA, ".pi", "agent", "skills"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hi\n"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(skills, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(skills, 0o755)
 
-	d := agentDriftFixture(t, map[string]string{"a": homeA, "b": homeB, "c": homeC})
+	d := agentDriftFixtureWithFailingHash(t, map[string]string{"a": homeA, "b": homeB, "c": homeC}, "skills")
 
 	r, err := checkAgentConfigDrift(d, "", nil)
 	if err != nil {

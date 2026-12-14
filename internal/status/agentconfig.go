@@ -18,7 +18,6 @@ package status
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -145,32 +144,14 @@ func agentConfigPortablePaths(agent *config.AgentContract) []string {
 // paths resolve against the agent's config dir, and the ~ and $HOME
 // spellings of the home directory collapse to one form. An empty
 // declaration has no key.
+//
+// It is the config package's AgentConfigPathKey, not a second
+// implementation: the manifest validator has to canonicalize the two
+// path lists exactly the way the probe does, or a path declared both
+// portable and machine-local can pass validation and then be dropped
+// here, and the fleet would read clean for a path that is never hashed.
 func agentConfigPathKey(agent *config.AgentContract, p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return ""
-	}
-	p = agentRemotePath(agent, p)
-	for _, prefix := range []string{"~/", "$HOME/"} {
-		if strings.HasPrefix(p, prefix) {
-			p = "$HOME/" + strings.TrimPrefix(p, prefix)
-			break
-		}
-	}
-	if p == "~" || p == "$HOME" {
-		p = "$HOME"
-	}
-	return normalizeAgentPath(p)
-}
-
-// normalizeAgentPath makes two spellings of the same declared path compare
-// equal: "skills" and "skills/", "~/.pi/agent/skills" and its clean form.
-func normalizeAgentPath(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return ""
-	}
-	return filepath.ToSlash(filepath.Clean(strings.TrimSuffix(p, "/")))
+	return config.AgentConfigPathKey(agent, p)
 }
 
 // agentConfigHashScript builds the remote shell script that hashes one
@@ -213,18 +194,7 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 	return script.String()
 }
 
-// agentRemotePath resolves a declared path against the agent's config dir
-// when it is relative, leaving ~ and $HOME forms alone for the shell to
-// expand.
-func agentRemotePath(agent *config.AgentContract, p string) string {
-	if filepath.IsAbs(p) || strings.HasPrefix(p, "~/") || p == "~" ||
-		strings.HasPrefix(p, "$") {
-		return p
-	}
-	return filepath.Join(agent.ConfigDir, p)
-}
-
-// remotePathExpr renders a path for the remote shell: a leading ~ or $HOME
+// agentRemotePath renders a path for the remote shell: a leading ~ or $HOME
 // stays expandable, everything else is single-quoted.
 func remotePathExpr(p string) string {
 	rest := p
