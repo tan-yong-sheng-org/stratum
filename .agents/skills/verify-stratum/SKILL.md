@@ -133,6 +133,9 @@ process group whose id is its own, and never the id `0`, which to
 
 Both checks are bounded, because each source of the real harness runs a
 `go build` and a cold build cache can take several seconds per source.
+The harness reuses a cached binary when every `.go` file, `go.mod`,
+`go.sum` and the toolchain are unchanged, so a normal pass builds once
+and reuses it; a changed source always rebuilds.
 The bounds are 45 seconds for the single-source check and 60 seconds
 for the re-source check (`SOURCE_BOUND` and `RESOURCE_BOUND` override
 them). The bound alone does not decide the verdict: the child writes a

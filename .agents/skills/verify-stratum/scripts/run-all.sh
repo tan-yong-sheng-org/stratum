@@ -16,6 +16,7 @@ FEATURES=(
   origin-verbs
   probe
   probe-portability
+  build-cache
 )
 
 overall=0

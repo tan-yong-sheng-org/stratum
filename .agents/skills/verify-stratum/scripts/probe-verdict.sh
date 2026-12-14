@@ -223,6 +223,7 @@ if [ "$leaked" -eq 1 ]; then
     printf 'INCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n' >&2
   fi
   printf '\nLEAK DETECTED: sourcing the harness changed the caller shell\n'
+  printf '\nLEAK DETECTED: sourcing the harness changed the caller shell\n' >&2
   exit 1
 fi
 

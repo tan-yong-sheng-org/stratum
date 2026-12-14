@@ -30,6 +30,14 @@ HARNESS="$SCRIPT_DIR/harness.sh"
 FIXTURE_HANG_AT_EXIT="$SCRIPT_DIR/probe-fixture-hang-at-exit.sh"
 FIXTURE_ABORT="$SCRIPT_DIR/probe-fixture-abort.sh"
 
+# FIXTURE_NOUNSET and FIXTURE_PIPEFAIL turn one shell option on while
+# they are being sourced, and change nothing else. Each one exists to
+# drive exactly one LEAK branch of the verdict, so the nounset and the
+# pipefail branches are exercised by a real leak and not merely
+# present in the source.
+FIXTURE_NOUNSET="$SCRIPT_DIR/probe-fixture-nounset.sh"
+FIXTURE_PIPEFAIL="$SCRIPT_DIR/probe-fixture-pipefail.sh"
+
 # The check child that goes with the probe under test.
 #
 # The child is part of the probe: it is the thing that reports the

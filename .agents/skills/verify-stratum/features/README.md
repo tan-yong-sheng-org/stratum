@@ -21,7 +21,10 @@ to rewrite.
 
 - `go` on `PATH` and the repo checkout under test.
 - `scripts/harness.sh` builds the binary from the working tree, so the
-  evidence describes the code as it is now, not a stale build.
+  evidence describes the code as it is now, not a stale build. The
+  build goes through `scripts/build-stratum.sh`, which reuses a cached
+  binary only when every `.go` file, `go.mod`, `go.sum` and the
+  toolchain are unchanged. A changed source always rebuilds.
 - The fixture fleet config has one machine (`testbox`) on the `local`
   origin, with one component (`marker`) whose install script writes a
   file. The file is the observable side effect.

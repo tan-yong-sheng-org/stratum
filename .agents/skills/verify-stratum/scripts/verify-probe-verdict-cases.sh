@@ -53,3 +53,43 @@ check_no_grep 'an aborting harness is NOT also reported as a post-source failure
   'LEAK: the shell was aborted by a failing command after sourcing' \
   "$WORK/abort.out" "output was: $(tail -5 "$WORK/abort.out")"
 check 'an aborting harness exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"
+
+# ---------------------------------------------------------------------------
+# Case 11: a harness that turns on NOUNSET while being sourced must be
+# reported as a nounset leak.
+#
+# The child turns nounset OFF before it sources anything, so the only
+# way the child can report "NOUNSET ON" is a harness that turned it on.
+# Without a fixture that really does that, the nounset branch of the
+# verdict is dead code: deleting it leaves the suite green.
+# ---------------------------------------------------------------------------
+printf '\n=== a harness that turns on nounset is reported as a nounset leak\n'
+run_probe "$WORK/nounset.out" "$PROBE" "$FIXTURE_NOUNSET"
+status=$?
+check_grep 'a nounset leak is reported as a nounset leak' \
+  '^LEAK: the harness turned on nounset in the caller shell$' \
+  "$WORK/nounset.out" "output was: $(tail -8 "$WORK/nounset.out")"
+check_grep 'a nounset leak is reported on stderr too' \
+  '^LEAK DETECTED: sourcing the harness changed the caller shell$' \
+  "$WORK/nounset.out.err" "stderr was: $(tail -8 "$WORK/nounset.out.err")"
+check 'a nounset leak exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"
+
+# ---------------------------------------------------------------------------
+# Case 12: a harness that turns on PIPEFAIL while being sourced must be
+# reported as a pipefail leak.
+#
+# The child's shell starts with pipefail OFF, so the probe sees a CHANGE
+# and not a state the child was in already. Without a fixture that
+# really turns pipefail on, the pipefail branch of the verdict is dead
+# code: deleting it leaves the suite green.
+# ---------------------------------------------------------------------------
+printf '\n=== a harness that turns on pipefail is reported as a pipefail leak\n'
+run_probe "$WORK/pipefail.out" "$PROBE" "$FIXTURE_PIPEFAIL"
+status=$?
+check_grep 'a pipefail leak is reported as a pipefail leak' \
+  '^LEAK: the harness changed pipefail in the caller shell$' \
+  "$WORK/pipefail.out" "output was: $(tail -8 "$WORK/pipefail.out")"
+check_grep 'a pipefail leak is reported on stderr too' \
+  '^LEAK DETECTED: sourcing the harness changed the caller shell$' \
+  "$WORK/pipefail.out.err" "stderr was: $(tail -8 "$WORK/pipefail.out.err")"
+check 'a pipefail leak exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"

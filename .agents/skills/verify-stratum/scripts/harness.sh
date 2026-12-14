@@ -130,11 +130,13 @@ mkdir -p "$EVIDENCE_DIR/$RUN_ID" "$FIXTURE_HOME" "$MARKER_DIR" \
   || { harness_fail "cannot create the evidence and fixture directories"; return 1 2>/dev/null || exit 1; }
 export EVIDENCE_DIR="$EVIDENCE_DIR/$RUN_ID"
 
-# The binary under test. Built fresh so the evidence describes the working
-# tree, not a stale binary.
+# The binary under test. Built from the working tree, so the evidence
+# describes the working tree, not a stale binary. The build goes through
+# build-stratum.sh, which reuses a build only when every .go file,
+# go.mod, go.sum and the toolchain are unchanged: a source change
+# rebuilds, an unchanged tree does not.
 export STRATUM_BIN="$RUN_DIR/stratum"
-printf 'building stratum from %s\n' "$STRATUM_REPO"
-if ! ( cd "$STRATUM_REPO" && go build -o "$STRATUM_BIN" ./cmd/stratum ); then
+if ! "$SCRIPT_DIR/build-stratum.sh" "$STRATUM_REPO" "$STRATUM_BIN"; then
   harness_fail "the build failed, so there is no binary to drive"
   return 1 2>/dev/null || exit 1
 fi
