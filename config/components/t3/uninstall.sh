@@ -199,3 +199,47 @@ if [ -f "$RECORD" ]; then
     echo "    [OK] removed the permission mode and its ownership record"
   fi
 fi
+
+# The fleet settings keys go too. settings-converge.py wrote them and
+# recorded what it wrote in a sidecar next to the settings file, so the
+# removal path knows which values are stratum's and which are the
+# operator's.
+#
+# The same rule as the permission mode applies: a key is taken back only
+# when settings.json still holds the value the record names. A value the
+# operator changed since is theirs and stays, and the record is kept so
+# a later uninstall can still remove it.
+#
+# The removal is done by settings-converge.py itself, which owns the
+# semantics. It is given the settings path, so it looks in the same
+# place the install wrote.
+FLEET_SETTINGS="$SETTINGS_DIR/settings.json"
+FLEET_RECORD="$SETTINGS_DIR/.stratum-owned-settings"
+if [ -f "$FLEET_RECORD" ]; then
+  fleet_removed=0
+  if [ -f "$(dirname "$0")/settings-converge.py" ]; then
+    if STRATUM_COMPONENT_SETTINGS_UNSET=1 \
+         python3 "$(dirname "$0")/settings-converge.py" "$FLEET_SETTINGS"; then
+      fleet_removed=1
+    fi
+  fi
+  # The KEY decides, not the exit status. The removal path clears the
+  # record itself when it takes the keys back, so the record is only
+  # still there after a run that did NOT remove them: a failed write, or
+  # a value the operator now owns.
+  #
+  # Dropping the record then would leave the fleet keys in settings.json
+  # with no record of who wrote them, so the next install overwrites the
+  # operator's value as if stratum still owned it, and a later removal
+  # treats the operator's value as stratum's and deletes it. The record
+  # is kept instead.
+  if [ -f "$FLEET_RECORD" ]; then
+    if [ "$fleet_removed" -eq 1 ]; then
+      echo "    [..] left the fleet settings in settings.json; they are not the value stratum set"
+    else
+      echo "    [WARN] could not remove the fleet settings; their ownership record was kept so they can still be removed" >&2
+    fi
+  else
+    echo "    [OK] removed the fleet settings stratum set and its ownership record"
+  fi
+fi
