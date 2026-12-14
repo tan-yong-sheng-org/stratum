@@ -76,6 +76,9 @@ portable_paths = ["config.json", "skills"]
 // must not discard the hashes of the paths that DID hash. The failed path
 // is reported as a problem, and the other path is still compared.
 func TestAgentConfigHashesKeepsTheOtherPathsOnAFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode-000 directories")
+	}
 	home := t.TempDir()
 	agentDir := filepath.Join(home, ".pi", "agent")
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
@@ -115,6 +118,9 @@ func TestAgentConfigHashesKeepsTheOtherPathsOnAFailure(t *testing.T) {
 // dropped: config.json is still hashed and still compared. If the failing
 // path discarded the rest, the fleet would read as clean.
 func TestCheckAgentConfigDriftStillComparesThePathsThatHashed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode-000 directories")
+	}
 	homeA := t.TempDir()
 	homeB := t.TempDir()
 	for _, home := range []string{homeA, homeB} {
@@ -196,10 +202,36 @@ func TestCheckAgentConfigDriftFindsDriftOnAHashedPath(t *testing.T) {
 		t.Fatalf("the differing files were not reported as drift: %+v", r.Findings)
 	}
 	// It is a real hash comparison, not two missing files.
+	//
+	// Neither machine in this fixture has a skills directory, so the two
+	// skills MISSING findings alone would make r.Drifted() true. The
+	// count and the per-finding assertions below are what prove the
+	// hashed config.json was actually compared: a regression that stops
+	// comparing hashed content - agentConfigHashes dropping every digest,
+	// or a machine leaving the group - leaves both of them green.
+	if len(r.Findings) != 4 {
+		t.Fatalf("findings = %d, want 4: %+v", len(r.Findings), r.Findings)
+	}
+	configFindings := 0
 	for _, f := range r.Findings {
-		if f.Path == "$HOME/.pi/agent/config.json" && f.State != AgentConfigDrift {
+		if f.Path != "$HOME/.pi/agent/config.json" {
+			continue
+		}
+		configFindings++
+		if f.State != AgentConfigDrift {
 			t.Fatalf("config.json = %q, want %q: %+v", f.State, AgentConfigDrift, r.Findings)
 		}
+		// Two machines that differ have no majority, so there is no fleet
+		// source to converge on.
+		if f.Reference != "" {
+			t.Fatalf("config.json reference = %q, want none: %+v", f.Reference, r.Findings)
+		}
+		if f.Hash == "" {
+			t.Fatalf("config.json has no hash, so it was not compared: %+v", r.Findings)
+		}
+	}
+	if configFindings != 2 {
+		t.Fatalf("config.json findings = %d, want 2: %+v", configFindings, r.Findings)
 	}
 }
 
@@ -214,6 +246,9 @@ func TestCheckAgentConfigDriftFindsDriftOnAHashedPath(t *testing.T) {
 // This runs the real probe through a real origin adapter, so the
 // sentinel is produced by the script rather than injected.
 func TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode-000 directories")
+	}
 	homeA := t.TempDir()
 	homeB := t.TempDir()
 	homeC := t.TempDir()
