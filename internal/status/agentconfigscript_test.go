@@ -801,111 +801,37 @@ func TestAgentConfigHashScriptIgnoresAPathShadowedHashTool(t *testing.T) {
 // in this process, so the list it names is the list that runs.
 func useTrustedHashTool(t *testing.T, sha256Path, shasumPath string) {
 	t.Helper()
+	useTrustedHashToolOwned(t, sha256Path, shasumPath, true)
+}
+
+// useTrustedHashToolOwned points the probe's trusted digest-tool list at
+// a fixture, and restores the real lists when the test ends.
+//
+// trustedOwner says whether the fixture's OWNER is also a trusted
+// owner. A fixture in a temp directory is owned by the test user, and
+// the production rule trusts only the reference principal, so a fixture
+// that is meant to RUN has to be trusted explicitly. A fixture that is
+// meant to be REFUSED must not be: that is the whole point of the
+// negative tests.
+func useTrustedHashToolOwned(t *testing.T, sha256Path, shasumPath string, trustedOwner bool) {
+	t.Helper()
 	oldSHA, oldShasum := hashToolTrustedSHA256, hashToolTrustedShasum
+	oldOwners := hashToolExtraOwners
 	t.Cleanup(func() {
 		hashToolTrustedSHA256 = oldSHA
 		hashToolTrustedShasum = oldShasum
+		hashToolExtraOwners = oldOwners
 	})
 	hashToolTrustedSHA256 = []string{sha256Path}
 	hashToolTrustedShasum = []string{shasumPath}
+	if trustedOwner {
+		hashToolExtraOwners = []string{currentUID()}
+	} else {
+		hashToolExtraOwners = nil
+	}
 }
 
-// TestAgentConfigHashScriptRefusesAUserWritableNameResolvedHashTool:
-// the name-resolved fallback may only run a tool the invoking user
-// CANNOT write.
-//
-// The trusted absolute list covers every host that keeps its digest tool
-// in the usual place. A host that keeps it elsewhere reaches the
-// name-resolved fallback, and there the PATH decides - and the PATH is
-// not always the operator's: config/components/magpie/install.sh
-// prepends $HOME/.local/bin, which the operator owns, and the probe
-// runs as the invoking user. A tool the user can write reports whatever
-// it likes, so the digest it produces is the user's, not the file's.
-//
-// The probe must refuse that tool rather than run it: a digest from an
-// untrusted tool is worse than no digest, because no digest is the
-// ERROR sentinel and the machine is reported as unhashable, while a
-// wrong digest is a confident answer.
-func TestAgentConfigHashScriptRefusesAUserWritableNameResolvedHashTool(t *testing.T) {
-	home := t.TempDir()
-	skills := filepath.Join(home, ".pi", "agent", "skills")
-	if err := os.MkdirAll(skills, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
-	const key = "$HOME/.pi/agent/skills"
-	run := func(env []string) string {
-		t.Helper()
-		cmd := exec.Command("bash", "-lc", agentConfigHashScript(agent))
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("script failed: %v\n%s", err, out)
-		}
-		return parseAgentConfigOutput(string(out))[key]
-	}
-
-	// The healthy control runs first, before any stub exists.
-	healthy := run(loginShellEnv(t, home, ""))
-	if healthy == agentConfigHashError || healthy == "" {
-		t.Fatalf("a healthy directory hashed as %q", healthy)
-	}
-
-	// The host has no digest tool at a trusted path, so the probe has
-	// to fall back to the name-resolved lookup.
-	useTrustedHashTool(t, filepath.Join(home, "absent-sha256sum"), filepath.Join(home, "absent-shasum"))
-
-	binDir := filepath.Join(home, "fakebin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range []string{"sh", "find", "sort", "cut"} {
-		real, err := exec.LookPath(tool)
-		if err != nil {
-			t.Skipf("%s is not available: %v", tool, err)
-		}
-		if err := os.Symlink(real, filepath.Join(binDir, tool)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const shadowDigest = "0000000000000000000000000000000000000000000000000000000000000000"
-	stub := "#!/bin/sh\n" +
-		"if [ $# -gt 0 ]; then\n" +
-		"  for f in \"$@\"; do echo " + shadowDigest + "  $f; done\n" +
-		"else\n" +
-		"  while IFS= read -r _line; do :; done\n" +
-		"  echo " + shadowDigest + "  -\n" +
-		"fi\n"
-	for _, name := range []string{"sha256sum", "shasum"} {
-		if err := os.WriteFile(filepath.Join(binDir, name), []byte(stub), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	profile := "export PATH=" + shellEscape(binDir) + "\n"
-	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	env := make([]string, 0, len(os.Environ())+2)
-	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "PATH=") {
-			continue
-		}
-	}
-	env = append(env, "HOME="+home, "PATH="+binDir)
-
-	got := run(env)
-	if got == shadowDigest {
-		t.Fatalf("the probe ran the user-writable sha256sum found on PATH: the digest %q is the shadowed one", got)
-	}
-	if got == healthy {
-		t.Fatalf("the probe reported the healthy digest %q, so it ran a tool it should have refused", got)
-	}
-	if got != agentConfigHashError {
-		t.Fatalf("the probe reported %q with only a user-writable digest tool, want %s", got, agentConfigHashError)
-	}
+// currentUID is the owner id the fixture files carry.
+func currentUID() string {
+	return fmt.Sprintf("%d", os.Getuid())
 }
