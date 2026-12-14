@@ -17,6 +17,11 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/verify-probe-lib.sh"
 
+# The harness under test has to work before any case can mean
+# anything. If it cannot, the suite stops with the harness's own
+# complaint instead of reporting every case as a probe failure.
+require_working_harness
+
 # ---------------------------------------------------------------------------
 # Case 1: a clean harness must be reported clean, with exit 0.
 # ---------------------------------------------------------------------------
@@ -31,7 +36,7 @@ check_grep 'clean verdict is on stderr too' '^OK: sourcing the harness changed n
   "$WORK/clean.out.err" "stderr was: $(cat "$WORK/clean.out.err")"
 
 check_no_grep 'a clean run reports no anomaly' 'ANOMALY' \
-  "$WORK/clean.out" "output was: $(grep ANOMALY "$WORK/clean.out")"
+  "$WORK/clean.out" "output was: $(grep -E ANOMALY "$WORK/clean.out")"
 
 # ---------------------------------------------------------------------------
 # Case 2: a leaking harness must be reported as a leak, with exit 1.
@@ -187,9 +192,14 @@ mkdir -p "$probe_copy"
 for f in "$PROBE_DIR"/probe-*.sh; do
   cp "$f" "$probe_copy/"
 done
-sed -i 's/^  set -m$/  : # job control removed: the child stays in the probe'"'"'s group/' \
-  "$probe_copy/probe-lib.sh"
-if grep -q 'job control removed' "$probe_copy/probe-lib.sh"; then
+# Portable: BSD sed takes the substitution as a backup suffix, so
+# `sed -i` without one is GNU-only and the whole copy would be left
+# unmutated on macOS - the case would then test the UNMUTATED probe
+# and pass for the wrong reason. Same pattern as verify-config.sh.
+sed 's/^  set -m$/  : # job control removed: the child stays in the probe'"'"'s group/' \
+  "$probe_copy/probe-lib.sh" > "$probe_copy/probe-lib.sh.tmp" \
+  && mv "$probe_copy/probe-lib.sh.tmp" "$probe_copy/probe-lib.sh"
+if grep -qE 'job control removed' "$probe_copy/probe-lib.sh"; then
   check 'the no-monitor probe was built' 0 ''
 else
   check 'the no-monitor probe was built' 1 'the sed pattern did not match probe-lib.sh'
@@ -220,7 +230,7 @@ sleep 30
 EOF
 run_probe "$WORK/slow.out" "$PROBE" "$WORK/slow.sh" "SOURCE_BOUND=3" "RESOURCE_BOUND=3"
 status=$?
-check_grep 'a killed child reports the trap as not checked' '^EXIT TRAP NOT CHECKED (the harness was killed at the source bound)$' \
+check_grep 'a killed child reports the trap as not checked' '^EXIT TRAP NOT CHECKED \(the harness was killed at the source bound\)$' \
   "$WORK/slow.out" "output was: $(tail -5 "$WORK/slow.out")"
 check_no_grep 'a killed child is NOT reported as trap-replaced' 'EXIT TRAP REPLACED' \
   "$WORK/slow.out" "output was: $(tail -5 "$WORK/slow.out")"
@@ -254,7 +264,7 @@ sleep 30
 EOF
 run_probe "$WORK/hang.out" "$PROBE" "$WORK/hang.sh" "SOURCE_BOUND=5" "RESOURCE_BOUND=5"
 status=$?
-check_grep 'a hanging harness produces a verdict' 'EXIT TRAP NOT CHECKED\|LEAK DETECTED' \
+check_grep 'a hanging harness produces a verdict' 'EXIT TRAP NOT CHECKED|LEAK DETECTED' \
   "$WORK/hang.out" "output was: $(tail -5 "$WORK/hang.out")"
 check 'a hanging harness does not hang the probe' "$([ "$status" -ne 124 ] && echo 0 || echo 1)" "exit status was $status"
 

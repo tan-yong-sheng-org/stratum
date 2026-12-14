@@ -42,7 +42,22 @@ FAIL=0
 # A directory for the throwaway fixtures. It is NOT removed at the end:
 # removing files needs approval, and a leftover temp directory is
 # harmless next to a wrong verdict.
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/stratum-probe-regress.XXXXXX")"
+#
+# The assignment is guarded, because an unguarded one is worse than a
+# failure: a failed mktemp leaves WORK EMPTY, and every path built
+# from it collapses to the filesystem root - run_probe would redirect
+# into /clean.out, and mkdir -p "$WORK/forkbin" would create /forkbin.
+# The suite would then report a wall of misleading failures, or write
+# stray files as root, instead of saying it could not create its
+# scratch directory. Same guard as probe-shell-leak.sh:80-87.
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/stratum-probe-regress.XXXXXX")" || {
+  printf 'verify-probe: cannot create a scratch directory under %s\n' "${TMPDIR:-/tmp}" >&2
+  exit 1
+}
+[ -n "$WORK" ] && [ -d "$WORK" ] || {
+  printf 'verify-probe: mktemp returned no usable directory (got [%s])\n' "$WORK" >&2
+  exit 1
+}
 
 # run_probe <out-file> <probe-script> <harness> [env assignments...]
 #
@@ -78,6 +93,30 @@ run_probe_with_child() {
   return $?
 }
 
+# require_working_harness
+#
+# The suite sources THIS repository's harness.sh as the clean harness
+# under test, and that harness builds the CLI before it does anything
+# else. If the build fails - no Go toolchain, no writable build cache,
+# a broken tree - the harness aborts, and every case in the suite then
+# fails with a probe verdict like "EXIT TRAP NOT CHECKED (the harness
+# aborted)".
+#
+# That is a wall of misleading failures: the probe may be perfect and
+# the harness broken, and the report cannot tell the two apart. So the
+# harness is exercised ONCE here, before any case runs. If it cannot
+# do its own job, the suite says so and stops, instead of blaming the
+# probe for the harness's failure.
+require_working_harness() {
+  rwh_log="$WORK/harness-preflight.log"
+  if ! env STRATUM_REPO="$REPO_ROOT" bash "$HARNESS" > "$rwh_log" 2>&1; then
+    printf 'verify-probe: the harness under test could not run, so the suite\n' >&2
+    printf 'verify-probe: proves nothing about the probe. The harness said:\n' >&2
+    sed 's/^/  /' "$rwh_log" >&2
+    exit 2
+  fi
+}
+
 check() {
   # check <name> <condition-result> <detail>
   if [ "$2" -eq 0 ]; then
@@ -105,8 +144,16 @@ check() {
 # the suite would still report [PASS] for a probe that had stopped
 # printing its verdict entirely. This helper runs the grep and asserts
 # on what it actually returned.
+#
+# The pattern is an EXTENDED regular expression, matched with grep -E.
+# -E is POSIX and portable. The default Basic Regular Expression is
+# not: POSIX BRE has no alternation operator at all, so `A\|B` is an
+# undefined escape there and matches neither alternative on a strict
+# implementation - the assertion would report a correct probe as a
+# failure. run-all.sh already greps with -E, so this keeps the skill
+# on one dialect.
 check_grep() {
-  if grep -q -- "$2" "$3" 2>/dev/null; then
+  if grep -qE -- "$2" "$3" 2>/dev/null; then
     check "$1" 0 "$4"
   else
     check "$1" 1 "$4"
@@ -117,7 +164,7 @@ check_grep() {
 #
 # Asserts that the file does NOT contain the pattern.
 check_no_grep() {
-  if grep -q -- "$2" "$3" 2>/dev/null; then
+  if grep -qE -- "$2" "$3" 2>/dev/null; then
     check "$1" 1 "$4"
   else
     check "$1" 0 "$4"
