@@ -190,3 +190,95 @@ func TestSettingsConvergeTightensTheModeOfAnAlreadyConvergedSecret(t *testing.T)
 		t.Fatalf("the settings file that holds a credential is still readable by everyone: mode %04o", mode)
 	}
 }
+
+// An operator who edits an owned key AFTER stratum wrote it owns that
+// key. A later converge must not overwrite the operator's value: doing
+// so destroys it with no failure anywhere, and the record - which still
+// names the operator's ORIGINAL value - makes the next removal give
+// THAT value back, so the value the operator chose is lost for good.
+func TestSettingsConvergeKeepsTheValueTheOperatorChoseAfterStratumWrote(t *testing.T) {
+	_, settingsPath, pyPath := t3RecordFixture(t, `{"favorites":["operator-first"]}`)
+
+	out, code := t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if code != 0 {
+		t.Fatalf("the converge failed with exit %d: %s", code, out)
+	}
+	// The operator takes the key over.
+	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-second"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, code = t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if code != 0 {
+		t.Fatalf("the second converge failed with exit %d: %s", code, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-second" {
+		t.Fatalf("the operator's value was overwritten: %s", data)
+	}
+
+	// And the removal gives the operator's value back - the one they
+	// chose last, not the one from before stratum's first write.
+	out, code = t3RecordRun(t, pyPath, settingsPath, "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	if code != 0 {
+		t.Fatalf("the removal failed with exit %d: %s", code, out)
+	}
+	data, err = os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok = parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-second" {
+		t.Fatalf("the removal did not give the operator's value back: %s", data)
+	}
+}
+
+// An operator who had NO value for a key stratum wrote, and then set
+// one, owns that key too. The removal must leave it alone.
+func TestSettingsConvergeKeepsAValueTheOperatorAddedAfterStratumWrote(t *testing.T) {
+	_, settingsPath, pyPath := t3RecordFixture(t, `{}`)
+
+	out, code := t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if code != 0 {
+		t.Fatalf("the converge failed with exit %d: %s", code, out)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-added"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, code = t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+	if code != 0 {
+		t.Fatalf("the second converge failed with exit %d: %s", code, out)
+	}
+	out, code = t3RecordRun(t, pyPath, settingsPath, "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	if code != 0 {
+		t.Fatalf("the removal failed with exit %d: %s", code, out)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	fav, ok := parsed["favorites"].([]any)
+	if !ok || len(fav) != 1 || fav[0] != "operator-added" {
+		t.Fatalf("the value the operator added was taken back: %s", data)
+	}
+}
