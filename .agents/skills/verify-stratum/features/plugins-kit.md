@@ -27,15 +27,16 @@ kit itself is a separate directory that can be compared with its source.
 
 Preconditions:
 
-- `scripts/harness.sh` has run. `HOME` is the run's scratch home, so the
-  operator's own `~/.stratum/plugins` is untouched.
+- `scripts/harness.sh` has run. The operator's own `~/.stratum/plugins`
+  is untouched.
 
   The harness points `STRATUM_USER_HOME` at the fixture's plugin
   directory, which is where `plugin eject` writes and `plugin reset`
   deletes. Those two verbs are therefore safe to drive by hand even
-  without a `HOME=` prefix. Other commands still want
-  `HOME="$FIXTURE_HOME"` in front of them, so the CLI reads the fixture
-  instead of the operator's real dotfiles.
+  without a `HOME=` prefix. The harness leaves `HOME` alone when it is
+  sourced by hand, so the other commands want `HOME="$FIXTURE_HOME"` in
+  front of them: the CLI then reads the fixture instead of the
+  operator's real dotfiles.
 
 Recipe (`scripts/verify-plugins-kit.sh`):
 
