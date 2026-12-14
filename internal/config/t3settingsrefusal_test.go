@@ -346,3 +346,105 @@ func TestSettingsConvergePutsTheSettingsBackWhenTheRecordCannotBeWritten(t *test
 		t.Fatalf("the settings were not put back: %s", data)
 	}
 }
+
+// The settings that are put back must carry the mode they had. The
+// restore writes a new file and renames it over the settings, so
+// without an explicit chmod the mode is whatever the umask says: a
+// settings file that held a credential at 0600 would come back
+// readable by everyone while the run reported "nothing was changed".
+func TestSettingsConvergePutsTheSettingsBackWithTheirOwnMode(t *testing.T) {
+	for _, mode := range []os.FileMode{0o600, 0o640, 0o644} {
+		dir := t.TempDir()
+		settingsPath := filepath.Join(dir, "settings.json")
+		original := `{"defaultModelSelection":{"model":"operator-model"}}`
+		if err := os.WriteFile(settingsPath, []byte(original), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(settingsPath, mode); err != nil {
+			t.Fatal(err)
+		}
+
+		script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+		pyPath := filepath.Join(dir, "settings-converge.py")
+		if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runner := filepath.Join(dir, "runner.py")
+		stub := "import os,sys,runpy\n" +
+			"_replace = os.replace\n" +
+			"def boom(src, dst, *a, **kw):\n" +
+			"    if str(dst).endswith('.stratum-owned-settings'):\n" +
+			"        raise OSError(13, 'Permission denied')\n" +
+			"    return _replace(src, dst, *a, **kw)\n" +
+			"os.replace = boom\n" +
+			"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
+			"runpy.run_path(sys.argv[0], run_name='__main__')\n"
+		if err := os.WriteFile(runner, []byte(stub), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cmd := exec.Command("python3", runner, pyPath, settingsPath)
+		cmd.Env = append(os.Environ(),
+			"STRATUM_COMPONENT_SETTINGS="+`{"defaultModelSelection":{"model":"gpt-5"}}`)
+		out, runErr := cmd.CombinedOutput()
+		if runErr == nil {
+			t.Fatalf("the failed record write was reported as success: %s", out)
+		}
+		info, err := os.Stat(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Fatalf("the restored settings have mode %o, want %o: %s", got, mode, out)
+		}
+	}
+}
+
+// A settings file that holds a credential must come back at 0600 even
+// if it was wide before: the restore may not make a token readable by
+// everyone.
+func TestSettingsConvergePutsTheSettingsBackAt0600WhenTheyHoldACredential(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	original := `{"textGenerators":{"g":{"apiKey":"tok"}},"defaultModelSelection":{"model":"operator-model"}}`
+	if err := os.WriteFile(settingsPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(settingsPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := filepath.Join(dir, "runner.py")
+	stub := "import os,sys,runpy\n" +
+		"_replace = os.replace\n" +
+		"def boom(src, dst, *a, **kw):\n" +
+		"    if str(dst).endswith('.stratum-owned-settings'):\n" +
+		"        raise OSError(13, 'Permission denied')\n" +
+		"    return _replace(src, dst, *a, **kw)\n" +
+		"os.replace = boom\n" +
+		"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
+		"runpy.run_path(sys.argv[0], run_name='__main__')\n"
+	if err := os.WriteFile(runner, []byte(stub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("python3", runner, pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_SETTINGS="+`{"defaultModelSelection":{"model":"gpt-5"}}`)
+	out, runErr := cmd.CombinedOutput()
+	if runErr == nil {
+		t.Fatalf("the failed record write was reported as success: %s", out)
+	}
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("the restored settings have mode %o, want 0600: %s", got, out)
+	}
+}

@@ -538,6 +538,25 @@ try:
 except (OSError, UnicodeDecodeError):
     before = None
 
+# The mode the restored file must carry. The restore writes a NEW file
+# and renames it over the settings, so without an explicit chmod the
+# mode is whatever the umask says - a settings file that held a
+# credential at 0600 would come back 0644 (or wider) and the run would
+# report "nothing was changed" over a file that is now readable by
+# everyone. The mode is taken from the file being restored, and a
+# credential in it forces 0600.
+restore_mode = 0o600
+try:
+    restore_mode = os.stat(path).st_mode & 0o777
+except OSError:
+    restore_mode = 0o600
+if before is not None:
+    try:
+        if settings_hold_a_secret(json.loads(before)):
+            restore_mode = 0o600
+    except (ValueError, TypeError):
+        pass
+
 d = os.path.dirname(path) or "."
 fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
 try:
@@ -570,6 +589,10 @@ except OSError as e:
         try:
             with open(restore, "w") as fh:
                 fh.write(before)
+            try:
+                os.chmod(restore, restore_mode)
+            except OSError:
+                pass
             os.replace(restore, path)
         except OSError:
             try:
