@@ -83,15 +83,34 @@ if gens is not None:
                   file=sys.stderr)
             sys.exit(5)
         with open(sp) as fh:
-            gen["apiKey"] = fh.read().strip()
+            value = fh.read().strip()
+        # A staged secret that is present but empty carries no credential.
+        # Deploying it as "" would write a keyless endpoint into the
+        # fleet config and report success. A DECLARED empty apiKey (the
+        # keyless-endpoint form) is a different thing and stays allowed.
+        if not value:
+            print(f'    [FAIL] textGenerators {label}: secret "{name}" is empty',
+                  file=sys.stderr)
+            sys.exit(6)
+        gen["apiKey"] = value
 
 try:
     with open(path) as fh:
         settings = json.load(fh)
     if not isinstance(settings, dict):
-        settings = {}
-except (OSError, ValueError):
+        raise ValueError("not a JSON object")
+except FileNotFoundError:
+    # Absent is the only state that means "nothing to preserve".
     settings = {}
+except OSError as e:
+    # Present but unreadable: fail closed. Treating it as empty would
+    # let the write below destroy the machine-local keys the docstring
+    # promises to preserve (providerInstances, linkedEnvironmentsEnabled).
+    print(f"    [FAIL] cannot read {path}: {e}", file=sys.stderr)
+    sys.exit(7)
+except ValueError as e:
+    print(f"    [FAIL] {path} is not a valid settings file: {e}", file=sys.stderr)
+    sys.exit(8)
 
 changed = [k for k, v in wanted.items() if settings.get(k) != v]
 if not changed:
@@ -99,10 +118,31 @@ if not changed:
     sys.exit(0)
 settings.update(wanted)
 
+# The file's mode is the user's choice, not ours. mkstemp creates 0600, so
+# a plain write would silently tighten every settings.json to owner-only.
+# install.sh's own settings writers preserve the mode for the same reason.
+try:
+    mode = os.stat(path).st_mode & 0o777
+except OSError:
+    mode = 0o600
+
 d = os.path.dirname(path) or "."
 fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
-with os.fdopen(fd, "w") as fh:
-    json.dump(settings, fh, indent=2)
-    fh.write("\n")
-os.replace(tmp, path)
+try:
+    with os.fdopen(fd, "w") as fh:
+        json.dump(settings, fh, indent=2)
+        fh.write("\n")
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+except BaseException:
+    # A failed write must not leave the settings content behind in a
+    # temp file next to the user's settings directory.
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 print("    [OK] t3 settings converged: " + ", ".join(sorted(changed)))  # names only, never values

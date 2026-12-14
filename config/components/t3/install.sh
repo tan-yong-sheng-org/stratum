@@ -361,6 +361,8 @@ fi
 # writes only an allowlist of keys and leaves everything else alone.
 if [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ] && [ -d "$SETTINGS_DIR" ]; then
   python3 "$SCRIPT_DIR/settings-converge.py" "$SETTINGS"
+elif [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ]; then
+  echo "    [WARN] $SETTINGS_DIR does not exist; skipping settings" >&2
 fi
 
 # Register the declared project. project.sh no-ops when the machine does
