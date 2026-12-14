@@ -160,6 +160,18 @@ func teardownKitLandings(mc *ctx) error {
 // are pinned to absolute paths for the same reason.
 func kitTeardownScript(r kitReceipt) (string, error) {
 	var sb strings.Builder
+	// The loader variables are cleared FIRST, before any helper runs. A
+	// loader variable is not reached through PATH, so pinning the helper
+	// does not stop it: LD_PRELOAD makes the dynamic loader run a library
+	// the caller chose BEFORE the helper starts, and that library can
+	// change what stat reports - which is the field every owner check
+	// reads. Unsetting them is not the same as setting them empty: a
+	// loader acts on the variable when it is PRESENT.
+	sb.WriteString("unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_ORIGIN_PATH\n")
+	// The interpreter of a candidate is the same hole as the loader: one
+	// candidate is a PERL SCRIPT, and perl reads PERL5LIB into @INC and
+	// PERL5OPT as switches before the script runs.
+	sb.WriteString("unset PERL5LIB PERL5OPT PERLLIB PERL5SHELL\n")
 	// Pin the file-mutating commands first: without them the teardown
 	// cannot remove anything, and it must say so rather than pretend it
 	// did. A missing helper exits 127, which the caller reports.
@@ -197,15 +209,31 @@ func kitTeardownScript(r kitReceipt) (string, error) {
 		digest := trustedDigestRule(trustedDigestCandidates) + trustedDigestShell(envPath)
 		// Preserve an operator-edited machine.env. Keep its receipt too so
 		// uninstall-only leaves a recovery trail instead of orphaning it.
-		sb.WriteString("remove_receipt=1; if [ -f " + envPath + " ]; then " +
+		//
+		// The exit status is part of the result, and the two reasons for
+		// keeping the landing are NOT the same thing.
+		//
+		// An OPERATOR EDIT is a decided outcome: the rule worked, the
+		// file is not the one apply wrote, so it is left alone on purpose
+		// and the receipt is kept as the recovery trail. That is a
+		// successful teardown, and it exits 0.
+		//
+		// NO TRUSTED DIGEST TOOL is not a decision at all: the teardown
+		// could not tell whether the file was apply's, so it must not
+		// claim it removed the landing. The caller prints "[ok] kit
+		// landings removed" when the script exits 0, so a silent no-op
+		// would be reported as a removal that never happened. Exit 12
+		// says the landing is still there and why.
+		sb.WriteString("remove_receipt=1; unverifiable=0; if [ -f " + envPath + " ]; then " +
 			digest +
 			"if [ -z \"$actual\" ]; then " +
-			"printf '%s\\n' '[warn] no trusted sha256 tool; leaving machine.env and the kit receipt in place' >&2; remove_receipt=0; " +
+			"printf '%s\\n' '[warn] no trusted sha256 tool; leaving machine.env and the kit receipt in place' >&2; remove_receipt=0; unverifiable=1; " +
 			"elif [ \"$actual\" = " + shellQuote(e.SHA256) + " ]; then \"$stratum_rm\" -f " + envPath + "; " +
 			profileEdit +
 			"else printf '%s\\n' '[warn] machine.env changed; leaving it and the kit receipt in place' >&2; remove_receipt=0; fi; " +
 			"else " + profileEdit + "fi; ")
-		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then \"$stratum_rm\" -f " + receiptPath + "; \"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true; fi")
+		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then \"$stratum_rm\" -f " + receiptPath + "; \"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true; " +
+			"elif [ \"$unverifiable\" = 1 ]; then exit 12; fi")
 	} else {
 		sb.WriteString("\"$stratum_rm\" -f \"$HOME/" + kitLandingDir + "/" + kitReceiptName + "\"; ")
 		sb.WriteString("\"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true")

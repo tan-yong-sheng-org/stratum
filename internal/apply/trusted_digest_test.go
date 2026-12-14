@@ -71,6 +71,18 @@ func TestModeExtraction(t *testing.T) {
 		{"-rwxrwxr-x", "-", "w", "-"},
 		{"-rwx----w-", "-", "-", "w"},
 		{"lrwxrwxrwx", "l", "w", "w"}, // a symlink's own mode
+		// A file with an ACL carries a "+" after the permissions, and a
+		// file with a SELinux context and no ACL carries a ".". Both
+		// make the field LONGER than ten characters, so a helper that
+		// strips a fixed number of characters from the end shifts every
+		// position. These are the cases that broke the rule before.
+		{"drwxr-xr-x+", "d", "-", "-"},
+		{"drwxrwxr-x+", "d", "w", "-"},
+		{"drwxr-xr-x.", "d", "-", "-"},
+		{"-rwxr-xr-x+", "-", "-", "-"},
+		{"-rwxrwxr-x+", "-", "w", "-"},
+		{"lrwxrwxrwx+", "l", "w", "w"},
+		{"lrwxrwxrwx.", "l", "w", "w"},
 	}
 	for _, c := range cases {
 		script := helpers +
@@ -154,7 +166,13 @@ func TestRuleRefusesACallerOwnedCandidate(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the caller is root here; ownership cannot be distinguished")
 	}
-	dir := t.TempDir()
+	// The base must NOT be world-writable, or the ancestor walk refuses
+	// on the BASE before the owner of the candidate is ever read, and
+	// the test cannot tell the two checks apart. t.TempDir() lives
+	// under /tmp, which is 1777 on most systems, so it refuses for the
+	// wrong reason. trustedTestDir puts the scratch directory under a
+	// base whose own ancestors are trusted.
+	dir := trustedTestDir(t)
 	tool := filepath.Join(dir, "sha256sum")
 	want := strings.Repeat("a", 64)
 	makeTool(t, tool, want)
@@ -173,7 +191,10 @@ func TestRuleRefusesACallerOwnedDirectory(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the caller is root here; ownership cannot be distinguished")
 	}
-	dir := t.TempDir()
+	// A trusted base, for the same reason as the test above: under /tmp
+	// the walk refuses on the base, not on the candidate's own
+	// directory, so the test would pass for the wrong reason.
+	dir := trustedTestDir(t)
 	tool := filepath.Join(dir, "sha256sum")
 	makeTool(t, tool, strings.Repeat("a", 64))
 	if err := os.Chmod(dir, 0o755); err != nil {

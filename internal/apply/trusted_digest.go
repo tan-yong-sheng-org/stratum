@@ -138,22 +138,34 @@ func trustedDigestRule(candidates []string) string {
 		fmt.Fprintf(&b, "stratum_%s=/usr/bin/%s; [ -x \"$stratum_%s\" ] || stratum_%s=/bin/%s\n",
 			name, name, name, name, name)
 	}
-	b.WriteString(`# The mode field of "ls -dn" is 10 characters: a type character and nine
+	b.WriteString(`# The mode field of "ls -dn" starts with a type character and then nine
 # permission characters. Group-write is position 6 and other-write is
-# position 9, which is index 5 and index 8 once the type character is
-# stripped.
+# position 9, counting the type character as position 1.
+#
+# The field can carry a SUFFIX after the permissions: ls prints "+" when
+# the file has an ACL and "." when it has a SELinux context but no ACL.
+# The permissions are therefore read by POSITION, and the field is first
+# cut to its first ten characters. Stripping a fixed number of characters
+# from the end would shift every position when a suffix is present.
+stratum_mode_field() {
+  # The first ten characters of the field.
+  printf '%s' "${1%"${1#??????????}"}"
+}
+stratum_type() {
+  # Position 1.
+  printf '%s' "${1%"${1#?}"}"
+}
 stratum_group_write() {
-  stratum_m=${1#?}
-  stratum_m=${stratum_m#????}
+  # Position 6.
+  stratum_m=$(stratum_mode_field "$1")
+  stratum_m=${stratum_m#?????}
   printf '%s' "${stratum_m%"${stratum_m#?}"}"
 }
 stratum_other_write() {
-  stratum_m=${1#?}
-  stratum_m=${stratum_m#???????}
+  # Position 9.
+  stratum_m=$(stratum_mode_field "$1")
+  stratum_m=${stratum_m#????????}
   printf '%s' "${stratum_m%"${stratum_m#?}"}"
-}
-stratum_type() {
-  printf '%s' "${1%?????????}"
 }
 # The owner of a path that is NOT a symlink. For a symlink this is the
 # owner of the link, which is what the rule checks for the link itself.
@@ -245,6 +257,15 @@ stratum_ancestors_ok() {
 }
 # Print every directory the resolution passes through, then the resolved
 # file. A plain one-level readlink in a loop: no GNU-only readlink -f.
+#
+# The walk is COMPONENT BY COMPONENT, the way the kernel resolves a path.
+# Following the last symlink only is not enough: a path can hold a
+# symlink in the MIDDLE, and the directory the link points at is then
+# the directory the kernel ends up in. If that directory is not
+# inspected, a caller who owns it can replace what is below it.
+#
+# So each component is resolved in turn, and the directory the component
+# lives in is printed before the component is followed.
 stratum_resolve() {
   stratum_p=$1
   stratum_d=$("$stratum_dirname" "$stratum_p")
@@ -264,6 +285,9 @@ stratum_resolve() {
   done
   printf 'F %s\n' "$stratum_p"
 }
+`)
+	b.WriteString(trustedResolveShell())
+	b.WriteString(`
 stratum_digest() {
   stratum_path=$1
   # Every helper above is absolute and PATH is sanitised, so no helper the
@@ -274,6 +298,24 @@ stratum_digest() {
   fi
   PATH=/usr/bin:/bin
   export PATH
+  # A loader variable is not reached through PATH, so pinning the helper
+  # does not stop it. LD_PRELOAD makes the dynamic loader run a library
+  # the caller chose BEFORE the helper starts, and that library can
+  # change what stat reports - which is exactly the field every owner
+  # check in this rule reads. The loader variables are therefore cleared
+  # before any helper runs. They are unset rather than set to empty,
+  # because a loader reads the variable and acts on it if it is present.
+  unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_ORIGIN_PATH
+  # The same hole exists for the INTERPRETER of a candidate. One of the
+  # candidates is a PERL SCRIPT, and perl reads PERL5LIB into @INC and
+  # PERL5OPT as command line switches, before the script runs. A caller
+  # who plants a module there owns the output: with a Digest::SHA on
+  # PERL5LIB, shasum prints whatever the caller wants instead of a
+  # digest. These are unset for the same reason and in the same place.
+  unset PERL5LIB PERL5OPT PERLLIB PERL5SHELL
+  # A shell that starts helpers through a function or an alias would reach
+  # the caller's definition instead of the pinned path, so the shell is
+  # told not to read the startup files.
   stratum_ref=$("$stratum_ls" -Ldn / 2>/dev/null | "$stratum_awk" 'NR==1{print $3}')
   if [ -z "$stratum_ref" ]; then
     return 127
@@ -320,10 +362,27 @@ EOF
     # A link owned by the reference principal whose target is not is just
     # another way for someone else to supply the program.
     stratum_tool_ok "$stratum_real" || continue
-    # The target's own ancestors are checked too. The target is reached
-    # through its resolved path, so the directories on THAT path are the
-    # ones that decide whether it can be replaced.
-    stratum_ancestors_ok "$stratum_real" || continue
+    # Every directory the KERNEL ends up in is checked. The kernel
+    # resolves a path component by component, so a symlink in the middle
+    # of the path puts the kernel in the directory the link points at.
+    # Checking only the lexical ancestors of the target misses that
+    # directory, and a caller who owns it can replace what is below it.
+    # The resolved path has no symlink left in it, so its directory
+    # chain is the kernel's chain and every one of them is checked.
+    stratum_resolved=$(stratum_resolve_path "$stratum_c") || continue
+    [ -n "$stratum_resolved" ] || continue
+    stratum_bad=0
+    while IFS= read -r stratum_row; do
+      case "$stratum_row" in
+        'D '*) stratum_dir_ok "${stratum_row#D }" || { stratum_bad=1; break; } ;;
+      esac
+    done <<EOF
+$(stratum_dir_chain "$stratum_resolved")
+EOF
+    [ "$stratum_bad" = 0 ] || continue
+    # The object the kernel will open is the RESOLVED path, and it must
+    # be the trusted regular file the checks above described.
+    [ "$stratum_resolved" = "$stratum_real" ] || stratum_tool_ok "$stratum_resolved" || continue
     # Run the CANDIDATE, not the resolved path. On a system where the tool
     # is a symlink to a multi-call binary - Alpine's sha256sum is a link to
     # busybox or coreutils - running the resolved path loses the applet
