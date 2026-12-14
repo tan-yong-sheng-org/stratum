@@ -118,6 +118,14 @@ func (f AgentConfigFinding) referenceNote() string {
 // The comparison resolves both lists against the agent's config dir first,
 // so "config.json" and "~/.pi/agent/config.json" are seen as one path, and
 // an empty declaration is skipped rather than hashing the config dir itself.
+//
+// The path returned is the canonical one (agentConfigPathKey), which is
+// both the path that gets probed and the path the hashes are keyed by.
+// The exclusion test canonicalizes a spelling, so the probe has to use
+// the same spelling: probing the raw declaration would run the target's
+// "[ -f ]" test against a relative path the target cannot resolve, and
+// report MISSING for a file that is there. One spelling, one probe, one
+// key.
 func agentConfigPortablePaths(agent *config.AgentContract) []string {
 	machineLocal := make(map[string]bool, len(agent.MachineLocalPaths))
 	for _, p := range agent.MachineLocalPaths {
@@ -127,12 +135,14 @@ func agentConfigPortablePaths(agent *config.AgentContract) []string {
 	}
 
 	out := make([]string, 0, len(agent.PortablePaths))
+	seen := make(map[string]bool, len(agent.PortablePaths))
 	for _, p := range agent.PortablePaths {
 		key := agentConfigPathKey(agent, p)
-		if key == "" || machineLocal[key] {
+		if key == "" || machineLocal[key] || seen[key] {
 			continue
 		}
-		out = append(out, p)
+		seen[key] = true
+		out = append(out, key)
 	}
 	return out
 }
@@ -196,7 +206,9 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 	var script strings.Builder
 	script.WriteString("set -e\n")
 	for _, p := range paths {
-		expr := remotePathExpr(agentRemotePath(agent, p))
+		// The path is already the probed one (agentConfigProbePath), so
+		// it must not be resolved against the config dir a second time.
+		expr := remotePathExpr(p)
 		label := shellEscape(p)
 		script.WriteString(fmt.Sprintf(
 			`if [ -d %s ]; then h=$(cd %s && find . -type f -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1) || h="ERROR"; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then h=$(sha256sum %s 2>/dev/null | cut -d' ' -f1); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
@@ -415,9 +427,15 @@ func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*A
 			paths := agentConfigPortablePaths(c.Agent)
 			hashes, err := agentConfigHashes(d, name, m, c.Agent)
 			if err != nil {
+				// The problem is recorded, but the machine is still
+				// compared: a hash failure on one path says nothing about
+				// the others, and dropping the machine wholesale would
+				// hide real drift on the paths that did hash.
 				r.Problems = append(r.Problems,
 					fmt.Sprintf("%s: agent %s config not hashed: %v", name, compName, err))
-				continue
+				if len(hashes) == 0 {
+					continue
+				}
 			}
 			group, ok := byAgent[compName]
 			if !ok {
@@ -438,6 +456,18 @@ func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*A
 }
 
 // agentConfigHashes probes one machine for one agent's portable paths.
+//
+// A path that exists but cannot be hashed is reported as a problem, not as
+// absence, and it does NOT discard the hashes of the other paths: one
+// unhashable file would otherwise hide the drift on every portable path
+// of that agent, and the fleet would read as clean because the machine was
+// skipped wholesale. The failed path is kept in the map under the
+// ERROR sentinel, so the caller can name it, and the paths that did hash
+// are still compared.
+//
+// The error is returned alongside the map so the caller records the
+// problem, and the map is returned too so the caller keeps the paths that
+// did hash.
 func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agent *config.AgentContract) (map[string]string, error) {
 	script := agentConfigHashScript(agent)
 	if script == "" {
@@ -460,7 +490,10 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 	}
 	hashes := parseAgentConfigOutput(out)
 	if failed := agentConfigHashFailures(hashes); len(failed) > 0 {
-		return nil, fmt.Errorf("hash failed for %s", strings.Join(failed, ", "))
+		// The failed path stays in the map under the ERROR sentinel, and
+		// the paths that did hash are returned with it. The caller records
+		// the problem and still compares the rest.
+		return hashes, fmt.Errorf("hash failed for %s", strings.Join(failed, ", "))
 	}
 	return hashes, nil
 }

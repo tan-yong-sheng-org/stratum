@@ -1,0 +1,447 @@
+package status
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// The generated-script tests: what the remote probe actually runs, and
+// what it prints.
+
+// TestAgentConfigHashScriptOmitsMachineLocalPaths checks the generated
+// script never hashes a path the contract calls machine-local.
+func TestAgentConfigHashScriptOmitsMachineLocalPaths(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:         "~/.pi/agent",
+		PortablePaths:     []string{"config.json", "sessions/"},
+		MachineLocalPaths: []string{"sessions/"},
+	}
+
+	script := agentConfigHashScript(agent)
+	if strings.Contains(script, "sessions") {
+		t.Errorf("script hashes a machine-local path:\n%s", script)
+	}
+	if !strings.Contains(script, "config.json") {
+		t.Errorf("script does not hash the portable path:\n%s", script)
+	}
+}
+
+// TestAgentConfigHashScriptExpandsHome: shellEscape would single-quote
+// $HOME and every tilde path would read as missing. The script must emit
+// the variable unquoted and quote only the remainder.
+func TestAgentConfigHashScriptExpandsHome(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:     "~/.pi/agent",
+		PortablePaths: []string{"~/dotfiles", "config.json"},
+	}
+
+	script := agentConfigHashScript(agent)
+	if !strings.Contains(script, `"$HOME"'/dotfiles'`) {
+		t.Errorf("tilde path is not emitted with an expandable $HOME:\n%s", script)
+	}
+	// The PROBE expression has to expand; the LABEL is a literal key and
+	// must not. Check the probe argument on its own so the label, which
+	// legitimately spells "$HOME" literally, is not mistaken for it.
+	for _, p := range []string{"dotfiles", ".pi/agent/config.json"} {
+		want := fmt.Sprintf(`"$HOME"'/%s'`, p)
+		if !strings.Contains(script, want) {
+			t.Errorf("probe path %q is not emitted with an expandable $HOME:\n%s", want, script)
+		}
+	}
+}
+
+// TestRemotePathExpr covers the forms a declared path can take.
+func TestRemotePathExpr(t *testing.T) {
+	cases := map[string]string{
+		"~":            `"$HOME"`,
+		"~/dotfiles":   `"$HOME"'/dotfiles'`,
+		"$HOME/skills": `"$HOME"'/skills'`,
+		"/etc/stratum": `'/etc/stratum'`,
+		"a b/c'd":      `'a b/c'\''d'`,
+	}
+	for in, want := range cases {
+		if got := remotePathExpr(in); got != want {
+			t.Errorf("remotePathExpr(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestAgentConfigHashScriptHashesDirectoriesRelative: hashing absolute
+// paths makes the same content under two home directories look like drift.
+func TestAgentConfigHashScriptHashesDirectoriesRelative(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:     "~/.pi/agent",
+		PortablePaths: []string{"skills"},
+	}
+
+	script := agentConfigHashScript(agent)
+	if !strings.Contains(script, "find . -type f") {
+		t.Errorf("directory is not hashed relative to itself:\n%s", script)
+	}
+}
+
+// TestAgentConfigHashScriptEscapesLabel: the declared path is printed as
+// the output label, so it must be quoted. A path with a quote or a dollar
+// sign must not be able to break out and run as shell.
+func TestAgentConfigHashScriptEscapesLabel(t *testing.T) {
+	agent := &config.AgentContract{
+		ConfigDir:     "~/.pi/agent",
+		PortablePaths: []string{"weird\"name", "cost$HOME"},
+	}
+
+	script := agentConfigHashScript(agent)
+	if strings.Contains(script, `printf '%s\t%s\n' weird`) {
+		t.Errorf("label is interpolated unquoted:\n%s", script)
+	}
+	// The label is the canonical key: one spelling for the probe, the
+	// exclusion test and the hash map.
+	for _, want := range []string{`'$HOME/.pi/agent/weird"name'`, `'$HOME/.pi/agent/cost$HOME'`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("label %s is not the canonical key, single-quoted:\n%s", want, script)
+		}
+	}
+}
+
+// TestParseAgentConfigOutput keeps a missing path as an empty hash, keeps
+// a failed hash as the ERROR sentinel, and drops anything that is not a
+// sha256 digest, so a stray line cannot become a finding's hash.
+func TestParseAgentConfigOutput(t *testing.T) {
+	out := strings.Join([]string{
+		"config.json\t" + hash64("a"),
+		"skills\tMISSING",
+		"broken\tERROR",
+		"noise\tnot-a-hash",
+		"short\tabc123",
+		"",
+	}, "\n")
+
+	got := parseAgentConfigOutput(out)
+	if got["config.json"] != hash64("a") {
+		t.Errorf("config.json = %q, want %q", got["config.json"], hash64("a"))
+	}
+	hash, ok := got["skills"]
+	if !ok {
+		t.Fatal("missing path was dropped from the parsed output")
+	}
+	if hash != "" {
+		t.Errorf("skills hash = %q, want empty", hash)
+	}
+	if got["broken"] != agentConfigHashError {
+		t.Errorf("broken = %q, want %q", got["broken"], agentConfigHashError)
+	}
+	if _, ok := got["noise"]; ok {
+		t.Error("non-hash line was kept")
+	}
+	if _, ok := got["short"]; ok {
+		t.Error("short hash was kept")
+	}
+}
+
+// TestAgentConfigHashFailures names exactly the paths the script reported
+// as ERROR, so agentConfigHashes can turn them into a problem.
+func TestAgentConfigHashFailures(t *testing.T) {
+	hashes := map[string]string{
+		"config.json": agentConfigHashError,
+		"skills":      hash64("a"),
+		"AGENTS.md":   "",
+	}
+	got := agentConfigHashFailures(hashes)
+	want := []string{"config.json"}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("failures = %v, want %v", got, want)
+	}
+}
+
+// TestAgentConfigHashScriptReportsHashFailure: a path that exists but
+// cannot be read must print the ERROR sentinel, not an empty hash, so the
+// parser can tell it apart from MISSING.
+func TestAgentConfigHashScriptReportsHashFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read mode-000 files")
+	}
+	home := t.TempDir()
+	agentDir := filepath.Join(home, ".pi", "agent")
+	skillsDir := filepath.Join(agentDir, "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(agentDir, "config.json")
+	if err := os.WriteFile(configPath, []byte("{}"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(skillsDir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		os.Chmod(configPath, 0o644)
+		os.Chmod(skillsDir, 0o755)
+	}()
+
+	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"config.json", "skills"}}
+	script := agentConfigHashScript(agent)
+	cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("script failed: %v\n%s", err, out)
+	}
+	got := parseAgentConfigOutput(string(out))
+	for _, path := range []string{"$HOME/.pi/agent/config.json", "$HOME/.pi/agent/skills"} {
+		if got[path] != agentConfigHashError {
+			t.Fatalf("%s = %q, want %s (output %q)", path, got[path], agentConfigHashError, out)
+		}
+	}
+}
+
+// TestAgentConfigHashScriptIsLocationIndependent is the proof the review
+// asked for: a directory's hash must depend on its contents, not on where
+// the directory lives. Two identical trees under different homes must hash
+// the same, and changing one file must change the hash.
+func TestAgentConfigHashScriptIsLocationIndependent(t *testing.T) {
+	hashFor := func(home string) string {
+		t.Helper()
+		agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
+		script := agentConfigHashScript(agent)
+		cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("script failed for %s: %v\n%s", home, err, out)
+		}
+		got := parseAgentConfigOutput(string(out))
+		const key = "$HOME/.pi/agent/skills"
+		if got[key] == "" {
+			t.Fatalf("skills not hashed for %s: %q", home, out)
+		}
+		return got[key]
+	}
+
+	homeA := t.TempDir()
+	homeB := t.TempDir()
+	for _, home := range []string{homeA, homeB} {
+		dir := filepath.Join(home, ".pi", "agent", "skills")
+		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sub", "a.md"), []byte("hello\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a, b := hashFor(homeA), hashFor(homeB)
+	if a != b {
+		t.Fatalf("identical trees hashed differently: %s vs %s", a, b)
+	}
+
+	if err := os.WriteFile(filepath.Join(homeB, ".pi", "agent", "skills", "sub", "a.md"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := hashFor(homeB); c == a {
+		t.Fatalf("changing a file did not change the hash: %s", c)
+	}
+}
+
+// TestCheckAgentConfigDriftSkipsFailedMachine: a machine whose live probe
+// already failed is left out of the comparison rather than hashed again.
+// It must contribute no findings (not even missing) and no problems - the
+// live report already says the machine is unreachable.
+//
+// The test drives a REAL local origin adapter, so one machine is probed
+// and hashed while the other is skipped. If the skip ever took the
+// healthy machine with it, the healthy machine's hash would be missing
+// and the test would fail: the comparison would find drift against the
+// origin's own baseline.
+func TestCheckAgentConfigDriftSkipsFailedMachine(t *testing.T) {
+	home := t.TempDir()
+	agentDir := filepath.Join(home, ".pi", "agent")
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "config.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+default_runtime = "bare"
+
+[origins.work]
+type = "local"
+
+[machines.up]
+origin = "work"
+components = ["pi"]
+
+[machines.down]
+origin = "work"
+components = ["pi"]
+`)
+	write(t, filepath.Join(dir, "origins", "local", "origin.toml"), `
+name = "local"
+version = "1.0.0"
+min_kit_version = 1
+cli = "local"
+verbs = ["exists"]
+`)
+	// The adapter runs the probe locally, in the home directory the
+	// fixture prepared. A real hash comes back, so the healthy machine
+	// is genuinely compared.
+	write(t, filepath.Join(dir, "origins", "local", "origin.sh"), "#!/bin/sh\n"+
+		"if [ \"$1\" = exec ]; then\n"+
+		"  shift 3\n"+
+		"  export HOME="+shellEscape(home)+"\n"+
+		"  exec \"$@\"\n"+
+		"fi\n"+
+		"exit 0\n")
+	if err := os.Chmod(filepath.Join(dir, "origins", "local", "origin.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "components", "pi", "component.toml"), `
+name = "pi"
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+runtime = "bare"
+install_version = "latest"
+install = "install.sh"
+
+[agent]
+config_dir = "~/.pi/agent"
+portable_paths = ["config.json"]
+`)
+	// The origin lookup reads auth.json even when the origin needs no
+	// credential, so the file has to exist.
+	write(t, filepath.Join(dir, "auth.json"), `{"secrets":{},"origins":{}}`)
+
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only "up" is skipped as failed. "down" is healthy and must be
+	// hashed, so the comparison has something to work with.
+	r, err := checkAgentConfigDrift(d, "", map[string]bool{"down": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Problems) != 0 {
+		t.Fatalf("skipped machines produced problems: %v", r.Problems)
+	}
+	// A match is not drift: the healthy machine was hashed and agreed
+	// with the reference.
+	if r.Drifted() {
+		t.Fatalf("skipped machines produced drift: %+v", r.Findings)
+	}
+	// The healthy machine really was hashed: it produced a finding, so
+	// the hash did not come back empty.
+	found := false
+	for _, f := range r.Findings {
+		if f.Machine == "up" && f.Hash != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the healthy machine was not hashed: %+v", r.Findings)
+	}
+}
+
+// TestCheckAgentConfigDriftHashesTheHealthyMachine is the CONTROL for the
+// skip test above: with no machine skipped, the healthy machine's file
+// must actually be hashed and compared. Without it, a skip-everything
+// bug would make the skip test pass while nothing was ever hashed.
+func TestCheckAgentConfigDriftHashesTheHealthyMachine(t *testing.T) {
+	home := t.TempDir()
+	agentDir := filepath.Join(home, ".pi", "agent")
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "config.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+default_runtime = "bare"
+
+[origins.work]
+type = "local"
+
+[machines.up]
+origin = "work"
+components = ["pi"]
+`)
+	write(t, filepath.Join(dir, "origins", "local", "origin.toml"), `
+name = "local"
+version = "1.0.0"
+min_kit_version = 1
+cli = "local"
+verbs = ["exists"]
+`)
+	write(t, filepath.Join(dir, "origins", "local", "origin.sh"), "#!/bin/sh\n"+
+		"if [ \"$1\" = exec ]; then\n"+
+		"  shift 3\n"+
+		"  export HOME="+shellEscape(home)+"\n"+
+		"  exec \"$@\"\n"+
+		"fi\n"+
+		"exit 0\n")
+	if err := os.Chmod(filepath.Join(dir, "origins", "local", "origin.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "components", "pi", "component.toml"), `
+name = "pi"
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+runtime = "bare"
+install_version = "latest"
+install = "install.sh"
+
+[agent]
+config_dir = "~/.pi/agent"
+portable_paths = ["config.json"]
+`)
+	// The origin lookup reads auth.json even when the origin needs no
+	// credential, so the file has to exist.
+	write(t, filepath.Join(dir, "auth.json"), `{"secrets":{},"origins":{}}`)
+
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := checkAgentConfigDrift(d, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The machine was probed and hashed: no problems, and the file was
+	// found (a missing file would have produced a finding).
+	if len(r.Problems) != 0 {
+		t.Fatalf("the healthy machine produced problems: %v", r.Problems)
+	}
+	if r.Drifted() {
+		t.Fatalf("the healthy machine produced drift: %+v", r.Findings)
+	}
+	// The control: the healthy machine was hashed and the hash came
+	// back. Without this, a skip-everything bug would make both tests
+	// pass while nothing was ever hashed.
+	if len(r.Findings) == 0 {
+		t.Fatalf("the healthy machine produced no finding, so nothing was hashed: %+v", r)
+	}
+	for _, f := range r.Findings {
+		if f.Machine != "up" || f.Hash == "" {
+			t.Fatalf("the healthy machine was not hashed: %+v", r.Findings)
+		}
+	}
+}
+
+// agentDriftFixture builds a kit with one local origin whose adapter runs the
+// probe in a given home directory, so the hash probe really runs and the
+// comparison really compares.

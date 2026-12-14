@@ -1,9 +1,6 @@
 package status
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -215,7 +212,9 @@ func TestAgentConfigPortablePathsExcludesMachineLocal(t *testing.T) {
 	}
 
 	got := agentConfigPortablePaths(agent)
-	want := []string{"config.json", "skills/"}
+	// The returned paths are canonical: the same spelling the dedup key
+	// uses, so the probe and the exclusion test agree on one path.
+	want := []string{"$HOME/.pi/agent/config.json", "$HOME/.pi/agent/skills"}
 	if len(got) != len(want) {
 		t.Fatalf("paths = %v, want %v", got, want)
 	}
@@ -238,7 +237,7 @@ func TestAgentConfigPortablePathsResolvesSpellings(t *testing.T) {
 	}
 
 	got := agentConfigPortablePaths(agent)
-	want := []string{"AGENTS.md"}
+	want := []string{"$HOME/.pi/agent/AGENTS.md"}
 	if len(got) != len(want) {
 		t.Fatalf("paths = %v, want %v", got, want)
 	}
@@ -249,252 +248,37 @@ func TestAgentConfigPortablePathsResolvesSpellings(t *testing.T) {
 	}
 }
 
-// TestAgentConfigHashScriptOmitsMachineLocalPaths checks the generated
-// script never hashes a path the contract calls machine-local.
-func TestAgentConfigHashScriptOmitsMachineLocalPaths(t *testing.T) {
-	agent := &config.AgentContract{
-		ConfigDir:         "~/.pi/agent",
-		PortablePaths:     []string{"config.json", "sessions/"},
-		MachineLocalPaths: []string{"sessions/"},
-	}
-
-	script := agentConfigHashScript(agent)
-	if strings.Contains(script, "sessions") {
-		t.Errorf("script hashes a machine-local path:\n%s", script)
-	}
-	if !strings.Contains(script, "config.json") {
-		t.Errorf("script does not hash the portable path:\n%s", script)
-	}
-}
-
-// TestAgentConfigHashScriptExpandsHome: shellEscape would single-quote
-// $HOME and every tilde path would read as missing. The script must emit
-// the variable unquoted and quote only the remainder.
-func TestAgentConfigHashScriptExpandsHome(t *testing.T) {
+// TestAgentConfigPortablePathsProbeWhatTheyResolve: the path that comes
+// back must be the one the remote probe runs against, and the hashes must
+// be keyed by it. The exclusion test canonicalizes a spelling, so the
+// probe has to use the same spelling: probing the raw declaration would
+// run the target's "[ -f ]" test against a path the target cannot
+// resolve, and report MISSING for a file that is there.
+func TestAgentConfigPortablePathsProbeWhatTheyResolve(t *testing.T) {
 	agent := &config.AgentContract{
 		ConfigDir:     "~/.pi/agent",
-		PortablePaths: []string{"~/dotfiles", "config.json"},
+		PortablePaths: []string{"config.json", "~/.pi/agent/skills", "  config.json  "},
 	}
 
+	got := agentConfigPortablePaths(agent)
+	// The untrimmed spelling resolves to the same path as the trimmed
+	// one, so it is the same key - but it must not be a second entry.
+	want := []string{"$HOME/.pi/agent/config.json", "$HOME/.pi/agent/skills"}
+	if len(got) != len(want) {
+		t.Fatalf("paths = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("paths = %v, want %v", got, want)
+		}
+	}
+
+	// The script must probe the canonical path, not re-resolve it.
 	script := agentConfigHashScript(agent)
-	if !strings.Contains(script, `"$HOME"'/dotfiles'`) {
-		t.Errorf("tilde path is not emitted with an expandable $HOME:\n%s", script)
+	if strings.Contains(script, "'~/.pi/agent/~/.pi/agent") {
+		t.Errorf("the path was resolved twice:\n%s", script)
 	}
-	if strings.Contains(script, `'$HOME/`) {
-		t.Errorf("$HOME is inside single quotes and will not expand:\n%s", script)
-	}
-}
-
-// TestRemotePathExpr covers the forms a declared path can take.
-func TestRemotePathExpr(t *testing.T) {
-	cases := map[string]string{
-		"~":            `"$HOME"`,
-		"~/dotfiles":   `"$HOME"'/dotfiles'`,
-		"$HOME/skills": `"$HOME"'/skills'`,
-		"/etc/stratum": `'/etc/stratum'`,
-		"a b/c'd":      `'a b/c'\''d'`,
-	}
-	for in, want := range cases {
-		if got := remotePathExpr(in); got != want {
-			t.Errorf("remotePathExpr(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-// TestAgentConfigHashScriptHashesDirectoriesRelative: hashing absolute
-// paths makes the same content under two home directories look like drift.
-func TestAgentConfigHashScriptHashesDirectoriesRelative(t *testing.T) {
-	agent := &config.AgentContract{
-		ConfigDir:     "~/.pi/agent",
-		PortablePaths: []string{"skills"},
-	}
-
-	script := agentConfigHashScript(agent)
-	if !strings.Contains(script, "find . -type f") {
-		t.Errorf("directory is not hashed relative to itself:\n%s", script)
-	}
-}
-
-// TestAgentConfigHashScriptEscapesLabel: the declared path is printed as
-// the output label, so it must be quoted. A path with a quote or a dollar
-// sign must not be able to break out and run as shell.
-func TestAgentConfigHashScriptEscapesLabel(t *testing.T) {
-	agent := &config.AgentContract{
-		ConfigDir:     "~/.pi/agent",
-		PortablePaths: []string{"weird\"name", "cost$HOME"},
-	}
-
-	script := agentConfigHashScript(agent)
-	if strings.Contains(script, `printf '%s\t%s\n' weird`) {
-		t.Errorf("label is interpolated unquoted:\n%s", script)
-	}
-	if !strings.Contains(script, `'weird"name'`) || !strings.Contains(script, `'cost$HOME'`) {
-		t.Errorf("labels are not single-quoted:\n%s", script)
-	}
-}
-
-// TestParseAgentConfigOutput keeps a missing path as an empty hash, keeps
-// a failed hash as the ERROR sentinel, and drops anything that is not a
-// sha256 digest, so a stray line cannot become a finding's hash.
-func TestParseAgentConfigOutput(t *testing.T) {
-	out := strings.Join([]string{
-		"config.json\t" + hash64("a"),
-		"skills\tMISSING",
-		"broken\tERROR",
-		"noise\tnot-a-hash",
-		"short\tabc123",
-		"",
-	}, "\n")
-
-	got := parseAgentConfigOutput(out)
-	if got["config.json"] != hash64("a") {
-		t.Errorf("config.json = %q, want %q", got["config.json"], hash64("a"))
-	}
-	hash, ok := got["skills"]
-	if !ok {
-		t.Fatal("missing path was dropped from the parsed output")
-	}
-	if hash != "" {
-		t.Errorf("skills hash = %q, want empty", hash)
-	}
-	if got["broken"] != agentConfigHashError {
-		t.Errorf("broken = %q, want %q", got["broken"], agentConfigHashError)
-	}
-	if _, ok := got["noise"]; ok {
-		t.Error("non-hash line was kept")
-	}
-	if _, ok := got["short"]; ok {
-		t.Error("short hash was kept")
-	}
-}
-
-// TestAgentConfigHashFailures names exactly the paths the script reported
-// as ERROR, so agentConfigHashes can turn them into a problem.
-func TestAgentConfigHashFailures(t *testing.T) {
-	hashes := map[string]string{
-		"config.json": agentConfigHashError,
-		"skills":      hash64("a"),
-		"AGENTS.md":   "",
-	}
-	got := agentConfigHashFailures(hashes)
-	want := []string{"config.json"}
-	if len(got) != len(want) || got[0] != want[0] {
-		t.Fatalf("failures = %v, want %v", got, want)
-	}
-}
-
-// TestAgentConfigHashScriptReportsHashFailure: a path that exists but
-// cannot be read must print the ERROR sentinel, not an empty hash, so the
-// parser can tell it apart from MISSING.
-func TestAgentConfigHashScriptReportsHashFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read mode-000 files")
-	}
-	home := t.TempDir()
-	agentDir := filepath.Join(home, ".pi", "agent")
-	skillsDir := filepath.Join(agentDir, "skills")
-	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	configPath := filepath.Join(agentDir, "config.json")
-	if err := os.WriteFile(configPath, []byte("{}"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(skillsDir, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		os.Chmod(configPath, 0o644)
-		os.Chmod(skillsDir, 0o755)
-	}()
-
-	agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"config.json", "skills"}}
-	script := agentConfigHashScript(agent)
-	cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("script failed: %v\n%s", err, out)
-	}
-	got := parseAgentConfigOutput(string(out))
-	for _, path := range []string{"config.json", "skills"} {
-		if got[path] != agentConfigHashError {
-			t.Fatalf("%s = %q, want %s (output %q)", path, got[path], agentConfigHashError, out)
-		}
-	}
-}
-
-// TestAgentConfigHashScriptIsLocationIndependent is the proof the review
-// asked for: a directory's hash must depend on its contents, not on where
-// the directory lives. Two identical trees under different homes must hash
-// the same, and changing one file must change the hash.
-func TestAgentConfigHashScriptIsLocationIndependent(t *testing.T) {
-	hashFor := func(home string) string {
-		t.Helper()
-		agent := &config.AgentContract{ConfigDir: "$HOME/.pi/agent", PortablePaths: []string{"skills"}}
-		script := agentConfigHashScript(agent)
-		cmd := exec.Command("bash", "-lc", "HOME="+shellEscape(home)+"; "+script)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("script failed for %s: %v\n%s", home, err, out)
-		}
-		got := parseAgentConfigOutput(string(out))
-		if got["skills"] == "" {
-			t.Fatalf("skills not hashed for %s: %q", home, out)
-		}
-		return got["skills"]
-	}
-
-	homeA := t.TempDir()
-	homeB := t.TempDir()
-	for _, home := range []string{homeA, homeB} {
-		dir := filepath.Join(home, ".pi", "agent", "skills")
-		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "sub", "a.md"), []byte("hello\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	a, b := hashFor(homeA), hashFor(homeB)
-	if a != b {
-		t.Fatalf("identical trees hashed differently: %s vs %s", a, b)
-	}
-
-	if err := os.WriteFile(filepath.Join(homeB, ".pi", "agent", "skills", "sub", "a.md"), []byte("changed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if c := hashFor(homeB); c == a {
-		t.Fatalf("changing a file did not change the hash: %s", c)
-	}
-}
-
-// TestCheckAgentConfigDriftSkipsFailedMachine: a machine whose live probe
-// already failed is left out of the comparison rather than hashed again.
-// It must contribute no findings (not even missing) and no problems - the
-// live report already says the machine is unreachable.
-func TestCheckAgentConfigDriftSkipsFailedMachine(t *testing.T) {
-	origin := "ssh"
-	d := &config.Doc{
-		Config: &config.Config{
-			Machines: map[string]config.Machine{
-				"down": {Origin: &origin, Components: []string{"pi"}},
-				"up":   {Origin: &origin, Components: []string{"pi"}},
-			},
-		},
-		Components: map[string]*config.Component{
-			"pi": {Name: "pi", Agent: &config.AgentContract{
-				ConfigDir:     "~/.pi/agent",
-				PortablePaths: []string{"config.json"},
-			}},
-		},
-	}
-
-	r, err := checkAgentConfigDrift(d, "", map[string]bool{"down": true, "up": true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Has() || len(r.Problems) != 0 {
-		t.Fatalf("skipped machines produced findings/problems: %+v", r)
+	if !strings.Contains(script, `"$HOME"'/.pi/agent/config.json'`) {
+		t.Errorf("the resolved path is not what gets probed:\n%s", script)
 	}
 }

@@ -1,0 +1,198 @@
+package status
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// The end-to-end drift tests: they drive a REAL local origin adapter, so
+// the hash probe really runs and the comparison really compares. A test
+// that only exercises the pure functions cannot show that a machine was
+// actually hashed.
+
+func agentDriftFixture(t *testing.T, homes map[string]string) *config.Doc {
+	t.Helper()
+	dir := t.TempDir()
+
+	var machines strings.Builder
+	machines.WriteString("\n[origins.work]\ntype = \"local\"\n")
+	for name, home := range homes {
+		machines.WriteString("\n[machines." + name + "]\norigin = \"work\"\ncomponents = [\"pi\"]\n")
+		write(t, filepath.Join(dir, "origins", "local", "homes", name), home)
+	}
+	write(t, filepath.Join(dir, "config.toml"), `
+[kit]
+version = 1
+default_runtime = "bare"
+`+machines.String())
+
+	write(t, filepath.Join(dir, "origins", "local", "origin.toml"), `
+name = "local"
+version = "1.0.0"
+min_kit_version = 1
+cli = "local"
+verbs = ["exists"]
+`)
+	// The adapter picks the home directory per machine and runs the probe
+	// there, so each machine hashes its own tree.
+	write(t, filepath.Join(dir, "origins", "local", "origin.sh"), "#!/bin/sh\n"+
+		"if [ \"$1\" = exec ]; then\n"+
+		"  machine=\"$2\"\n"+
+		"  shift 3\n"+
+		"  export HOME=\"$(cat \"$(dirname \"$0\")/homes/$machine\")\"\n"+
+		"  exec \"$@\"\n"+
+		"fi\n"+
+		"exit 0\n")
+	if err := os.Chmod(filepath.Join(dir, "origins", "local", "origin.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "components", "pi", "component.toml"), `
+name = "pi"
+version = "1.0.0"
+min_kit_version = 1
+kind = "agent"
+runtime = "bare"
+install_version = "latest"
+install = "install.sh"
+
+[agent]
+config_dir = "~/.pi/agent"
+portable_paths = ["config.json", "skills"]
+`)
+	write(t, filepath.Join(dir, "auth.json"), `{"secrets":{},"origins":{}}`)
+
+	d, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// TestAgentConfigHashesKeepsTheOtherPathsOnAFailure: one unhashable path
+// must not discard the hashes of the paths that DID hash. The failed path
+// is reported as a problem, and the other path is still compared.
+func TestAgentConfigHashesKeepsTheOtherPathsOnAFailure(t *testing.T) {
+	home := t.TempDir()
+	agentDir := filepath.Join(home, ".pi", "agent")
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// config.json hashes fine; skills is a directory that cannot be read.
+	if err := os.WriteFile(filepath.Join(agentDir, "config.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skills := filepath.Join(agentDir, "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hi\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(skills, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(skills, 0o755)
+
+	d := agentDriftFixture(t, map[string]string{"up": home})
+	m := d.Config.Machines["up"]
+
+	hashes, err := agentConfigHashes(d, "up", m, d.Components["pi"].Agent)
+	if err == nil {
+		t.Fatalf("a failed hash must be reported as a problem")
+	}
+	// The path that hashed is still there.
+	if hashes["$HOME/.pi/agent/config.json"] == "" {
+		t.Fatalf("the hash that succeeded was discarded: %v", hashes)
+	}
+}
+
+// TestCheckAgentConfigDriftStillComparesThePathsThatHashed: with one
+// machine whose skills directory cannot be read, the machine is not
+// dropped: config.json is still hashed and still compared. If the failing
+// path discarded the rest, the fleet would read as clean.
+func TestCheckAgentConfigDriftStillComparesThePathsThatHashed(t *testing.T) {
+	homeA := t.TempDir()
+	homeB := t.TempDir()
+	for _, home := range []string{homeA, homeB} {
+		agentDir := filepath.Join(home, ".pi", "agent")
+		if err := os.MkdirAll(agentDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Same content on both machines, so config.json MATCHES.
+		if err := os.WriteFile(filepath.Join(agentDir, "config.json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One machine has an unreadable skills directory.
+	skills := filepath.Join(homeA, ".pi", "agent", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, "a.md"), []byte("hi\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(skills, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(skills, 0o755)
+
+	d := agentDriftFixture(t, map[string]string{"a": homeA, "b": homeB})
+
+	r, err := checkAgentConfigDrift(d, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The failure is reported.
+	if len(r.Problems) == 0 {
+		t.Fatalf("the unhashable path was not reported: %+v", r)
+	}
+	// The path that hashed is still compared: there is a finding for it.
+	found := false
+	for _, f := range r.Findings {
+		if f.Path == "$HOME/.pi/agent/config.json" && f.Hash != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the path that hashed was not compared: %+v", r.Findings)
+	}
+}
+
+// TestCheckAgentConfigDriftFindsDriftOnAHashedPath: two machines whose
+// config.json differ must be reported as drift. The probe has to resolve
+// the relative declaration against the config dir; probing the raw
+// declaration would find no file and report MISSING instead, and a fleet
+// that genuinely differs would look like a fleet of missing files.
+func TestCheckAgentConfigDriftFindsDriftOnAHashedPath(t *testing.T) {
+	homeA := t.TempDir()
+	homeB := t.TempDir()
+	for home, body := range map[string]string{homeA: "{\"a\":1}", homeB: "{\"b\":2}"} {
+		agentDir := filepath.Join(home, ".pi", "agent")
+		if err := os.MkdirAll(agentDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(agentDir, "config.json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d := agentDriftFixture(t, map[string]string{"a": homeA, "b": homeB})
+
+	r, err := checkAgentConfigDrift(d, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Drifted() {
+		t.Fatalf("the differing files were not reported as drift: %+v", r.Findings)
+	}
+	// It is a real hash comparison, not two missing files.
+	for _, f := range r.Findings {
+		if f.Path == "$HOME/.pi/agent/config.json" && f.State != AgentConfigDrift {
+			t.Fatalf("config.json = %q, want %q: %+v", f.State, AgentConfigDrift, r.Findings)
+		}
+	}
+}
