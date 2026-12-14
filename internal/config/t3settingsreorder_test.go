@@ -41,11 +41,7 @@ func writeSettings(t *testing.T, dir string, content string) string {
 // settings are replaced - after the ownership record has landed.
 func runConverge(t *testing.T, dir string, declared string, crashOnSettingsWrite bool) (string, int) {
 	t.Helper()
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	runner := filepath.Join(dir, "runner.py")
 	action := "raise OSError(13, 'Permission denied')"
 	if crashOnSettingsWrite {
@@ -80,11 +76,7 @@ func runConverge(t *testing.T, dir string, declared string, crashOnSettingsWrite
 // runConvergePlain runs the converge script with no stub at all.
 func runConvergePlain(t *testing.T, dir string, declared string) (string, int) {
 	t.Helper()
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	cmd := exec.Command("python3", pyPath, filepath.Join(dir, "settings.json"))
 	cmd.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS="+declared)
 	out, runErr := cmd.CombinedOutput()
@@ -110,7 +102,7 @@ func recordEntry(t *testing.T, dir string, key string) map[string]any {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("the ownership record is not valid JSON: %s", data)
 	}
-	entry, ok := parsed[key].(map[string]any)
+	entry, ok := ownedMarkerEntries(t, parsed)[key].(map[string]any)
 	if !ok {
 		t.Fatalf("the ownership record does not describe %s: %s", key, data)
 	}

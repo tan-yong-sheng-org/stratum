@@ -20,11 +20,7 @@ func runSettingsConvergeOwned(t *testing.T, initial string, env []string) (map[s
 	if err := os.WriteFile(settingsPath, []byte(initial), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(), env...)
 	out, runErr := cmd.CombinedOutput()
@@ -46,7 +42,9 @@ func runSettingsConvergeOwned(t *testing.T, initial string, env []string) (map[s
 			t.Fatalf("the ownership record is not valid JSON: %v\n%s", err, ownedData)
 		}
 	}
-	return parsed, record, string(out)
+	// The marker is a v2 table: the version, the base directory, and the
+	// `owned` table of per-key entries. The callers want the entries.
+	return parsed, ownedMarkerEntries(t, record), string(out)
 }
 
 // TestSettingsConvergeTheOwnershipRecordHoldsNoCredential: an owned
@@ -58,10 +56,20 @@ func runSettingsConvergeOwned(t *testing.T, initial string, env []string) (map[s
 // The record only has to answer one question: is the value in
 // settings.json still the value stratum wrote? A digest answers that
 // without keeping the value, so the record must not contain the token.
+//
+// The converge here runs over a settings file that ALREADY holds an
+// operator credential, not over an empty one. An empty settings file
+// has no operator value, so the record has nothing to carry and the
+// assertion below is vacuous: the record would hold no credential even
+// if the recording of the operator's value were completely broken. The
+// case that matters is the one where the operator's own credential is
+// in the file when stratum takes the key over.
 func TestSettingsConvergeTheOwnershipRecordHoldsNoCredential(t *testing.T) {
 	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+	const operatorCredential = "sk-OPERATOR-BEFORE-THE-CONVERGE"
+	if err := os.WriteFile(settingsPath,
+		[]byte(`{"textGenerators":{"g":{"apiKey":"`+operatorCredential+`"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	secretsDir := filepath.Join(dir, "secrets")
@@ -72,11 +80,7 @@ func TestSettingsConvergeTheOwnershipRecordHoldsNoCredential(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(secretsDir, "tok"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_SETTINGS="+`{"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`,
@@ -94,13 +98,15 @@ func TestSettingsConvergeTheOwnershipRecordHoldsNoCredential(t *testing.T) {
 	if !strings.Contains(string(settings), token) {
 		t.Fatalf("the settings file does not hold the token: %s", settings)
 	}
-	// The record must not.
+	// The record must not hold the FLEET credential: the settings file
+	// already holds it, so a record holding it too would put a SECOND
+	// copy of it on disk.
 	record, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
 	if err != nil {
 		t.Fatalf("the ownership record is missing: %v", err)
 	}
 	if strings.Contains(string(record), token) {
-		t.Fatalf("the ownership record holds the credential in clear:\n%s", record)
+		t.Fatalf("the ownership record holds the fleet credential in clear:\n%s", record)
 	}
 }
 
@@ -140,11 +146,7 @@ func TestSettingsConvergeKeepsTheOriginalOperatorValue(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(`{"favorites":["operator-fav"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
-	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	pyPath := stageSettingsConverge(t, dir)
 	for _, declared := range []string{
 		`{"favorites":["fleet-fav-1"]}`,
 		`{"favorites":["fleet-fav-2"]}`,
@@ -164,7 +166,7 @@ func TestSettingsConvergeKeepsTheOriginalOperatorValue(t *testing.T) {
 	if err := json.Unmarshal(recordData, &record); err != nil {
 		t.Fatal(err)
 	}
-	entry, ok := record["favorites"].(map[string]any)
+	entry, ok := ownedMarkerEntries(t, record)["favorites"].(map[string]any)
 	if !ok {
 		t.Fatalf("favorites was not recorded: %v", record)
 	}
