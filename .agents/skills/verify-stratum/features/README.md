@@ -96,6 +96,19 @@ to rewrite.
   process-group machinery, `probe-child.sh` and
   `probe-resourced-child.sh` are the shells that source the harness,
   and `probe-verdict.sh` turns what they observed into the verdict.
+- The probe's regression suite is split the same way. `verify-probe.sh`
+  is the runner, `verify-probe-lib.sh` is the framework it runs cases
+  with, `verify-probe-driving-cases.sh` covers how the probe starts and
+  confirms its check children, and `verify-probe-verdict-cases.sh`
+  covers what the probe concludes from what they reported.
+- The harnesses the cases drive are files, not heredocs:
+  `probe-fixture-hang-at-exit.sh` blocks in the EXIT trap, so the
+  source succeeds and the shell hangs later, at exit, and
+  `probe-fixture-abort.sh` fails on the first source line, so the
+  source itself never returns. A fixture written as a heredoc in the
+  middle of a case is easy to change by accident and impossible to
+  diff, and the shape of a fixture is the thing a reader needs to
+  check.
 
 ## Proof and skip reporting
 

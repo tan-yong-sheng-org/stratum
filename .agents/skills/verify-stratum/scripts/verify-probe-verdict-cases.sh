@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# verify-probe-verdict-cases.sh - the cases that test what the probe
+# CONCLUDES from what its children reported.
+#
+# Usage: sourced by verify-probe.sh, never run on its own.
+#
+# These cases are about the verdict text and the exit status: a
+# harness that hangs at exit must be reported as a hang at exit, and a
+# harness that aborts while being sourced must be reported as that
+# abort and nothing else. A probe that reaches the right conclusion
+# but labels it wrongly sends the reader to the wrong cause.
+#
+# The cases that test how the probe starts its check children live in
+# verify-probe-driving-cases.sh.
+
+# ---------------------------------------------------------------------------
+# Case 9: a harness that hangs AT EXIT must be reported, and the probe
+# must still finish.
+#
+# The fixture has to hang in the EXIT trap, not during the source. A
+# fixture that blocks in the SOURCE reaches the source-bound kill
+# instead, and the "hang at exit" branch is never reached at all - so
+# the case would pass while the branch went untested. The fixture that
+# blocks in the source is case 7's job, and case 7 asserts it.
+# ---------------------------------------------------------------------------
+printf '\n=== a harness that hangs at exit is reported\n'
+run_probe "$WORK/hang.out" "$PROBE" "$FIXTURE_HANG_AT_EXIT" "SOURCE_BOUND=5" "RESOURCE_BOUND=5"
+status=$?
+check_grep 'a hanging harness produces a verdict' 'EXIT TRAP NOT CHECKED|LEAK DETECTED' \
+  "$WORK/hang.out" "output was: $(tail -5 "$WORK/hang.out")"
+check_grep 'a harness that hangs at exit is reported as a hang at exit' \
+  '^LEAK: sourcing the harness twice makes the shell hang at exit$' \
+  "$WORK/hang.out" "output was: $(tail -8 "$WORK/hang.out")"
+check 'a hanging harness does not hang the probe' "$([ "$status" -ne 124 ] && echo 0 || echo 1)" "exit status was $status"
+
+# ---------------------------------------------------------------------------
+# Case 10: a harness that ABORTS while being sourced must be reported
+# once, as the abort it is.
+#
+# An aborting harness never reaches the end of the source, so it never
+# prints "REACHED END". The probe used to read that absence as a
+# separate failure AFTER sourcing, so one setup failure was reported
+# twice: once as the abort, and once as a leak that happened once the
+# source had returned. The abort is a setup failure, not a leak.
+# ---------------------------------------------------------------------------
+printf '\n=== a harness that aborts while being sourced is reported once\n'
+run_probe "$WORK/abort.out" "$PROBE" "$FIXTURE_ABORT"
+status=$?
+check_grep 'an aborting harness is reported as an abort' \
+  '^LEAK: the harness aborted while being sourced' \
+  "$WORK/abort.out" "output was: $(tail -5 "$WORK/abort.out")"
+check_no_grep 'an aborting harness is NOT also reported as a post-source failure' \
+  'LEAK: the shell was aborted by a failing command after sourcing' \
+  "$WORK/abort.out" "output was: $(tail -5 "$WORK/abort.out")"
+check 'an aborting harness exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"

@@ -17,6 +17,19 @@ set -uo pipefail
 PROBE="${PROBE_OVERRIDE:-$SCRIPT_DIR/probe-shell-leak.sh}"
 HARNESS="$SCRIPT_DIR/harness.sh"
 
+# The harnesses the cases use as fixtures.
+#
+# They are files rather than heredocs, so the shape of a fixture is
+# reviewable on its own, and so a case can be read next to the thing it
+# drives. A fixture written as a heredoc in the middle of a case is
+# easy to change by accident and impossible to diff.
+#
+# FIXTURE_HANG_AT_EXIT blocks in the EXIT trap, so the source SUCCEEDS
+# and the shell hangs later, at exit. FIXTURE_ABORT fails on the first
+# source line, so the source itself never returns.
+FIXTURE_HANG_AT_EXIT="$SCRIPT_DIR/probe-fixture-hang-at-exit.sh"
+FIXTURE_ABORT="$SCRIPT_DIR/probe-fixture-abort.sh"
+
 # The check child that goes with the probe under test.
 #
 # The child is part of the probe: it is the thing that reports the

@@ -167,16 +167,31 @@ if [ "$source_inconclusive" -eq 0 ]; then
   case "$child_out" in
     *'REACHED END'*) ;;
     *)
-      if [ -e "$work/finished" ]; then
-        # The source itself never returned; that abort is already
-        # reported above with its exit status. Reporting it a second
-        # time as a failure AFTER sourcing would misdescribe what
-        # happened.
-        :
-      else
-        printf 'LEAK: the shell was aborted by a failing command after sourcing\n'
-        leaked=1
-      fi
+      # A harness that ABORTED while being sourced never reached the end
+      # of the source, so "REACHED END" is absent - but the absence says
+      # nothing new: the abort was already reported above, with its own
+      # status, as the setup failure it is. Reporting it a second time
+      # as a failure AFTER sourcing would misdescribe it as a leak that
+      # happened once the source had returned.
+      #
+      # An abort that TERMINATED the shell is a different shape: the
+      # source line never returned at all, and $work/finished is left
+      # behind. That one is reported above too, and skipped here.
+      case "$child_out" in
+        *'SOURCE ABORTED'*|*'REACHED END'*) ;;
+        *)
+          if [ -e "$work/finished" ]; then
+            # The source itself never returned; that abort is already
+            # reported above with its exit status. Reporting it a second
+            # time as a failure AFTER sourcing would misdescribe what
+            # happened.
+            :
+          else
+            printf 'LEAK: the shell was aborted by a failing command after sourcing\n'
+            leaked=1
+          fi
+          ;;
+      esac
       ;;
   esac
 fi
