@@ -68,12 +68,14 @@ enable_providers = ["pi"]
 # deploy. Only these keys are accepted: favorites, providerModelPreferences,
 # defaultModelSelection, fallbackModelSelection,
 # textGenerationModelSelection, reviewGuideModelSelection, textGenerators.
-# Undeclared keys are left as the user set them. Example:
+# Undeclared keys are left as the user set them.
 #
-#   [config.settings.defaultModelSelection]
-#   provider = "codex"
-#   model = "gpt-5"
-settings = {}
+# The settings live in a TABLE, not an inline table, so the operator can
+# extend them with the sub-tables the comment at the bottom of this file
+# shows. Writing `settings = {}` here and then adding
+# `[config.settings.defaultModelSelection]` is a TOML error ("expected
+# settings to be a table, not a value"), and it breaks the whole manifest.
+# See [config.settings] at the end of this file.
 
 # Secrets the provider environment may reference. Each binding stages the
 # fleet's secret value as a file in STRATUM_SECRETS_DIR so install.sh can
@@ -107,3 +109,14 @@ telemetry = "off"
 # operator chose, and stratum does not silently change it. Set it per
 # machine through [machines.<name>.overrides.t3].
 default_runtime_mode = "unset"
+
+# The fleet-owned t3 settings themselves. This is a TABLE (not
+# `settings = {}`) so the operator can add the sub-tables below without
+# breaking the manifest.
+#
+# Example:
+#
+#   [config.settings.defaultModelSelection]
+#   provider = "codex"
+#   model = "gpt-5"
+[config.settings]
