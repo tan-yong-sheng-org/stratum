@@ -17,6 +17,13 @@
 //   - the same is true of the link itself, and of EVERY directory the
 //     resolution passes through
 //
+// Every ancestor is checked LEXICALLY, without dereferencing it, because a
+// dereferencing read describes a component's TARGET and never the
+// component itself. A consequence worth knowing: a candidate anywhere under
+// a world-writable directory (a sticky /tmp, for instance) is refused. That
+// is fail-closed and matches the intent, and it does not affect the shipped
+// candidate list, whose paths live under /usr and /usr/local.
+//
 // Every helper command is an ABSOLUTE path, and PATH is sanitised before
 // any of them runs. A rule that decides trust by asking a program it did
 // not choose is a rule whose decision the policed party makes.
@@ -153,8 +160,38 @@ stratum_type() {
 stratum_link_owner() {
   "$stratum_ls" -dn "$1" 2>/dev/null | "$stratum_awk" 'NR==1{print $3}'
 }
+# A path COMPONENT is trustworthy when it is owned by the reference
+# principal and, if it is a real directory, has neither write bit set.
+#
+# The read is NOT dereferencing, because this describes the component as
+# the kernel sees it. A dereferencing read on a symlink would describe
+# the link's TARGET and never the link itself, so the link would go
+# unchecked.
+#
+# A symlink's write bits are always set (lrwxrwxrwx) and mean nothing, so
+# only the owner is checked for one. What decides whether a link can be
+# repointed is the directory that holds it, and that directory is a real
+# directory and is checked on its own turn.
+stratum_component_ok() {
+  stratum_line=$("$stratum_ls" -dn "$1" 2>/dev/null) || return 1
+  stratum_mode=${stratum_line%% *}
+  stratum_owner=$(printf '%s\n' "$stratum_line" | "$stratum_awk" 'NR==1{print $3}')
+  [ -n "$stratum_mode" ] && [ -n "$stratum_owner" ] || return 1
+  [ "$stratum_owner" = "$stratum_ref" ] || return 1
+  case "$(stratum_type "$stratum_mode")" in
+    d)
+      [ "$(stratum_group_write "$stratum_mode")" != w ] || return 1
+      [ "$(stratum_other_write "$stratum_mode")" != w ] || return 1
+      ;;
+    l) ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
 # A directory is trustworthy when it is a directory owned by the reference
-# principal with neither write bit set.
+# principal with neither write bit set. This read DOES dereference: it
+# describes the directory the kernel ends up in, after any link has been
+# followed.
 stratum_dir_ok() {
   stratum_line=$("$stratum_ls" -Ldn "$1" 2>/dev/null) || return 1
   stratum_mode=${stratum_line%% *}
@@ -167,7 +204,8 @@ stratum_dir_ok() {
   return 0
 }
 # The tool itself is trustworthy when the object it resolves to is a regular
-# file owned by the reference principal with neither write bit set.
+# file owned by the reference principal with neither write bit set. This
+# read DOES dereference, because it describes the object that will run.
 stratum_tool_ok() {
   stratum_line=$("$stratum_ls" -Ldn "$1" 2>/dev/null) || return 1
   stratum_mode=${stratum_line%% *}
@@ -177,6 +215,32 @@ stratum_tool_ok() {
   [ "$stratum_owner" = "$stratum_ref" ] || return 1
   [ "$(stratum_group_write "$stratum_mode")" != w ] || return 1
   [ "$(stratum_other_write "$stratum_mode")" != w ] || return 1
+  return 0
+}
+# Check every ANCESTOR of a path, from the directory that holds it up
+# to /.
+#
+# The walk is lexical: it never dereferences a component, so each
+# component is checked as the kernel sees it. A symlinked ancestor is
+# checked as a symlink - its owner must be the reference principal - and
+# the real directory holding that link is a component in its own right
+# and is checked on the next turn.
+#
+# Every ancestor is a trust boundary. A caller who owns any directory on
+# this path can replace what is below it. The rule cannot call a deeper
+# directory trustworthy while an ancestor above it is not.
+stratum_ancestors_ok() {
+  stratum_a=$("$stratum_dirname" "$1")
+  [ -n "$stratum_a" ] || return 1
+  stratum_n=0
+  while [ -n "$stratum_a" ] && [ "$stratum_a" != / ]; do
+    stratum_n=$((stratum_n + 1))
+    [ "$stratum_n" -le 64 ] || return 1
+    stratum_component_ok "$stratum_a" || return 1
+    stratum_a=$("$stratum_dirname" "$stratum_a")
+    [ -n "$stratum_a" ] || return 1
+  done
+  stratum_component_ok / || return 1
   return 0
 }
 # Print every directory the resolution passes through, then the resolved
@@ -231,6 +295,12 @@ stratum_digest() {
 	}
 	b.WriteString(`  ; do
     [ -x "$stratum_c" ] || continue
+    # Every ancestor of the candidate is checked, lexically and WITHOUT
+    # dereferencing. A caller who owns any directory on this path can
+    # replace what is below it, and the kernel resolves the candidate
+    # lexically at exec time, so an unchecked ancestor is enough to make
+    # the exec point at a different program than the one inspected.
+    stratum_ancestors_ok "$stratum_c" || continue
     # The link's own owner: meaningful, so it is checked.
     [ "$(stratum_link_owner "$stratum_c")" = "$stratum_ref" ] || continue
     stratum_chain=$(stratum_resolve "$stratum_c") || continue
@@ -250,6 +320,10 @@ EOF
     # A link owned by the reference principal whose target is not is just
     # another way for someone else to supply the program.
     stratum_tool_ok "$stratum_real" || continue
+    # The target's own ancestors are checked too. The target is reached
+    # through its resolved path, so the directories on THAT path are the
+    # ones that decide whether it can be replaced.
+    stratum_ancestors_ok "$stratum_real" || continue
     # Run the CANDIDATE, not the resolved path. On a system where the tool
     # is a symlink to a multi-call binary - Alpine's sha256sum is a link to
     # busybox or coreutils - running the resolved path loses the applet

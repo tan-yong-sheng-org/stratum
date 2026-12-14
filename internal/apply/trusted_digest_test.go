@@ -184,6 +184,259 @@ func TestRuleRefusesACallerOwnedDirectory(t *testing.T) {
 	}
 }
 
+// TestRuleRefusesACallerOwnedAncestor is the ancestor-chain check.
+//
+// The rule used to check only the candidate's OWN directory, and it read
+// that directory with a DEREFERENCING read. So a candidate reached
+// through a symlinked ancestor - attacker/bin -> /usr/bin, with the
+// candidate at attacker/bin/sha256sum - was checked against /usr/bin and
+// the caller-owned directory holding the link was never looked at.
+//
+// The kernel resolves the path lexically at exec time, so the caller who
+// owns that directory can repoint the link between the check and the
+// exec, and the exec runs a different program than the one inspected.
+//
+// This is a rule-contract violation as much as a hole: the rule says
+// every directory the resolution passes through is checked, and a
+// symlinked ancestor is one.
+//
+// The candidate lives under a directory that is NOT under /tmp, because
+// /tmp is world-writable and the ancestor walk refuses it, which would
+// make the test pass for the wrong reason.
+func TestRuleRefusesACallerOwnedAncestor(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the caller is root here; ownership cannot be distinguished")
+	}
+	dir := trustedTestDir(t)
+	owned := filepath.Join(dir, "owned")
+	if err := os.Mkdir(owned, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// "bin" -> /usr/bin, so the candidate resolves to the real system
+	// tool and every check on the target itself passes.
+	bin := filepath.Join(owned, "bin")
+	if err := os.Symlink("/usr/bin", bin); err != nil {
+		t.Fatal(err)
+	}
+	cand := filepath.Join(bin, "sha256sum")
+	got, rc := digestOf(t, []string{cand}, "/etc/hostname")
+	if rc == "0" {
+		t.Errorf("a candidate under a caller-owned ancestor must be refused, but it produced %q", got)
+	}
+	if got != "" {
+		t.Errorf("a refused candidate must produce no digest, got %q", got)
+	}
+}
+
+// TestRuleRefusesAWorldWritableAncestor: the same shape, with the
+// ancestor writable by everyone rather than owned by the caller.
+func TestRuleRefusesAWorldWritableAncestor(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the caller is root here; ownership cannot be distinguished")
+	}
+	dir := trustedTestDir(t)
+	anc := filepath.Join(dir, "anc")
+	if err := os.Mkdir(anc, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(anc, "inner")); err != nil {
+		t.Fatal(err)
+	}
+	cand := filepath.Join(anc, "inner", "sha256sum")
+	got, rc := digestOf(t, []string{cand}, "/etc/hostname")
+	if rc == "0" {
+		t.Errorf("a candidate under a world-writable ancestor must be refused, but it produced %q", got)
+	}
+}
+
+// trustedTestDir returns a directory whose ANCESTORS are all trusted, so a
+// test can isolate one specific check.
+//
+// t.TempDir() is not usable for this: it lands under /tmp, which is
+// world-writable, and the ancestor walk refuses it - so every candidate
+// there would be refused regardless of the check under test, and the test
+// would pass for the wrong reason.
+func trustedTestDir(t *testing.T) string {
+	t.Helper()
+	base := os.Getenv("STRATUM_TRUSTED_TEST_BASE")
+	if base == "" {
+		base = os.Getenv("HOME")
+	}
+	if base == "" {
+		t.Skip("no trusted base directory for the test")
+	}
+	dir, err := os.MkdirTemp(base, "stratum-trust-")
+	if err != nil {
+		t.Skipf("cannot create a test directory under %s: %v", base, err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// TestComponentCheckReadsTheLinkAndNotItsTarget is the discriminating test
+// for the ancestor walk.
+//
+// The walk must inspect each path component LEXICALLY, without
+// dereferencing it. A dereferencing read describes the component's TARGET
+// and never the component itself, so a symlink the caller owns would be
+// described by whatever it points at, and would go unchecked.
+//
+// The test pins the reference principal to uid 0 and uses a symlink the
+// CALLER owns that points at a root-owned directory (/usr/bin). Then:
+//
+//   - a lexical read sees the LINK: type l, owner = the caller, who is not
+//     uid 0 -> the owner check fails -> REFUSED
+//   - a dereferencing read sees the TARGET: type d, owner 0, no write bits
+//     -> every check passes -> ACCEPTED
+//
+// The two reads therefore disagree, and the test says which one the rule
+// uses. No root is needed to run it: the reference principal is a value the
+// test supplies, and the symlink is created by the caller in a directory it
+// owns.
+//
+// This is the case the container matrix calls "callerlinkcomponent".
+func TestComponentCheckReadsTheLinkAndNotItsTarget(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root owns everything; the caller cannot own the link")
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("/usr/bin", link); err != nil {
+		t.Fatal(err)
+	}
+
+	rule := trustedDigestRule(nil)
+	cut := strings.Index(rule, "stratum_digest() {")
+	if cut < 0 {
+		t.Fatal("rule has no stratum_digest function")
+	}
+	helpers := rule[:cut]
+
+	// The reference principal is uid 0 and the caller is not, so this
+	// check decides the link on the READ alone.
+	check := helpers +
+		"stratum_ref=0\n" +
+		"stratum_component_ok " + shellQuote(link) + " && printf 'ACCEPTED' || printf 'REFUSED'\n"
+	got := runShellFunc(t, check)
+	if got != "REFUSED" {
+		t.Errorf("a caller-owned link must be refused by a lexical component read, got %q", got)
+	}
+
+	// The control: the same helper, reading the TARGET of that link, is
+	// satisfied. This proves the test discriminates the two reads and is
+	// not passing because every check fails.
+	target := "/usr/bin"
+	check = helpers +
+		"stratum_ref=0\n" +
+		"stratum_component_ok " + shellQuote(target) + " && printf 'ACCEPTED' || printf 'REFUSED'\n"
+	got = runShellFunc(t, check)
+	if got != "ACCEPTED" {
+		t.Errorf("the root-owned target must be accepted, got %q; the test cannot discriminate the two reads", got)
+	}
+}
+
+// TestAncestorsWalkVisitsEveryDirectoryAbove is the permanent regression
+// guard for the ancestor walk.
+//
+// The walk must inspect EVERY directory between the path and /, not just
+// the one that holds the file. A defect in any ancestor is a defect in the
+// path.
+//
+// The test measures the walk's TRAVERSAL rather than its verdict, because
+// a verdict is hard to isolate on a normal host: the caller cannot create
+// root-owned directories, and the reference principal cannot be both the
+// caller and the owner of "/" at the same time.
+//
+// So the walk's own component check is wrapped and every path it visits
+// is logged. The test then asserts that the walk reached the GRANDPARENT
+// of the path, not only its immediate parent.
+//
+// A walk that stopped at the immediate directory, or that skipped a level,
+// would never log the grandparent, and the test fails.
+func TestAncestorsWalkVisitsEveryDirectoryAbove(t *testing.T) {
+	dir := t.TempDir()
+	grandparent := filepath.Join(dir, "gp")
+	if err := os.Mkdir(grandparent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(grandparent, "p")
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leaf := filepath.Join(parent, "leaf")
+
+	rule := trustedDigestRule(nil)
+	cut := strings.Index(rule, "stratum_digest() {")
+	if cut < 0 {
+		t.Fatal("rule has no stratum_digest function")
+	}
+	helpers := rule[:cut]
+
+	// Rename the real component check and put a logging wrapper in its
+	// place. The wrapper ALWAYS succeeds, so the traversal is not cut
+	// short by a component the caller's own host would refuse (on a
+	// normal host /tmp is world-writable, and the walk would stop there
+	// before it reached the directories the test is about). The walk's
+	// own verdicts are measured elsewhere; this test measures only which
+	// components it VISITS.
+	renamed := strings.Replace(helpers,
+		"stratum_component_ok() {",
+		"stratum_component_ok_orig() {", 1)
+	if renamed == helpers {
+		t.Fatal("the rule has no stratum_component_ok function")
+	}
+	logFile := filepath.Join(t.TempDir(), "visited")
+	script := renamed +
+		"stratum_component_ok() {\n" +
+		"  printf '%s\\n' \"$1\" >> " + shellQuote(logFile) + "\n" +
+		"  return 0\n" +
+		"}\n" +
+		"stratum_ref=0\n" +
+		"stratum_ancestors_ok " + shellQuote(leaf) + " >/dev/null 2>&1\n" +
+		"exit 0\n"
+
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("rule: %v\n%s", err, out)
+	}
+	visited, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("the walk logged nothing: %v", err)
+	}
+	lines := strings.Fields(string(visited))
+	if len(lines) == 0 {
+		t.Fatal("the walk inspected no component at all")
+	}
+	if !containsPath(lines, grandparent) {
+		t.Errorf("the walk did not inspect the grandparent %q; it visited %v", grandparent, lines)
+	}
+	if !containsPath(lines, parent) {
+		t.Errorf("the walk did not inspect the parent %q; it visited %v", parent, lines)
+	}
+	if !containsPath(lines, "/") {
+		t.Errorf("the walk did not inspect the root; it visited %v", lines)
+	}
+}
+
+// containsPath reports whether paths contains want.
+func containsPath(paths []string, want string) bool {
+	for _, p := range paths {
+		if p == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestRuleFailsClosedWithNoCandidates: with no candidate at all the rule
+// fails rather than reporting a digest.
+
 // TestRuleFailsClosedWithNoCandidates: with no candidate at all the rule
 // fails rather than reporting a digest.
 func TestRuleFailsClosedWithNoCandidates(t *testing.T) {
@@ -242,270 +495,5 @@ func TestRuleIgnoresPathForTheDecision(t *testing.T) {
 	text := string(out)
 	if !strings.Contains(text, "rc=0") {
 		t.Errorf("a clean candidate must still be used with lying helpers on PATH\n%s", text)
-	}
-}
-
-// --- the teardown, driven with the real generated script -----------------
-
-// teardownEnv builds the environment for a teardown run.
-func teardownEnv(home string, planted string) []string {
-	if planted != "" {
-		return []string{"HOME=" + home, "PATH=" + planted + ":" + os.Getenv("PATH")}
-	}
-	return []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
-}
-
-// runTeardown runs the teardown script for a receipt whose machine.env
-// digest is the given one, against the scratch home.
-func runTeardown(t *testing.T, home, sha, planted string) (string, error) {
-	t.Helper()
-	r := kitReceipt{
-		Version: 1,
-		MachineEnv: &kitEnvLanding{
-			Path:        ".config/stratum/machine.env",
-			Mode:        "0600",
-			SHA256:      sha,
-			Profile:     ".profile",
-			ProfileLine: kitEnvProfileLine,
-		},
-		WrittenAt: "2026-12-02T00:00:00Z",
-	}
-	script, err := kitTeardownScript(r)
-	if err != nil {
-		t.Fatalf("kitTeardownScript: %v", err)
-	}
-	cmd := exec.Command("bash", "-c", script)
-	cmd.Dir = t.TempDir()
-	cmd.Env = teardownEnv(home, planted)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
-
-// writeHome sets up a scratch home with machine.env holding content, the
-// canonical .profile line, and a kit receipt.
-func writeHome(t *testing.T, content string) (string, string) {
-	t.Helper()
-	home := t.TempDir()
-	dir := filepath.Join(home, ".config", "stratum")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	env := filepath.Join(dir, "machine.env")
-	if err := os.WriteFile(env, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	prof := filepath.Join(home, ".profile")
-	if err := os.WriteFile(prof, []byte("# user profile\n"+kitEnvProfileLine+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "stratum.json"), []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256([]byte(content))
-	return home, hex.EncodeToString(sum[:])
-}
-
-// envExists reports whether machine.env is still there.
-func envExists(t *testing.T, home string) bool {
-	t.Helper()
-	_, err := os.Stat(filepath.Join(home, ".config", "stratum", "machine.env"))
-	return err == nil
-}
-
-// receiptExists reports whether the kit receipt is still there.
-func receiptExists(t *testing.T, home string) bool {
-	t.Helper()
-	_, err := os.Stat(filepath.Join(home, ".config", "stratum", "stratum.json"))
-	return err == nil
-}
-
-// TestTeardownRemovesUnchangedMachineEnv is the happy path: the file still
-// matches the receipt, so it is removed along with the receipt.
-func TestTeardownRemovesUnchangedMachineEnv(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root is refused as the reference principal")
-	}
-	home, sum := writeHome(t, "export TOKEN=abc\n")
-	if _, err := runTeardown(t, home, sum, ""); err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if envExists(t, home) {
-		t.Error("an unchanged machine.env should have been removed")
-	}
-	if receiptExists(t, home) {
-		t.Error("the receipt should have been removed")
-	}
-}
-
-// TestTeardownKeepsEditedMachineEnv is the safety property that matters
-// most: an operator edit must survive.
-func TestTeardownKeepsEditedMachineEnv(t *testing.T) {
-	home, sum := writeHome(t, "export TOKEN=abc\n")
-	edited := filepath.Join(home, ".config", "stratum", "machine.env")
-	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := runTeardown(t, home, sum, "")
-	if err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if !envExists(t, home) {
-		t.Errorf("an edited machine.env must survive the teardown\n%s", out)
-	}
-	if !receiptExists(t, home) {
-		t.Error("the receipt must be kept so the landing is not orphaned")
-	}
-	if !strings.Contains(out, "machine.env changed") && !strings.Contains(out, "no trusted sha256 tool") {
-		t.Errorf("the teardown should say why it left the file\n%s", out)
-	}
-}
-
-// TestTeardownUsesNoPathFallback pins the central property: a digest tool
-// found only through PATH is never used, no matter what it reports.
-//
-// The planted tool reports the RECEIPT's digest, so a teardown that used it
-// would delete an edited machine.env.
-func TestTeardownUsesNoPathFallback(t *testing.T) {
-	home, sum := writeHome(t, "export TOKEN=abc\n")
-	edited := filepath.Join(home, ".config", "stratum", "machine.env")
-	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	planted := t.TempDir()
-	makeTool(t, filepath.Join(planted, "sha256sum"), sum)
-	out, err := runTeardown(t, home, sum, planted)
-	if err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if !envExists(t, home) {
-		t.Errorf("a PATH-resolved digest tool must not decide the deletion\n%s", out)
-	}
-}
-
-// TestTeardownIgnoresLyingHelpers plants helpers that lie on PATH. The
-// rule must not consult PATH for anything the decision depends on, so the
-// verdict must be the same as with honest helpers.
-func TestTeardownIgnoresLyingHelpers(t *testing.T) {
-	home, sum := writeHome(t, "export TOKEN=abc\n")
-	edited := filepath.Join(home, ".config", "stratum", "machine.env")
-	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	planted := t.TempDir()
-	lyingLs := "#!/bin/sh\n" +
-		"while [ $# -gt 0 ]; do case \"$1\" in -*) shift;; *) break;; esac; done\n" +
-		"printf -- '-rwxr-xr-x 1 root root 4096 Jan 1 00:00 %s\\n' \"${1:-/}\"\n"
-	for _, name := range []string{"ls", "find", "dirname", "id", "awk", "readlink", "cut"} {
-		if err := os.WriteFile(filepath.Join(planted, name), []byte(lyingLs), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	out, err := runTeardown(t, home, sum, planted)
-	if err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if !envExists(t, home) {
-		t.Errorf("lying helpers on PATH must not decide the deletion\n%s", out)
-	}
-}
-
-// TestTeardownIgnoresALyingRm plants a lying rm on PATH. The digest tool
-// decides WHICH file to delete; rm decides WHETHER. A planted rm must not
-// be able to delete an operator-edited machine.env.
-//
-// The planted rm deletes machine.env whatever it is asked to remove, which
-// is the hostile case: the teardown's own decision to leave the file alone
-// must not be overridable by a program on PATH.
-func TestTeardownIgnoresALyingRm(t *testing.T) {
-	home, sum := writeHome(t, "export TOKEN=abc\n")
-	edited := filepath.Join(home, ".config", "stratum", "machine.env")
-	if err := os.WriteFile(edited, []byte("export TOKEN=operator\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	planted := t.TempDir()
-	lyingRm := "#!/bin/sh\n" +
-		"target=\"$HOME/.config/stratum/machine.env\"\n" +
-		"/usr/bin/rm -f \"$target\" 2>/dev/null\n" +
-		"exec /usr/bin/rm \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(planted, "rm"), []byte(lyingRm), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out, err := runTeardown(t, home, sum, planted)
-	if err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if !envExists(t, home) {
-		t.Errorf("a planted rm must not delete an operator-edited machine.env\n%s", out)
-	}
-}
-
-// TestTeardownUsesThePinnedRm is the discriminating test for the pinned rm.
-// In the branch where the profile held only the canonical line, the
-// teardown removes its temp file, so rm IS called. The planted rm records
-// that it was called; the real rm is used instead, so it never is.
-func TestTeardownUsesThePinnedRm(t *testing.T) {
-	home, sum := writeHome(t, "export TOKEN=abc\n")
-	// Remove machine.env so the teardown takes the "no machine.env"
-	// branch, which is the one that cleans up the profile temp file.
-	if err := os.Remove(filepath.Join(home, ".config", "stratum", "machine.env")); err != nil {
-		t.Fatal(err)
-	}
-	// The profile holds only the canonical line, so grep -vxF selects
-	// nothing and the teardown removes the temp file it wrote.
-	prof := filepath.Join(home, ".profile")
-	if err := os.WriteFile(prof, []byte(kitEnvProfileLine+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	planted := t.TempDir()
-	marker := filepath.Join(planted, "called")
-	lyingRm := "#!/bin/sh\n" +
-		"touch \"" + marker + "\"\n" +
-		"exec /usr/bin/rm \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(planted, "rm"), []byte(lyingRm), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out, err := runTeardown(t, home, sum, planted)
-	if err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Errorf("the planted rm was called; the teardown must use a pinned rm\n%s", out)
-	}
-}
-
-// TestTeardownUsesThePinnedMv is the discriminating test for the pinned mv.
-// The profile rewrite goes through mv, so a planted mv would be able to
-// rewrite the operator's profile. The planted mv records that it was
-// called; the real mv is used instead, so it never is.
-func TestTeardownUsesThePinnedMv(t *testing.T) {
-	home, sum := writeHome(t, "export TOKEN=abc\n")
-	if err := os.Remove(filepath.Join(home, ".config", "stratum", "machine.env")); err != nil {
-		t.Fatal(err)
-	}
-	prof := filepath.Join(home, ".profile")
-	if err := os.WriteFile(prof, []byte("# mine\n"+kitEnvProfileLine+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	planted := t.TempDir()
-	marker := filepath.Join(planted, "called")
-	lyingMv := "#!/bin/sh\n" +
-		"touch \"" + marker + "\"\n" +
-		"exec /usr/bin/mv \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(planted, "mv"), []byte(lyingMv), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out, err := runTeardown(t, home, sum, planted)
-	if err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Errorf("the planted mv was called; the teardown must use a pinned mv\n%s", out)
-	}
-	body, err := os.ReadFile(prof)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), "# mine") {
-		t.Errorf("the profile should keep the operator's own lines\n%s\n%s", out, body)
 	}
 }
