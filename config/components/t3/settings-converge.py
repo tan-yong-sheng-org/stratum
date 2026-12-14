@@ -44,6 +44,7 @@ an empty value.
 """
 
 import json, os, sys, tempfile
+import hashlib
 
 OWNED = {
     "favorites",
@@ -72,10 +73,10 @@ def owned_file_for(path):
 def read_owned(path):
     """What stratum last wrote for each owned key, or {} if never.
 
-    The record names the VALUE stratum wrote, so that a later removal
-    can tell its own value from one the operator set. A record that
-    cannot be read or parsed is treated as no record: without it, a
-    removal removes nothing, which is the safe direction.
+    The record names a DIGEST of the value stratum wrote, so that a
+    later removal can tell its own value from one the operator set. A
+    record that cannot be read or parsed is treated as no record:
+    without it, a removal removes nothing, which is the safe direction.
     """
     try:
         with open(owned_file_for(path)) as fh:
@@ -85,6 +86,24 @@ def read_owned(path):
     if not isinstance(record, dict):
         return {}
     return record
+
+
+def value_digest(value):
+    """A digest of a settings value, for the ownership record.
+
+    The record only has to answer one question: is the value in
+    settings.json still the value stratum wrote? A digest answers that
+    without keeping the value itself.
+
+    That matters because an owned value can hold a credential. The
+    settings file already holds the resolved token, and a record holding
+    it too would put a SECOND copy of the credential on disk - in a file
+    whose whole job is to be written next to the settings and read by
+    whoever can read them. The digest is one way, so the record cannot
+    leak what the settings file is already obliged to hold.
+    """
+    encoded = json.dumps(value, sort_keys=True, default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def write_owned(path, record):
@@ -256,7 +275,7 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
     for key, entry in owned.items():
         if key not in settings:
             continue
-        if settings.get(key) != entry.get("written"):
+        if value_digest(settings.get(key)) != entry.get("written"):
             kept.append(key)
             continue
         previous = entry.get("previous", None)
@@ -275,24 +294,27 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
             print("    [..] nothing of stratum's is in settings.json")
         sys.exit(0)
 
-    # The record goes first, for the same reason permission-mode.sh
-    # writes it first: a failure of the settings write then leaves the
-    # settings holding the old value and the record already gone - the
-    # safe direction, because a removal with no record removes nothing.
-    # A failure of the record write leaves the settings untouched.
-    try:
-        remaining = {k: v for k, v in owned.items() if k not in removed}
-        if remaining:
-            write_owned(path, remaining)
-        else:
-            clear_owned(path)
-    except OSError as e:
-        print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
-        sys.exit(9)
-
+    # The settings file is written FIRST, and the record is cleared only
+    # after the rename succeeds.
+    #
+    # The record-first order was wrong here. If the record went first and
+    # the settings write then failed, the settings still held the fleet
+    # key and the resolved secret while the record was already gone: the
+    # uninstall would report that the settings and the ownership record
+    # were removed, and a later healthy converge would see the fleet
+    # value still in place, report "already converged" and never restore
+    # the record - so the ownership of that key was lost for good.
+    #
+    # Writing the file first makes the failure the other way round: the
+    # settings still hold the fleet value AND the record still names it,
+    # so the ownership survives and a later removal can take it back.
     try:
         mode = os.stat(path).st_mode & 0o777
     except OSError:
+        mode = 0o600
+    # A file that still holds a credential must not stay readable by
+    # everyone, whether or not this run wrote the credential itself.
+    if settings_hold_a_secret(settings):
         mode = 0o600
     d = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
@@ -311,6 +333,22 @@ if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0
         except OSError:
             pass
         raise
+
+    # The settings are written and carry the operator's value back. Now
+    # the record can go: it names what stratum wrote, and that is what
+    # has just been taken back.
+    try:
+        remaining = {k: v for k, v in owned.items() if k not in removed}
+        if remaining:
+            write_owned(path, remaining)
+        else:
+            clear_owned(path)
+    except OSError as e:
+        print("    [FAIL] cannot write the ownership record: %s" % e, file=sys.stderr)
+        print("    [..] the settings were written, but the ownership record "
+              "still names what stratum wrote")
+        sys.exit(9)
+
     print("    [OK] removed the fleet settings stratum set: " + ", ".join(sorted(removed)))
     if kept:
         print("    [..] left the fleet settings the operator owns: " + ", ".join(sorted(kept)))
@@ -366,7 +404,11 @@ if wrote_secret:
 # later choice makes stratum delete a value it never wrote.
 new_owned = dict(owned)
 for key in changed:
-    new_owned[key] = {"written": wanted[key], "previous": previous[key]}
+    # The record holds a DIGEST of the value, not the value: the record
+    # only has to tell stratum's own value from the operator's, and an
+    # owned value can be a credential. The settings file already holds
+    # it; the record must not hold a second copy.
+    new_owned[key] = {"written": value_digest(wanted[key]), "previous": previous[key]}
 
 try:
     write_owned(path, new_owned)

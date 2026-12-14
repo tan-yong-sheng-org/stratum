@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -46,6 +47,61 @@ func runSettingsConvergeOwned(t *testing.T, initial string, env []string) (map[s
 		}
 	}
 	return parsed, record, string(out)
+}
+
+// TestSettingsConvergeTheOwnershipRecordHoldsNoCredential: an owned
+// value can be a credential. The settings file already holds the
+// resolved token, so a record holding it too would put a SECOND copy of
+// the credential on disk - in a file whose job is to sit next to the
+// settings and be read by whoever can read them.
+//
+// The record only has to answer one question: is the value in
+// settings.json still the value stratum wrote? A digest answers that
+// without keeping the value, so the record must not contain the token.
+func TestSettingsConvergeTheOwnershipRecordHoldsNoCredential(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretsDir := filepath.Join(dir, "secrets")
+	if err := os.Mkdir(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const token = "sk-SIDE-CAR-MUST-NOT-HOLD-THIS"
+	if err := os.WriteFile(filepath.Join(secretsDir, "tok"), []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))
+	pyPath := filepath.Join(dir, "settings-converge.py")
+	if err := os.WriteFile(pyPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", pyPath, settingsPath)
+	cmd.Env = append(os.Environ(),
+		"STRATUM_COMPONENT_SETTINGS="+`{"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`,
+		"STRATUM_SECRETS_DIR="+secretsDir)
+	out, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		t.Fatalf("settings-converge.py failed: %v\n%s", runErr, out)
+	}
+	// The settings file does hold the token: that is the point of the
+	// converge, and the file is the operator's own file.
+	settings, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(settings), token) {
+		t.Fatalf("the settings file does not hold the token: %s", settings)
+	}
+	// The record must not.
+	record, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
+	if err != nil {
+		t.Fatalf("the ownership record is missing: %v", err)
+	}
+	if strings.Contains(string(record), token) {
+		t.Fatalf("the ownership record holds the credential in clear:\n%s", record)
+	}
 }
 
 // TestSettingsConvergeRecordsWhatItWrote: converging overwrites the
