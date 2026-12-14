@@ -48,10 +48,16 @@ to rewrite.
 - Never weaken a recipe to make it pass. A failing recipe is a finding.
 - `scripts/probe-shell-leak.sh` checks that sourcing the harness leaves
   the calling shell alone. It is not a feature recipe, but it is the
-  check that keeps the hand-driving recipe safe to use. It needs
-  `setsid`, so its two check processes can be killed as a group when a
-  harness's EXIT trap hangs; without it the probe exits 2 with
-  `INCONCLUSIVE` instead of reporting a result it did not earn. The
+  check that keeps the hand-driving recipe safe to use. Its two check
+  processes run in their own process groups, so a harness whose EXIT
+  trap hangs can be killed as a group without taking the probe down;
+  the groups come from bash's job control, so the probe needs no
+  external helper and cannot be broken by a `setsid` that forks. Each
+  check child reports the process group it really ran in, and the probe
+  cross-checks that report on every run: a missing or wrong report
+  means the probe cannot prove which group it would have killed, so it
+  exits 2 with `INCONCLUSIVE` instead of reporting a result it did not
+  earn. The
   checks are bounded at 45 s and 60 s (`SOURCE_BOUND` and
   `RESOURCE_BOUND` override them) and the markers written after each
   source decide the verdict, so a slow host yields `INCONCLUSIVE`
@@ -64,6 +70,19 @@ to rewrite.
   never reported as `INCONCLUSIVE`. The markers
   decide the re-source check rather than the child's exit status: a
   child that exits 0 has not necessarily kept the caller's EXIT trap.
+- `scripts/verify-probe.sh` regression-tests the probe itself, because
+  a wrong probe fails quietly: it can call a clean harness clean, or a
+  leaking harness clean. It drives the real probe script and checks
+  its exit status and both output streams, and it covers the ways the
+  probe has been wrong - a forking `setsid`, a child that reports the
+  wrong process group, a child that reports none, and a source-bound
+  kill that must not become a trap-replacement leak.
+- The probe is split by responsibility, because a file that holds
+  everything is a file nobody can change safely:
+  `probe-shell-leak.sh` drives the checks, `probe-lib.sh` owns the
+  process-group machinery, `probe-child.sh` and
+  `probe-resourced-child.sh` are the shells that source the harness,
+  and `probe-verdict.sh` turns what they observed into the verdict.
 
 ## Proof and skip reporting
 

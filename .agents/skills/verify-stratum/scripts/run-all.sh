@@ -14,6 +14,7 @@ FEATURES=(
   status-doctor
   plugins-kit
   origin-verbs
+  probe
 )
 
 overall=0

@@ -44,7 +44,9 @@
 # pipefail` changes the exit code of a pipeline. A harness that turns
 # any of them on in the caller's shell is leaking.
 #
-# Exit code 0 when the harness leaks nothing, 1 when it leaks. To see
+# Exit code 0 when the harness leaks nothing, 1 when it leaks, and 2
+# when the probe cannot tell: a check that could not run, or could not
+# verify its own premise, is never reported as a pass. To see
 # the leak on an old harness, pass one:
 #
 #   git show <old-sha>:.agents/skills/verify-stratum/scripts/harness.sh \
@@ -56,10 +58,10 @@
 #   STRATUM_REPO   repo root (default: two levels above this script)
 
 set -uo pipefail
-# Job control off: a background job then stays in the probe's own
-# process group instead of getting one of its own, so `setsid` is never
-# asked to fork. That keeps the pid the probe holds a real session
-# leader, and its pid its own process-group id.
+# Job control is off by default and switched ON only around the launch
+# of a check child - see launch_child. Leaving it on would make every
+# later background job in the probe its own group and change how the
+# probe's own shell tracks jobs.
 set +m
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,195 +87,17 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-probe-XXXXXX")" || {
 }
 trap 'rm -rf -- "$work"' EXIT
 
-# The probe's own process-group id. A process group is never killed
-# when its id equals this one - see kill_child_group below.
-own_pgid="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d '[:space:]')"
+# The process-group machinery lives in probe-lib.sh: launching a child
+# in its own group, proving the child really ran in it, and killing
+# that group without ever killing the probe. The check children
+# themselves live in probe-child.sh and probe-resourced-child.sh.
+. "$SCRIPT_DIR/probe-lib.sh"
 
-# Kill a child and everything it spawned.
-#
-# THE GROUP ID IS THE CHILD'S OWN PID. Job control is off (see `set +m`
-# above), so the backgrounded `setsid` is not already a process-group
-# leader, so `setsid` never forks: it execs in place. The pid the
-# shell captured in `$!` IS therefore the pid of the session leader
-# `setsid` created, and a session leader is also its own
-# process-group leader. So the group id is known BEFORE the child runs
-# a single instruction, with no read to race.
-#
-# The earlier version asked `ps` for the child's group id right after
-# forking. That is a race: the child may not have reached setsid() yet,
-# in which case its group id is still the probe's OWN group, and
-# killing that group kills the probe itself, with no verdict and no
-# work directory left behind.
-#
-# The child also writes its own group id to a file. That file is
-# CONFIRMATION, not the source of truth: it is written by the child
-# after it starts, so it may not exist yet when the bound expires. If
-# it exists and disagrees with the pid, that is an anomaly worth
-# reporting rather than a reason to silently downgrade the kill.
-#
-# A group is only killed when all of these hold: the id is a plain
-# positive number, it is not the probe's own group, and a group with
-# that id really exists. If any check fails, only the direct child is
-# killed. That is weaker - a grandchild could survive - but it can
-# never take the probe down with it.
-#
-# The id `0` is rejected explicitly. `kill -KILL -0` signals the
-# CALLER'S OWN process group, which is the probe itself - the exact
-# failure this function exists to prevent - so `0` must never reach a
-# group kill. It would otherwise pass an emptiness test, differ from
-# the probe's own group id, and pass an existence test, because
-# `kill -0 -0` succeeds.
-kill_child_group() {
-  target_pid="$1"
-  target_pgid_file="$2"
-  target_group="$target_pid"
-
-  # Confirmation only. A disagreement is an anomaly, not a reason to
-  # change which group gets killed: the pid is the authority here.
-  if [ -r "$target_pgid_file" ]; then
-    reported_group="$(cat "$target_pgid_file" 2>/dev/null | tr -d '[:space:]')"
-    if [ -n "$reported_group" ] && [ "$reported_group" != "$target_pid" ]; then
-      printf 'ANOMALY: the child reported group %s but its pid is %s; killing the group named by the pid\n' \
-        "$reported_group" "$target_pid" >&2
-    fi
-  fi
-
-  # With no known own group id there is nothing to compare against, so
-  # no group is killed at all - only the direct child.
-  if [ -z "$own_pgid" ]; then
-    kill -KILL "$target_pid" 2>/dev/null || true
-    return 0
-  fi
-
-  # The group id must be a plain positive number. `0` means "the
-  # caller's own group" to kill(2), and anything non-numeric is not a
-  # group id at all.
-  case "$target_group" in
-    ''|*[!0-9]*)
-      kill -KILL "$target_pid" 2>/dev/null || true
-      return 0
-      ;;
-  esac
-  if [ "$target_group" -le 0 ]; then
-    kill -KILL "$target_pid" 2>/dev/null || true
-    return 0
-  fi
-
-  if [ "$target_group" != "$own_pgid" ] \
-     && kill -0 -"$target_group" 2>/dev/null; then
-    kill -KILL -"$target_group" 2>/dev/null || true
-    return 0
-  fi
-  kill -KILL "$target_pid" 2>/dev/null || true
-}
-
-cat > "$work/child.sh" <<'CHILD'
-set +u +e
-before_home="$HOME"
-before_user_home="${STRATUM_USER_HOME:-}"
-before_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
-
-# The harness may TERMINATE the sourcing shell (an `exit N` in the
-# harness), in which case the source line below never returns and the
-# "source status" line is never printed. The child records that it did
-# not get past the source, so the parent can tell an exit-abort from a
-# harness that ran to the end.
-# The probe kills this child's whole process group when the source
-# bound expires, so it needs the group's id. The child reports it from
-# in here: `setsid` put this shell in its own session, so this shell's
-# pid IS its process-group id. Reporting it from in here means the
-# probe never has to guess it, and there is no race - a read taken by
-# the probe right after starting the child can catch it before setsid
-# has run, when the group id is still the probe's OWN group.
-printf '%s\n' "$$" > "$4"
-
-marker="$2"
-rm -f "$marker"
-trap ': > "$marker"' EXIT
-printf 'SOURCE NOT FINISHED\n' > "$3"
-
-# shellcheck source=/dev/null
-. "$1" >/dev/null 2>&1
-source_status=$?
-rm -f "$3"
-printf 'source status: %s\n' "$source_status"
-if [ "$source_status" -ne 0 ]; then
-  # The harness aborted while being sourced. Stop here on purpose: it
-  # never reached the steps that would change the options or HOME, so
-  # printing HOME UNCHANGED and REACHED END would describe a shell that
-  # looks clean when the operator actually got no working harness.
-  echo 'SOURCE ABORTED'
-  exit "$source_status"
-fi
-after_trap="$(trap -p EXIT)"
-if [ -z "$after_trap" ]; then
-  # The harness removed the caller's EXIT trap outright.
-  echo 'EXIT TRAP REMOVED'
-fi
-printf 'flags=[%s]\n' "$-"
-case "$-" in
-  *e*) echo 'ERREXIT ON' ;;
-  *) echo 'ERREXIT OFF' ;;
-esac
-case "$-" in
-  *u*) echo 'NOUNSET ON' ;;
-  *) echo 'NOUNSET OFF' ;;
-esac
-after_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
-if [ "$after_pipefail" = "$before_pipefail" ]; then
-  echo 'PIPEFAIL UNCHANGED'
-else
-  printf 'PIPEFAIL CHANGED: %s -> %s\n' "$before_pipefail" "$after_pipefail"
-fi
-if [ "$HOME" = "$before_home" ]; then
-  echo 'HOME UNCHANGED'
-else
-  printf 'HOME REDIRECTED: %s\n' "$HOME"
-fi
-if [ -z "${STRATUM_USER_HOME:-}" ]; then
-  # No user plugin home at all. The harness is supposed to point this at
-  # the fixture: `plugin eject` writes there and `plugin reset` deletes
-  # from there, and with it unset they fall back to the operator's real
-  # ~/.stratum/plugins. An unset value is therefore NOT clean.
-  echo 'USER PLUGIN HOME NOT SET'
-elif [ -n "$before_user_home" ] && [ "${STRATUM_USER_HOME:-}" = "$before_user_home" ]; then
-  # The caller already had a user plugin home and the harness left it
-  # alone. That is only clean if it is inside the fixture.
-  case "$before_user_home" in
-    "${RUN_DIR:-}"/*)
-      if [ -n "${RUN_DIR:-}" ]; then
-        echo 'USER PLUGIN HOME UNCHANGED'
-      else
-        echo 'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'
-      fi
-      ;;
-    *) echo 'USER PLUGIN HOME IS OUTSIDE THE FIXTURE' ;;
-  esac
-else
-  # Deliberately not "HOME REDIRECTED: ..." - the probe matches that
-  # phrase to mean the caller's HOME was repointed, and a substring
-  # match here would report a leak that did not happen.
-  printf 'USER PLUGIN HOME NOW: %s\n' "${STRATUM_USER_HOME:-}"
-  # The harness is allowed to point the user plugin home at the fixture -
-  # that is what keeps `plugin eject` and `plugin reset` away from the
-  # operator's real plugins. It is not allowed to point it anywhere
-  # else, though: that would still write into a real home.
-  case "${STRATUM_USER_HOME:-}" in
-    "${RUN_DIR:-}"/*)
-      # RUN_DIR must be set: an empty value would make this pattern
-      # "/*", which matches every path and would pass anything.
-      if [ -n "${RUN_DIR:-}" ]; then
-        echo 'USER PLUGIN HOME IS IN THE FIXTURE'
-      else
-        echo 'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'
-      fi
-      ;;
-    *) echo 'USER PLUGIN HOME IS OUTSIDE THE FIXTURE' ;;
-  esac
-fi
-false
-echo 'REACHED END'
-CHILD
+# The scripts that run the checks. They are named here, not hard-coded
+# at the launch site, so a test can substitute a child that misbehaves
+# - one that reports the wrong process group, or none at all.
+CHILD_SCRIPT="${CHILD_SCRIPT:-$SCRIPT_DIR/probe-child.sh}"
+RESOURCED_CHILD_SCRIPT="${RESOURCED_CHILD_SCRIPT:-$SCRIPT_DIR/probe-resourced-child.sh}"
 
 # Both children run in their OWN PROCESS GROUP. A harness whose EXIT
 # trap hangs would otherwise hang the PROBE: the grandchild `sleep`
@@ -281,14 +105,9 @@ CHILD
 # forever and the probe reports nothing at all. Killing the whole group
 # takes the grandchild with it.
 #
-# Without `setsid` the probe cannot run these checks safely, and a
-# check that cannot run must say so rather than pass. This guard comes
-# before any child is started.
-if ! command -v setsid >/dev/null 2>&1; then
-  printf 'INCONCLUSIVE: no `setsid` to run the probe children in their own process group\n'
-  printf 'INCONCLUSIVE: no `setsid` to run the probe children in their own process group\n' >&2
-  exit 2
-fi
+# The group comes from bash's job control, not from `setsid` - see
+# launch_child. That needs no external program, so there is no helper
+# to be missing: the probe can always run its checks.
 
 # The bound for the single-source child. It is separate because that
 # child sources the harness once, so it needs less time, and because a
@@ -301,8 +120,8 @@ SOURCE_BOUND="${SOURCE_BOUND:-45}"
 #
 # The bound is generous because this child sources the harness once,
 # and a cold `go build` can take real time.
-setsid bash "$work/child.sh" "$harness" "$work/marker" "$work/finished" "$work/child-pgid" > "$work/out" 2>&1 &
-child_pid=$!
+launch_child "$work/out" bash "$CHILD_SCRIPT" "$harness" "$work/marker" "$work/finished" "$work/child-pgid"
+child_pid="$launched_pid"
 child_status=0
 (
   waited=0
@@ -344,6 +163,18 @@ if [ -e "$work/bound-hit" ]; then
   source_bound_hit=1
 fi
 
+# Confirm the group the source child actually ran in. A child that
+# finished on its own must have left a report; if it did not, or the
+# report disagrees with the pid the probe holds, the probe cannot prove
+# which group it would have killed - so the run is INCONCLUSIVE, not
+# clean.
+#
+# A child killed at the bound is skipped: it never completed, so it
+# never owed a report, and that path already ends INCONCLUSIVE.
+if [ "$source_bound_hit" -eq 0 ]; then
+  confirm_child_group 'source' "$child_pid" "$work/child-pgid"
+fi
+
 # The harness is also sourced a SECOND time in the same shell, and the
 # shell is then asked to exit. A harness whose EXIT trap captures its
 # own chained body on re-source makes that exit recurse forever - the
@@ -357,9 +188,6 @@ fi
 # markers below rather than by the status alone, so a generous bound
 # does not hide a real hang.
 RESOURCE_BOUND="${RESOURCE_BOUND:-60}"
-# The bound for the single-source child. It is separate because that
-# child sources the harness once, so it needs less time, and because a
-# harness whose EXIT trap hangs would otherwise hang the probe itself.
 resourced_leak=0
 resourced_inconclusive=0
 
@@ -393,20 +221,17 @@ resourced_inconclusive=0
 #
 # The child runs in its own process group, so the whole group can be
 # killed when the bound expires - the grandchild included.
-setsid bash -c "
-printf '%s\n' \"\$\$\" > \"\$5\"
-trap ': > \"\$2\"' EXIT
-. \"\$1\" >/dev/null 2>&1
-: > \"\$3\"
-. \"\$1\" >/dev/null 2>&1
-: > \"\$4\"
-" _ "$harness" "$work/marker2" "$work/sourced1" "$work/sourced2" "$work/resourced-pgid" > "$work/resourced.out" 2>&1 &
-resourced_pid=$!
+launch_child "$work/resourced.out" bash "$RESOURCED_CHILD_SCRIPT" \
+  "$harness" "$work/marker2" "$work/sourced1" "$work/sourced2" "$work/resourced-pgid"
+resourced_pid="$launched_pid"
 resourced_status=0
 (
   waited=0
   while kill -0 "$resourced_pid" 2>/dev/null; do
     if [ "$waited" -ge "$RESOURCE_BOUND" ]; then
+      # Record that the bound expired BEFORE killing, so the probe can
+      # tell a child that was killed from one that finished.
+      : > "$work/resourced-bound-hit"
       kill_child_group "$resourced_pid" "$work/resourced-pgid"
       break
     fi
@@ -478,206 +303,13 @@ else
   resourced_leak=0
 fi
 
-# The child's own EXIT trap creates the marker when it runs. If the
-# harness replaced that trap, the marker is absent.
-if [ -e "$work/marker" ]; then
-  trap_verdict='EXIT TRAP PRESERVED'
-else
-  trap_verdict='EXIT TRAP REPLACED'
-fi
-case "$child_out" in
-  *'EXIT TRAP REMOVED'*) trap_verdict='EXIT TRAP REMOVED' ;;
-esac
-case "$child_out" in
-  *'SOURCE ABORTED'*)
-    # The harness never finished, so the trap check did not happen in
-    # any meaningful sense. Reporting a verdict here would put a
-    # clean-looking signal next to an aborted run - the same mistake
-    # the probe already stopped making for HOME and REACHED END.
-    trap_verdict='EXIT TRAP NOT CHECKED (the harness aborted)'
-    ;;
-esac
-
-# The harness TERMINATED the sourcing shell, so the source line never
-# returned and no source status was printed. That is an abort too, and
-# it has to be labelled like one.
-if [ -e "$work/finished" ]; then
-  case "$trap_verdict" in
-    'EXIT TRAP PRESERVED')
-      # The child's own trap really did run, so this verdict is true -
-      # but a run that aborted is not a clean run, and the trap check
-      # did not happen. Say so.
-      trap_verdict='EXIT TRAP NOT CHECKED (the harness aborted)'
-      ;;
-  esac
+# Same confirmation for the re-source child: it must have run in the
+# group the probe holds. A child killed at the resource bound never
+# completed, so it is skipped; that path is already INCONCLUSIVE.
+if [ "$resourced_status" -eq 0 ] && [ ! -e "$work/resourced-bound-hit" ]; then
+  confirm_child_group 're-source' "$resourced_pid" "$work/resourced-pgid"
 fi
 
-# The child was killed at the source bound, so it never reached the
-# trap check at all. The marker is absent because the child was killed,
-# NOT because the harness replaced the trap - those two look identical
-# from the marker alone. Reporting the trap as replaced here would turn
-# a slow but correct harness into a reported leak, which is exactly
-# what this check must never do.
-if [ "$source_bound_hit" -eq 1 ]; then
-  trap_verdict='EXIT TRAP NOT CHECKED (the harness was killed at the source bound)'
-fi
-
-printf '%s\n' "$trap_verdict"
-
-# Did the SOURCE check itself finish? A child the watchdog killed at the
-# source bound produced no usable signal for the conclusions that are
-# based on ABSENCE: its trap marker is missing because it was killed,
-# not because the harness replaced the trap; it left the "SOURCE NOT
-# FINISHED" file behind because it was killed, not because the harness
-# terminated the shell; and it never reached "REACHED END" for the same
-# reason. Those conclusions are therefore unreadable when the bound
-# fired, and they are skipped.
-#
-# But a conclusion based on POSITIVE evidence stays admissible. If the
-# child printed "ERREXIT ON" or "HOME REDIRECTED:", it really did
-# observe that, and the fact that it was killed afterwards does not
-# un-observe it. Discarding that would report a real leak as
-# INCONCLUSIVE - the same way an inconclusive check must never hide a
-# definite one.
-source_inconclusive=0
-if [ "$source_bound_hit" -eq 1 ]; then
-  source_inconclusive=1
-fi
-
-leaked=0
-
-# --- Positive evidence: admissible whether or not the bound fired ---
-#
-# The child prints these only after the source line returned, so
-# seeing one means it was genuinely observed.
-case "$child_out" in
-  *'SOURCE ABORTED'*)
-    printf 'LEAK: the harness aborted while being sourced (see source status)\n'
-    leaked=1
-    ;;
-esac
-
-child_out="$child_out
-$trap_verdict"
-
-case "$child_out" in
-  *'ERREXIT ON'*)
-    printf 'LEAK: the harness turned on errexit in the caller shell\n'
-    leaked=1
-    ;;
-esac
-
-case "$child_out" in
-  *'NOUNSET ON'*)
-    printf 'LEAK: the harness turned on nounset in the caller shell\n'
-    leaked=1
-    ;;
-esac
-
-case "$child_out" in
-  *'PIPEFAIL CHANGED:'*)
-    printf 'LEAK: the harness changed pipefail in the caller shell\n'
-    leaked=1
-    ;;
-esac
-
-case "$child_out" in
-  *'EXIT TRAP REPLACED'*|*'EXIT TRAP REMOVED'*)
-    printf 'LEAK: the harness replaced the caller EXIT trap\n'
-    leaked=1
-    ;;
-esac
-
-case "$child_out" in
-  *'USER PLUGIN HOME IS OUTSIDE THE FIXTURE'*|*'USER PLUGIN HOME NOT SET'*)
-    printf 'LEAK: the harness left the user plugin home pointing at a real home\n'
-    leaked=1
-    ;;
-esac
-
-case "$child_out" in
-  *'HOME REDIRECTED:'*)
-    printf 'LEAK: the harness repointed HOME at the fixture\n'
-    leaked=1
-    ;;
-esac
-
-# --- Absence-based conclusions: only when the source check finished ---
-if [ "$source_inconclusive" -eq 0 ]; then
-  # The harness terminated the sourcing shell: the source line never
-  # returned, so the caller shell was killed by the harness.
-  if [ -e "$work/finished" ]; then
-    printf 'LEAK: the harness terminated the shell while being sourced (exit %s)\n' "$child_status"
-    leaked=1
-  fi
-
-  case "$child_out" in
-    *'REACHED END'*) ;;
-    *)
-      if [ -e "$work/finished" ]; then
-        # The source itself never returned; that abort is already
-        # reported above with its exit status. Reporting it a second
-        # time as a failure AFTER sourcing would misdescribe what
-        # happened.
-        :
-      else
-        printf 'LEAK: the shell was aborted by a failing command after sourcing\n'
-        leaked=1
-      fi
-      ;;
-  esac
-fi
-
-if [ "$source_inconclusive" -eq 1 ]; then
-  printf 'INCONCLUSIVE: the source check exceeded its %s s bound and was killed, so it proves nothing about leaks\n' "$SOURCE_BOUND"
-  printf 'INCONCLUSIVE: the source check exceeded its %s s bound and was killed, so it proves nothing about leaks\n' "$SOURCE_BOUND" >&2
-fi
-
-if [ "$resourced_leak" -eq 1 ]; then
-  leaked=1
-fi
-
-# An inconclusive re-source check is not a clean result and it is not a
-# leak either. It means the probe could not observe the thing it set
-# out to observe. Reporting it as OK would be a false clean - the same
-# failure mode as the missing-`setsid` case - so it exits 2 and says
-# why.
-#
-# But a definite leak found by the OTHER checks outranks it. A harness
-# that clobbers the caller's trap is a leak whether or not the
-# re-source check managed to finish; reporting "inconclusive" there
-# would let a real defect hide behind a check that did not run. So the
-# leak verdict wins, and the inconclusive line still prints so the
-# reason is on the record.
-if [ "$leaked" -eq 1 ]; then
-  if [ "$resourced_inconclusive" -eq 1 ]; then
-    printf '\nINCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n'
-    printf 'INCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n' >&2
-  fi
-  printf '\nLEAK DETECTED: sourcing the harness changed the caller shell\n'
-  exit 1
-fi
-
-if [ "$resourced_inconclusive" -eq 1 ]; then
-  printf '\nINCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n'
-  printf 'INCONCLUSIVE: the re-source check could not complete, so it proves nothing about recursion\n' >&2
-  exit 2
-fi
-
-# The source check was killed at its bound and the re-source check
-# completed. The re-source check is a separate child with its own
-# bound and its own markers, so its verdict stands on its own - but the
-# single-source check proved nothing, so the probe cannot call the
-# whole run clean either. That is an inconclusive result, not a pass.
-if [ "$source_inconclusive" -eq 1 ]; then
-  printf '\nINCONCLUSIVE: the source check was killed at its bound, so it proves nothing about leaks\n'
-  printf 'INCONCLUSIVE: the source check was killed at its bound, so it proves nothing about leaks\n' >&2
-  exit 2
-fi
-
-if [ "$leaked" -eq 0 ]; then
-  printf '\nOK: sourcing the harness changed nothing in the caller shell\n'
-  exit 0
-fi
-printf '\nLEAK DETECTED: sourcing the harness changed the caller shell\n'
-exit 1
+# What the probe SAYS is decided in probe-verdict.sh, from what the
+# children actually did. It ends the probe with an exit.
+. "$SCRIPT_DIR/probe-verdict.sh"

@@ -32,6 +32,13 @@ Run one feature:
 .agents/skills/verify-stratum/scripts/verify-plan-apply.sh
 ```
 
+The `probe` feature regression-tests the shell-leak probe itself, so a
+broken probe cannot pass unnoticed:
+
+```
+.agents/skills/verify-stratum/scripts/verify-probe.sh
+```
+
 The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
 artifacts. There is nothing to install first. The fixture lives in a
@@ -81,9 +88,10 @@ from the repo root, like the commands above:
 ```
 
 It exits 0 when sourcing the harness leaks nothing into the calling
-shell, 1 when it does. It checks every shell option a harness could
-leak - `errexit`, `nounset` and `pipefail` - and whether `HOME` was
-repointed at the fixture. Point it at an older harness to see the leak:
+shell, 1 when it does, and 2 when it cannot tell. It checks every
+shell option a harness could leak - `errexit`, `nounset` and
+`pipefail` - and whether `HOME` was repointed at the fixture. Point it
+at an older harness to see the leak:
 
 ```
 git show <old-sha>:.agents/skills/verify-stratum/scripts/harness.sh \
@@ -92,19 +100,26 @@ STRATUM_REPO=$PWD .agents/skills/verify-stratum/scripts/probe-shell-leak.sh \
   /tmp/old-harness.sh
 ```
 
-The probe needs `setsid` to run its two check processes in their own
-process group: a harness whose EXIT trap hangs leaves a grandchild
-holding the output pipe open, which would hang the probe itself and
-leave it able to report nothing at all. Where `setsid` is not
-installed the probe exits 2 and says `INCONCLUSIVE` rather than
-reporting a clean result it did not earn. It never treats a check it
-could not run as a pass.
+The probe runs its two check processes in their own process groups, so
+a harness whose EXIT trap hangs leaves a grandchild holding the output
+pipe open without hanging the probe itself and leaving it able to
+report nothing at all. The groups come from bash's job control: the
+probe turns job control on for the moment the check child is started,
+so the pid it holds IS the child's process-group id - known before the
+child runs an instruction, with no read to race. Job control is turned
+back off straight after, so the probe's own output, exit status and
+terminal foreground group are untouched. No external helper is
+involved, so there is nothing to be missing and nothing that can be
+wrapped: the probe cannot be broken by a `setsid` that forks.
 
-The probe turns job control off before starting them, so the
-backgrounded `setsid` never forks and the pid it holds is the session
-leader `setsid` created - which is also its process-group id, known
-before the child runs an instruction. That is what the probe kills,
-so a hung grandchild dies with its parent. The probe never kills a
+Each check child reports the process group it really ran in, and the
+probe cross-checks that report on EVERY run, not only after a bound
+kill. A missing or wrong report means the probe cannot prove which
+group it would have killed, so it exits 2 with `INCONCLUSIVE` rather
+than reporting a clean result it did not earn. The probe never treats
+a check it could not run, or could not verify, as a pass.
+
+The probe never kills a
 process group whose id is its own, and never the id `0`, which to
 `kill(2)` means "the caller's own group".
 
