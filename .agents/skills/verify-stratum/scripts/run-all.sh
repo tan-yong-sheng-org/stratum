@@ -45,8 +45,10 @@ for f in "${FEATURES[@]}"; do
   fi
   # A feature counts as ok only when its tally says 0 failed AND the
   # script itself exited 0. A script that prints "0 failed" and then
-  # fails on the way out is not a pass.
-  if [ "$code" -eq 0 ] && printf '%s' "$line" | grep -qE ' 0 failed$'; then
+  # fails on the way out is not a pass. The optional skip tail is
+  # accepted so a feature that reports "cannot run here" still parses:
+  # its skips are printed above with their reasons.
+  if [ "$code" -eq 0 ] && printf '%s' "$line" | grep -qE ' 0 failed(, [0-9]+ skipped)?$'; then
     results+=("ok    $f  $line")
   else
     overall=1
