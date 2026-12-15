@@ -204,7 +204,19 @@ if [ -f "$RECORD" ]; then
   # treats it as the operator's own and never removes the gate. The
   # record is kept instead, so a later unset can still remove the
   # mode.
+  #
+  # grep exits 0 when the key is there, 1 when it is absent, and 2 when
+  # it could not read the file. 2 is not an answer, so it must not be
+  # read as "the key is absent": on a read error the record is KEPT, or
+  # the key would be left with nothing saying who wrote it.
   if grep -q -F '"defaultRuntimeMode"' "$SETTINGS_DIR/settings.json" 2>/dev/null; then
+    grep_status=0
+  else
+    grep_status=$?
+  fi
+  if [ "$grep_status" -eq 2 ]; then
+    echo "    [WARN] cannot read settings.json; kept the permission mode record so it can still be unset" >&2
+  elif [ "$grep_status" -eq 0 ]; then
     if [ "$unset_ok" -eq 1 ]; then
       echo "    [..] left the permission mode in settings.json; it is not the value stratum set"
     else

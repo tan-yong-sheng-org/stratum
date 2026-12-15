@@ -27,6 +27,7 @@ Exit codes are the contract; an unknown answer must not look like a "no".
   11 the settings file holds a credential and its mode could not be
      tightened to 0600
   12 the settings file could not be written, so nothing was changed
+  14 the referenced secret is staged but could not be read
 Only a secret's NAME is ever printed, never its value.
 
 An ABSENT settings file is empty and is created. A PRESENT one that
@@ -188,8 +189,13 @@ if gens is not None and not unset:
             print(f'    [FAIL] textGenerators {label}: secret "{name}" not staged in {secrets_dir or "(no STRATUM_SECRETS_DIR)"}',
                   file=sys.stderr)
             sys.exit(5)
-        with open(sp) as fh:
-            value = fh.read().strip()
+        try:
+            with open(sp) as fh:
+                value = fh.read().strip()
+        except (OSError, UnicodeDecodeError) as e:
+            print(f'    [FAIL] textGenerators {label}: secret "{name}" cannot be read: {e}',
+                  file=sys.stderr)
+            sys.exit(14)
         # A staged secret that is present but empty carries no credential.
         # Deploying it as "" would write a keyless endpoint into the
         # fleet config and report success. A DECLARED empty apiKey (the
@@ -428,7 +434,10 @@ for key in changed:
         previous[key] = settings.get(key, None)
         previous_present[key] = key in settings
 
-settings.update(wanted)
+# Only the keys still stratum's to write; `wanted` holds every DECLARED
+# key, and writing an operator-owned one puts the fleet value back over
+# their edit.
+settings.update({k: wanted[k] for k in changed})
 
 # A file that holds a resolved credential must not stay world-readable,
 # whatever mode it was created with. This is the same rule
