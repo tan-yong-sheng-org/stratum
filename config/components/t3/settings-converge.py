@@ -23,8 +23,10 @@ Exit codes are the contract; an unknown answer must not look like a "no".
   7  the existing settings file could not be read
   8  the existing settings file is not valid JSON
   9  the ownership record could not be written, so nothing was changed
-  10 the ownership record exists but could not be read or parsed, so
-     what stratum owns is unknown and nothing was changed
+  10 the ownership record exists but could not be read, parsed or
+     interpreted - it is unreadable, not JSON, not a table, an unknown
+     version, or missing its base directory - so what stratum owns is
+     unknown and nothing was changed
   11 the settings file holds a credential and its mode could not be
      tightened to 0600
   12 the settings file could not be written, so nothing was changed

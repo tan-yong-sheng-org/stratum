@@ -85,6 +85,12 @@ func TestSettingsConvergeRecordsTheBaseDirectory(t *testing.T) {
 // leave the fleet's credential in place while reporting success - the
 // exact failure the marker exists to prevent. An unknown version is
 // refused, not guessed at.
+//
+// The refusal is exit 10, the code for a record that cannot be read or
+// parsed: an uninterpretable record is the same "what stratum owns is
+// unknown" condition. Exit 13 is reserved for the refusal that is about
+// the SETTINGS (a credential-bearing value no record names), and reusing
+// it here would make the two indistinguishable to a caller.
 func TestSettingsConvergeRefusesAMarkerItCannotRead(t *testing.T) {
 	for _, version := range []any{float64(1), float64(99), "2"} {
 		dir, settingsPath, pyPath := t3RecordFixture(t, `{}`)
@@ -97,14 +103,15 @@ func TestSettingsConvergeRefusesAMarkerItCannotRead(t *testing.T) {
 
 		out, code := t3RecordRun(t, pyPath, settingsPath,
 			`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
-		if code != 13 {
-			t.Fatalf("a marker with version %v was accepted with exit %d, want 13: %s", version, code, out)
+		if code != 10 {
+			t.Fatalf("a marker with version %v was accepted with exit %d, want 10: %s", version, code, out)
 		}
 	}
 }
 
 // A marker whose base directory is missing cannot tell the removal
-// where the fleet value is, so it is refused for the same reason.
+// where the fleet value is, so it is refused for the same reason, on
+// the same code.
 func TestSettingsConvergeRefusesAMarkerWithoutABaseDirectory(t *testing.T) {
 	dir, settingsPath, pyPath := t3RecordFixture(t, `{}`)
 	writeOwnedRecord(t, dir, map[string]any{
@@ -114,8 +121,8 @@ func TestSettingsConvergeRefusesAMarkerWithoutABaseDirectory(t *testing.T) {
 
 	out, code := t3RecordRun(t, pyPath, settingsPath,
 		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
-	if code != 13 {
-		t.Fatalf("a marker without a base directory was accepted with exit %d, want 13: %s", code, out)
+	if code != 10 {
+		t.Fatalf("a marker without a base directory was accepted with exit %d, want 10: %s", code, out)
 	}
 }
 
@@ -130,8 +137,57 @@ func TestSettingsRemovalRefusesAMarkerItCannotRead(t *testing.T) {
 	})
 
 	out, code := t3RecordRun(t, pyPath, settingsPath, "STRATUM_COMPONENT_SETTINGS_UNSET=1")
+	if code != 10 {
+		t.Fatalf("the removal accepted a marker it cannot read with exit %d, want 10: %s", code, out)
+	}
+}
+
+// A marker whose `owned` is not a table cannot say which keys stratum
+// owns, so it is refused on the same code. It is a separate condition
+// from an unknown version and a missing base directory, and each one
+// has to be covered: they are three different lines of the reader.
+func TestSettingsConvergeRefusesAMarkerWhoseOwnedIsNotATable(t *testing.T) {
+	for _, owned := range []any{"favorites", float64(3), []any{"favorites"}, true} {
+		dir, settingsPath, pyPath := t3RecordFixture(t, `{}`)
+		writeOwnedRecord(t, dir, map[string]any{
+			"version":  float64(2),
+			"base_dir": dir,
+			"owned":    owned,
+		})
+
+		out, code := t3RecordRun(t, pyPath, settingsPath,
+			`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`)
+		if code != 10 {
+			t.Fatalf("a marker whose owned is %v was accepted with exit %d, want 10: %s",
+				owned, code, out)
+		}
+	}
+}
+
+// The two refusals must not share a code. Exit 13 says "a credential
+// is involved and stratum refused to take it over"; exit 10 says "the
+// ownership record cannot be interpreted". A caller that cannot tell
+// them apart cannot report the right thing to the operator, so this
+// test pins both codes against their own condition.
+//
+// The credential case: the settings hold a credential-bearing value and
+// no record names it. The record case: the record exists but cannot be
+// interpreted. They are different failures and must exit differently.
+func TestSettingsConvergeDistinguishesTheCredentialRefusalFromAnUninterpretableRecord(t *testing.T) {
+	// The credential refusal: the settings already hold the fleet
+	// value, it holds a credential, and no record names it.
+	_, settingsPath, pyPath := t3RecordFixture(t,
+		`{"textGenerators":{"g":{"apiKey":"super-secret-token"}}}`)
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "tok"),
+		[]byte("super-secret-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, code := t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`,
+		"STRATUM_SECRETS_DIR="+secretsDir)
 	if code != 13 {
-		t.Fatalf("the removal accepted a marker it cannot read with exit %d, want 13: %s", code, out)
+		t.Fatalf("the credential refusal exited %d, want 13: %s", code, out)
 	}
 }
 

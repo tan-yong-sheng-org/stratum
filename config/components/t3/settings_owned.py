@@ -72,10 +72,22 @@ def read_owned(path):
     is a different thing: there is nothing to know, and that is a
     normal first run.
 
-    A record with an UNKNOWN version is fatal too (exit 13): a newer
-    marker may hold entries this reader cannot interpret, and treating
-    them as "not owned" would leave the fleet's credential in place
-    while reporting success.
+    A record that this reader cannot INTERPRET is fatal on the same
+    code (exit 10), not on a different one: an unknown version, a
+    missing base directory and a non-table `owned` all mean the same
+    thing - what stratum owns is unknown - and they are the same
+    condition as a record that does not parse. A newer marker may hold
+    entries this reader cannot interpret, and treating them as "not
+    owned" would leave the fleet's credential in place while reporting
+    success.
+
+    Exit 13 is NOT used here. It is reserved for the one refusal that
+    is about the SETTINGS rather than the record: the settings file
+    holds a credential-bearing value that no ownership record names.
+    A caller that sees 13 has to be able to say "a credential is
+    involved and stratum refused to take it over"; a record it cannot
+    read is a different question, and reusing the code would make the
+    two indistinguishable.
     """
     try:
         with open(owned_file_for(path)) as fh:
@@ -101,21 +113,21 @@ def read_owned(path):
               f"has version {version!r}, but this stratum reads version "
               f"{MARKER_VERSION}; refusing to touch settings it cannot "
               f"interpret", file=sys.stderr)
-        sys.exit(13)
+        sys.exit(10)
 
     base_dir = record.get("base_dir")
     if not isinstance(base_dir, str) or not base_dir:
         print(f"    [FAIL] the ownership record {owned_file_for(path)} "
               f"does not name the base directory it was written into",
               file=sys.stderr)
-        sys.exit(13)
+        sys.exit(10)
 
     entries = record.get("owned")
     if not isinstance(entries, dict):
         print(f"    [FAIL] the ownership record {owned_file_for(path)} "
               f"does not describe the settings it owns as a table",
               file=sys.stderr)
-        sys.exit(13)
+        sys.exit(10)
     for key, entry in entries.items():
         if not isinstance(entry, dict):
             print(f"    [FAIL] the ownership record {owned_file_for(path)} "
