@@ -105,10 +105,39 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/stratum-probe-regress.XXXXXX")" || {
 # that cannot fail is not evidence. Where `timeout` is absent the bound is
 # simply absent and those checks say nothing (the suite still runs, it
 # just cannot make that claim).
+#
+# The timeout and the shell that runs the probe are resolved to
+# ABSOLUTE paths here, and the bound WRAPS the env call rather than
+# being one of its assignments. A case that sets PATH to an empty
+# directory would otherwise hide the tooling the runner itself needs:
+# the run would exit 127 with "env: 'timeout': No such file or
+# directory" instead of running the probe at all. The bound has to be
+# the one this function verified, and the runner must not depend on the
+# PATH the case hands it.
+#
+# The case's PATH still reaches the probe - that is the point of the
+# case. A probe that needs `ps` on that PATH and does not find it
+# reports its own honest failure; it is not the runner's tooling
+# vanishing.
+#
+# `timeout` execs its command, so wrapping `env` adds no process to the
+# tree, and `env` execs the probe in turn.
 probe_bound_prefix() {
   PROBE_BOUND_PREFIX=""
-  if command -v timeout >/dev/null 2>&1; then
-    PROBE_BOUND_PREFIX="timeout ${PROBE_CASE_BOUND:-120}"
+  PROBE_BASH=""
+  if rp_timeout_path="$(command -v timeout 2>/dev/null)" && [ -n "$rp_timeout_path" ]; then
+    case "$rp_timeout_path" in
+      /*) ;;
+      *) rp_timeout_path="$(cd "$(dirname "$rp_timeout_path")" && pwd)/$(basename "$rp_timeout_path")" ;;
+    esac
+    PROBE_BOUND_PREFIX="$rp_timeout_path ${PROBE_CASE_BOUND:-120}"
+  fi
+  if rp_bash_path="$(command -v bash 2>/dev/null)" && [ -n "$rp_bash_path" ]; then
+    case "$rp_bash_path" in
+      /*) ;;
+      *) rp_bash_path="$(cd "$(dirname "$rp_bash_path")" && pwd)/$(basename "$rp_bash_path")" ;;
+    esac
+    PROBE_BASH="$rp_bash_path"
   fi
 }
 
@@ -128,8 +157,13 @@ run_probe() {
   # probe lives outside the skill directory, and the probe would
   # otherwise resolve the repo root relative to ITS OWN location and
   # point the harness at a directory that is not this repository.
+  #
+  # The bound WRAPS the env call rather than being one of its
+  # assignments. `env` execs its command, so the process tree is
+  # unchanged; but a PATH assignment in "$@" then applies to the probe
+  # only, and cannot hide the timeout this function resolved.
   # shellcheck disable=SC2086
-  env STRATUM_REPO="$REPO_ROOT" "$@" $PROBE_BOUND_PREFIX bash "$rp_probe" "$rp_harness" > "$rp_out" 2> "$rp_out.err"
+  $PROBE_BOUND_PREFIX env STRATUM_REPO="$REPO_ROOT" "$@" "$PROBE_BASH" "$rp_probe" "$rp_harness" > "$rp_out" 2> "$rp_out.err"
   return $?
 }
 
@@ -147,9 +181,10 @@ run_probe_with_child() {
   rp_child="$2"
   shift 2
   probe_bound_prefix
+  # The bound wraps the env call here too, for the same reason.
   # shellcheck disable=SC2086
-  env STRATUM_REPO="$REPO_ROOT" CHILD_SCRIPT="$rp_child" "$@" $PROBE_BOUND_PREFIX \
-    bash "$PROBE" "$HARNESS" > "$rp_out" 2> "$rp_out.err"
+  $PROBE_BOUND_PREFIX env STRATUM_REPO="$REPO_ROOT" CHILD_SCRIPT="$rp_child" "$@" \
+    "$PROBE_BASH" "$PROBE" "$HARNESS" > "$rp_out" 2> "$rp_out.err"
   return $?
 }
 
