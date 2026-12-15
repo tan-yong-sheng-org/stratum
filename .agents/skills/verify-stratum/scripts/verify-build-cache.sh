@@ -31,6 +31,10 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/stratum-build-cache.XXXXXX")" || {
   printf 'verify-build-cache: mktemp returned no usable directory\n' >&2
   exit 1
 }
+# The scratch directory is removed on the way out. Without this every
+# run of this script left its throwaway module, its binaries and its
+# build cache under /tmp, and they accumulated one set per run.
+trap 'rm -rf -- "$WORK"' EXIT
 
 MOD="$WORK/repo"
 mkdir -p "$MOD/cmd/stratum"
@@ -160,7 +164,54 @@ else
   check 'a new source file rebuilds instead of reusing' 1 "the build log said: $(cat "$WORK/last.log")"
 fi
 
-# 6. A tree that cannot build fails loudly and caches nothing.
+# 6. A RENAMED source file rebuilds: the key covers the PATH of every
+# file as well as its content.
+#
+# The rename keeps the CONTENT identical and changes only the path.
+# That is exactly the case a content-only key cannot see: the list of
+# content ids is the same before and after, so a key built from
+# content alone is unchanged, and a binary built for the old layout is
+# silently reused for the new one.
+#
+# The renamed file is excluded from the build by a build tag, so the
+# rename does not change what compiles and the case fails ONLY if the
+# key noticed the path. And the new name keeps the file in the same
+# place in the sorted list, so the list of content ids is unchanged
+# too - otherwise the case would pass for the wrong reason.
+cat > "$MOD/cmd/stratum/aaa.go" <<'EOF'
+//go:build ignore
+
+package main
+
+func ignored() int { return 1 }
+EOF
+build "$WORK/fiveb" && rc=0 || rc=$?
+mv "$MOD/cmd/stratum/aaa.go" "$MOD/cmd/stratum/aaa2.go"
+
+build "$WORK/six" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && ! grep -q 'reusing cached stratum build' "$WORK/last.log"; then
+  check 'a renamed source file rebuilds instead of reusing' 0 ''
+else
+  check 'a renamed source file rebuilds instead of reusing' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+# Put the file back, so the cases that follow start from a known tree.
+mv "$MOD/cmd/stratum/aaa2.go" "$MOD/cmd/stratum/aaa.go"
+
+# 7. A changed C source rebuilds: a cgo package compiles the .c
+# files, so they are build inputs whether or not they are Go.
+cat > "$MOD/helper.c" <<'EOF'
+int helper_value(void) { return 1; }
+EOF
+
+build "$WORK/seven" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && ! grep -q 'reusing cached stratum build' "$WORK/last.log"; then
+  check 'a changed C source rebuilds instead of reusing' 0 ''
+else
+  check 'a changed C source rebuilds instead of reusing' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+# 8. A tree that cannot build fails loudly and caches nothing.
 BROKEN="$WORK/broken"
 mkdir -p "$BROKEN/cmd/stratum"
 cat > "$BROKEN/go.mod" <<'EOF'

@@ -30,6 +30,17 @@ set +u +e
 before_home="$HOME"
 before_user_home="${STRATUM_USER_HOME:-}"
 before_pipefail="$(set -o | awk '$1=="pipefail"{print $2}')"
+# The shell option flags BEFORE sourcing, so a change can be
+# REPORTED rather than only detected.
+#
+# The whole flag string is not comparable: it also carries hashall and
+# the interactive/shell-mode bits, and a difference in any of those is
+# not something a harness could have caused. Only the three options
+# that matter to the operator's shell are compared - errexit, nounset
+# and pipefail - and each is compared on its own value.
+before_flags="$-"
+before_errexit="$(set -o | awk '$1=="errexit"{print $2}')"
+before_nounset="$(set -o | awk '$1=="nounset"{print $2}')"
 
 # The harness may TERMINATE the sourcing shell (an `exit N` in the
 # harness), in which case the source line below never returns and the
@@ -56,8 +67,16 @@ rm -f "$marker"
 trap ': > "$marker"' EXIT
 printf 'SOURCE NOT FINISHED\n' > "$3"
 
+# The harness's OWN stderr is kept, and only its stdout is dropped.
+#
+# Dropping stderr too hid real setup failures: a harness that died
+# with "cannot create the evidence directory" produced a child whose
+# stdout was silent, so the probe saw a clean source and the operator
+# was told the harness was clean. The stderr reaches the probe's own
+# stderr stream, where the setup failure is readable.
+#
 # shellcheck source=/dev/null
-. "$1" >/dev/null 2>&1
+. "$1" >/dev/null
 source_status=$?
 rm -f "$3"
 printf 'source status: %s\n' "$source_status"
@@ -75,6 +94,15 @@ if [ -z "$after_trap" ]; then
   echo 'EXIT TRAP REMOVED'
 fi
 printf 'flags=[%s]\n' "$-"
+printf 'flags before=[%s]\n' "$before_flags"
+after_errexit="$(set -o | awk '$1=="errexit"{print $2}')"
+after_nounset="$(set -o | awk '$1=="nounset"{print $2}')"
+if [ "$after_errexit" != "$before_errexit" ]; then
+  printf 'ERREXIT CHANGED: %s -> %s\n' "$before_errexit" "$after_errexit"
+fi
+if [ "$after_nounset" != "$before_nounset" ]; then
+  printf 'NOUNSET CHANGED: %s -> %s\n' "$before_nounset" "$after_nounset"
+fi
 case "$-" in
   *e*) echo 'ERREXIT ON' ;;
   *) echo 'ERREXIT OFF' ;;

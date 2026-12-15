@@ -25,10 +25,18 @@ HARNESS="$SCRIPT_DIR/harness.sh"
 # easy to change by accident and impossible to diff.
 #
 # FIXTURE_HANG_AT_EXIT blocks in the EXIT trap, so the source SUCCEEDS
-# and the shell hangs later, at exit. FIXTURE_ABORT fails on the first
-# source line, so the source itself never returns.
+# and the shell hangs later, at exit.
+#
+# FIXTURE_ABORT and FIXTURE_ABORT_COMMAND are the two abort shapes,
+# and both are needed. FIXTURE_ABORT TERMINATES the sourcing shell
+# (`exit 1`), so the source line never returns and the probe sees a
+# shell that was killed mid-source. FIXTURE_ABORT_COMMAND only FAILS
+# the source (a command that returns non-zero), so the source returns
+# and the shell survives. They drive two different probe branches, so
+# one fixture cannot stand in for the other.
 FIXTURE_HANG_AT_EXIT="$SCRIPT_DIR/probe-fixture-hang-at-exit.sh"
 FIXTURE_ABORT="$SCRIPT_DIR/probe-fixture-abort.sh"
+FIXTURE_ABORT_COMMAND="$SCRIPT_DIR/probe-fixture-abort-command.sh"
 
 # FIXTURE_NOUNSET and FIXTURE_PIPEFAIL turn one shell option on while
 # they are being sourced, and change nothing else. Each one exists to
@@ -55,7 +63,15 @@ CHILD="$PROBE_DIR/probe-child.sh"
 # The repository root, so a mutated copy of the probe still builds the
 # CLI from THIS repository. Four levels up from scripts/: scripts ->
 # verify-stratum -> skills -> .agents -> the repository root.
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+# The repository root. The skill lives at <repo>/.agents/skills/verify-stratum,
+# so the root is four levels up from the scripts directory.
+#
+# It can be OVERRIDDEN, and the suite's own cases need that: they run
+# a COPY of the skill in a scratch directory, and a copy four levels up
+# from <scratch> is not this repository. Without the override the copy
+# resolves a root that does not exist, and every case in the copy fails
+# for a reason that has nothing to do with what the case is testing.
+REPO_ROOT="${STRATUM_REPO_OVERRIDE:-$(cd "$SCRIPT_DIR/../../../.." && pwd)}"
 
 PASS=0
 FAIL=0
@@ -184,10 +200,19 @@ check_grep() {
 # check_no_grep <name> <pattern> <file> <detail>
 #
 # Asserts that the file does NOT contain the pattern.
+#
+# ONLY exit status 1 counts as "no match". Exit status 2 is grep's own
+# error - the file is missing, or the pattern is invalid - and status 0
+# is a match. Treating every nonzero status as "no match" made this
+# helper pass on a MISSING FILE, so an assertion about a file that was
+# never there could never fail. check_grep already fails on any nonzero
+# status; this one has to as well, for the same reason.
 check_no_grep() {
-  if grep -qE -- "$2" "$3" 2>/dev/null; then
-    check "$1" 1 "$4"
-  else
+  cng_rc=0
+  grep -qE -- "$2" "$3" 2>/dev/null || cng_rc=$?
+  if [ "$cng_rc" -eq 1 ]; then
     check "$1" 0 "$4"
+  else
+    check "$1" 1 "$4"
   fi
 }

@@ -192,6 +192,27 @@ check_grep 'the pattern helpers match with grep -E' \
   'grep -qE' "$SCRIPT_DIR/verify-probe-lib.sh" \
   "verify-probe-lib.sh does not match with grep -E"
 
+# ...and NO helper may drop back to a BASIC expression.
+#
+# Checking that "grep -qE" appears somewhere in the file only proves
+# that ONE helper uses it. A second helper could drop the -E and the
+# check would still pass, and that helper's pattern would then be a
+# POSIX BRE - which has no alternation at all, so a pattern with "|"
+# matches neither branch. So the absence of a BARE `grep -q` is what
+# is asserted: every grep in the lib carries the -E.
+#
+# The scan looks at the COMMANDS, not at the comments. A comment that
+# shows the bare form - which is exactly what the documentation of
+# these helpers does - is not a call, and matching it would make this
+# check fail on the skill's own documentation.
+cng_bare="$(grep -v '^[[:space:]]*#' "$SCRIPT_DIR/verify-probe-lib.sh" | grep -c 'grep -q\([^E]\|$\)' || true)"
+if [ "$cng_bare" -eq 0 ]; then
+  check 'no helper in the lib uses a bare grep -q' 0 ''
+else
+  check 'no helper in the lib uses a bare grep -q' 1 \
+    "verify-probe-lib.sh has $cng_bare bare grep -q call(s)"
+fi
+
 printf '\n=== probe portability: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

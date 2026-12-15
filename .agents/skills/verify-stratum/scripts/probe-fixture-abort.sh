@@ -12,4 +12,4 @@
 # abort it is, ONCE, not also as a separate post-source failure.
 
 echo "harness: failing while being sourced"
-false
+exit 1

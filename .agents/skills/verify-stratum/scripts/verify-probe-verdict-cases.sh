@@ -34,17 +34,21 @@ check_grep 'a harness that hangs at exit is reported as a hang at exit' \
 check 'a hanging harness does not hang the probe' "$([ "$status" -ne 124 ] && echo 0 || echo 1)" "exit status was $status"
 
 # ---------------------------------------------------------------------------
-# Case 10: a harness that ABORTS while being sourced must be reported
-# once, as the abort it is.
+# Case 10: a harness whose source FAILS, but whose shell SURVIVES, must
+# be reported once, as the abort it is.
 #
 # An aborting harness never reaches the end of the source, so it never
 # prints "REACHED END". The probe used to read that absence as a
 # separate failure AFTER sourcing, so one setup failure was reported
 # twice: once as the abort, and once as a leak that happened once the
 # source had returned. The abort is a setup failure, not a leak.
+#
+# The fixture here FAILS the source with a command, so the source
+# returns non-zero and the shell survives. The fixture that TERMINATES
+# the shell is case 10b's job: the two are different probe branches.
 # ---------------------------------------------------------------------------
 printf '\n=== a harness that aborts while being sourced is reported once\n'
-run_probe "$WORK/abort.out" "$PROBE" "$FIXTURE_ABORT"
+run_probe "$WORK/abort.out" "$PROBE" "$FIXTURE_ABORT_COMMAND"
 status=$?
 check_grep 'an aborting harness is reported as an abort' \
   '^LEAK: the harness aborted while being sourced' \
@@ -53,6 +57,27 @@ check_no_grep 'an aborting harness is NOT also reported as a post-source failure
   'LEAK: the shell was aborted by a failing command after sourcing' \
   "$WORK/abort.out" "output was: $(tail -5 "$WORK/abort.out")"
 check 'an aborting harness exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"
+
+# ---------------------------------------------------------------------------
+# Case 10b: a harness that TERMINATES the sourcing shell must be
+# reported as the termination it is.
+#
+# `exit 1` in the harness kills the shell outright, so the source line
+# never returns and the child leaves its "source not finished" marker
+# behind. The probe must say the harness terminated the shell - not
+# that the source returned non-zero, because it did not return at all.
+#
+# This case exists because the two abort shapes are different: with
+# only the surviving-shell fixture, the "terminated the shell" branch
+# was never reached, and the suite passed without exercising it.
+# ---------------------------------------------------------------------------
+printf '\n=== a harness that terminates the sourcing shell is reported as that\n'
+run_probe "$WORK/abort-exit.out" "$PROBE" "$FIXTURE_ABORT"
+status=$?
+check_grep 'a terminating harness is reported as terminating the shell' \
+  '^LEAK: the harness terminated the shell while being sourced' \
+  "$WORK/abort-exit.out" "output was: $(tail -5 "$WORK/abort-exit.out")"
+check 'a terminating harness exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"
 
 # ---------------------------------------------------------------------------
 # Case 11: a harness that turns on NOUNSET while being sourced must be

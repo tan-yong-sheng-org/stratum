@@ -32,8 +32,29 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # complaint instead of reporting every case as a probe failure.
 require_working_harness
 
-. "$SCRIPT_DIR/verify-probe-driving-cases.sh"
-. "$SCRIPT_DIR/verify-probe-verdict-cases.sh"
+# The case files are sourced, and a source that FAILS is a setup
+# error, not a warning.
+#
+# Without this check a missing or syntax-broken case file is only a
+# warning: the suite then prints "N passed, 0 failed" with FEWER cases
+# than it should have run, and run-all.sh - which gates on "0 failed" -
+# passes. A suite that silently runs half its cases is worse than one
+# that stops, because the tally looks like a pass.
+#
+# The exit code is 2, not 1, so it reads as a setup failure rather than
+# as a case that failed.
+. "$SCRIPT_DIR/verify-probe-driving-cases.sh" || {
+  printf 'verify-probe: cannot source verify-probe-driving-cases.sh\n' >&2
+  exit 2
+}
+. "$SCRIPT_DIR/verify-probe-verdict-cases.sh" || {
+  printf 'verify-probe: cannot source verify-probe-verdict-cases.sh\n' >&2
+  exit 2
+}
+. "$SCRIPT_DIR/verify-probe-suite-cases.sh" || {
+  printf 'verify-probe: cannot source verify-probe-suite-cases.sh\n' >&2
+  exit 2
+}
 
 printf '\nprobe regression work dir: %s\n' "$WORK"
 printf 'probe regression: %s passed, %s failed\n' "$PASS" "$FAIL"

@@ -10,11 +10,23 @@
 #
 # A build is reused only when its key matches. The key covers:
 #
-#   - the CONTENT of every .go file in the repo (not mtime or size),
-#     plus go.mod and go.sum
+#   - the PATH and the CONTENT of every build input in the repo (not
+#     mtime or size): every .go file, plus go.mod, go.sum, go.work,
+#     and any C/assembly/header source a cgo package pulls in
 #   - the toolchain and platform: GOVERSION, GOOS, GOARCH, CGO_ENABLED,
 #     GOFLAGS, GOEXPERIMENT
 #   - the build flags used below
+#
+# The PATH matters as much as the content. Hashing only the content
+# meant that MOVING a .go file to another package produced the same
+# key, so a binary built for one package layout was reused for
+# another - and the reuse is silent, because the key matched.
+#
+# The toolchain is read from INSIDE the repo. `go env` run from the
+# caller's directory can report the GOVERSION of a different module -
+# under GOTOOLCHAIN=auto the toolchain is chosen per module - so a key
+# computed outside the repo could describe a toolchain that did not
+# build the binary.
 #
 # So a source change always changes the key and rebuilds, and a
 # different toolchain never reuses a binary it did not produce.
@@ -48,17 +60,27 @@ build_key() {
   bk_files="$(
     cd "$repo" || exit 1
     find . -path ./.git -prune -o -path ./.pi -prune -o -type f \
-      \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -print 2>/dev/null \
+      \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' -o -name 'go.work' \
+         -o -name '*.c' -o -name '*.h' -o -name '*.s' -o -name '*.S' \) -print 2>/dev/null \
       | LC_ALL=C sort
   )" || return 1
   [ -n "$bk_files" ] || return 1
+  # The PATH is hashed WITH the content, not instead of it: the same
+  # bytes at a different path are a different package layout.
   bk_content="$(
     cd "$repo" || exit 1
-    printf '%s\n' "$bk_files" | git hash-object --stdin-paths 2>/dev/null \
-      | git hash-object --stdin 2>/dev/null
+    {
+      printf '%s\n' "$bk_files" | LC_ALL=C sort
+      printf '%s\n' "$bk_files" | git hash-object --stdin-paths 2>/dev/null
+    } | git hash-object --stdin 2>/dev/null
   )" || return 1
   [ -n "$bk_content" ] || return 1
-  bk_env="$(go env GOVERSION GOOS GOARCH CGO_ENABLED GOFLAGS GOEXPERIMENT 2>/dev/null)" || return 1
+  # The toolchain is read from INSIDE the repo, because `go env` from
+  # the caller's directory can report the GOVERSION of a DIFFERENT
+  # module - under GOTOOLCHAIN=auto the toolchain is chosen per module
+  # - and then the key would describe a toolchain that never built the
+  # binary.
+  bk_env="$( cd "$repo" && go env GOVERSION GOOS GOARCH CGO_ENABLED GOFLAGS GOEXPERIMENT 2>/dev/null )" || return 1
   printf 'content %s\nflags -buildvcs=false ./cmd/stratum\n%s\n' "$bk_content" "$bk_env" \
     | git hash-object --stdin 2>/dev/null
 }

@@ -17,6 +17,27 @@
 # The rule the whole file serves: the probe may only report a result it
 # can prove. A group it cannot confirm is INCONCLUSIVE, never clean.
 
+# The `ps` DEPENDENCY, declared and checked.
+#
+# The probe reads the process-group id of the probe itself and of each
+# child. On this platform that is read with `ps -o pgid= -p PID`, and
+# there is no portable way to ask the kernel for a process's group
+# without it. Without `ps` on the PATH the lookup returns nothing: the
+# probe's own group id is empty, so NO group is ever killed, and every
+# child's group report is empty too, so EVERY run becomes a process-
+# group anomaly and exits 2. A missing `ps` therefore does not fail
+# loudly - it turns every clean harness into an anomaly, which reads
+# like a broken harness rather than a broken environment.
+#
+# So the dependency is checked UP FRONT, once, and its absence is
+# reported as the setup failure it is. A probe that cannot check its
+# own premise must not report a verdict at all.
+if ! command -v ps >/dev/null 2>&1; then
+  printf 'probe: this probe needs `ps` to read a process-group id, and there is no `ps` on the PATH\n' >&2
+  printf 'probe: this probe needs `ps` to read a process-group id, and there is no `ps` on the PATH\n'
+  exit 2
+fi
+
 # The probe's own process-group id. A process group is never killed
 # when its id equals this one - see kill_child_group below.
 own_pgid="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d '[:space:]')"
