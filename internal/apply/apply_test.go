@@ -40,6 +40,9 @@ func TestEnvValue(t *testing.T) {
 		{[]any{"pi", "claudeAgent"}, "pi,claudeAgent"},
 		// A list carrying a table has no comma form; it is JSON.
 		{[]any{"pi", map[string]any{"driver": "claudeAgent"}}, `["pi",{"driver":"claudeAgent"}]`},
+		// A table has no flat form either; it is JSON.
+		{map[string]any{"defaultModelSelection": map[string]any{"model": "gpt-5"}},
+			`{"defaultModelSelection":{"model":"gpt-5"}}`},
 	}
 	for _, c := range cases {
 		if got := envValue(c.in); got != c.want {

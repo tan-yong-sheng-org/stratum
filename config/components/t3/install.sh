@@ -349,13 +349,86 @@ STRATUM_T3_SETTINGS_DIR="$SETTINGS_DIR" \
 # array. The table form carries per-machine provider environment (issue
 # #82): a custom endpoint, an API key staged as a secret, a second
 # account's config dir. provider-env.py does the merge.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 enable_providers="${STRATUM_COMPONENT_ENABLE_PROVIDERS:-}"
 if [ -n "$enable_providers" ] && [ -d "$SETTINGS_DIR" ]; then
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   python3 "$SCRIPT_DIR/provider-env.py" "$SETTINGS"
 elif [ -n "$enable_providers" ]; then
   echo "    [WARN] $SETTINGS_DIR does not exist; skipping enable_providers" >&2
 fi
+
+# Fleet-wide model/favorite settings (issue #92). settings-converge.py
+# writes only an allowlist of keys and leaves everything else alone.
+#
+# A declaration that cannot be converged FAILS the install. It used to
+# be a warning: the fleet declared settings, the settings directory was
+# not there, the converge was skipped, and the deploy reported success
+# with the declared settings never applied. An unsupported key - one
+# that is not fleet-owned - would then deploy without ever being
+# validated, because the validation is the converge.
+if [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ]; then
+  # An EMPTY declaration declares nothing, so it needs no settings
+  # directory and fails nothing. Only a declaration with something in
+  # it has to be converged.
+  fleet_declares_something=0
+  if python3 -c 'import json,sys
+try:
+    d = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(d, dict) and d else 1)' "$STRATUM_COMPONENT_SETTINGS"; then
+    fleet_declares_something=1
+  fi
+  if [ "$fleet_declares_something" -eq 1 ] && [ ! -d "$SETTINGS_DIR" ]; then
+    echo "    [FAIL] $SETTINGS_DIR does not exist, so the declared fleet settings cannot be converged" >&2
+    fail "the declared fleet settings were not applied"
+  fi
+  if [ -d "$SETTINGS_DIR" ]; then
+    STRATUM_T3_BASE_DIR="$SERVICE_ENV_DIR" \
+      python3 "$SCRIPT_DIR/settings-converge.py" "$SETTINGS"
+  fi
+fi
+
+# Remember the base dir the fleet settings were written into, at a path
+# the uninstall can always find.
+#
+# The uninstall resolves the base dir from the systemd drop-in, and the
+# install resolves it from the environment, and the two can disagree.
+# When they do, the uninstall cleans up the drop-in's directory and the
+# fleet value stays in the install's directory - including any resolved
+# credential - and the run reports success.
+#
+# The ownership marker names the right directory, but the marker sits
+# NEXT TO the settings it describes, so the uninstall has to find that
+# settings file before it can read the marker that would have told it
+# where to look. The pointer breaks the circle: it is at a fixed path
+# under $HOME, and it names the base dir the marker is in.
+#
+# The pointer holds a LIST, one base dir per line, because it is
+# overwritten on every install and a single line loses the old one. If
+# T3CODE_HOME moves, or a later deploy declares no fleet settings at
+# all, the previous base dir was the only pointer to the settings (and
+# any resolved credential) that were written there. The uninstall then
+# searched the new base, found nothing, and printed success while the
+# old settings stayed on disk. Every base dir the kit has written fleet
+# settings into is kept until the uninstall clears them.
+#
+# The list itself lives in fleet-base-dir.sh, so the install and the
+# uninstall cannot disagree about the format or the path.
+if [ -f "$SERVICE_ENV_DIR/userdata/.stratum-owned-settings" ]; then
+  bash "$SCRIPT_DIR/fleet-base-dir.sh" record "$SERVICE_ENV_DIR"
+fi
+
+# The server read settings.json when it started, which was before the
+# blocks above wrote it. The permission mode, the provider enablement and
+# the fleet settings would then never reach the running server while the
+# install reports [OK]. Restart it once, here, so the deploy applies
+# what it converged.
+#
+# restart.sh is the same script the kit runs when a component
+# invalidates this one, so a host with no systemctl or no unit is
+# skipped rather than failed - there is nothing to restart there.
+bash "$SCRIPT_DIR/restart.sh" || fail "could not restart the t3code service; the converged settings would not reach the server"
 
 # Register the declared project. project.sh no-ops when the machine does
 # not declare project_path, and converges idempotently when it does:

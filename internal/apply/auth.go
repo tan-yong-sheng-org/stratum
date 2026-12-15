@@ -91,6 +91,14 @@ func envValue(v any) string {
 		return string(data)
 	case []string:
 		return strings.Join(t, ",")
+	case map[string]any:
+		// A table (t3's settings, for example) has no flat form, so it
+		// is passed as JSON for the script to parse.
+		data, err := json.Marshal(t)
+		if err != nil {
+			return fmt.Sprint(v)
+		}
+		return string(data)
 	default:
 		return fmt.Sprint(v)
 	}
