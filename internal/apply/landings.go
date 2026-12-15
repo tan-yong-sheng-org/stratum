@@ -142,7 +142,7 @@ func teardownKitLandings(mc *ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := mc.exec(script, nil); err != nil {
+	if err := mc.execCleanEnv(script, nil); err != nil {
 		return fmt.Errorf("kit teardown: %w", err)
 	}
 	fmt.Printf("[ok] kit landings removed from %s\n", mc.name)

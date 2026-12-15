@@ -177,13 +177,21 @@ func TestRuleUsesTheRealSystemTool(t *testing.T) {
 }
 
 // TestStartupHooksDoNotReachTheRule: the rule is invoked through
-// remoteBashArgv, which passes --noprofile --norc -p. A BASH_ENV file, an
-// exported function and an alias planted by the caller must not change
-// the digest.
+// remoteBashArgv, which passes --noprofile --norc -p. A BASH_ENV file and
+// an exported function planted by the caller must not change the digest.
 //
-// The control is the SAME rule under a plain "bash -c": the poison must
-// break that invocation, or it is not live and the hardened invocation
-// proves nothing.
+// Each poison has its own control, because they are stopped by different
+// mechanisms and a combined poison can cancel itself out: an exported
+// function import overwrites the BASH_ENV definition, and the rule's own
+// exported-function cleanup then removes it, so a plain "bash -c" carrying
+// BOTH poisons returns the real digest and proves nothing.
+//
+//   - BASH_ENV: -p stops bash reading it. The control is the SAME rule
+//     under a plain "bash -c" with only BASH_ENV set; the poison must
+//     break that invocation, or it is not live on this host.
+//   - exported function: -p stops the import. The control is a plain
+//     "bash -c" printf with only the function set; it must print FORGED,
+//     or the import is not live on this host.
 func TestStartupHooksDoNotReachTheRule(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root is refused as the reference principal")
@@ -201,34 +209,49 @@ func TestStartupHooksDoNotReachTheRule(t *testing.T) {
 	if err := os.WriteFile(bashEnv, []byte("printf() { echo FORGED; }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	extra := map[string]string{
-		"BASH_ENV":          bashEnv,
-		"BashFunc_printf%%": "() { echo FORGED; }",
-	}
 
-	// The hardened invocation must return the real digest.
-	got, rc := digestOfEnv(t, trustedDigestCandidates, extra, file)
-	if rc != "0" || got != want {
-		t.Errorf("startup hooks changed the answer: got %q (rc=%q), want %q", got, rc, want)
-	}
-
-	// The same rule under a plain "bash -c" must NOT return the real
-	// digest, or the poison is not live on this host.
-	plain := trustedDigestRule(trustedDigestCandidates) +
+	plainRule := trustedDigestRule(trustedDigestCandidates) +
 		"stratum_digest " + shellQuote(file) + " 2>/dev/null; echo \"rc=$?\"\n"
-	cmd := exec.Command("bash", "-c", plain)
-	cmd.Dir = t.TempDir()
-	env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
-	for k, v := range extra {
-		env = append(env, k+"="+v)
+	plainEnv := func(extra map[string]string) []string {
+		env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
+		for k, v := range extra {
+			env = append(env, k+"="+v)
+		}
+		return env
 	}
-	cmd.Env = env
+
+	// BASH_ENV alone.
+	bashEnvOnly := map[string]string{"BASH_ENV": bashEnv}
+	got, rc := digestOfEnv(t, trustedDigestCandidates, bashEnvOnly, file)
+	if rc != "0" || got != want {
+		t.Errorf("BASH_ENV changed the answer: got %q (rc=%q), want %q", got, rc, want)
+	}
+	cmd := exec.Command("bash", "-c", plainRule)
+	cmd.Dir = t.TempDir()
+	cmd.Env = plainEnv(bashEnvOnly)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("plain rule: %v\n%s", err, out)
+		t.Fatalf("plain rule with BASH_ENV: %v\n%s", err, out)
 	}
 	if strings.Contains(string(out), want) {
-		t.Skip("the startup hooks did not affect a plain bash -c on this host, so the hardened invocation proves nothing")
+		t.Skip("BASH_ENV did not affect a plain bash -c on this host, so the hardened invocation proves nothing")
+	}
+
+	// The exported function alone.
+	funcOnly := map[string]string{"BASH_FUNC_printf%%": "() { echo FORGED; }"}
+	got, rc = digestOfEnv(t, trustedDigestCandidates, funcOnly, file)
+	if rc != "0" || got != want {
+		t.Errorf("an exported function changed the answer: got %q (rc=%q), want %q", got, rc, want)
+	}
+	cmd = exec.Command("bash", "-c", "printf '%s\\n' PROBE")
+	cmd.Dir = t.TempDir()
+	cmd.Env = plainEnv(funcOnly)
+	out, err = cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("plain printf with an exported function: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "FORGED") {
+		t.Skip("the exported function was not imported by a plain bash -c on this host, so the hardened invocation proves nothing")
 	}
 }
 
@@ -311,5 +334,64 @@ func TestRuleRefusesAWorldWritableAncestor(t *testing.T) {
 	got, rc := digestOf(t, []string{cand}, "/etc/hostname")
 	if rc == "0" {
 		t.Errorf("a candidate under a world-writable ancestor must be refused, but it produced %q", got)
+	}
+}
+
+// TestKitTeardownPathStripsLoaderEnv proves the environment the kit
+// teardown hands to the origin script carries no loader variables.
+//
+// The trust rule clears LD_PRELOAD and friends from inside the shell it
+// runs, but the dynamic loader has already mapped the library by then.
+// The strip has to happen before bash starts, which is what
+// runCaptureCleanEnv does for the teardown's exec.
+func TestKitTeardownPathStripsLoaderEnv(t *testing.T) {
+	t.Setenv("LD_PRELOAD", "/tmp/stratum-no-such.so")
+	t.Setenv("LD_LIBRARY_PATH", "/tmp/stratum-no-such")
+	t.Setenv("GLIBC_TUNABLES", "glibc.malloc.check=3")
+
+	dir := t.TempDir()
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\n" +
+		"if [ -n \"${LD_PRELOAD:-}\" ] || [ -n \"${LD_LIBRARY_PATH:-}\" ] || [ -n \"${GLIBC_TUNABLES:-}\" ]; then\n" +
+		"  echo LEAKED\nelse\n  echo CLEAN\nfi\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Control: the plain path must still see the variables, or the
+	// stripped path proves nothing.
+	out, _, err := runCapture(script, []string{"exec", "m", "--", "true"}, nil)
+	if err != nil {
+		t.Fatalf("control runCapture: %v", err)
+	}
+	if !strings.Contains(out, "LEAKED") {
+		t.Fatalf("the control did not see the loader variables, so the strip proves nothing: %q", out)
+	}
+
+	out, _, err = runCaptureCleanEnv(script, []string{"exec", "m", "--", "true"}, nil)
+	if err != nil {
+		t.Fatalf("runCaptureCleanEnv: %v", err)
+	}
+	if !strings.Contains(out, "CLEAN") || strings.Contains(out, "LEAKED") {
+		t.Errorf("the clean path leaked loader variables: %q", out)
+	}
+}
+
+// TestStripLoaderEnv pins what the strip keeps and what it drops.
+func TestStripLoaderEnv(t *testing.T) {
+	in := []string{
+		"PATH=/usr/bin:/bin",
+		"LD_PRELOAD=/tmp/evil.so",
+		"LD_LIBRARY_PATH=/tmp/lib",
+		"LD_AUDIT=libaudit.so",
+		"GLIBC_TUNABLES=glibc.malloc.check=3",
+		"HOME=/home/u",
+		"NOTLD_PRELOAD=keepme",
+		"NO_EQUALS",
+	}
+	out := stripLoaderEnv(in)
+	want := []string{"PATH=/usr/bin:/bin", "HOME=/home/u", "NOTLD_PRELOAD=keepme", "NO_EQUALS"}
+	if strings.Join(out, "\n") != strings.Join(want, "\n") {
+		t.Errorf("stripLoaderEnv = %v, want %v", out, want)
 	}
 }

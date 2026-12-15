@@ -126,6 +126,19 @@ func (c *ctx) cooldownErr(out, what string) error {
 }
 
 func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
+	return c.execRun(cmd, extraEnv, runCapture)
+}
+
+// execCleanEnv is exec with the loader variables stripped from the
+// environment the origin script inherits. The kit teardown's trust rule
+// decides what may be deleted, and the dynamic loader acts before the
+// shell that rule runs has a chance to clear anything, so the variables
+// must be gone before bash starts.
+func (c *ctx) execCleanEnv(cmd string, extraEnv map[string]string) error {
+	return c.execRun(cmd, extraEnv, runCaptureCleanEnv)
+}
+
+func (c *ctx) execRun(cmd string, extraEnv map[string]string, run func(string, []string, map[string]string) (string, int, error)) error {
 	env := c.env
 	if len(extraEnv) > 0 {
 		env = map[string]string{}
@@ -137,7 +150,7 @@ func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
 		}
 	}
 	args := append([]string{"exec", c.name, "--"}, remoteBashArgv(cmd)...)
-	out, code, err := runCapture(c.script, args, env)
+	out, code, err := run(c.script, args, env)
 	if out != "" {
 		fmt.Print(out)
 		if !strings.HasSuffix(out, "\n") {

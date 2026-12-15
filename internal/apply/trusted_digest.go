@@ -133,7 +133,7 @@ func trustedDigestCall(path string) string {
 func trustedDigestRule(candidates []string) string {
 	var b strings.Builder
 	b.WriteString("\n")
-	for _, name := range []string{"ls", "awk", "readlink", "dirname", "id"} {
+	for _, name := range []string{"ls", "awk", "readlink", "dirname", "id", "env"} {
 		fmt.Fprintf(&b, "stratum_%s=/usr/bin/%s; [ -x \"$stratum_%s\" ] || stratum_%s=/bin/%s\n",
 			name, name, name, name, name)
 	}
@@ -231,7 +231,7 @@ stratum_digest() {
   # Every helper above is absolute and PATH is sanitised, so no helper the
   # decision depends on can be chosen by the caller.
   if [ ! -x "$stratum_ls" ] || [ ! -x "$stratum_awk" ] || [ ! -x "$stratum_readlink" ] \
-     || [ ! -x "$stratum_dirname" ] || [ ! -x "$stratum_id" ]; then
+     || [ ! -x "$stratum_dirname" ] || [ ! -x "$stratum_id" ] || [ ! -x "$stratum_env" ]; then
     return 127
   fi
   PATH=/usr/bin:/bin
@@ -244,13 +244,15 @@ stratum_digest() {
   # before any helper runs. They are unset rather than set to empty,
   # because a loader reads the variable and acts on it if it is present.
   unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_ORIGIN_PATH
-  # The same hole exists for the INTERPRETER of a candidate. One of the
-  # candidates is a PERL SCRIPT, and perl reads PERL5LIB into @INC and
-  # PERL5OPT as command line switches, before the script runs. A caller
-  # who plants a module there owns the output: with a Digest::SHA on
-  # PERL5LIB, shasum prints whatever the caller wants instead of a
-  # digest. These are unset for the same reason and in the same place.
-  unset PERL5LIB PERL5OPT PERLLIB PERL5SHELL
+  # The same hole exists for the INTERPRETER of a candidate, and it is
+  # wider than the loader variables: one of the candidates is a PERL
+  # SCRIPT, and perl reads PERL5LIB into @INC and PERL5OPT as command
+  # line switches before the script runs; PYTHONPATH, RUBYOPT and
+  # NODE_OPTIONS do the same for other interpreters. Unsetting a list of
+  # interpreter variables is whack-a-mole, so the candidates are NOT run
+  # with this shell's environment at all: each is launched through the
+  # pinned env with -i, which clears everything except the PATH the rule
+  # sets. No interpreter variable survives that.
   # The shell's OWN startup files are the same hole, and the rule cannot
   # close it from inside: bash has already read BASH_ENV and imported the
   # caller's exported functions by the time this text runs. The caller
@@ -318,9 +320,12 @@ stratum_digest() {
     # by the check above, so the kernel resolves the same object the rule
     # just inspected. The digest is the first field of the tool's output; it
     # is split with parameter expansion so no further helper is consulted.
+    # The candidate runs under env -i, so no variable the caller set -
+    # loader, interpreter or shell - reaches it. Only the PATH the rule
+    # pins is passed.
     case "$stratum_c" in
-      */sha256sum) stratum_out=$("$stratum_c" "$stratum_path" 2>/dev/null) || continue ;;
-      */shasum)    stratum_out=$("$stratum_c" -a 256 "$stratum_path" 2>/dev/null) || continue ;;
+      */sha256sum) stratum_out=$("$stratum_env" -i PATH=/usr/bin:/bin "$stratum_c" "$stratum_path" 2>/dev/null) || continue ;;
+      */shasum)    stratum_out=$("$stratum_env" -i PATH=/usr/bin:/bin "$stratum_c" -a 256 "$stratum_path" 2>/dev/null) || continue ;;
       *) continue ;;
     esac
     stratum_value=${stratum_out%% *}
