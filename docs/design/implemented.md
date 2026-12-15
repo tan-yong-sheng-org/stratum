@@ -32,6 +32,8 @@ responsibility so each part can grow on its own:
 - [`implemented/t3-permission-mode.md`](implemented/t3-permission-mode.md) -
   the permission mode agents start in: upstream defaults to Full access,
   and the kit now lets the operator lower it.
+- [`implemented/build-version.md`](implemented/build-version.md) - how a
+  build reports which version of stratum it is.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
@@ -65,6 +67,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | MCP endpoint registration for agents | [t3-host](implemented/t3-host.md#mcp-endpoint-registration-for-agents-2026-12) | an agent on a linked machine reaches its environment's MCP server |
 | T3 telemetry is off unless asked | [t3-telemetry](implemented/t3-telemetry.md) | upstream T3 Code enables product analytics outside CI, so a provisioned VM would phone home with no knob to stop it (issue #85) |
 | T3 default permission mode | [t3-permission-mode](implemented/t3-permission-mode.md) | upstream defaults agents to Full access; the operator can now lower it (issue #86) |
+| The build reports its version | [build-version](implemented/build-version.md) | `stratum version` names the build, so a bug report can name it too |
 
 ## What ships now
 
