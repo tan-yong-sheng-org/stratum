@@ -22,8 +22,9 @@ agent sees. Worktrees are how that is avoided.
    lives and where every other agent starts; mutating it mid-run is how
    branch collisions and untracked debris accumulate.
 
-3. **A worktree whose branch is already merged into `origin/develop` or
-   `origin/main`, and which has no uncommitted changes, may be removed.**
+3. **A worktree may be removed when its tree is clean - no modified,
+   untracked or ignored files - and its `HEAD` is an ancestor of
+   `origin/develop` or `origin/main`.**
    Copy this block as one piece; the removal lives inside the `if`:
 
    ```sh
@@ -64,6 +65,11 @@ agent sees. Worktrees are how that is avoided.
    test answers a question about whenever you last fetched. It fails closed -
    a failed fetch refuses the removal instead of falling back to stale refs.
 
+   Run it when the worktree is quiescent. The status test and the removal are
+   two commands, so a process still writing into the tree can put ignored
+   state back after the status line was read. Quiescence here means the task
+   that owned the worktree has finished; it is not a lock.
+
    - The `if` is what gates the removal. The `||` inside it does one job: it
      merges the two ancestor checks into a single exit status, so "merged into
      either origin" is one test. A `||` between separate lines would **not**
@@ -92,7 +98,8 @@ agent sees. Worktrees are how that is avoided.
      even for a branch that is fully merged. (`git log` exits 0 there, so use
      the ancestor test, not the exit status.) A commit count cannot tell you
      whether the work landed. A branch whose tip IS an ancestor of a base was
-     merged by fast-forward or rebased onto it, and that is the case the check
+     integrated without a squash - fast-forward, rebase, or an ordinary merge
+     commit all leave the tip an ancestor - and that is the case the check
      catches.
 
    - **Why two origins.** `origin/main` and `origin/develop` have diverged:
