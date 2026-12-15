@@ -166,9 +166,21 @@ def write_owned(path, entries, base_dir):
 
 
 def clear_owned(path):
+    """Remove the ownership record, or fail.
+
+    The error is NOT swallowed. A record that could not be removed is a
+    record that still names what stratum wrote, so the removal path
+    would keep taking the value back and the run would have to report
+    it. Swallowing it made the exit-9 guards around this call
+    unreachable, so a run that could not clear the record reported
+    success while the record stayed on disk.
+
+    A record that is ALREADY ABSENT is not a failure: there is nothing
+    to remove, and that is the state the caller wanted.
+    """
     try:
         os.unlink(owned_file_for(path))
-    except OSError:
+    except FileNotFoundError:
         pass
 
 def restore_owned(path, prior):

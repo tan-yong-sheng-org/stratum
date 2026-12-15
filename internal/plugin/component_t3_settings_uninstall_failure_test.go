@@ -213,7 +213,7 @@ func TestT3UninstallRemovesTheFleetSettingsFromTheDirectoryTheMarkerNames(t *tes
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "10-stratum.conf")
+	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "stratum.conf")
 	if err := os.MkdirAll(filepath.Dir(dropin), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -253,8 +253,19 @@ FLEET_RECORD="$SETTINGS_DIR/.stratum-owned-settings"
 #
 # The marker is the only thing that knows where the value is, so it is
 # consulted before the removal, and the removal is aimed there.
-if [ -f "$FLEET_RECORD" ]; then
-  MARKER_BASE_DIR="$(python3 -c 'import json,sys
+#
+# The marker is looked for where the value actually is, not only where
+# SERVICE_ENV_DIR points. The drop-in names the T3CODE_HOME the SERVICE
+# was configured with, while the install wrote the settings under the
+# T3CODE_HOME that was in the environment at the time; when the two
+# disagree, the record is under the OTHER directory, and guarding the
+# lookup with "is there a record HERE" meant the redirect never fired
+# exactly when it was needed. The removal was then skipped and the run
+# reported success while the fleet credential stayed on disk.
+MARKER_BASE_DIR=""
+for candidate in "$FLEET_RECORD" "$HOME/.t3/userdata/.stratum-owned-settings"; do
+  if [ -f "$candidate" ]; then
+    MARKER_BASE_DIR="$(python3 -c 'import json,sys
 try:
     with open(sys.argv[1]) as fh:
         record = json.load(fh)
@@ -263,12 +274,16 @@ except Exception:
 base = record.get("base_dir") if isinstance(record, dict) else None
 if isinstance(base, str) and base:
     print(base)
-' "$FLEET_RECORD")"
-  if [ -n "$MARKER_BASE_DIR" ] && [ "$MARKER_BASE_DIR" != "$SERVICE_ENV_DIR" ]; then
-    FLEET_SETTINGS="$MARKER_BASE_DIR/userdata/settings.json"
-    FLEET_RECORD="$MARKER_BASE_DIR/userdata/.stratum-owned-settings"
-    SETTINGS_DIR="$MARKER_BASE_DIR/userdata"
+' "$candidate")"
+    if [ -n "$MARKER_BASE_DIR" ]; then
+      break
+    fi
   fi
+done
+if [ -n "$MARKER_BASE_DIR" ] && [ "$MARKER_BASE_DIR" != "$SERVICE_ENV_DIR" ]; then
+  FLEET_SETTINGS="$MARKER_BASE_DIR/userdata/settings.json"
+  FLEET_RECORD="$MARKER_BASE_DIR/userdata/.stratum-owned-settings"
+  SETTINGS_DIR="$MARKER_BASE_DIR/userdata"
 fi
 
 if [ -f "$FLEET_RECORD" ]; then
