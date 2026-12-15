@@ -75,6 +75,7 @@ Usage:
   stratum config show [dir]          print the resolved fleet
   stratum kit status [dir]           compare the installed kit with its source
   stratum kit sync [dir]             copy the kit source's plugins into the kit
+  stratum kit budget [dir]           measure the kit source's files against the token budget
   stratum plugin list [dir]          list the ejected (user-owned) plugins
   stratum plugin eject [dir] AXIS/NAME [KEY]
                                  copy a built-in plugin into the user home

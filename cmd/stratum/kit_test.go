@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/kit"
 )
 
 // kitFixture builds a config directory with its own kit plugins and returns
@@ -115,6 +116,42 @@ func TestKitSyncRefusesSelfSync(t *testing.T) {
 	}
 }
 
+// TestKitBudgetPassesOnAFittingSource checks that the budget command
+// succeeds and reports when every shipped file fits.
+func TestKitBudgetPassesOnAFittingSource(t *testing.T) {
+	dir := kitFixture(t)
+	t.Setenv("STRATUM_KIT_DIR", "")
+	t.Setenv("STRATUM_KIT_SOURCE", "")
+
+	out := captureStdout(t, func() {
+		if err := kitBudget(dir); err != nil {
+			t.Fatalf("kitBudget: %v", err)
+		}
+	})
+	if !strings.Contains(out, "token budget") {
+		t.Errorf("output missing the budget line:\n%s", out)
+	}
+}
+
+// TestKitBudgetFailsOnAnOversizeFile checks that a shipped file over the
+// limit fails the command, so the gate can be run on a kit source.
+func TestKitBudgetFailsOnAnOversizeFile(t *testing.T) {
+	dir := kitFixture(t)
+	t.Setenv("STRATUM_KIT_DIR", "")
+	t.Setenv("STRATUM_KIT_SOURCE", "")
+
+	// A file one byte over the limit.
+	writeKitFile(t, dir, "components/pi/big.sh", strings.Repeat("a", kit.BudgetMaxBytes+1))
+
+	err := kitBudget(dir)
+	if err == nil {
+		t.Fatal("an oversize shipped file must fail the budget")
+	}
+	if !strings.Contains(err.Error(), "over the token limit") {
+		t.Errorf("error = %q, want it to say a file is over the token limit", err)
+	}
+}
+
 // captureStdout runs fn with stdout captured.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
@@ -143,4 +180,73 @@ func captureStdout(t *testing.T, fn func()) string {
 	w.Close()
 	os.Stdout = old
 	return <-done
+}
+
+// TestRunKitNamesEveryVerb covers the two places a reader looks to learn
+// which kit subcommands exist: the runKit doc comment and the error the
+// command prints when it does not recognise the verb.
+//
+// A verb that exists in the switch but not in either message is a verb a
+// user cannot discover. Both messages have to name all three.
+func TestRunKitNamesEveryVerb(t *testing.T) {
+	verbs := []string{"status", "sync", "budget"}
+
+	// The error for no verb at all.
+	err := runKit(nil)
+	if err == nil {
+		t.Fatal("runKit with no verb must fail")
+	}
+	for _, v := range verbs {
+		if !strings.Contains(err.Error(), v) {
+			t.Errorf("no-verb error %q does not name %q", err, v)
+		}
+	}
+
+	// The error for a verb that does not exist.
+	err = runKit([]string{"nope"})
+	if err == nil {
+		t.Fatal("runKit with an unknown verb must fail")
+	}
+	for _, v := range verbs {
+		if !strings.Contains(err.Error(), v) {
+			t.Errorf("unknown-verb error %q does not name %q", err, v)
+		}
+	}
+
+	// The doc comment on runKit.
+	doc := runKitDocComment(t)
+	for _, v := range verbs {
+		if !strings.Contains(doc, v) {
+			t.Errorf("the runKit doc comment does not name %q:\n%s", v, doc)
+		}
+	}
+}
+
+// runKitDocComment returns the doc comment written above runKit in this
+// package's source, so the test checks the comment a reader actually sees
+// rather than a copy of it.
+func runKitDocComment(t *testing.T) string {
+	t.Helper()
+	src, err := os.ReadFile("kit.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(src), "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "func runKit(") {
+			continue
+		}
+		var comment []string
+		for j := i - 1; j >= 0; j-- {
+			trimmed := strings.TrimSpace(lines[j])
+			if strings.HasPrefix(trimmed, "//") {
+				comment = append([]string{trimmed}, comment...)
+				continue
+			}
+			break
+		}
+		return strings.Join(comment, "\n")
+	}
+	t.Fatal("could not find runKit in kit.go")
+	return ""
 }
