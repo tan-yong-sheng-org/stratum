@@ -81,7 +81,9 @@ func TestAgentConfigHashScriptHashesDirectoriesRelative(t *testing.T) {
 	}
 
 	script := agentConfigHashScript(agent)
-	if !strings.Contains(script, "find . -type f") {
+	// find is pinned to a trusted absolute path, so the pipeline names
+	// it through the resolved helper rather than through PATH.
+	if !strings.Contains(script, `"$__t_find" . -type f`) {
 		t.Errorf("directory is not hashed relative to itself:\n%s", script)
 	}
 }
