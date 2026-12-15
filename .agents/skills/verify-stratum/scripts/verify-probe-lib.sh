@@ -120,8 +120,9 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/stratum-probe-regress.XXXXXX")" || {
 # reports its own honest failure; it is not the runner's tooling
 # vanishing.
 #
-# `timeout` execs its command, so wrapping `env` adds no process to the
-# tree, and `env` execs the probe in turn.
+# `timeout` forks and waits for its command rather than exec'ing it, so
+# the probe runs as a child of `timeout`; `env` execs the probe shell in
+# turn, adding no process of its own.
 probe_bound_prefix() {
   PROBE_BOUND_PREFIX=""
   PROBE_BASH=""

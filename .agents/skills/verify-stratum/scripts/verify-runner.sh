@@ -33,8 +33,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_ALL="$SCRIPT_DIR/run-all.sh"
 PROBE_LIB="$SCRIPT_DIR/verify-probe-lib.sh"
 
-# A scratch directory for the fake features. It is removed on the way
-# out, so a run leaves nothing behind.
+# A scratch directory for the fake features, plus the WORK directory the
+# sourced lib made. Both are removed on the way out, so a run leaves
+# nothing behind.
 RW="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-runner.XXXXXX")" || {
   printf 'verify-runner: cannot create a scratch directory\n' >&2
   exit 1
@@ -43,7 +44,7 @@ RW="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-runner.XXXXXX")" || {
   printf 'verify-runner: mktemp returned no usable scratch directory\n' >&2
   exit 1
 }
-trap 'rm -rf -- "$RW"' EXIT
+trap 'rm -rf -- "$RW" "$WORK"' EXIT
 
 # fake_feature <name> <summary-line> [extra output lines...]
 #
@@ -180,6 +181,9 @@ PROBE_OVERRIDE="$ROOT/probe.sh"
 PROBE_CASE_BOUND=3
 export SCRIPT_DIR PROBE_OVERRIDE PROBE_CASE_BOUND
 . "$LIB"
+# The lib leaves its WORK directory behind on purpose; this subshell is
+# done with it, so drop it here.
+trap '[ -n "${WORK:-}" ] && rm -rf -- "$WORK"' EXIT
 if [ -n "$HOPATH" ]; then
   run_probe_with_child "$ROOT/out" "$ROOT/child.sh" "PATH=$HOPATH"
 else
