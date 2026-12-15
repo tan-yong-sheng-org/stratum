@@ -9,37 +9,47 @@ PR has to clear to land. Every defect that lands anyway gets one line in
 Run all of it, cheapest first, and paste the output in the PR.
 
 1. `gofmt -l . && go build ./... && go vet ./... && go test ./...` - clean
-   on the branch, not on `main`.
+   on the branch, not on `main`. `gofmt -l` PRINTS the unformatted files and
+   exits 0, so it does not stop the `&&` chain on its own: check that its
+   output is empty before you read the rest of the line as a pass.
 2. **Run the change, do not just compile it.** Name the exact command that
    exercised the new path. `go test ./...` passing is not evidence that a
    shell script, an origin verb or an apply step works.
 3. **The test must fail without the change.** Revert the fix locally and
    watch the new test go red. A test that passes against the old code guards
-   nothing (see lesson 6).
+   nothing (see lesson 7).
 4. Shell changes: `bash -n` them, then drive the failure path by hand -
    missing value, empty value, non-JSON body, non-zero exit, unreadable
    file. Exit codes are the contract; an unknown answer must not look like
    a "no".
-5. Security: no secret values (only `auth.json`-sourced keys), no
-   predictable temp paths (`mktemp`, not `/tmp/name`), no new `curl | sh`
-   without an upstream reason recorded in the PR, no new private host or
-   IP baked into a committed config.
+5. Security: no secret values (commit secret REFERENCES or source URIs only,
+   never the value - `auth.json://`, `env://` and `file://` are all valid
+   sources), no predictable temp paths (`mktemp`, not `/tmp/name`), no new
+   `curl | sh` without an upstream reason recorded in the PR, no new private
+   host or IP baked into a committed config.
 6. Docs and ADRs the change invalidates are updated in the same PR. A doc
    that names a file must name a file that exists: `git ls-files` the path
    before you trust the sentence.
 
-A PR that cannot satisfy 2 or 3 is not ready, however green its CI is.
+Items 2 and 3 apply to changes with executable behaviour. A PR that changes
+only docs, comments or prose cannot exercise a new path, so it records "no
+executable change" against items 2 and 3 instead of a regression test.
+
+A PR with executable behaviour that cannot satisfy 2 or 3 is not ready,
+however green its CI is.
 
 ## Lessons
 
 One entry per defect that reached `main`, oldest first. Each says what
 broke, where the evidence is, and the rule it adds to the gate.
 
-### 1. `set -u` kills the script at the unset, not at the use (2026-12-06, `5a0aa3f`)
+### 1. `set -u` kills the script at the expansion, not at the unset (2026-12-06, `5a0aa3f`)
 
 `GATEWAY_KEY` was unset before `provider set/add` consumed it, so the
-install died on first real use on `dev-box` and nowhere else. Rule: a
-`set -u` fix needs the real component run on a real host, not a syntax check.
+install died on first real use on `dev-box` and nowhere else. The `unset`
+itself succeeds; the shell fails when the now-unset variable is EXPANDED.
+Rule: a `set -u` fix needs the real component run on a real host, not a
+syntax check.
 
 ### 2. A runtime default change has to survive a real apply (2026-12-06, `b5294da`)
 
@@ -54,7 +64,9 @@ and one real apply on a host that has a runtime, before merge.
 `--allow-unlisted` consumed the next token unconditionally, so
 `--allow-unlisted --dry-run` swallowed the flag as a machine name and turned
 an intended dry run into a real apply. Rule: a flag that takes a value
-refuses a missing, empty or flag-looking value. This is gate item 4.
+refuses a missing, empty or flag-looking value. This is gate item 3 - the
+regression test has to cover the flag-looking value, not just the missing
+one.
 
 ### 4. One page of an API list is not the fleet (2026-12-07, `994eb49`)
 
@@ -86,8 +98,9 @@ the old code. Rule: gate item 3 - revert the fix and watch the test fail.
 
 ### 8. A defect class found once is swept everywhere (2026-12-12, PR #89)
 
-`t3-mcp-endpoint/marker.py` wrote its ownership marker through a predictable
-temp path (`entries.tsv.tmp`), so a planted symlink redirected the write and
+`config/components/t3-mcp-endpoint/marker.py` wrote its ownership marker
+through a predictable temp path (`entries.tsv.tmp`), so a planted symlink
+redirected the write and
 the `os.replace` outside the state directory. The same class had already
 been fixed in `agent-context` (`write_atomic`/`save_receipt`), so the second
 instance was a known pattern that nobody swept for. Rule: when a review
