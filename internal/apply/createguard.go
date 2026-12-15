@@ -315,10 +315,6 @@ func listEntryName(entry json.RawMessage) (string, error) {
 	return name, nil
 }
 
-// sanitizeOutput makes vendor bytes safe to print in an error: control
-// characters (including the ESC that starts ANSI sequences) become '?',
-// and the result is capped so a runaway plugin cannot flood the
-// terminal.
 // sanitizeStderr renders a plugin's stderr for an error message. It is
 // empty when the plugin said nothing, so callers can append it without
 // leaving a dangling separator.
@@ -330,6 +326,11 @@ func sanitizeStderr(s string) string {
 	return " (stderr: " + sanitizeOutput(s) + ")"
 }
 
+// sanitizeOutput makes vendor bytes safe to print in an error: control
+// characters become '?', except newline and tab, which are kept so a
+// multi-line message still reads as lines. The ESC that starts an ANSI
+// sequence is a control character like any other, so it goes. The result
+// is capped so a runaway plugin cannot flood the terminal.
 func sanitizeOutput(s string) string {
 	const max = 400
 	var b strings.Builder

@@ -30,17 +30,6 @@ import (
 // hash and re-links when the settings changed - a different port,
 // access level, label or public URL. Without it the skip would be
 // existence-only and a changed pairing would never take effect.
-
-// clientHashPath is the path of the sidecar that records which client
-// config produced the link record next to it.
-//
-// The link record itself is written by the client's own link script, so
-// stratum cannot put a hash inside it. The sidecar is stratum's own
-// file: after a successful link it stores the config hash of the merged
-// client settings that produced the link. A later apply compares the
-// hash and re-links when the settings changed - a different port,
-// access level, label or public URL. Without it the skip would be
-// existence-only and a changed pairing would never take effect.
 func clientHashPath(d *config.Doc, client, machine string) string {
 	return filepath.Join(d.ClientRecordDir(client), machine+".hash")
 }
@@ -238,14 +227,6 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 	}
 	return strings.TrimSpace(string(got)) == configHash
 }
-
-// recordClientLink stores the config hash of the link that was just made.
-// It reports whether the hash was persisted.
-//
-// A record without its hash cannot prove the link matches the config, and
-// the skip would adopt it as a baseline it cannot verify. So a failed
-// hash write removes the record too: the next apply re-links instead of
-// skipping on an unverifiable record.
 
 // recordClientLink stores the config hash of the link that was just made.
 // It reports whether the hash was persisted.

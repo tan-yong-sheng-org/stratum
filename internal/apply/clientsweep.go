@@ -68,11 +68,6 @@ func invalidateClientLinks(d *config.Doc, machine string) error {
 // when the sweep it asked for is no longer wanted: invalidating every
 // record on a recreated host covers it, and leaving the marker would
 // make the next apply delete the records the recreate preserved.
-
-// clearSweepPending drops a machine's sweep-pending marker. It is used
-// when the sweep it asked for is no longer wanted: invalidating every
-// record on a recreated host covers it, and leaving the marker would
-// make the next apply delete the records the recreate preserved.
 func clearSweepPending(d *config.Doc, machine string) error {
 	if !recordSafeName(machine) {
 		return fmt.Errorf("machine %q is not a plain name; sweep marker not cleared", machine)
@@ -82,17 +77,6 @@ func clearSweepPending(d *config.Doc, machine string) error {
 	}
 	return nil
 }
-
-// sweepClientRecords clears a machine's link records and, when the
-// clear fails, leaves a sentinel so the next apply retries it. A create
-// that succeeds and then fails to clear leaves the machine existing with
-// stale records; without the sentinel the retry sees created == false
-// and never sweeps again, so a surviving record would skip the link to
-// the new host.
-//
-// keep names clients whose records must survive: a client whose unlink
-// failed still holds a live link, and its record carries the recovery
-// data the unlink script deliberately preserved.
 
 // sweepClientRecords clears a machine's link records and, when the
 // clear fails, leaves a sentinel so the next apply retries it. A create
@@ -145,10 +129,6 @@ func sweepClientRecords(d *config.Doc, machine string, keep ...string) error {
 // pendingSweepKeep reads the client names a pending sweep must preserve.
 // An unreadable marker is an error: treating it as an empty list would
 // delete the records the previous sweep deliberately kept.
-
-// pendingSweepKeep reads the client names a pending sweep must preserve.
-// An unreadable marker is an error: treating it as an empty list would
-// delete the records the previous sweep deliberately kept.
 func pendingSweepKeep(d *config.Doc, machine string) ([]string, error) {
 	data, err := os.ReadFile(sweepPendingPath(d, machine))
 	if err != nil {
@@ -171,30 +151,9 @@ func pendingSweepKeep(d *config.Doc, machine string) ([]string, error) {
 // client-links/: the locks dir is stratum's own and writable even when
 // the record dir is not, so the retry signal survives the failure that
 // caused it.
-
-// sweepPendingPath is the sentinel file for a machine whose link-record
-// sweep still owes a retry. It lives under locks/, not under
-// client-links/: the locks dir is stratum's own and writable even when
-// the record dir is not, so the retry signal survives the failure that
-// caused it.
 func sweepPendingPath(d *config.Doc, machine string) string {
 	return filepath.Join(d.Dir, "locks", "client-sweeps", machine+".pending")
 }
-
-// clearClientRecords removes the link records of every client for a
-// machine.
-//
-// A record that outlives the host it describes is worse than no record at
-// all: apply would skip the link and report success while the client
-// still points at a machine that no longer exists. The two moments a
-// record goes stale are the two moments the host stops being the host the
-// record was written for - a create (the machine is new, so the old link
-// points at a different machine) and a delete (the machine is gone).
-//
-// The sweep covers every directory under client-links/, not only the
-// clients the config currently names: a client removed from the config
-// and later re-added would otherwise find its old record still there and
-// skip the link against a host that no longer exists.
 
 // clearClientRecords removes the link records of every client for a
 // machine.

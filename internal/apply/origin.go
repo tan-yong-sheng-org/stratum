@@ -129,11 +129,6 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 	return string(out), 0, nil
 }
 
-// runCaptureSplit is runCaptureTimeout with stderr kept apart from
-// stdout. The create guard parses stdout as the origin's inventory, so a
-// diagnostic the plugin prints on stderr must not be able to corrupt
-// it; callers that only need stdout+exit code use runCaptureTimeout,
-// which merges the streams as before.
 // killProcessGroup makes the command a process-group leader and kills
 // the whole group when the context fires. exec.CommandContext kills
 // only the direct child, so a plugin that spawned a stuck grandchild
@@ -150,6 +145,11 @@ func killProcessGroup(cmd *exec.Cmd) {
 	}
 }
 
+// runCaptureSplit is runCaptureTimeout with stderr kept apart from
+// stdout. The create guard parses stdout as the origin's inventory, so a
+// diagnostic the plugin prints on stderr must not be able to corrupt
+// it; callers that only need stdout+exit code use runCaptureTimeout,
+// which merges the streams as before.
 func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
 	// The timeout path isolates the plugin in its own process group, so
 	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
