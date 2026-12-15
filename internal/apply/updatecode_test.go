@@ -350,8 +350,8 @@ func TestUpdateThatFailsItsPostProbeDoesNotAdvanceTheDigest(t *testing.T) {
 case "$1" in
   exists) exit 0 ;;
   exec)
-    shift 5
-    bash -c "$1"
+    shift 4
+    bash "$@"
     exit $?
     ;;
   push)

@@ -172,11 +172,19 @@ func kitTeardownScript(r kitReceipt) (string, error) {
 	// candidate is a PERL SCRIPT, and perl reads PERL5LIB into @INC and
 	// PERL5OPT as switches before the script runs.
 	sb.WriteString("unset PERL5LIB PERL5OPT PERLLIB PERL5SHELL\n")
-	// Pin the file-mutating commands first: without them the teardown
-	// cannot remove anything, and it must say so rather than pretend it
-	// did. A missing helper exits 127, which the caller reports.
-	sb.WriteString(trustedFileHelpers())
+	// The commands that carry the decision out are pinned to absolute
+	// paths for the same reason. Which helpers are required depends on
+	// the branch: a receipt with no machine.env only removes the receipt
+	// and the directory, so it must not be blocked by a missing mv or
+	// grep.
+	//
+	// The trust rule refuses a caller that IS the reference principal,
+	// because that principal can rewrite any trusted tool. A service
+	// running as that principal therefore cannot use this path: the
+	// teardown must run as a distinct, non-reference user, and when it
+	// cannot, it exits 12 and leaves the landing in place.
 	if e := r.MachineEnv; e != nil {
+		sb.WriteString(trustedFileHelpers("rm", "mv", "grep", "rmdir"))
 		for _, p := range []string{e.Path, e.Profile} {
 			if !safeRelPath(p) {
 				return "", fmt.Errorf("kit receipt path %q is not a safe relative path", p)
@@ -211,7 +219,7 @@ func kitTeardownScript(r kitReceipt) (string, error) {
 				"\"$stratum_grep\" -vxF -- " + q + " \"$HOME/" + e.Profile + "\" > \"$HOME/" + e.Profile + ".stratum.tmp\"; " +
 				"stratum_grep_status=$?; " +
 				"if [ \"$stratum_grep_status\" -le 1 ]; then " +
-				"\"$stratum_mv\" \"$HOME/" + e.Profile + ".stratum.tmp\" \"$HOME/" + e.Profile + "\"; " +
+				"\"$stratum_mv\" \"$HOME/" + e.Profile + ".stratum.tmp\" \"$HOME/" + e.Profile + "\" || { echo 'cannot rewrite the profile' >&2; exit 1; }; " +
 				"else \"$stratum_rm\" -f \"$HOME/" + e.Profile + ".stratum.tmp\"; " +
 				"echo 'cannot rewrite the profile' >&2; exit 1; fi; fi; "
 		}
@@ -242,14 +250,19 @@ func kitTeardownScript(r kitReceipt) (string, error) {
 			digest +
 			"if [ -z \"$actual\" ]; then " +
 			"printf '%s\\n' '[warn] no trusted sha256 tool; leaving machine.env and the kit receipt in place' >&2; remove_receipt=0; unverifiable=1; " +
-			"elif [ \"$actual\" = " + shellQuote(e.SHA256) + " ]; then \"$stratum_rm\" -f " + envPath + "; " +
+			"elif [ \"$actual\" = " + shellQuote(e.SHA256) + " ]; then \"$stratum_rm\" -f " + envPath + " || { echo 'cannot remove machine.env' >&2; exit 1; }; " +
 			profileEdit +
 			"else printf '%s\\n' '[warn] machine.env changed; leaving it and the kit receipt in place' >&2; remove_receipt=0; fi; " +
 			"else " + profileEdit + "fi; ")
-		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then \"$stratum_rm\" -f " + receiptPath + "; \"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true; " +
+		// The receipt is removed only after every step above succeeded: an
+		// early exit keeps it, so a failed machine.env removal or profile
+		// rewrite leaves a recovery trail instead of orphaning the
+		// landing.
+		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then \"$stratum_rm\" -f " + receiptPath + " || { echo 'cannot remove the kit receipt' >&2; exit 1; }; \"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true; " +
 			"elif [ \"$unverifiable\" = 1 ]; then exit 12; fi")
 	} else {
-		sb.WriteString("\"$stratum_rm\" -f \"$HOME/" + kitLandingDir + "/" + kitReceiptName + "\"; ")
+		sb.WriteString(trustedFileHelpers("rm", "rmdir"))
+		sb.WriteString("\"$stratum_rm\" -f \"$HOME/" + kitLandingDir + "/" + kitReceiptName + "\" || { echo 'cannot remove the kit receipt' >&2; exit 1; }; ")
 		sb.WriteString("\"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true")
 	}
 	return sb.String(), nil

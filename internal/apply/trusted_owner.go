@@ -42,6 +42,21 @@ stratum_type() {
   # Position 1.
   printf '%s' "${1%"${1#?}"}"
 }
+# The SUFFIX of a mode field: the character ls puts after the permissions.
+#
+# A "+" means the object carries an EXTENDED ACL. An ACL can grant the
+# invoking user write access even when the mode bits say nobody may
+# write, so a mode-bit check alone does not decide who can change the
+# object. The suffix is therefore read separately, and an ACL-marked
+# object is refused rather than trusted on the strength of its mode bits.
+#
+# A "." means an SELinux context but no ACL. The mode bits are the whole
+# story there, so "." is not a reason to refuse.
+stratum_mode_acl() {
+  stratum_m=$1
+  stratum_m=${stratum_m#??????????}
+  printf '%s' "$stratum_m"
+}
 stratum_group_write() {
   # Position 6.
   stratum_m=$(stratum_mode_field "$1")
@@ -77,6 +92,10 @@ stratum_component_ok() {
   stratum_owner=$(printf '%s\n' "$stratum_line" | "$stratum_awk" 'NR==1{print $3}')
   [ -n "$stratum_mode" ] && [ -n "$stratum_owner" ] || return 1
   [ "$stratum_owner" = "$stratum_ref" ] || return 1
+  # An extended ACL can grant the invoking user write access that the
+  # mode bits do not show, so an ACL-marked object is refused. The mode
+  # bits below cannot answer the question on their own.
+  [ "$(stratum_mode_acl "$stratum_mode")" != + ] || return 1
   case "$(stratum_type "$stratum_mode")" in
     d)
       [ "$(stratum_group_write "$stratum_mode")" != w ] || return 1
@@ -98,6 +117,9 @@ stratum_dir_ok() {
   [ -n "$stratum_mode" ] && [ -n "$stratum_owner" ] || return 1
   [ "$(stratum_type "$stratum_mode")" = d ] || return 1
   [ "$stratum_owner" = "$stratum_ref" ] || return 1
+  # An extended ACL can grant the invoking user write access that the
+  # mode bits do not show, so an ACL-marked directory is refused.
+  [ "$(stratum_mode_acl "$stratum_mode")" != + ] || return 1
   [ "$(stratum_group_write "$stratum_mode")" != w ] || return 1
   [ "$(stratum_other_write "$stratum_mode")" != w ] || return 1
   return 0
@@ -112,6 +134,10 @@ stratum_tool_ok() {
   [ -n "$stratum_mode" ] && [ -n "$stratum_owner" ] || return 1
   [ "$(stratum_type "$stratum_mode")" = - ] || return 1
   [ "$stratum_owner" = "$stratum_ref" ] || return 1
+  # An extended ACL can grant the invoking user write access that the
+  # mode bits do not show. The tool is what decides whether machine.env
+  # is deleted, so a tool the caller can rewrite is not a tool.
+  [ "$(stratum_mode_acl "$stratum_mode")" != + ] || return 1
   [ "$(stratum_group_write "$stratum_mode")" != w ] || return 1
   [ "$(stratum_other_write "$stratum_mode")" != w ] || return 1
   return 0

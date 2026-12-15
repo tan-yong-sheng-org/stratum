@@ -26,8 +26,53 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+// ownerUID returns the owner uid of path, following symlinks.
+func ownerUID(t *testing.T, path string) uint32 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Skip("cannot read the file owner on this platform")
+	}
+	return st.Uid
+}
+
+// trustedSystemTool returns a shipped digest candidate the rule would
+// trust on this host: a regular file owned by the owner of "/" with no
+// group- or other-write bit. The checks pin the reference principal to
+// uid 0, so a host whose root is not uid 0 cannot run these tests.
+//
+// The tool is discovered from the shipped candidate list rather than
+// hardcoded, so the tests do not depend on which digest tools a host
+// ships or where they live.
+func trustedSystemTool(t *testing.T) string {
+	t.Helper()
+	if ownerUID(t, "/") != 0 {
+		t.Skip("the owner of / is not uid 0 here; the checks pin the reference principal to uid 0")
+	}
+	for _, c := range trustedDigestCandidates {
+		info, err := os.Stat(c)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if ownerUID(t, c) != 0 {
+			continue
+		}
+		if info.Mode().Perm()&0o022 != 0 {
+			continue
+		}
+		return c
+	}
+	t.Skip("no trusted system digest candidate on this host")
+	return ""
+}
 
 // ownerVerdict calls one of the rule's checks on a path and reports
 // whether it accepted or refused it.
@@ -72,7 +117,7 @@ func TestToolOwnerCheckIsDiscriminating(t *testing.T) {
 	if got := toolOwnerVerdict(t, tool); got != "REFUSED" {
 		t.Errorf("a caller-owned tool must be refused, got %q", got)
 	}
-	if got := toolOwnerVerdict(t, "/usr/bin/sha256sum"); got != "ACCEPTED" {
+	if got := toolOwnerVerdict(t, trustedSystemTool(t)); got != "ACCEPTED" {
 		t.Errorf("a reference-owned tool must be accepted, got %q; the check refuses everything", got)
 	}
 }
@@ -91,7 +136,9 @@ func TestDirOwnerCheckIsDiscriminating(t *testing.T) {
 	if got := dirOwnerVerdict(t, dir); got != "REFUSED" {
 		t.Errorf("a caller-owned directory must be refused, got %q", got)
 	}
-	if got := dirOwnerVerdict(t, "/usr/bin"); got != "ACCEPTED" {
+	// "/" is owned by the reference principal on every host and is never
+	// group- or other-writable, so it is the portable control.
+	if got := dirOwnerVerdict(t, "/"); got != "ACCEPTED" {
 		t.Errorf("a reference-owned directory must be accepted, got %q; the check refuses everything", got)
 	}
 }

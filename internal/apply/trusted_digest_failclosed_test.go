@@ -25,16 +25,24 @@ func TestRuleFailsClosedWithNoCandidates(t *testing.T) {
 
 // TestRuleRefusesWhenTheCallerIsTheReferencePrincipal: a caller that owns
 // the trusted tools can rewrite them, so their content proves nothing.
+//
+// The candidate is a REAL system tool, not a scratch file. A scratch
+// candidate under /tmp would be refused by the ancestor walk before the
+// caller check is reached, and the test would pass without exercising
+// the guard. With a trusted candidate the ancestor and owner checks all
+// pass, so the caller == reference check is the only thing that can
+// refuse the rule.
 func TestRuleRefusesWhenTheCallerIsTheReferencePrincipal(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("this needs the caller to be the reference principal")
 	}
-	dir := t.TempDir()
-	tool := filepath.Join(dir, "sha256sum")
-	makeTool(t, tool, strings.Repeat("a", 64))
-	got, rc := digestOf(t, []string{tool}, "/etc/hostname")
+	systemDigestCandidate(t)
+	got, rc := digestOf(t, trustedDigestCandidates, "/etc/hostname")
 	if rc == "0" {
 		t.Errorf("a root caller must be refused, but it produced %q", got)
+	}
+	if got != "" {
+		t.Errorf("a root caller must print no digest, got %q", got)
 	}
 }
 

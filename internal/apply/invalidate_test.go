@@ -248,10 +248,10 @@ func failingRestartOrigin(t *testing.T) (*config.Doc, config.Machine, string) {
 case "$1" in
   exists) exit 0 ;;
   exec)
-    # The kit calls: exec <machine> -- bash -c <command>. Five fields
-    # come before the command.
-    shift 5
-    bash -c "$1"
+    # The kit calls: exec <machine> -- bash --noprofile --norc -p -c
+    # <command>. Four fields come before the bash arguments.
+    shift 4
+    bash "$@"
     exit $?
     ;;
   push)

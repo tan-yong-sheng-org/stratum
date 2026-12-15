@@ -142,7 +142,7 @@ func TestResolvePathWalksIntoTheLinkedDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the walk logged nothing: %v", err)
 	}
-	lines := strings.Fields(string(visited))
+	lines := splitVisited(string(visited))
 	if !containsPath(lines, owned) {
 		t.Errorf("the walk did not inspect the linked directory %q; it visited %v", owned, lines)
 	}

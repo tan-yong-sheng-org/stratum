@@ -75,9 +75,14 @@ func TestPerlVariablesDoNotReachTheTool(t *testing.T) {
 		t.Skipf("the perl candidates are not usable here, so the test cannot decide anything (rc=%q digest=%q)", rc, control)
 	}
 	poison := poisonedPerlDir(t)
-	attack, rc := digestOfEnv(t, perlCandidates, map[string]string{"PERL5LIB": poison}, "/etc/hostname")
-	if attack != control {
-		t.Errorf("PERL5LIB changed the answer: got %q (rc=%q), want %q", attack, rc, control)
+	for name, extra := range map[string]map[string]string{
+		"PERL5LIB": {"PERL5LIB": poison},
+		"PERL5OPT": {"PERL5OPT": "-I" + poison},
+	} {
+		attack, rc := digestOfEnv(t, perlCandidates, extra, "/etc/hostname")
+		if attack != control {
+			t.Errorf("%s changed the answer: got %q (rc=%q), want %q", name, attack, rc, control)
+		}
 	}
 }
 
@@ -88,14 +93,16 @@ func TestPerlVariablesDoNotReachTheTool(t *testing.T) {
 // must print the forged digest. If it does not, the poison does not
 // work on this host and the test above proves nothing.
 func TestThePerlPoisonActuallyForges(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/shasum"); err != nil {
+		t.Skip("no perl digest tool on this host")
+	}
 	poison := poisonedPerlDir(t)
 	script := "PERL5LIB=" + shellQuote(poison) + " /usr/bin/shasum -a 256 /etc/hostname"
 	out, err := exec.Command("bash", "-c", script).CombinedOutput()
 	if err != nil {
-		t.Skipf("the perl tool cannot run here: %v\n%s", err, out)
+		t.Fatalf("the perl tool cannot run here: %v\n%s", err, out)
 	}
-	text := string(out)
-	if !strings.Contains(text, strings.Repeat("b", 64)) {
-		t.Skipf("the poison does not forge a digest on this host, so the test above would prove nothing:\n%s", text)
+	if !strings.Contains(string(out), strings.Repeat("b", 64)) {
+		t.Fatalf("the poison does not forge a digest on this host, so the test above would prove nothing:\n%s", out)
 	}
 }

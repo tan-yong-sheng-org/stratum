@@ -16,6 +16,10 @@
 //   - neither group-write nor other-write is set on it
 //   - the same is true of the link itself, and of EVERY directory the
 //     resolution passes through
+//   - a SCRIPT candidate (one whose first bytes are a shebang) runs its
+//     INTERPRETER, which is a second program the rule must trust: the
+//     interpreter must be an absolute path that passes the same checks,
+//     and it must not itself be a script
 //
 // Every ancestor is checked LEXICALLY, without dereferencing it, because a
 // dereferencing read describes a component's TARGET and never the
@@ -74,26 +78,21 @@ var trustedDigestCandidates = []string{
 // Every helper is an absolute path, and each one that is missing fails the
 // teardown closed: without rm the teardown cannot remove the landing, and
 // it must say so rather than pretend it did.
-func trustedFileHelpers() string {
+func trustedFileHelpers(needed ...string) string {
+	if len(needed) == 0 {
+		needed = []string{"rm", "mv", "grep", "rmdir"}
+	}
 	var b strings.Builder
 	for _, name := range []string{"rm", "mv", "grep", "rmdir"} {
 		fmt.Fprintf(&b, "stratum_%s=''\n", name)
 		fmt.Fprintf(&b, "for stratum_cand in /usr/bin/%s /bin/%s; do if [ -z \"$stratum_%s\" ] && [ -x \"$stratum_cand\" ]; then stratum_%s=\"$stratum_cand\"; fi; done\n",
 			name, name, name, name)
 	}
-	b.WriteString(`case "$stratum_rm" in
-  "") printf '%s\n' '[warn] no rm helper; leaving the kit landing in place' >&2; exit 127 ;;
-esac
-case "$stratum_mv" in
-  "") printf '%s\n' '[warn] no mv helper; leaving the kit landing in place' >&2; exit 127 ;;
-esac
-case "$stratum_grep" in
-  "") printf '%s\n' '[warn] no grep helper; leaving the kit landing in place' >&2; exit 127 ;;
-esac
-case "$stratum_rmdir" in
-  "") printf '%s\n' '[warn] no rmdir helper; leaving the kit landing in place' >&2; exit 127 ;;
-esac
-`)
+	b.WriteString("stratum_helper='';\n")
+	for _, name := range needed {
+		fmt.Fprintf(&b, "case \"$stratum_%s\" in\n  \"\") printf '%%s\\n' '[warn] no %s helper; leaving the kit landing in place' >&2; exit 127 ;;\nesac\n",
+			name, name)
+	}
 	return b.String()
 }
 
@@ -141,6 +140,92 @@ func trustedDigestRule(candidates []string) string {
 	b.WriteString(trustedOwnerShell())
 	b.WriteString(trustedResolveShell())
 	b.WriteString(`
+stratum_path_trusted() {
+  stratum_p=$1
+  # Every ancestor of the candidate is checked, lexically and WITHOUT
+  # dereferencing. A caller who owns any directory on this path can
+  # replace what is below it, and the kernel resolves the candidate
+  # lexically at exec time, so an unchecked ancestor is enough to make
+  # the exec point at a different program than the one inspected.
+  stratum_ancestors_ok "$stratum_p" || return 1
+  # The link's own owner: meaningful, so it is checked.
+  [ "$(stratum_link_owner "$stratum_p")" = "$stratum_ref" ] || return 1
+  stratum_chain=$(stratum_resolve "$stratum_p") || return 1
+  stratum_real=''
+  stratum_bad=0
+  while IFS= read -r stratum_row; do
+    case "$stratum_row" in
+      'F '*) stratum_real=${stratum_row#F } ;;
+      'D '*) stratum_dir_ok "${stratum_row#D }" || { stratum_bad=1; break; } ;;
+    esac
+  done <<EOF
+$stratum_chain
+EOF
+  [ "$stratum_bad" = 0 ] || return 1
+  [ -n "$stratum_real" ] || return 1
+  # The object the link points at must also be a trusted regular file.
+  # A link owned by the reference principal whose target is not is just
+  # another way for someone else to supply the program.
+  stratum_tool_ok "$stratum_real" || return 1
+  # Every directory the KERNEL ends up in is checked. The kernel
+  # resolves a path component by component, so a symlink in the middle
+  # of the path puts the kernel in the directory the link points at.
+  # Checking only the lexical ancestors of the target misses that
+  # directory, and a caller who owns it can replace what is below it.
+  # The resolved path has no symlink left in it, so its directory
+  # chain is the kernel's chain and every one of them is checked.
+  stratum_resolved=$(stratum_resolve_path "$stratum_p") || return 1
+  [ -n "$stratum_resolved" ] || return 1
+  stratum_bad=0
+  while IFS= read -r stratum_row; do
+    case "$stratum_row" in
+      'D '*) stratum_dir_ok "${stratum_row#D }" || { stratum_bad=1; break; } ;;
+    esac
+  done <<EOF
+$(stratum_dir_chain "$stratum_resolved")
+EOF
+  [ "$stratum_bad" = 0 ] || return 1
+  # The object the kernel will open is the RESOLVED path, and it must
+  # be the trusted regular file the checks above described.
+  [ "$stratum_resolved" = "$stratum_real" ] || stratum_tool_ok "$stratum_resolved"
+}
+
+stratum_interpreter_ok() {
+  stratum_sb=''
+  # The shebang is read with the shell's own builtin, so no helper the
+  # caller can influence is consulted. A file that is not readable is
+  # treated as a binary: the exec below fails closed if it cannot run.
+  IFS= read -r stratum_sb < "$1" 2>/dev/null || true
+  case "$stratum_sb" in
+    '#!'*) ;;
+    *) return 0 ;;
+  esac
+  stratum_sb=${stratum_sb#\#!}
+  # Drop the blanks after the #!, then take the first word: that is the
+  # interpreter, and any arguments after it are the script's business.
+  stratum_sb=${stratum_sb#"${stratum_sb%%[![:space:]]*}"}
+  stratum_interp=${stratum_sb%%[[:space:]]*}
+  case "$stratum_interp" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  # env resolves its argument through PATH, which the caller chose, so an
+  # env shebang is not an interpreter this rule can trust.
+  case "$stratum_interp" in
+    */env) return 1 ;;
+  esac
+  stratum_path_trusted "$stratum_interp" || return 1
+  # The interpreter must not itself be a script: a script interpreter
+  # would need the same check again, and the rule refuses rather than
+  # recurse.
+  stratum_ib=''
+  IFS= read -r stratum_ib < "$stratum_interp" 2>/dev/null || true
+  case "$stratum_ib" in
+    '#!'*) return 1 ;;
+  esac
+  return 0
+}
+
 stratum_digest() {
   stratum_path=$1
   # Every helper above is absolute and PATH is sanitised, so no helper the
@@ -166,6 +251,28 @@ stratum_digest() {
   # PERL5LIB, shasum prints whatever the caller wants instead of a
   # digest. These are unset for the same reason and in the same place.
   unset PERL5LIB PERL5OPT PERLLIB PERL5SHELL
+  # The shell's OWN startup files are the same hole, and the rule cannot
+  # close it from inside: bash has already read BASH_ENV and imported the
+  # caller's exported functions by the time this text runs. The caller
+  # therefore invokes the rule as
+  #   bash --noprofile --norc -p -c ...
+  # -p stops BASH_ENV and the import of exported functions, and the two
+  # flags stop the profile and rc files. The unsets below stay as a
+  # second line for anything the rule itself starts.
+  unset BASH_ENV ENV CDPATH
+  # An alias only takes effect when expand_aliases is on, and a startup
+  # file can turn it on, so it is turned off here as well.
+  shopt -u expand_aliases 2>/dev/null || true
+  # An exported FUNCTION is imported by bash before it runs any command
+  # and shadows a builtin of the same name, so a caller who exports
+  # "printf" controls the helper. The rule's own functions are all
+  # named stratum_*, and the rule defines them itself, so only the
+  # IMPORTED ones have to go. They are the ones bash reports as
+  # exported: "declare -fx" marks a function that came from the
+  # environment.
+  for stratum_fn in $(declare -F 2>/dev/null | awk '$2 == "-fx" {print $3}'); do
+    unset -f "$stratum_fn" 2>/dev/null || true
+  done
   # A shell that starts helpers through a function or an alias would reach
   # the caller's definition instead of the pinned path, so the shell is
   # told not to read the startup files.
@@ -190,52 +297,18 @@ stratum_digest() {
 	}
 	b.WriteString(`  ; do
     [ -x "$stratum_c" ] || continue
-    # Every ancestor of the candidate is checked, lexically and WITHOUT
-    # dereferencing. A caller who owns any directory on this path can
-    # replace what is below it, and the kernel resolves the candidate
-    # lexically at exec time, so an unchecked ancestor is enough to make
-    # the exec point at a different program than the one inspected.
-    stratum_ancestors_ok "$stratum_c" || continue
-    # The link's own owner: meaningful, so it is checked.
-    [ "$(stratum_link_owner "$stratum_c")" = "$stratum_ref" ] || continue
-    stratum_chain=$(stratum_resolve "$stratum_c") || continue
-    stratum_real=''
-    stratum_bad=0
-    while IFS= read -r stratum_row; do
-      case "$stratum_row" in
-        'F '*) stratum_real=${stratum_row#F } ;;
-        'D '*) stratum_dir_ok "${stratum_row#D }" || { stratum_bad=1; break; } ;;
-      esac
-    done <<EOF
-$stratum_chain
-EOF
-    [ "$stratum_bad" = 0 ] || continue
-    [ -n "$stratum_real" ] || continue
-    # The object the link points at must also be a trusted regular file.
-    # A link owned by the reference principal whose target is not is just
-    # another way for someone else to supply the program.
-    stratum_tool_ok "$stratum_real" || continue
-    # Every directory the KERNEL ends up in is checked. The kernel
-    # resolves a path component by component, so a symlink in the middle
-    # of the path puts the kernel in the directory the link points at.
-    # Checking only the lexical ancestors of the target misses that
-    # directory, and a caller who owns it can replace what is below it.
-    # The resolved path has no symlink left in it, so its directory
-    # chain is the kernel's chain and every one of them is checked.
-    stratum_resolved=$(stratum_resolve_path "$stratum_c") || continue
-    [ -n "$stratum_resolved" ] || continue
-    stratum_bad=0
-    while IFS= read -r stratum_row; do
-      case "$stratum_row" in
-        'D '*) stratum_dir_ok "${stratum_row#D }" || { stratum_bad=1; break; } ;;
-      esac
-    done <<EOF
-$(stratum_dir_chain "$stratum_resolved")
-EOF
-    [ "$stratum_bad" = 0 ] || continue
-    # The object the kernel will open is the RESOLVED path, and it must
-    # be the trusted regular file the checks above described.
-    [ "$stratum_resolved" = "$stratum_real" ] || stratum_tool_ok "$stratum_resolved" || continue
+    # The candidate path itself must be trusted end to end: every lexical
+    # ancestor, the link's own owner, the object the link points at, and
+    # every directory the kernel ends up in. stratum_path_trusted holds
+    # those checks, so a script candidate can ask the same question of its
+    # interpreter.
+    stratum_path_trusted "$stratum_c" || continue
+    # A script candidate runs its INTERPRETER, which is a second program
+    # the rule must trust: a candidate whose shebang names a path the
+    # caller can rewrite would print whatever the caller wants. The
+    # interpreter must be an absolute trusted path and must not itself be
+    # a script.
+    stratum_interpreter_ok "$stratum_c" || continue
     # Run the CANDIDATE, not the resolved path. On a system where the tool
     # is a symlink to a multi-call binary - Alpine's sha256sum is a link to
     # busybox or coreutils - running the resolved path loses the applet

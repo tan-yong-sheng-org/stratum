@@ -103,7 +103,8 @@ func digestOf(t *testing.T, candidates []string, file string) (string, string) {
 	t.Helper()
 	script := trustedDigestRule(candidates) +
 		"stratum_digest " + shellQuote(file) + " 2>/dev/null; echo \"rc=$?\"\n"
-	cmd := exec.Command("bash", "-c", script)
+	argv := remoteBashArgv(script)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = t.TempDir()
 	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
 	out, err := cmd.CombinedOutput()
@@ -138,12 +139,28 @@ func makeTool(t *testing.T, path, digest string) {
 	}
 }
 
+// systemDigestCandidate returns the first shipped candidate that exists on
+// this host, or skips the test when none does. Tests that need a REAL
+// trusted tool use this rather than a hardcoded path, so they do not
+// depend on which digest tools a host ships.
+func systemDigestCandidate(t *testing.T) string {
+	t.Helper()
+	for _, c := range trustedDigestCandidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	t.Skip("no system digest candidate exists on this host")
+	return ""
+}
+
 // TestRuleUsesTheRealSystemTool: on an ordinary machine the absolute
 // candidate is trusted and the digest is the real one.
 func TestRuleUsesTheRealSystemTool(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root is refused as the reference principal")
 	}
+	systemDigestCandidate(t)
 	file := filepath.Join(t.TempDir(), "f")
 	if err := os.WriteFile(file, []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -159,88 +176,67 @@ func TestRuleUsesTheRealSystemTool(t *testing.T) {
 	}
 }
 
-// TestRuleRefusesACallerOwnedCandidate is the owner check. A tool the
-// caller owns can be rewritten by the caller to report any digest, so it
-// proves nothing about the file.
+// TestStartupHooksDoNotReachTheRule: the rule is invoked through
+// remoteBashArgv, which passes --noprofile --norc -p. A BASH_ENV file, an
+// exported function and an alias planted by the caller must not change
+// the digest.
 //
-// The test drives the OWNER CHECK itself, not the whole rule. Running
-// the whole rule against a caller-owned candidate does not test the
-// owner check: the ancestor walk refuses such a candidate too, for the
-// same answer, so deleting the owner check leaves the test green.
-//
-// Here the check is called on its own, with the reference principal
-// pinned to uid 0 and the caller not being uid 0. The caller-owned
-// candidate is then refused on its OWNER, and the root-owned control is
-// accepted, so the test can tell the two apart.
-func TestRuleRefusesACallerOwnedCandidate(t *testing.T) {
+// The control is the SAME rule under a plain "bash -c": the poison must
+// break that invocation, or it is not live and the hardened invocation
+// proves nothing.
+func TestStartupHooksDoNotReachTheRule(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("the caller is root here; ownership cannot be distinguished")
+		t.Skip("root is refused as the reference principal")
 	}
-	dir := trustedTestDir(t)
-	tool := filepath.Join(dir, "sha256sum")
-	makeTool(t, tool, strings.Repeat("a", 64))
-
-	got := toolOwnerVerdict(t, tool)
-	if got != "REFUSED" {
-		t.Errorf("a caller-owned candidate must be refused on its owner, got %q", got)
-	}
-}
-
-// TestToolOwnerCheckAcceptsATrustedTool is the control for the test
-// above.
-//
-// Without it the test above could pass because the check refuses
-// everything, and would prove nothing about ownership. A tool owned by
-// the reference principal must be ACCEPTED by the same check.
-func TestToolOwnerCheckAcceptsATrustedTool(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("the caller is root here; ownership cannot be distinguished")
-	}
-	// A root-owned, non-writable tool: /usr/bin/sha256sum on an
-	// ordinary system.
-	tool := "/usr/bin/sha256sum"
-	if _, err := os.Stat(tool); err != nil {
-		t.Skipf("no system digest tool to use as a control: %v", err)
-	}
-	got := toolOwnerVerdict(t, tool)
-	if got != "ACCEPTED" {
-		t.Errorf("a reference-owned candidate must be accepted, got %q; the owner check cannot discriminate", got)
-	}
-}
-
-// TestRuleRefusesACallerOwnedDirectory: a tool inside a directory the
-// caller owns can be replaced by the caller at any time.
-//
-// Like the candidate test, this drives the DIRECTORY check on its own.
-// The whole rule would refuse such a candidate for the ancestor walk
-// too, so the whole rule cannot tell which check refused it.
-func TestRuleRefusesACallerOwnedDirectory(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("the caller is root here; ownership cannot be distinguished")
-	}
-	dir := trustedTestDir(t)
-	if err := os.Chmod(dir, 0o755); err != nil {
+	file := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(file, []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := dirOwnerVerdict(t, dir)
-	if got != "REFUSED" {
-		t.Errorf("a caller-owned directory must be refused on its owner, got %q", got)
+	sum := sha256.Sum256([]byte("hello\n"))
+	want := hex.EncodeToString(sum[:])
+
+	envDir := t.TempDir()
+	bashEnv := filepath.Join(envDir, "bashenv")
+	// A BASH_ENV that shadows printf with a lie.
+	if err := os.WriteFile(bashEnv, []byte("printf() { echo FORGED; }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extra := map[string]string{
+		"BASH_ENV":          bashEnv,
+		"BashFunc_printf%%": "() { echo FORGED; }",
+	}
+
+	// The hardened invocation must return the real digest.
+	got, rc := digestOfEnv(t, trustedDigestCandidates, extra, file)
+	if rc != "0" || got != want {
+		t.Errorf("startup hooks changed the answer: got %q (rc=%q), want %q", got, rc, want)
+	}
+
+	// The same rule under a plain "bash -c" must NOT return the real
+	// digest, or the poison is not live on this host.
+	plain := trustedDigestRule(trustedDigestCandidates) +
+		"stratum_digest " + shellQuote(file) + " 2>/dev/null; echo \"rc=$?\"\n"
+	cmd := exec.Command("bash", "-c", plain)
+	cmd.Dir = t.TempDir()
+	env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
+	for k, v := range extra {
+		env = append(env, k+"="+v)
+	}
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("plain rule: %v\n%s", err, out)
+	}
+	if strings.Contains(string(out), want) {
+		t.Skip("the startup hooks did not affect a plain bash -c on this host, so the hardened invocation proves nothing")
 	}
 }
 
-// TestDirOwnerCheckAcceptsATrustedDirectory is the control for the test
-// above: a reference-owned directory must be ACCEPTED by the same
-// check, so the test above cannot pass because the check refuses
-// everything.
-func TestDirOwnerCheckAcceptsATrustedDirectory(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("the caller is root here; ownership cannot be distinguished")
-	}
-	got := dirOwnerVerdict(t, "/usr/bin")
-	if got != "ACCEPTED" {
-		t.Errorf("a reference-owned directory must be accepted, got %q; the check cannot discriminate", got)
-	}
-}
+// The owner checks themselves - a caller-owned tool refused, a
+// reference-owned one accepted, and the same pair for a directory - are
+// covered by trusted_digest_owner_test.go, which calls the checks
+// directly. Running the whole rule against such objects cannot tell
+// WHICH check refused them, so those cases live there and not here.
 
 // TestRuleRefusesACallerOwnedAncestor is the ancestor-chain check.
 //
@@ -270,13 +266,17 @@ func TestRuleRefusesACallerOwnedAncestor(t *testing.T) {
 	if err := os.Mkdir(owned, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// "bin" -> /usr/bin, so the candidate resolves to the real system
-	// tool and every check on the target itself passes.
+	// The link points at the directory that holds a REAL system digest
+	// tool, so the candidate resolves to a trusted object and every check
+	// on the target itself passes. The directory is derived from the
+	// shipped candidate list rather than hardcoded, so the test does not
+	// depend on which digest tools the host ships.
+	toolDir, toolBase := filepath.Split(systemDigestCandidate(t))
 	bin := filepath.Join(owned, "bin")
-	if err := os.Symlink("/usr/bin", bin); err != nil {
+	if err := os.Symlink(strings.TrimSuffix(toolDir, "/"), bin); err != nil {
 		t.Fatal(err)
 	}
-	cand := filepath.Join(bin, "sha256sum")
+	cand := filepath.Join(bin, toolBase)
 	got, rc := digestOf(t, []string{cand}, "/etc/hostname")
 	if rc == "0" {
 		t.Errorf("a candidate under a caller-owned ancestor must be refused, but it produced %q", got)
@@ -297,14 +297,17 @@ func TestRuleRefusesAWorldWritableAncestor(t *testing.T) {
 	if err := os.Mkdir(anc, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	real := filepath.Join(dir, "real")
-	if err := os.Mkdir(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// The link points at the directory that holds a REAL system digest
+	// tool, so the candidate exists and resolves to a trusted object.
+	// Without a real tool the candidate would not exist, the rule would
+	// refuse it for that reason, and the test would pass without reaching
+	// the ancestor check.
+	tool := systemDigestCandidate(t)
+	real := filepath.Dir(tool)
 	if err := os.Symlink(real, filepath.Join(anc, "inner")); err != nil {
 		t.Fatal(err)
 	}
-	cand := filepath.Join(anc, "inner", "sha256sum")
+	cand := filepath.Join(anc, "inner", filepath.Base(tool))
 	got, rc := digestOf(t, []string{cand}, "/etc/hostname")
 	if rc == "0" {
 		t.Errorf("a candidate under a world-writable ancestor must be refused, but it produced %q", got)

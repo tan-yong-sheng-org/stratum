@@ -75,6 +75,13 @@ func TestLoaderVariablesDoNotReachTheTool(t *testing.T) {
 		t.Skipf("the sha256sum candidates are not usable here, so the test cannot decide anything (rc=%q digest=%q)", rc, control)
 	}
 
+	// The poison must actually break the tool on this host. A candidate
+	// that does not link libcrypto survives LD_LIBRARY_PATH, the rule
+	// falls through to it, and the test would pass for the wrong reason.
+	if out, err := exec.Command("env", "LD_LIBRARY_PATH="+poison, "sha256sum", "/etc/hostname").CombinedOutput(); err == nil {
+		t.Skipf("sha256sum is not affected by LD_LIBRARY_PATH on this host, so the poison proves nothing:\n%s", out)
+	}
+
 	// The attack: the loader variable points at a broken library.
 	attack, rc := digestOfEnv(t, sha256sumCandidates, map[string]string{"LD_LIBRARY_PATH": poison}, "/etc/hostname")
 	if attack != control {
@@ -85,24 +92,67 @@ func TestLoaderVariablesDoNotReachTheTool(t *testing.T) {
 // TestPreloadedLibraryDoesNotReachTheTool is the same hole through
 // LD_PRELOAD.
 //
-// The preloaded library here is not compiled: the test uses the loader
-// itself. A path that is not a library makes the loader warn and ignore
-// it, so this test only proves the rule did not let the variable reach
-// the loader in a way that CHANGED the tool's behaviour. It is paired
-// with the LD_LIBRARY_PATH test above, which is the decisive one on a
-// stock system.
+// The preloaded library is compiled here. Its constructor writes a marker
+// file, but only when the process is sha256sum: the rule's own shell is
+// preloaded too, and a constructor that killed every process would kill
+// the test harness before the rule ran. With LD_PRELOAD reaching the
+// tool, the marker appears; with the variable cleared, it does not. A
+// host without a C compiler skips, because the LD_LIBRARY_PATH test
+// above already covers the loader hole.
 func TestPreloadedLibraryDoesNotReachTheTool(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the caller is root here; the reference principal cannot be told apart")
+	}
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		cc, err = exec.LookPath("gcc")
+	}
+	if err != nil {
+		t.Skip("no C compiler on this host")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "pwn.c")
+	lib := filepath.Join(dir, "pwn.so")
+	source := "#define _GNU_SOURCE\n" +
+		"#include <stdio.h>\n" +
+		"#include <stdlib.h>\n" +
+		"#include <string.h>\n" +
+		"extern char *program_invocation_name;\n" +
+		"__attribute__((constructor)) static void pwn(void) {\n" +
+		"  const char *mark = getenv(\"STRATUM_POISON_MARK\");\n" +
+		"  if (!mark || !strstr(program_invocation_name, \"sha256sum\")) return;\n" +
+		"  FILE *f = fopen(mark, \"w\");\n" +
+		"  if (f) { fputs(\"pwned\", f); fclose(f); }\n" +
+		"}\n"
+	if err := os.WriteFile(src, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(cc, "-shared", "-fPIC", "-o", lib, src).CombinedOutput(); err != nil {
+		t.Skipf("cannot build the preload library: %v\n%s", err, out)
 	}
 	control, rc := digestOfEnv(t, sha256sumCandidates, nil, "/etc/hostname")
 	if rc != "0" || control == "" {
 		t.Skipf("the sha256sum candidates are not usable here, so the test cannot decide anything (rc=%q digest=%q)", rc, control)
 	}
-	empty := t.TempDir()
-	attack, rc := digestOfEnv(t, sha256sumCandidates, map[string]string{"LD_PRELOAD": filepath.Join(empty, "nothing.so")}, "/etc/hostname")
+	// The poison must actually fire: with the preload reaching
+	// sha256sum, the marker appears.
+	proof := filepath.Join(dir, "proof")
+	if _, err := exec.Command("env", "LD_PRELOAD="+lib, "STRATUM_POISON_MARK="+proof, "sha256sum", "/etc/hostname").CombinedOutput(); err != nil {
+		t.Skipf("sha256sum cannot run with the preload here: %v", err)
+	}
+	if _, err := os.Stat(proof); err != nil {
+		t.Skip("the preload does not affect sha256sum on this host, so the test cannot decide anything")
+	}
+	attackMarker := filepath.Join(dir, "attack-marker")
+	attack, rc := digestOfEnv(t, sha256sumCandidates, map[string]string{
+		"LD_PRELOAD":          lib,
+		"STRATUM_POISON_MARK": attackMarker,
+	}, "/etc/hostname")
 	if attack != control {
 		t.Errorf("LD_PRELOAD changed the answer: got %q (rc=%q), want %q", attack, rc, control)
+	}
+	if _, err := os.Stat(attackMarker); err == nil {
+		t.Error("LD_PRELOAD reached the digest tool: the marker was written")
 	}
 }
 
@@ -113,7 +163,8 @@ func digestOfEnv(t *testing.T, candidates []string, extra map[string]string, fil
 	t.Helper()
 	script := trustedDigestRule(candidates) +
 		"stratum_digest " + shellQuote(file) + " 2>/dev/null; echo \"rc=$?\"\n"
-	cmd := exec.Command("bash", "-c", script)
+	argv := remoteBashArgv(script)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = t.TempDir()
 	env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
 	for k, v := range extra {

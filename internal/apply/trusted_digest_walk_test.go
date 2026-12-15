@@ -167,7 +167,7 @@ func TestAncestorsWalkVisitsEveryDirectoryAbove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the walk logged nothing: %v", err)
 	}
-	lines := strings.Fields(string(visited))
+	lines := splitVisited(string(visited))
 	if len(lines) == 0 {
 		t.Fatal("the walk inspected no component at all")
 	}
@@ -180,6 +180,18 @@ func TestAncestorsWalkVisitsEveryDirectoryAbove(t *testing.T) {
 	if !containsPath(lines, "/") {
 		t.Errorf("the walk did not inspect the root; it visited %v", lines)
 	}
+}
+
+// splitVisited splits the walk log into paths, one per line. A path may
+// contain a space, so strings.Fields would cut it in half.
+func splitVisited(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // containsPath reports whether paths contains want.

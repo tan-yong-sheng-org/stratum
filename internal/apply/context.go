@@ -136,7 +136,7 @@ func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
 			env[k] = v
 		}
 	}
-	args := []string{"exec", c.name, "--", "bash", "-c", cmd}
+	args := append([]string{"exec", c.name, "--"}, remoteBashArgv(cmd)...)
 	out, code, err := runCapture(c.script, args, env)
 	if out != "" {
 		fmt.Print(out)
@@ -156,9 +156,19 @@ func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
 	return nil
 }
 
+// remoteBashArgv wraps a remote command in a non-interactive bash that the
+// caller cannot pre-load: --noprofile and --norc skip the profile and rc
+// files, and -p stops BASH_ENV and the import of exported functions. The
+// kit teardown's trust rule decides what may be deleted, so the shell that
+// runs it must not be one the caller can influence.
+func remoteBashArgv(cmd string) []string {
+	return []string{"bash", "--noprofile", "--norc", "-p", "-c", cmd}
+}
+
 // capture runs a remote command and returns its combined output.
 func (c *ctx) capture(cmd string) (string, error) {
-	out, code, err := runCapture(c.script, []string{"exec", c.name, "--", "bash", "-c", cmd}, c.env)
+	args := append([]string{"exec", c.name, "--"}, remoteBashArgv(cmd)...)
+	out, code, err := runCapture(c.script, args, c.env)
 	if err != nil {
 		return "", err
 	}
