@@ -115,6 +115,18 @@ gate item 1 (`gofmt -l .`) was not run before the merge. Rule: the format
 check is part of the paste, not an afterthought; a dirty tree on `develop`
 is a merge that skipped the gate.
 
+### 10. A test in a file not named `_test.go` never runs (2026-12-14, PR #81)
+
+The same file, `internal/status/browser_sandbox_verify_test.go`, declared
+three `Test*` functions but carried no `_test.go` suffix, so the toolchain
+compiled them as ordinary package code and the test binary never registered
+them: `go test ./internal/status/` reported a pass while two of the three
+behaviours it claims to guard were unexercised. Renamed to
+`browser_sandbox_probe_test.go`, which makes both run. Rule: gate item 3
+(the test must fail without the change) cannot be satisfied by a test the
+runner does not collect, so name the file for the runner and check the
+`=== RUN` line, not just `ok`.
+
 ## Contributor blocklist
 
 Kept outside this repo, in `.pi/maintenance/blocklist.md` (gitignored).
