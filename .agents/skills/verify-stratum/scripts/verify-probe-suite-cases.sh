@@ -43,9 +43,26 @@ suite_copy() {
 # repository root: a copy four levels up from <scratch> is not this
 # repository, so without the override every case in the copy fails for
 # a reason that has nothing to do with the case.
+#
+# TMPDIR is pointed at THIS suite's work directory, so the copy's own
+# scratch and fixture directories stay under it. Left alone, the copy
+# inherits the shared temp directory and scatters its leftovers
+# there, where nobody can tell them from any other run's.
 run_suite_copy() {
-  ( cd "$1" && STRATUM_REPO_OVERRIDE="$REPO_ROOT" bash scripts/verify-probe.sh ) > "$2" 2>&1
+  ( cd "$1" && TMPDIR="$WORK" STRATUM_REPO_OVERRIDE="$REPO_ROOT" bash scripts/verify-probe.sh ) > "$2" 2>&1
   return $?
+}
+
+# suite_copy_or_stop <dir>
+#
+# A failed copy is a SETUP failure, not a case result. Without this the
+# case would carry on against a directory that was never made, and
+# report a misleading result instead of stopping.
+suite_copy_or_stop() {
+  if ! suite_copy "$1"; then
+    printf 'verify-probe: cannot copy the suite into %s\n' "$1" >&2
+    exit 2
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -64,7 +81,7 @@ run_suite_copy() {
 # ---------------------------------------------------------------------------
 printf '\n=== a case file that fails to load stops the suite\n'
 
-suite_copy "$WORK/suite-good"
+suite_copy_or_stop "$WORK/suite-good"
 good_out="$WORK/suite-good.out"
 run_suite_copy "$WORK/suite-good" "$good_out"
 good_status=$?
@@ -74,7 +91,7 @@ check_grep 'an intact suite copy reports a case count' \
   '^probe regression: [0-9]+ passed, 0 failed$' \
   "$good_out" "output was: $(tail -5 "$good_out")"
 
-suite_copy "$WORK/suite-broken"
+suite_copy_or_stop "$WORK/suite-broken"
 # The case file is made unloadable: a syntax error makes the source
 # fail, which is the case the runner has to notice.
 printf '\nthis is not valid shell (\n' > "$WORK/suite-broken/scripts/verify-probe-driving-cases.sh"
@@ -92,7 +109,7 @@ check_no_grep 'a broken suite does not print a passing tally' \
 
 # A MISSING case file is the same failure, and it must also stop the
 # suite rather than run fewer cases quietly.
-suite_copy "$WORK/suite-missing"
+suite_copy_or_stop "$WORK/suite-missing"
 rm -f "$WORK/suite-missing/scripts/verify-probe-verdict-cases.sh"
 missing_out="$WORK/suite-missing.out"
 run_suite_copy "$WORK/suite-missing" "$missing_out"

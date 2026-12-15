@@ -163,8 +163,16 @@ cp -R "$STRATUM_REPO/config/origins/local" "$FIXTURE/origins/" \
 # The marker component: a minimal install/uninstall pair whose only job is
 # to leave an observable file behind. It proves the apply path really ran
 # the script, not just that the CLI printed "ok".
-mkdir -p "$FIXTURE/components/marker"
-cat > "$FIXTURE/components/marker/component.toml" <<'EOF'
+#
+# Every write below is checked. A HAND-SOURCED harness runs without
+# `errexit` on purpose - the operator's shell must not die - so an
+# unchecked write fails silently and the harness goes on to announce
+# "fixture ready" with a fixture that is missing a file. A feature
+# script that then drives that fixture fails for a reason that has
+# nothing to do with the feature.
+mkdir -p "$FIXTURE/components/marker" \
+  || { harness_fail "cannot create the marker component directory"; return 1 2>/dev/null || exit 1; }
+cat > "$FIXTURE/components/marker/component.toml" <<'EOF' || { harness_fail "cannot write the marker component manifest"; return 1 2>/dev/null || exit 1; }
 name = "marker"
 description = "Verification fixture component."
 version = "1.0.0"

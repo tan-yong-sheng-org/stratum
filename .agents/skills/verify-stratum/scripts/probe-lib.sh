@@ -74,7 +74,16 @@ launch_child() {
   launch_out="$1"
   shift
   set -m
-  "$@" > "$launch_out" 2>&1 < /dev/null &
+  # stdout and stderr go to SEPARATE files. The stdout file is the
+  # verdict-signal stream: the probe parses it for phrases like
+  # "ERREXIT ON". A harness DIAGNOSTIC that happens to contain such a
+  # phrase would then be read as a leak that did not happen. The
+  # diagnostic stream is forwarded to the operator's stderr instead,
+  # where it belongs, and never parsed.
+  #
+  # The stderr file is derived from the stdout path, so the callers
+  # keep their single-argument shape.
+  "$@" > "$launch_out" 2> "$launch_out.err" < /dev/null &
   launched_pid=$!
   set +m
 }

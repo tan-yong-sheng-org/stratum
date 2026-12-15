@@ -42,14 +42,15 @@ printf '\n=== leaking harness is a leak\n'
 # the verdict line is asserted so the case proves trap detection
 # specifically.
 #
-# The fixture's own header names what it does, and it exports
-# STRATUM_USER_HOME because the harness under test reads it.
+# The export of STRATUM_USER_HOME is gone for that reason: the probe
+# also watches that variable, so the fixture leaked through a SECOND
+# channel and the case would have passed even with trap detection
+# broken. The case header below names what the fixture does.
 cat > "$WORK/clobber.sh" <<'EOF'
 #!/usr/bin/env bash
 # Clobbers the caller's EXIT trap. That is the ONLY leak this fixture
 # performs.
 trap "echo CLOBBERED" EXIT
-export STRATUM_USER_HOME=/tmp/nonexistent-plugin-home
 EOF
 run_probe "$WORK/clobber.out" "$PROBE" "$WORK/clobber.sh"
 status=$?

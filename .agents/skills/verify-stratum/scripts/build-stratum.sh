@@ -12,9 +12,9 @@
 #
 #   - the PATH and the CONTENT of every build input in the repo (not
 #     mtime or size): every .go file, plus go.mod, go.sum, go.work,
-#     and any C/assembly/header source a cgo package pulls in
-#   - the toolchain and platform: GOVERSION, GOOS, GOARCH, CGO_ENABLED,
-#     GOFLAGS, GOEXPERIMENT
+#     any C/assembly/header source a cgo package pulls in, and every
+#     EMBEDDED asset
+#   - the toolchain and platform: the WHOLE `go env -json` output
 #   - the build flags used below
 #
 # The PATH matters as much as the content. Hashing only the content
@@ -56,13 +56,63 @@ build_fresh() {
   mv -f "$bf_tmp" "$out"
 }
 
+# embed_assets
+#
+# Prints the path of every file a //go:embed directive pulls into the
+# build. An embedded asset is a build input exactly like a .go file: the
+# compiler copies its bytes INTO the binary, so changing the asset
+# changes the binary without changing any .go file.
+#
+# The assets cannot be found by extension. A //go:embed directive may
+# name any file - a .json, a .tmpl, a .sql, a file with no extension at
+# all - so an extension allowlist would miss the ones that matter. The
+# directives are read instead, and each pattern is resolved against the
+# directory of the file that declares it.
+#
+# A pattern that resolves to nothing is skipped rather than failing the
+# key: an embed pattern may legitimately match no file (the build
+# already rejects that case), and a key that cannot be computed must
+# fall back to a plain build, never to a stale one.
+embed_assets() {
+  ea_dirs=""
+  for ea_go in $(grep -rlE '^\s*//\s*go:embed ' --include='*.go' . 2>/dev/null); do
+    ea_dir="$(dirname "$ea_go")"
+    ea_dirs="$ea_dirs $ea_dir"
+  done
+  [ -n "$ea_dirs" ] || return 0
+  for ea_dir in $ea_dirs; do
+    for ea_pat in $(grep -hoE '^\s*//\s*go:embed\s+.*$' --include='*.go' "$ea_dir"/*.go 2>/dev/null |
+      sed -E 's@^\s*//\s*go:embed\s+@@'); do
+      # The directive may name several patterns, and may use the "all:"
+      # prefix, which means every file in the directory.
+      for ea_one in $ea_pat; do
+        case "$ea_one" in
+          all:*)
+            find "$ea_dir/${ea_one#all:}" -type f -print 2>/dev/null
+            ;;
+          *)
+            # A single pattern: let the shell expand it relative to the
+            # declaring directory.
+            for ea_hit in "$ea_dir"/$ea_one; do
+              [ -f "$ea_hit" ] && printf '%s\n' "$ea_hit"
+            done
+            ;;
+        esac
+      done
+    done
+  done
+  return 0
+}
+
 build_key() {
   bk_files="$(
     cd "$repo" || exit 1
-    find . -path ./.git -prune -o -path ./.pi -prune -o -type f \
-      \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' -o -name 'go.work' \
-         -o -name '*.c' -o -name '*.h' -o -name '*.s' -o -name '*.S' \) -print 2>/dev/null \
-      | LC_ALL=C sort
+    {
+      find . -path ./.git -prune -o -path ./.pi -prune -o -type f \
+        \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' -o -name 'go.work' \
+           -o -name '*.c' -o -name '*.h' -o -name '*.s' -o -name '*.S' \) -print 2>/dev/null
+      embed_assets
+    } | LC_ALL=C sort -u
   )" || return 1
   [ -n "$bk_files" ] || return 1
   # The PATH is hashed WITH the content, not instead of it: the same
@@ -80,7 +130,27 @@ build_key() {
   # module - under GOTOOLCHAIN=auto the toolchain is chosen per module
   # - and then the key would describe a toolchain that never built the
   # binary.
-  bk_env="$( cd "$repo" && go env GOVERSION GOOS GOARCH CGO_ENABLED GOFLAGS GOEXPERIMENT 2>/dev/null )" || return 1
+  #
+  # The WHOLE environment is hashed, not a hand-picked list. A list of
+  # six settings misses GOAMD64, the cgo compiler and linker, and every
+  # other setting that can change the bytes the compiler emits - so a
+  # binary built under different build inputs would be reused under a key
+  # that says it is the same. `go env -json` is the complete answer and
+  # costs nothing extra.
+  #
+  # ONE field is normalised away: GOGCCFLAGS carries the build
+  # directory's own path (-ffile-prefix-map=/tmp/go-buildNNNNN=...), and
+  # that path is different on every invocation. Hashing it raw would
+  # make every key unique and the cache would never hit at all.
+  #
+  # The pattern matches `file-prefix-map=` and not `-file-prefix-map=`:
+  # the flag is spelled with TWO f's (-ffile-prefix-map=), so a pattern
+  # that expects a single hyphen before "file" never matches, the
+  # volatile path stays in the key, and the cache silently stops
+  # hitting.
+  bk_env="$( cd "$repo" && go env -json 2>/dev/null )" || return 1
+  [ -n "$bk_env" ] || return 1
+  bk_env="$( printf '%s\n' "$bk_env" | sed -E 's!(file-prefix-map=)[^"]*!\1!g' )" || return 1
   printf 'content %s\nflags -buildvcs=false ./cmd/stratum\n%s\n' "$bk_content" "$bk_env" \
     | git hash-object --stdin 2>/dev/null
 }

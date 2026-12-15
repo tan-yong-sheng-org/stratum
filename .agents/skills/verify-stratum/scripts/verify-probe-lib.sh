@@ -64,10 +64,11 @@ CHILD="$PROBE_DIR/probe-child.sh"
 # so the root is four levels up from the scripts directory.
 #
 # It can be OVERRIDDEN, and the suite's own cases need that: they run
-# a COPY of the skill in a scratch directory, and a copy four levels up
-# from <scratch> is not this repository. Without the override the copy
-# resolves a root that does not exist, and every case in the copy fails
-# for a reason that has nothing to do with what the case is testing.
+# a COPY of the skill in a scratch directory. Four levels up from
+# <scratch>/suite-good/scripts is `/`, which EXISTS - so the copy would
+# not fail loudly on a missing root, it would run its harness preflight
+# against `/` and exit 2 before any case ran. The override points the
+# copy at the real repository.
 REPO_ROOT="${STRATUM_REPO_OVERRIDE:-$(cd "$SCRIPT_DIR/../../../.." && pwd)}"
 
 PASS=0

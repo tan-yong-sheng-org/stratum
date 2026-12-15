@@ -46,8 +46,8 @@
 #
 # Exit code 0 when the harness leaks nothing, 1 when it leaks, and 2
 # when the probe cannot tell: a check that could not run, or could not
-# verify its own premise, is never reported as a pass. To see
-# the leak on an old harness, pass one:
+# verify its own premise, is never reported as a pass. To see the leak
+# on an old harness, pass one:
 #
 #   git show <old-sha>:.agents/skills/verify-stratum/scripts/harness.sh \
 #     > /tmp/old-harness.sh
@@ -103,11 +103,8 @@ RESOURCED_CHILD_SCRIPT="${RESOURCED_CHILD_SCRIPT:-$SCRIPT_DIR/probe-resourced-ch
 # trap hangs would otherwise hang the PROBE: the grandchild `sleep`
 # keeps the output pipe open, so reading the child's output blocks
 # forever and the probe reports nothing at all. Killing the whole group
-# takes the grandchild with it.
-#
-# The group comes from bash's job control, not from `setsid` - see
-# launch_child. That needs no external program, so there is no helper
-# to be missing: the probe can always run its checks.
+# takes the grandchild with it. The group comes from bash's job control
+# - see launch_child.
 
 # The bound for the single-source child. It is separate because that
 # child sources the harness once, so it needs less time, and because a
@@ -145,6 +142,13 @@ wait "$watchdog_pid" 2>/dev/null || true
 
 child_out="$(cat "$work/out")"
 printf '%s\n' "$child_out"
+# The child's DIAGNOSTICS go to the operator's stderr, and are NOT part
+# of the verdict stream. A harness whose setup failed prints a message
+# that may contain a phrase the probe looks for; merged into the signal
+# stream, that message would be read as a leak.
+if [ -f "$work/out.err" ]; then
+  cat "$work/out.err" >&2
+fi
 printf 'child exit status: %s\n' "$child_status"
 
 # Did the source bound expire and the watchdog kill the child?
@@ -185,8 +189,7 @@ fi
 # runs a `go build`, so a cold cache or a loaded host makes two sources
 # take real time. The bound has to be generous enough that a slow but
 # correct harness is not killed, and the result is interpreted by the
-# markers below rather than by the status alone, so a generous bound
-# does not hide a real hang.
+# markers below rather than by the status alone.
 RESOURCE_BOUND="${RESOURCE_BOUND:-60}"
 resourced_leak=0
 resourced_inconclusive=0
@@ -244,6 +247,11 @@ wait "$resourced_pid" 2>/dev/null || resourced_status=$?
 kill "$resourced_watchdog" 2>/dev/null || true
 wait "$resourced_watchdog" 2>/dev/null || true
 resourced_out="$(cat "$work/resourced.out" 2>/dev/null || true)"
+# The re-source child's diagnostics go to the operator's stderr, not
+# into the verdict stream - same rule as the single-source child.
+if [ -f "$work/resourced.out.err" ]; then
+  cat "$work/resourced.out.err" >&2
+fi
 # The verdict is decided by the MARKERS, not by the exit status. The
 # watchdog kills the group with SIGKILL, so the status of a bound that
 # expired is 137, not 124 - and a genuine crash is also 137. The

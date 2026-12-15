@@ -200,8 +200,70 @@ mv "$MOD/cmd/stratum/aaa2.go" "$MOD/cmd/stratum/aaa.go"
 
 # 7. A changed C source rebuilds: a cgo package compiles the .c
 # files, so they are build inputs whether or not they are Go.
-cat > "$MOD/helper.c" <<'EOF'
+#
+# The .c file has to belong to a package that ACTUALLY compiles it, or
+# the case proves nothing: a .c file sitting at the module root is not
+# part of any cgo target, so changing it would not change the binary
+# even with a perfect cache key. So the module gets a real cgo package,
+# the binary calls into it, and the case then CHANGES the C source of
+# that package.
+#
+# The .c file lives in the package directory with a separate header
+# that the cgo preamble includes. Two other shapes do not work: a .c
+# file in a SUBDIRECTORY is not a tracked build input, so Go reuses the
+# old object and the changed value never reaches the binary; and a .c
+# file included from the preamble AND compiled as a package source is
+# defined twice, and the link fails on the duplicate symbol.
+mkdir -p "$MOD/cgolib"
+cat > "$MOD/cgolib/helper.h" <<'EOF'
+int helper_value(void);
+EOF
+cat > "$MOD/cgolib/helper.c" <<'EOF'
+#include "helper.h"
 int helper_value(void) { return 1; }
+EOF
+cat > "$MOD/cgolib/cgolib.go" <<'EOF'
+package cgolib
+
+// #include "helper.h"
+import "C"
+
+func Value() int { return int(C.helper_value()) }
+EOF
+cat > "$MOD/cmd/stratum/main.go" <<'EOF'
+package main
+
+import (
+	"fmt"
+
+	"example.com/cacheprobe/cgolib"
+)
+
+func main() { fmt.Println("build", cgolib.Value()) }
+EOF
+
+build "$WORK/seven" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  check 'a cgo target builds' 0 ''
+else
+  check 'a cgo target builds' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+# The baseline for the change case: the cgo package is built once, so
+# the next change has something to reuse.
+build "$WORK/sevenb" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && grep -q 'reusing cached stratum build' "$WORK/last.log"; then
+  check 'an unchanged cgo target reuses the cached build' 0 ''
+else
+  check 'an unchanged cgo target reuses the cached build' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+# Now CHANGE the C source of the cgo package. The binary's output
+# changes with it, so a stale binary would be visible, not just
+# differently keyed.
+cat > "$MOD/cgolib/helper.c" <<'EOF'
+#include "helper.h"
+int helper_value(void) { return 42; }
 EOF
 
 build "$WORK/seven" && rc=0 || rc=$?
@@ -209,6 +271,80 @@ if [ "$rc" -eq 0 ] && ! grep -q 'reusing cached stratum build' "$WORK/last.log";
   check 'a changed C source rebuilds instead of reusing' 0 ''
 else
   check 'a changed C source rebuilds instead of reusing' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+# And the rebuilt binary really carries the new C value. Without this
+# the case would pass on a rebuild that produced the old bytes.
+if "$WORK/seven" 2>/dev/null | grep -q 'build 42'; then
+  check 'the rebuilt binary carries the changed C value' 0 ''
+else
+  check 'the rebuilt binary carries the changed C value' 1 "the binary said: $("$WORK/seven" 2>&1)"
+fi
+
+# 7b. An EMBEDDED asset is a build input: the compiler copies its
+# bytes INTO the binary, so changing the asset changes the binary
+# without changing any .go file.
+#
+# The asset has to be found by the //go:embed DIRECTIVE, not by
+# extension: an embed pattern may name any file - a .json, a .tmpl, a
+# file with no extension - so an extension allowlist would miss the
+# ones that matter.
+mkdir -p "$MOD/embedpkg"
+cat > "$MOD/embedpkg/embedpkg.go" <<'EOF'
+package embedpkg
+
+import _ "embed"
+
+//go:embed asset.json
+var Asset string
+EOF
+cat > "$MOD/embedpkg/asset.json" <<'EOF'
+{"value": "one"}
+EOF
+cat > "$MOD/cmd/stratum/main.go" <<'EOF'
+package main
+
+import (
+	"fmt"
+
+	"example.com/cacheprobe/cgolib"
+	"example.com/cacheprobe/embedpkg"
+)
+
+func main() { fmt.Println("build", cgolib.Value(), embedpkg.Asset) }
+EOF
+
+build "$WORK/embedone" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  check 'a package with an embedded asset builds' 0 ''
+else
+  check 'a package with an embedded asset builds' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+build "$WORK/embedone" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && grep -q 'reusing cached stratum build' "$WORK/last.log"; then
+  check 'an unchanged embedded asset reuses the cached build' 0 ''
+else
+  check 'an unchanged embedded asset reuses the cached build' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+cat > "$MOD/embedpkg/asset.json" <<'EOF'
+{"value": "two"}
+EOF
+
+build "$WORK/embedone" && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && ! grep -q 'reusing cached stratum build' "$WORK/last.log"; then
+  check 'a changed embedded asset rebuilds instead of reusing' 0 ''
+else
+  check 'a changed embedded asset rebuilds instead of reusing' 1 "the build log said: $(cat "$WORK/last.log")"
+fi
+
+# And the rebuilt binary really carries the new asset value. Without
+# this the case would pass on a rebuild that produced the old bytes.
+if "$WORK/embedone" 2>/dev/null | grep -q 'two'; then
+  check 'the rebuilt binary carries the changed embedded asset' 0 ''
+else
+  check 'the rebuilt binary carries the changed embedded asset' 1 "the binary said: $("$WORK/embedone" 2>&1)"
 fi
 
 # 8. A tree that cannot build fails loudly and caches nothing.
