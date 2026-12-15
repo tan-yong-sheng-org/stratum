@@ -17,7 +17,8 @@ Exit codes are the contract; an unknown answer must not look like a "no".
   3  an apiKey carries a literal value; a secret must be referenced as
      {"secret": NAME} so it never lives in fleet config
   4  an apiKey is not a usable secret reference
-  5  the referenced secret is not staged in STRATUM_SECRETS_DIR
+  5  the referenced secret is not staged in STRATUM_SECRETS_DIR, or the
+     staged file cannot be read
   6  the referenced secret is staged but empty
   7  the existing settings file could not be read
   8  the existing settings file is not valid JSON
@@ -27,6 +28,10 @@ Exit codes are the contract; an unknown answer must not look like a "no".
   11 the settings file holds a credential and its mode could not be
      tightened to 0600
   12 the settings file could not be written, so nothing was changed
+  13 the settings file already holds a credential-bearing value that no
+     ownership record names, so stratum cannot tell whether it owns it
+  14 the settings file holds a credential in a key stratum does not own:
+     taking it over would keep a second copy of it in the record
 Only a secret's NAME is ever printed, never its value.
 
 An ABSENT settings file is empty and is created. A PRESENT one that
@@ -50,28 +55,27 @@ an empty value.
 
 import json, os, sys, tempfile
 
-# The ownership record - what stratum wrote into settings.json, and what
-# the operator's value was before that - lives in settings_owned.py, next
-# to this script. It is a sibling module so each file stays readable on
-# its own.
+# The modules that carry the work of this script - the ownership
+# record, the credential rule, the declaration and the ownership
+# decisions - live in sibling files next to it, so each file stays
+# readable on its own.
 #
-# The directory holding this script is put on sys.path explicitly rather
-# than relying on python3's own rule for it. python3 already puts the
-# script's directory first when a script is run directly, but this script
-# is also run through runpy by the tests that inject a failure, and
-# runpy does not add that directory - so the import would be lost exactly
-# where a failure has to be reported honestly.
+# The directory holding this script is put on sys.path explicitly
+# rather than relying on python3's own rule for it. python3 already
+# puts the script's directory first when a script is run directly, but
+# this script is also run through runpy by the tests that inject a
+# failure, and runpy does not add that directory - so the import would
+# be lost exactly where a failure has to be reported honestly.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# Importing a sibling normally leaves a __pycache__ directory next to it.
-# This script runs on the host inside a directory the kit owns, and the
-# bytecode is not part of the component: it would be litter beside the
-# script, and it would be written a second time on every run. The
-# module is small, so it is simply not compiled to disk.
+# Importing a sibling normally leaves a __pycache__ directory next to
+# it. This script runs on the host inside a directory the kit owns, and
+# the bytecode is not part of the component: it would be litter beside
+# the script, and it would be written a second time on every run. The
+# modules are small, so they are simply not compiled to disk.
 sys.dont_write_bytecode = True
 
 from settings_owned import (
-    clear_owned,
     owned_file_for,
     read_owned,
     resolve_base_dir,
@@ -79,126 +83,18 @@ from settings_owned import (
     value_digest,
     write_owned,
 )
-
-OWNED = {
-    "favorites",
-    "providerModelPreferences",
-    "defaultModelSelection",
-    "fallbackModelSelection",
-    "textGenerationModelSelection",
-    "reviewGuideModelSelection",    "textGenerators",
-}
+from settings_declare import parse_declaration
+from settings_flow import (
+    operator_owned_keys,
+    refuse_unowned_credentials,
+    report_already_converged,
+)
+from settings_remove import remove_fleet_settings
+from settings_secrets import settings_hold_a_secret
 
 path = sys.argv[1]
 
-
-def settings_hold_a_secret(settings):
-    """True when the settings hold a resolved credential.
-
-    A credential that was resolved from a staged secret is written into
-    settings.json as a plain string. Such a file must not be readable
-    by everyone on the box, so the file's mode is tightened to 0600.
-    """
-    gens = settings.get("textGenerators")
-    if gens is None:
-        return False
-    items = gens.values() if isinstance(gens, dict) else gens if isinstance(gens, list) else []
-    for gen in items:
-        if not isinstance(gen, dict):
-            continue
-        key = gen.get("apiKey")
-        # A declared empty apiKey is a keyless endpoint, not a credential.
-        if isinstance(key, str) and key != "":
-            return True
-    return False
-
-
-raw = os.environ.get("STRATUM_COMPONENT_SETTINGS", "").strip()
-unset = os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0")
-
-# The removal path needs no declaration: it takes back what stratum
-# wrote, as the sidecar records it.
-if not raw and not unset:
-    sys.exit(0)
-wanted = {}
-# A removal does not use the declaration at all: it reads the sidecar
-# and gives the operator back what stratum wrote. So the declaration is
-# not parsed and the secrets it names are not resolved on this path.
-#
-# That matters because a removal is not run with the secrets directory:
-# `stratum delete` builds the environment without STRATUM_SECRETS_DIR
-# (internal/apply/delete.go adds only STRATUM_PURGE, unlike
-# component.go), so a declaration naming a secret would fail resolution
-# with exit 5 before the removal was ever reached - and every fleet
-# setting declared with {secret = NAME} would survive `stratum delete`.
-if not unset:
-    try:
-        wanted = json.loads(raw)
-    except ValueError as e:
-        print(f"    [FAIL] settings is not valid JSON: {e}", file=sys.stderr)
-        sys.exit(1)
-    if not isinstance(wanted, dict):
-        print("    [FAIL] settings must be a table", file=sys.stderr)
-        sys.exit(1)
-    unknown = sorted(set(wanted) - OWNED)
-    if unknown:
-        print("    [FAIL] settings keys not fleet-owned: " + ", ".join(unknown)
-              + " (allowed: " + ", ".join(sorted(OWNED)) + ")", file=sys.stderr)
-        sys.exit(1)
-
-# textGenerators is the only owned key that can carry a credential.
-# A plain-string apiKey is refused so a secret never lives in fleet
-# config; it must be {"secret": NAME}, read from STRATUM_SECRETS_DIR.
-secrets_dir = os.environ.get("STRATUM_SECRETS_DIR", "")
-gens = wanted.get("textGenerators")
-if gens is not None and not unset:
-    items = gens.values() if isinstance(gens, dict) else gens if isinstance(gens, list) else None
-    if items is None:
-        print("    [FAIL] textGenerators must be a table or array", file=sys.stderr)
-        sys.exit(1)
-    for index, gen in enumerate(items):
-        if not isinstance(gen, dict):
-            # A generator entry that is not a table cannot be read for
-            # its apiKey, so it cannot be checked for a credential. It is
-            # refused rather than skipped: writing it into settings.json
-            # and reporting success breaks the contract that an unknown
-            # answer must not look like a success.
-            where = f"entry {index}" if isinstance(gens, list) else "an entry"
-            print(f"    [FAIL] textGenerators {where} is not a table;"
-                  " every generator must be a table with its apiKey",
-                  file=sys.stderr)
-            sys.exit(1)
-        if gen.get("apiKey") in (None, ""):
-            # An absent or empty apiKey is a keyless endpoint: allowed.
-            continue
-        key = gen["apiKey"]
-        label = gen.get("label") or gen.get("baseUrl") or "?"
-        if isinstance(key, str):
-            # The value itself is never printed; only where it was found.
-            print(f"    [FAIL] textGenerators {label}: apiKey is a literal value;"
-                  " it must be {secret = NAME} so the secret stays out of fleet config",
-                  file=sys.stderr)
-            sys.exit(3)
-        if not isinstance(key, dict) or set(key) != {"secret"} or not isinstance(key["secret"], str) or not key["secret"]:
-            print(f"    [FAIL] textGenerators {label}: apiKey must be {{secret = NAME}}", file=sys.stderr)
-            sys.exit(4)
-        name = key["secret"]
-        sp = os.path.join(secrets_dir, name) if secrets_dir and "/" not in name else ""
-        if not sp or not os.path.isfile(sp):
-            print(f'    [FAIL] textGenerators {label}: secret "{name}" not staged in {secrets_dir or "(no STRATUM_SECRETS_DIR)"}',
-                  file=sys.stderr)
-            sys.exit(5)
-        with open(sp) as fh:
-            value = fh.read().strip()
-        # A staged secret that is present but empty carries no credential.
-        # Deploying it as "" would write a keyless endpoint into the
-        # fleet config and report success. A DECLARED empty apiKey (the
-        # keyless-endpoint form) is a different thing and stays allowed.
-        if not value:
-            print(f'    [FAIL] textGenerators {label}: secret "{name}" is empty',
-                  file=sys.stderr)
-            sys.exit(6)
-        gen["apiKey"] = value
+wanted, unset = parse_declaration()
 
 try:
     with open(path) as fh:
@@ -226,186 +122,14 @@ base_dir = resolve_base_dir(path)
 
 changed = [k for k, v in wanted.items() if k not in settings or settings[k] != v]
 
-# A key stratum wrote before, whose value in settings.json is no longer
-# the one stratum wrote: the operator has taken it over.
-#
-# Such a key must NOT be overwritten. Overwriting it destroys the
-# operator's later choice with no failure anywhere, and the record -
-# which still names the operator's ORIGINAL value - makes a later
-# removal give THAT value back, so the value the operator chose after
-# stratum's write is lost for good.
-#
-# The fleet value does not win here. Ownership is decided by who wrote
-# the value that is in the file, not by who declared it.
-operator_owned = []
-for key in changed:
-    entry = owned.get(key)
-    if entry is None:
-        continue
-    if value_digest(settings.get(key)) != entry.get("written"):
-        operator_owned.append(key)
-changed = [k for k in changed if k not in operator_owned]
+refuse_unowned_credentials(path, settings, owned, changed)
+operator_owned, changed = operator_owned_keys(settings, owned, changed)
 
-
-if os.environ.get("STRATUM_COMPONENT_SETTINGS_UNSET", "").strip() not in ("", "0"):
-    # REMOVAL. Take back only what stratum wrote.
-    #
-    # A key is removed only when settings.json still holds the value the
-    # record names. If the operator changed it since, the value is theirs
-    # and stays. The key's previous value is put back, and a key the
-    # operator never had is removed rather than set to an empty value.
-    #
-    # A key the record names that is NOT in settings.json any more has
-    # no value left to take back, so it is not stratum's to keep
-    # owning: leaving its entry in the record keeps the uninstaller on
-    # the "stratum still owns something" branch for a setting that is
-    # already gone.
-    removed, kept, absent = [], [], []
-    for key, entry in owned.items():
-        if key not in settings:
-            absent.append(key)
-            continue
-        if value_digest(settings.get(key)) != entry.get("written"):
-            kept.append(key)
-            continue
-        # An operator's value that was EXPLICITLY null and a key the
-        # operator never had are different things. The record says
-        # which: previous_present is true when the key was there, even
-        # when its value was null. An older record without that flag
-        # falls back to "a previous value that is not null means the
-        # key was there".
-        present = entry.get("previous_present")
-        if present is None:
-            present = entry.get("previous", None) is not None
-        if present:
-            settings[key] = entry.get("previous", None)
-        else:
-            settings.pop(key, None)
-        removed.append(key)
-
-    # What the record keeps naming after this run: only the keys whose
-    # value the operator owns now. The keys taken back and the keys that
-    # are already gone are dropped from it.
-    remaining = {k: v for k, v in owned.items() if k in kept}
-
-    if not removed:
-        # Nothing to take back, but the record still has to say what it
-        # owns. A record whose keys are all gone is cleared: keeping it
-        # would leave the uninstaller reporting that stratum still owns
-        # settings that are not there.
-        try:
-            if remaining:
-                write_owned(path, remaining, base_dir)
-            elif owned:
-                clear_owned(path)
-        except OSError as e:
-            print(f"    [FAIL] cannot write the ownership record: {e}", file=sys.stderr)
-            sys.exit(9)
-        if kept:
-            print("    [..] left the fleet settings in settings.json: "
-                  + ", ".join(sorted(kept))
-                  + " no longer hold the value stratum set")
-        else:
-            print("    [..] nothing of stratum's is in settings.json")
-        sys.exit(0)
-
-    # The settings file is written FIRST, and the record is cleared only
-    # after the rename succeeds.
-    #
-    # The record-first order was wrong here. If the record went first and
-    # the settings write then failed, the settings still held the fleet
-    # key and the resolved secret while the record was already gone: the
-    # uninstall would report that the settings and the ownership record
-    # were removed, and a later healthy converge would see the fleet
-    # value still in place, report "already converged" and never restore
-    # the record - so the ownership of that key was lost for good.
-    #
-    # Writing the file first makes the failure the other way round: the
-    # settings still hold the fleet value AND the record still names it,
-    # so the ownership survives and a later removal can take it back.
-    try:
-        mode = os.stat(path).st_mode & 0o777
-    except OSError:
-        mode = 0o600
-    # A file that still holds a credential must not stay readable by
-    # everyone, whether or not this run wrote the credential itself.
-    if settings_hold_a_secret(settings):
-        mode = 0o600
-    d = os.path.dirname(path) or "."
-    tmp = None
-    try:
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".json")
-        with os.fdopen(fd, "w") as fh:
-            json.dump(settings, fh, indent=2)
-            fh.write("\n")
-        try:
-            os.chmod(tmp, mode)
-        except OSError:
-            pass
-        os.replace(tmp, path)
-    except OSError as e:
-        # A failed write must not leave the settings content behind in a
-        # temp file next to the user's settings directory, and the
-        # failure gets its own exit code so the caller can tell an
-        # unwritable settings directory from an unusable settings file.
-        if tmp is not None:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        print(f"    [FAIL] cannot write {path}: {e}", file=sys.stderr)
-        print("    [..] the settings were not changed", file=sys.stderr)
-        sys.exit(12)
-    except BaseException:
-        if tmp is not None:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        raise
-
-    # The settings are written and carry the operator's value back. Now
-    # the record can go: it names what stratum wrote, and that is what
-    # has just been taken back.
-    try:
-        if remaining:
-            write_owned(path, remaining, base_dir)
-        else:
-            clear_owned(path)
-    except OSError as e:
-        print("    [FAIL] cannot write the ownership record: %s" % e, file=sys.stderr)
-        print("    [..] the settings were written, but the ownership record "
-              "still names what stratum wrote")
-        sys.exit(9)
-
-    print("    [OK] removed the fleet settings stratum set: " + ", ".join(sorted(removed)))
-    if kept:
-        print("    [..] left the fleet settings the operator owns: " + ", ".join(sorted(kept)))
-    sys.exit(0)
+if unset:
+    remove_fleet_settings(path, settings, owned, base_dir)
 
 if not changed:
-    # A file that holds a credential must not stay readable by everyone,
-    # even when this run had nothing to write. The write path below
-    # tightens the mode; the already-converged path has to do the same
-    # or a file left at 0644 by an earlier run (or by the operator)
-    # keeps a token readable by everyone.
-    if settings_hold_a_secret(settings):
-        try:
-            mode = os.stat(path).st_mode & 0o777
-        except OSError:
-            mode = 0o600
-        if mode & 0o077:
-            try:
-                os.chmod(path, 0o600)
-            except OSError as e:
-                print(f"    [FAIL] cannot tighten the mode of {path} to 0600: {e}",
-                      file=sys.stderr)
-                sys.exit(11)
-    print("    [OK] t3 settings already converged")
-    if operator_owned:
-        print("    [..] left the fleet settings the operator owns: "
-              + ", ".join(sorted(operator_owned)))
-    sys.exit(0)
+    report_already_converged(path, settings, wanted, owned, operator_owned)
 
 # What the operator's value was, before stratum overwrote it. It is
 # remembered only the FIRST time stratum writes a key: a later converge
@@ -428,7 +152,16 @@ for key in changed:
         previous[key] = settings.get(key, None)
         previous_present[key] = key in settings
 
-settings.update(wanted)
+# Only the keys this run actually CONVERGED are written.
+#
+# `settings.update(wanted)` would apply the whole declaration, and a
+# key the operator owns is deliberately NOT in `changed`: overwriting it
+# destroys the operator's later choice with no failure anywhere, while
+# the record - built only from `changed` - still holds the old digest
+# and the original value. The operator's value is lost for good, and a
+# later removal puts the ORIGINAL value back rather than the one the
+# operator chose.
+settings.update({k: wanted[k] for k in changed})
 
 # A file that holds a resolved credential must not stay world-readable,
 # whatever mode it was created with. This is the same rule

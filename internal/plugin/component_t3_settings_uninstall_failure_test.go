@@ -209,16 +209,29 @@ func TestT3UninstallRemovesTheFleetSettingsFromTheDirectoryTheMarkerNames(t *tes
 	// The drop-in names a DIFFERENT base directory, the way it does
 	// when the service was configured with one T3CODE_HOME and the
 	// install wrote the settings under another.
+	//
+	// The file name matters: the uninstall reads the drop-in the
+	// INSTALL writes, which is "stratum.conf". A drop-in under another
+	// name is never read, so the uninstall falls back to its own
+	// T3CODE_HOME and the test would pass for the wrong reason.
 	other := filepath.Join(home, ".t3-elsewhere")
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "10-stratum.conf")
+	dropin := filepath.Join(home, ".config", "systemd", "user", "t3code.service.d", "stratum.conf")
 	if err := os.MkdirAll(filepath.Dir(dropin), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	line := "Environment=\"T3CODE_HOME=" + other + "\"\n"
 	if err := os.WriteFile(dropin, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The install also writes the pointer to the base dir it used. The
+	// uninstall reads it to find the directory the fleet settings are
+	// in, because the ownership marker that names that directory sits
+	// NEXT TO the settings and so cannot be found first.
+	pointer := filepath.Join(home, ".rb-t3-fleet-base-dir")
+	if err := os.WriteFile(pointer, []byte(filepath.Join(home, ".t3")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

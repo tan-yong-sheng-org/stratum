@@ -152,6 +152,15 @@ func TestSettingsConvergeRefusesAnOwnershipRecordThatIsNotATable(t *testing.T) {
 
 // A settings file that already holds a credential must not stay
 // readable by everyone, even when this run has nothing to write.
+//
+// The mode is tightened FIRST, before the ownership question is
+// decided. The order matters: the refusal (exit 13, below) says the
+// credential's ownership is unknown, and it would be nonsense to leave a
+// world-readable token on disk while reporting that fact.
+//
+// So this test pins two things at once: the run refuses (13, because
+// the credential is in the file and no ownership record names it), and
+// the file is owner-only anyway.
 func TestSettingsConvergeTightensTheModeOfAnAlreadyConvergedSecret(t *testing.T) {
 	dir, settingsPath, pyPath := t3RecordFixture(t,
 		`{"textGenerators":{"a":{"apiKey":"sk-secret","label":"a"}}}`)
@@ -169,6 +178,63 @@ func TestSettingsConvergeTightensTheModeOfAnAlreadyConvergedSecret(t *testing.T)
 	}
 
 	out, code := t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"textGenerators":{"a":{"apiKey":{"secret":"tok"},"label":"a"}}}`,
+		"STRATUM_SECRETS_DIR="+secretsDir)
+	if code != 13 {
+		t.Fatalf("the converge exited %d, want 13: a credential in the file that no record names must be refused: %s", code, out)
+	}
+	if !strings.Contains(out, "no ownership record names it") {
+		t.Fatalf("the converge did not report the unknown-ownership refusal: %s", out)
+	}
+
+	// The mode was tightened BEFORE the refusal: the token is not left
+	// readable by everyone.
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode&0o077 != 0 {
+		t.Fatalf("the settings file that holds a credential is still readable by everyone: mode %04o", mode)
+	}
+}
+
+// The same file, but with an ownership record that DOES name the key:
+// the converge reports an already converged file and exits 0.
+//
+// This is the counterpart of the refusal above. The refusal is about
+// an UNKNOWN owner, not about credentials as such: a key stratum
+// already owns is known to be stratum's, so there is nothing to refuse
+// and the mode is tightened all the same.
+func TestSettingsConvergeReportsAnAlreadyConvergedOwnedSecret(t *testing.T) {
+	// The settings start WITHOUT the credential: the first converge
+	// writes it and the record that names it. Starting with the
+	// credential already in the file would be the refused case above -
+	// a credential no record names.
+	dir, settingsPath, pyPath := t3RecordFixture(t,
+		`{"textGenerators":{"a":{"apiKey":"","label":"a"}}}`)
+	secretsDir := filepath.Join(dir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secretsDir, "tok"), []byte("sk-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first converge writes the value and the record that names it.
+	out, code := t3RecordRun(t, pyPath, settingsPath,
+		`STRATUM_COMPONENT_SETTINGS={"textGenerators":{"a":{"apiKey":{"secret":"tok"},"label":"a"}}}`,
+		"STRATUM_SECRETS_DIR="+secretsDir)
+	if code != 0 {
+		t.Fatalf("the first converge failed with exit %d: %s", code, out)
+	}
+
+	// Make sure the file is readable by everyone, so the second run has
+	// a mode to tighten.
+	if err := os.Chmod(settingsPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, code = t3RecordRun(t, pyPath, settingsPath,
 		`STRATUM_COMPONENT_SETTINGS={"textGenerators":{"a":{"apiKey":{"secret":"tok"},"label":"a"}}}`,
 		"STRATUM_SECRETS_DIR="+secretsDir)
 	if code != 0 {

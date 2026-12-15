@@ -366,6 +366,22 @@ elif [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ]; then
   echo "    [WARN] $SETTINGS_DIR does not exist; skipping settings" >&2
 fi
 
+# Remember the base dir the fleet settings were written into, at a path
+# the uninstall can always find.
+#
+# The uninstall resolves the base dir from the systemd drop-in, and the
+# install resolves it from the environment, and the two can disagree.
+# When they do, the uninstall cleans up the drop-in's directory and the
+# fleet value stays in the install's directory - including any resolved
+# credential - and the run reports success.
+#
+# The ownership marker names the right directory, but the marker sits
+# NEXT TO the settings it describes, so the uninstall has to find that
+# settings file before it can read the marker that would have told it
+# where to look. The pointer breaks the circle: it is at a fixed path
+# under $HOME, and it names the base dir the marker is in.
+printf '%s\n' "$SERVICE_ENV_DIR" > "$HOME/.rb-t3-fleet-base-dir"
+
 # The server read settings.json when it started, which was before the
 # blocks above wrote it. The permission mode, the provider enablement and
 # the fleet settings would then never reach the running server while the

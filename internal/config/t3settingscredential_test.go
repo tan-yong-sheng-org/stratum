@@ -12,33 +12,35 @@ import (
 // value can be a credential.
 //
 // Kody flagged this as a second cleartext copy of the operator's
-// credential. It is worth being precise about what it is and is not,
-// because the choice that follows from it is a product decision, not a
-// bug fix.
+// credential, and suggested two fixes: store a digest of `previous`, or
+// refuse to record a `previous` value for a `textGenerators` entry that
+// carries a non-empty `apiKey`.
 //
-// WHAT IT IS: the record carries the operator's original `textGenerators`
-// entry verbatim, so an operator's apiKey that was in settings.json
-// before the converge is readable in `.stratum-owned-settings`.
+// Both were measured, and both destroy the operator's credential:
 //
-// WHAT IT IS NOT: a second copy in the steady state. The converge
-// REPLACES the operator's credential in settings.json with the fleet
-// one, so at rest there is one copy of each credential - the fleet one
-// in settings.json, the operator's one in the record. The record is
-// created 0600, in the same directory as the operator's own 0600
-// settings.json, so anything that can read the record can already read
-// the settings.
+//   - A digest of `previous` cannot restore a value. The removal path
+//     has to give the operator's original value BACK; a digest
+//     identifies it but cannot put it back, so `stratum delete` would
+//     leave the operator's key gone while reporting success.
+//   - Refusing to RECORD the value does not refuse the TAKEOVER. The
+//     converge still overwrites the operator's credential with the
+//     fleet one, and the record then names no operator value, so the
+//     removal has nothing to give back. The credential is destroyed
+//     silently.
 //
-// WHY A DIGEST CANNOT REPLACE IT: the removal path has to give the
-// operator's original value BACK. A digest identifies a value; it
-// cannot restore one. Storing only a digest of `previous` means the
-// removal path can recognise the operator's value but not put it back,
-// so `stratum delete` would leave the operator's key gone rather than
-// restored.
+// So the third option is the one taken: stratum does not take the key
+// over at all. A key whose operator value holds a credential is
+// REFUSED (exit 14) and nothing is changed. The operator's credential
+// stays in the one file meant to hold it, the record never holds a
+// credential at all - by construction, not by inspection - and the
+// fleet value for that key is applied once the operator clears the
+// credential themselves.
 //
-// So the alternatives are: keep the value at 0600 next to the settings
-// (what this does), or refuse the convergence (which changes the
-// shipped contract). This test pins the behaviour that makes the first
-// one safe, so a future change cannot quietly loosen it.
+// The cost is honest and worth naming: an operator who has a credential
+// in a fleet-owned key cannot converge that key until they clear it.
+// That is a deliberate refusal with a nonzero exit, so the apply layer
+// reports a convergence that did not happen rather than reporting one
+// that destroyed the operator's credential.
 
 // writeSecret writes a staged secret and returns the secrets directory.
 func writeSecret(t *testing.T, dir string, name string, value string) string {
@@ -80,75 +82,73 @@ func TestSettingsConvergeKeepsTheOwnershipRecordOwnerOnly(t *testing.T) {
 	}
 }
 
-// An operator whose credential was already in settings.json gets it
-// back when stratum takes the key over, and the removal must not leave
-// a second copy behind.
+// An operator whose credential is already in settings.json is NOT
+// taken over: the converge refuses, the credential stays where it is,
+// and no record is left holding a copy of it.
 //
-// This is the case Kody's finding is about: the operator's credential
-// ends up in the record. The test pins both halves - the credential is
-// recoverable (which is why a digest cannot replace it) and the record
-// is gone once it has been given back (so nothing is left lying
-// around).
-func TestSettingsConvergeGivesTheOperatorsCredentialBackAndLeavesNoCopy(t *testing.T) {
+// This is the case Kody's finding is about. The test pins the whole
+// policy, because the two halves pull against each other and only one
+// of them can hold:
+//
+//   - the operator's credential must be recoverable after a removal,
+//     which needs the original value and not a digest of it; and
+//   - the record must not hold a credential, which means the original
+//     value must never be recorded.
+//
+// Refusing the takeover is what satisfies both. Nothing is taken over,
+// so nothing is recorded, so the record cannot hold a credential; and
+// the operator's credential is never overwritten, so there is nothing
+// to give back afterwards.
+func TestSettingsConvergeRefusesToTakeOverAnOperatorCredentialAndLeavesNoCopy(t *testing.T) {
 	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, "settings.json")
 	const operatorCredential = "sk-OPERATOR-ORIGINAL"
-	if err := os.WriteFile(settingsPath,
-		[]byte(`{"textGenerators":{"g":{"apiKey":"`+operatorCredential+`"}}}`), 0o600); err != nil {
+	original := `{"textGenerators":{"g":{"apiKey":"` + operatorCredential + `"}}}`
+	if err := os.WriteFile(settingsPath, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	pyPath := stageSettingsConverge(t, dir)
 
-	// The converge takes the key over with the fleet value.
+	// The converge refuses to take the key over.
 	cmd := exec.Command("python3", pyPath, settingsPath)
 	cmd.Env = append(os.Environ(),
 		"STRATUM_COMPONENT_SETTINGS="+`{"textGenerators":{"g":{"apiKey":{"secret":"tok"}}}}`,
 		"STRATUM_SECRETS_DIR="+writeSecret(t, dir, "tok", "FLEETTOKEN"))
 	out, runErr := cmd.CombinedOutput()
-	if runErr != nil {
-		t.Fatalf("the converge failed: %v\n%s", runErr, out)
+	if runErr == nil {
+		t.Fatalf("the converge took over a key holding the operator's credential: %s", out)
 	}
 
-	// The settings hold the fleet value, and only the fleet value.
+	// The refusal is the credential-copy refusal, not some other
+	// failure, and it names the key.
+	if !strings.Contains(string(out), "holds a credential in textGenerators") {
+		t.Fatalf("the converge did not report the credential refusal: %s", out)
+	}
+	if !strings.Contains(string(out), "stratum does not own that key") {
+		t.Fatalf("the refusal does not say why it refused: %s", out)
+	}
+
+	// Nothing was changed: the operator's credential is still the one
+	// in the settings, and the fleet value was not written.
 	settings, err := os.ReadFile(settingsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(settings), operatorCredential) {
-		t.Fatalf("the operator's credential is still in the settings after the converge: %s", settings)
-	}
-	if !strings.Contains(string(settings), "FLEETTOKEN") {
-		t.Fatalf("the fleet value was not written: %s", settings)
-	}
-
-	// The record holds the operator's original value: this is the
-	// copy Kody flagged, and it is what makes the removal able to give
-	// the credential back.
-	record, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
-	if err != nil {
-		t.Fatalf("the ownership record is missing: %v", err)
-	}
-	if !strings.Contains(string(record), operatorCredential) {
-		t.Fatalf("the record does not carry the operator's original value, so the removal could not give it back: %s", record)
-	}
-
-	// The removal gives the credential back and takes the record away,
-	// so nothing is left holding the operator's credential.
-	cmd = exec.Command("python3", pyPath, settingsPath)
-	cmd.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS_UNSET=1")
-	out, runErr = cmd.CombinedOutput()
-	if runErr != nil {
-		t.Fatalf("the removal failed: %v\n%s", runErr, out)
-	}
-	settings, err = os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if !strings.Contains(string(settings), operatorCredential) {
-		t.Fatalf("the operator's credential was not given back: %s\n%s", settings, out)
+		t.Fatalf("the operator's credential was overwritten: %s", settings)
 	}
+	if strings.Contains(string(settings), "FLEETTOKEN") {
+		t.Fatalf("the fleet value was written even though the converge refused: %s", settings)
+	}
+	if string(settings) != original {
+		t.Fatalf("the settings were changed by a refused converge: %s", settings)
+	}
+
+	// No record was written at all, so there is no copy of the
+	// credential anywhere but the settings file itself.
 	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); !os.IsNotExist(err) {
-		t.Fatalf("the ownership record was left behind holding the operator's credential")
+		record, _ := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
+		t.Fatalf("the ownership record was left behind after a refused converge: %s", record)
 	}
 }

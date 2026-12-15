@@ -271,10 +271,11 @@ func TestSettingsConvergeLeavesNoTempFileOnFailure(t *testing.T) {
 	}
 	for _, e := range entries {
 		// The ownership record is the record's own file, not a leftover
-		// temp file.
-		if e.Name() != "settings.json" && e.Name() != "settings-converge.py" &&
-			e.Name() != "settings_owned.py" && e.Name() != "runner.py" &&
-			e.Name() != ".stratum-owned-settings" {
+		// temp file, and the staged modules are the script's own
+		// files. Everything else is a temp file the run left behind.
+		if e.Name() != "settings.json" && e.Name() != "runner.py" &&
+			e.Name() != ".stratum-owned-settings" &&
+			!stagedSettingsConvergeModule(e.Name()) {
 			t.Errorf("a temp file was left behind: %s (output %s)", e.Name(), out)
 		}
 	}

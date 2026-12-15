@@ -77,9 +77,9 @@ func TestSettingsConvergeFailsWithItsOwnCodeWhenTheSettingsCannotBeWritten(t *te
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.Name() != "settings.json" && e.Name() != "settings-converge.py" &&
-			e.Name() != "settings_owned.py" && e.Name() != "runner.py" &&
-			e.Name() != ".stratum-owned-settings" {
+		if e.Name() != "settings.json" && e.Name() != "runner.py" &&
+			e.Name() != ".stratum-owned-settings" &&
+			!stagedSettingsConvergeModule(e.Name()) {
 			t.Errorf("a temp file was left behind: %s (output %s)", e.Name(), out)
 		}
 	}

@@ -26,18 +26,41 @@ import (
 // before it reached the behaviour under test, so the sibling travels
 // with it. The module is copied into the same directory, which is where
 // the script looks for it.
+// settingsConvergeModules are the files settings-converge.py runs with.
+// The script imports its siblings by name, so every one of them has to
+// be staged next to it, not only the entrypoint.
+var settingsConvergeModules = []string{
+	"settings-converge.py",
+	"settings_owned.py",
+	"settings_secrets.py",
+	"settings_declare.py",
+	"settings_flow.py",
+	"settings_remove.py",
+}
+
+// stagedSettingsConvergeModule reports whether a name is one of the
+// files stageSettingsConverge put next to the script. A test that checks
+// what the run LEFT BEHIND has to allow the script's own files, and
+// spelling that list out in each test would let a new module slip in
+// without the check noticing.
+func stagedSettingsConvergeModule(name string) bool {
+	for _, m := range settingsConvergeModules {
+		if m == name {
+			return true
+		}
+	}
+	return false
+}
+
 func stageSettingsConverge(t *testing.T, dir string) string {
 	t.Helper()
 	pyPath := filepath.Join(dir, "settings-converge.py")
-	if err := os.WriteFile(pyPath,
-		[]byte(readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings-converge.py"))),
-		0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "settings_owned.py"),
-		[]byte(readScript(t, filepath.Join("..", "..", "config", "components", "t3", "settings_owned.py"))),
-		0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range settingsConvergeModules {
+		if err := os.WriteFile(filepath.Join(dir, name),
+			[]byte(readScript(t, filepath.Join("..", "..", "config", "components", "t3", name))),
+			0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return pyPath
 }

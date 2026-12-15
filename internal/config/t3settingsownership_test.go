@@ -58,18 +58,29 @@ func runSettingsConvergeOwned(t *testing.T, initial string, env []string) (map[s
 // without keeping the value, so the record must not contain the token.
 //
 // The converge here runs over a settings file that ALREADY holds an
-// operator credential, not over an empty one. An empty settings file
-// has no operator value, so the record has nothing to carry and the
-// assertion below is vacuous: the record would hold no credential even
-// if the recording of the operator's value were completely broken. The
-// case that matters is the one where the operator's own credential is
-// in the file when stratum takes the key over.
+// operator value, not over an empty one. An empty settings file has no
+// operator value, so the record has nothing to carry and the assertion
+// below is vacuous: the record would hold no credential even if the
+// recording of the operator's value were completely broken. The case
+// that matters is the one where the operator's own value is in the file
+// when stratum takes the key over.
+//
+// Under the settled policy stratum REFUSES to take over a key whose
+// operator value holds a credential, so the operator's credential can
+// never reach the record at all (see
+// TestSettingsConvergeRefusesToTakeOverAnOperatorCredentialAndLeavesNoCopy).
+// What is left for this test to prove is the OTHER half: the record
+// does not hold the credential stratum WROTE either. The settings file
+// holds it, so a record holding it too would be a second copy on disk.
 func TestSettingsConvergeTheOwnershipRecordHoldsNoCredential(t *testing.T) {
 	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, "settings.json")
-	const operatorCredential = "sk-OPERATOR-BEFORE-THE-CONVERGE"
+	// The operator's own value for the key stratum takes over: it
+	// holds no credential, so the takeover is allowed and the record
+	// has to carry it - that is what makes the assertion below mean
+	// something rather than being vacuous.
 	if err := os.WriteFile(settingsPath,
-		[]byte(`{"textGenerators":{"g":{"apiKey":"`+operatorCredential+`"}}}`), 0o600); err != nil {
+		[]byte(`{"textGenerators":{"g":{"apiKey":"","label":"operator-label"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	secretsDir := filepath.Join(dir, "secrets")
@@ -107,6 +118,12 @@ func TestSettingsConvergeTheOwnershipRecordHoldsNoCredential(t *testing.T) {
 	}
 	if strings.Contains(string(record), token) {
 		t.Fatalf("the ownership record holds the fleet credential in clear:\n%s", record)
+	}
+	// And the record does hold the operator's value for the key that
+	// was taken over, so the assertion above is not vacuous: the
+	// record DOES carry values, just never a credential.
+	if !strings.Contains(string(record), "operator-label") {
+		t.Fatalf("the record does not carry the operator's value, so the no-credential assertion proves nothing:\n%s", record)
 	}
 }
 

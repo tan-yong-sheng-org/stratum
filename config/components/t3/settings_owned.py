@@ -166,9 +166,21 @@ def write_owned(path, entries, base_dir):
 
 
 def clear_owned(path):
+    """Remove the ownership record.
+
+    An ABSENT record is the wanted state, so it is not an error. Any
+    other failure to remove it IS an error and is raised: the record
+    still names what stratum owns, and a caller that reports success
+    while the record survives leaves the uninstaller claiming that
+    stratum still owns settings that are not there.
+
+    Swallowing every OSError here made the exit 9 guards in
+    settings-converge.py unreachable, because the only call they guard
+    could not fail.
+    """
     try:
         os.unlink(owned_file_for(path))
-    except OSError:
+    except FileNotFoundError:
         pass
 
 def restore_owned(path, prior):

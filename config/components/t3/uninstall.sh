@@ -204,15 +204,32 @@ if [ -f "$RECORD" ]; then
   # treats it as the operator's own and never removes the gate. The
   # record is kept instead, so a later unset can still remove the
   # mode.
-  if grep -q -F '"defaultRuntimeMode"' "$SETTINGS_DIR/settings.json" 2>/dev/null; then
+  #
+  # grep's exit status decides which of the three things happened, and
+  # they are not the same thing:
+  #
+  #   0  the key is in settings.json
+  #   1  the key is CONFIRMED absent
+  #   2  the file could not be read
+  #
+  # Treating every non-match as "absent" deleted the ownership record
+  # while the mode was still in settings.json, because the file could
+  # not be read. The run printed [OK] and the mode was left behind with
+  # no record of who wrote it, so the next unset treated it as the
+  # operator's own and never removed the gate.
+  grep_status=0
+  grep -q -F '"defaultRuntimeMode"' "$SETTINGS_DIR/settings.json" 2>/dev/null || grep_status=$?
+  if [ "$grep_status" -eq 0 ]; then
     if [ "$unset_ok" -eq 1 ]; then
       echo "    [..] left the permission mode in settings.json; it is not the value stratum set"
     else
       echo "    [WARN] could not remove the permission mode; its ownership record was kept so it can still be unset" >&2
     fi
-  else
+  elif [ "$grep_status" -eq 1 ]; then
     rm -f "$RECORD"
     echo "    [OK] removed the permission mode and its ownership record"
+  else
+    echo "    [WARN] could not read $SETTINGS_DIR/settings.json; its ownership record was kept so it can still be unset" >&2
   fi
 fi
 
@@ -239,8 +256,37 @@ FLEET_RECORD="$SETTINGS_DIR/.stratum-owned-settings"
 # time; when the two disagree, the uninstall cleans up one directory
 # and the fleet value stays in the other - and the run reports success.
 #
-# The marker is the only thing that knows where the value is, so it is
-# consulted before the removal, and the removal is aimed there.
+# The marker knows where the value is, but the marker sits NEXT TO the
+# settings it describes, so the uninstall has to find that settings
+# file before it can read the marker that would have told it where to
+# look. Checking only the drop-in's path breaks that circle the wrong
+# way: the marker is never found, the relocation never runs, and the
+# fleet settings - including any resolved credential - stay behind
+# while the uninstall prints success.
+#
+# So the pointer the install wrote is consulted FIRST. It is at a fixed
+# path under $HOME, so it is found whatever the drop-in says. The marker
+# is still consulted afterwards, because the pointer is written on every
+# install while the marker is written only when fleet settings are
+# converged, and the marker is the more precise answer when both exist.
+FLEET_BASE_POINTER="$HOME/.rb-t3-fleet-base-dir"
+# Set before the removal, so the pointer's removal below does not depend
+# on there having been a record to remove.
+fleet_failed=0
+if [ -f "$FLEET_BASE_POINTER" ]; then
+  POINTER_BASE_DIR="$(head -1 "$FLEET_BASE_POINTER" 2>/dev/null)"
+  case "$POINTER_BASE_DIR" in
+    "~") POINTER_BASE_DIR="$HOME" ;;
+    "~/"*) POINTER_BASE_DIR="$HOME/${POINTER_BASE_DIR#\~/}" ;;
+  esac
+  if [ -n "$POINTER_BASE_DIR" ] && [ "$POINTER_BASE_DIR" != "$SERVICE_ENV_DIR" ] &&
+     [ -f "$POINTER_BASE_DIR/userdata/.stratum-owned-settings" ]; then
+    FLEET_SETTINGS="$POINTER_BASE_DIR/userdata/settings.json"
+    FLEET_RECORD="$POINTER_BASE_DIR/userdata/.stratum-owned-settings"
+    SETTINGS_DIR="$POINTER_BASE_DIR/userdata"
+  fi
+fi
+
 if [ -f "$FLEET_RECORD" ]; then
   MARKER_BASE_DIR="$(python3 -c 'import json,sys
 try:
@@ -305,6 +351,13 @@ if [ -f "$FLEET_RECORD" ]; then
     echo "    [FAIL] the fleet settings were not removed; the fleet credential is still in $FLEET_SETTINGS" >&2
     exit 1
   fi
+fi
+
+# The pointer has done its job, so it goes. It is left behind when the
+# fleet removal FAILED, because it is the only thing that knows where
+# the settings that survived are, and a later uninstall needs it.
+if [ "$fleet_failed" -eq 0 ]; then
+  rm -f "$FLEET_BASE_POINTER"
 fi
 
 # The runtime is gone and the fleet settings that belonged to it are
