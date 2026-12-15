@@ -27,10 +27,19 @@ agent sees. Worktrees are how that is avoided.
    Copy this block as one piece; the removal lives inside the `if`:
 
    ```sh
-   wt=.worktrees/<task-name>
+   # Resolve the worktree from the main checkout, not from $PWD: this block
+   # is meant to be runnable from anywhere, and `git rev-parse --show-toplevel`
+   # inside .worktrees/<task-name> returns the worktree itself. The first
+   # entry of `git worktree list` is always the main one.
+   root=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+   wt="$root/.worktrees/<task-name>"
 
-   if [ -n "$(git -C "$wt" status --porcelain --ignored)" ]; then
+   if [ ! -d "$wt" ]; then
+     echo "refusing: $wt is not a worktree"
+   elif [ -n "$(git -C "$wt" status --porcelain --ignored)" ]; then
      echo "refusing: uncommitted or gitignored files remain in $wt"
+   elif ! git fetch --quiet origin; then
+     echo "refusing: could not fetch origin, so the ancestor test would read stale refs"
    elif git -C "$wt" merge-base --is-ancestor HEAD origin/develop ||
         git -C "$wt" merge-base --is-ancestor HEAD origin/main; then
      git worktree remove "$wt"
@@ -42,6 +51,18 @@ agent sees. Worktrees are how that is avoided.
    The removal runs only when **both** conditions hold: the status line is
    empty, and at least one ancestor check passes. Nothing else in the block
    removes anything.
+
+   The block resolves `wt` from the main checkout on purpose. `.worktrees/`
+   is a path under the main checkout, so a bare `wt=.worktrees/<task-name>`
+   only works when `$PWD` is the main checkout - the one directory step 2
+   tells you not to work in. Run from inside `.worktrees/<task-name>`, every
+   `git -C "$wt"` call exits 128, the ancestor test fails, and the block
+   reports an unmerged branch that it never inspected.
+
+   The `git fetch` is part of the check, not a convenience: `origin/develop`
+   is a local ref that only moves when you fetch, so without it the ancestor
+   test answers a question about whenever you last fetched. It fails closed -
+   a failed fetch refuses the removal instead of falling back to stale refs.
 
    - The `if` is what gates the removal. The `||` inside it does one job: it
      merges the two ancestor checks into a single exit status, so "merged into
@@ -67,10 +88,12 @@ agent sees. Worktrees are how that is avoided.
 
    - **Why not `git log origin/develop..HEAD`.** Every PR here merges with a
      **squash**, so the merge commit on `origin/develop` is not an ancestor of
-     the branch tip and `log origin/develop..HEAD` stays non-zero even for a
-     branch that is fully merged. A commit count cannot tell you whether the
-     work landed. A branch whose tip IS an ancestor of a base was merged by
-     fast-forward or rebased onto it, and that is the case the check catches.
+     the branch tip, and `git log origin/develop..HEAD` keeps listing commits
+     even for a branch that is fully merged. (`git log` exits 0 there, so use
+     the ancestor test, not the exit status.) A commit count cannot tell you
+     whether the work landed. A branch whose tip IS an ancestor of a base was
+     merged by fast-forward or rebased onto it, and that is the case the check
+     catches.
 
    - **Why two origins.** `origin/main` and `origin/develop` have diverged:
      develop is far ahead of main, and main has commits develop does not. A
