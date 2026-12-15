@@ -94,6 +94,24 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/stratum-probe-regress.XXXXXX")" || {
   exit 1
 }
 
+# probe_bound_prefix
+#
+# Sets PROBE_BOUND_PREFIX to the prefix that bounds a probe run, or to the
+# empty string where `timeout` is unavailable.
+#
+# A probe that hangs must FAIL a case, not block the suite forever. Without
+# a bound the "the probe did not hang" checks could not fail, and exit
+# status 124 - the code `timeout` returns - was never reachable. A check
+# that cannot fail is not evidence. Where `timeout` is absent the bound is
+# simply absent and those checks say nothing (the suite still runs, it
+# just cannot make that claim).
+probe_bound_prefix() {
+  PROBE_BOUND_PREFIX=""
+  if command -v timeout >/dev/null 2>&1; then
+    PROBE_BOUND_PREFIX="timeout ${PROBE_CASE_BOUND:-120}"
+  fi
+}
+
 # run_probe <out-file> <probe-script> <harness> [env assignments...]
 #
 # Runs the probe with stdout and stderr kept SEPARATE, because the
@@ -105,25 +123,13 @@ run_probe() {
   rp_probe="$2"
   rp_harness="$3"
   shift 3
-  # A BOUND, so a probe that hangs FAILS a case instead of blocking the
-  # suite forever.
-  #
-  # Without it the "the probe did not hang" checks could not fail: the
-  # suite would wait on the hang, and exit status 124 - the code
-  # `timeout` returns - was never reachable. A check that cannot fail
-  # is not evidence. `timeout` is used when it exists; where it does
-  # not, the bound is simply absent and those checks say nothing (the
-  # suite still runs, it just cannot make that claim).
-  rp_prefix=""
-  if command -v timeout >/dev/null 2>&1; then
-    rp_prefix="timeout ${PROBE_CASE_BOUND:-120}"
-  fi
+  probe_bound_prefix
   # STRATUM_REPO is passed explicitly because a mutated copy of the
   # probe lives outside the skill directory, and the probe would
   # otherwise resolve the repo root relative to ITS OWN location and
   # point the harness at a directory that is not this repository.
   # shellcheck disable=SC2086
-  env STRATUM_REPO="$REPO_ROOT" "$@" $rp_prefix bash "$rp_probe" "$rp_harness" > "$rp_out" 2> "$rp_out.err"
+  env STRATUM_REPO="$REPO_ROOT" "$@" $PROBE_BOUND_PREFIX bash "$rp_probe" "$rp_harness" > "$rp_out" 2> "$rp_out.err"
   return $?
 }
 
@@ -133,11 +139,16 @@ run_probe() {
 # reports the process group, so replacing it is how a test produces a
 # child that reports the wrong group, or reports none, without
 # touching the probe itself.
+#
+# The same bound applies here: a substitute child is exactly the kind
+# that hangs, and a case exercising one has to reach its verdict.
 run_probe_with_child() {
   rp_out="$1"
   rp_child="$2"
   shift 2
-  env STRATUM_REPO="$REPO_ROOT" CHILD_SCRIPT="$rp_child" "$@" \
+  probe_bound_prefix
+  # shellcheck disable=SC2086
+  env STRATUM_REPO="$REPO_ROOT" CHILD_SCRIPT="$rp_child" "$@" $PROBE_BOUND_PREFIX \
     bash "$PROBE" "$HARNESS" > "$rp_out" 2> "$rp_out.err"
   return $?
 }

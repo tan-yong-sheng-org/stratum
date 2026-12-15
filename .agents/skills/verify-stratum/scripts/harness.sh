@@ -78,7 +78,24 @@ export RUN_DIR
 # harness does not strand the previous one. The cleanup trap reads the
 # LAST value of RUN_DIR, so a re-source would leave the first directory
 # on disk with nothing pointing at it. The list is what gets cleaned.
-VERIFY_HARNESS_RUN_DIRS="${VERIFY_HARNESS_RUN_DIRS:-} $RUN_DIR"
+#
+# It is an ARRAY this shell owns, not a string read from the environment:
+# an inherited value could name a directory the caller never created, and
+# the trap would delete it. A TMPDIR containing whitespace cannot survive
+# a space-separated string at all, so the fixture would leak instead.
+# `declare -p` separates the three cases - the array an earlier source of
+# this file left behind, which is kept so both directories still get
+# cleaned; a string from the environment, which is discarded; and
+# nothing at all, on the first source.
+case "$(declare -p VERIFY_HARNESS_RUN_DIRS 2>/dev/null)" in
+  'declare -a'*) ;;
+  *) declare -a VERIFY_HARNESS_RUN_DIRS=() ;;
+esac
+if [ "${#VERIFY_HARNESS_RUN_DIRS[@]}" -eq 0 ]; then
+  VERIFY_HARNESS_RUN_DIRS=("$RUN_DIR")
+else
+  VERIFY_HARNESS_RUN_DIRS=("${VERIFY_HARNESS_RUN_DIRS[@]}" "$RUN_DIR")
+fi
 
 # Each feature script sources this file and owns its fixture, so the scratch
 # directory is removed when that script exits: one run-all.sh pass leaves
@@ -87,8 +104,11 @@ VERIFY_HARNESS_RUN_DIRS="${VERIFY_HARNESS_RUN_DIRS:-} $RUN_DIR"
 # no trap is set. The pattern guard keeps the delete pointed at the mktemp
 # directory and nowhere else.
 cleanup() {
-  # Every directory this shell created, not just the last one.
-  for vd in ${VERIFY_HARNESS_RUN_DIRS:-}; do
+  # Every directory this shell created, not just the last one. The list is
+  # iterated QUOTED, so a fixture whose path contains whitespace stays one
+  # entry instead of splitting into two.
+  local vd
+  for vd in "${VERIFY_HARNESS_RUN_DIRS[@]}"; do
     case "$vd" in
       "${TMPDIR:-/tmp}"/stratum-verify-*) rm -rf -- "$vd" ;;
     esac

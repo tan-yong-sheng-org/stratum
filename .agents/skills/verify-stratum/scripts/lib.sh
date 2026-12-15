@@ -107,13 +107,20 @@ expect_stdout() {
 expect_no_stdout() {
   local feature="$1" step="$2" pattern="$3"
   local dir; dir="$(step_dir "$feature")"
+  local status=0
   if [ ! -f "$dir/$step.stdout" ]; then
     bad "$feature" "$step" "$step.stdout was never written"
-  elif grep -Eq -- "$pattern" "$dir/$step.stdout"; then
-    bad "$feature" "$step" "stdout matches /$pattern/, and it should not"
-  else
-    ok "$feature" "$step" "stdout does not match /$pattern/"
+    return 0
   fi
+  # Only status 1 means "no match". A malformed pattern or an unreadable
+  # file exits 2, and counting that as a successful non-match would let a
+  # typo in an assertion make the suite pass.
+  grep -Eq -- "$pattern" "$dir/$step.stdout" || status=$?
+  case "$status" in
+    0) bad "$feature" "$step" "stdout matches /$pattern/, and it should not" ;;
+    1) ok "$feature" "$step" "stdout does not match /$pattern/" ;;
+    *) bad "$feature" "$step" "grep failed (status $status) while checking stdout" ;;
+  esac
   return 0
 }
 
