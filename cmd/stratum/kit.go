@@ -7,14 +7,14 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/kit"
 )
 
-// runKit dispatches the kit subcommands: status and sync.
+// runKit dispatches the kit subcommands: status, sync and budget.
 //
 // The kit holds the built-in plugins - the origin adapters, the component
 // installers, the client link scripts and the schemas. It is program code,
 // separate from the fleet config (ADR-002).
 func runKit(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("kit needs status or sync")
+		return fmt.Errorf("kit needs status, sync or budget")
 	}
 	dirArg, rest := splitDir(args[1:])
 	dir := config.Dir(dirArg)

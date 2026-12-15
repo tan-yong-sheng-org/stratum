@@ -20,6 +20,14 @@ both.
   directories, so a loose `config/origins/README.md` never reaches a host
   and is not measured.
 
+  There is one exemption inside the measured set: **generated Python
+  bytecode** (`.pyc`/`.pyo`) is not measured. Python writes a compiled
+  copy of every module it imports next to the module, and a `__pycache__`
+  directory is skipped whole; a loose `.pyc` is caught by its suffix. Such
+  a file is build output rather than source - it is regenerated on the
+  host, and its size is an accident of the Python version that ran last.
+  Every other shipped file is measured.
+
 - **The gate is enforced in CI-by-test, not by a human reading a number.**
   `TestShippedPluginFilesStayWithinBudget` measures this repo's own
   `config/` directory and fails when any shipped file is over the limit.

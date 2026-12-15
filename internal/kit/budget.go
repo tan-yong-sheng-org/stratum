@@ -91,10 +91,30 @@ func Budget(source string) (*BudgetReport, error) {
 	}
 
 	schemaDir := filepath.Join(source, SchemaAxis)
-	if st, err := os.Stat(schemaDir); err == nil && st.IsDir() {
-		if err := budgetWalk(rep, schemaDir, SchemaAxis); err != nil {
+	st, err := os.Stat(schemaDir)
+	switch {
+	case err == nil && st.IsDir():
+		// WalkDir does NOT descend into a symlinked root: it reports the
+		// link itself and stops. So a schema/ that is a symlink to a
+		// directory would measure as zero schema files, while kit sync
+		// still copies that directory onto the host - so an oversize
+		// schema file would pass the gate. The target is resolved first.
+		target, err := filepath.EvalSymlinks(schemaDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve the %s directory: %w", SchemaAxis, err)
+		}
+		if err := budgetWalk(rep, target, SchemaAxis); err != nil {
 			return nil, err
 		}
+	case err != nil && os.IsNotExist(err):
+		// No schema directory: nothing to measure. That is the one stat
+		// error that is not a failure.
+	case err != nil:
+		// Any OTHER stat error - a directory we cannot read, a path
+		// component that is not a directory - is a failure. Skipping it
+		// would let the budget command pass without measuring the
+		// schemas, which is the same silent hole as measuring zero.
+		return nil, fmt.Errorf("read the %s directory: %w", SchemaAxis, err)
 	}
 
 	sort.Slice(rep.Files, func(i, j int) bool {
@@ -177,6 +197,13 @@ func budgetWalk(rep *BudgetReport, dir, prefix string) error {
 //
 // The name is the only signal available: the gate walks a directory tree
 // without consulting git, so it cannot ask what is tracked.
+//
+// The exemption is by SUFFIX, so it applies to a .pyc anywhere - not
+// only inside a __pycache__ directory. A directory that is skipped whole
+// never reaches here; this catches the loose .pyc a build left next to
+// the module. AGENTS.md and the design doc say a shipped file is
+// measured, so both name this exemption rather than claiming the
+// exemption does not exist.
 func isGeneratedArtefact(name string) bool {
 	return strings.HasSuffix(name, ".pyc") || strings.HasSuffix(name, ".pyo")
 }

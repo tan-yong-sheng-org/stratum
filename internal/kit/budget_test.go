@@ -253,3 +253,98 @@ func TestShippedPluginFilesStayWithinBudget(t *testing.T) {
 		}
 	}
 }
+
+// TestBudgetMeasuresASymlinkedSchemaDirectory covers a schema/ that is a
+// symlink to a directory.
+//
+// WalkDir does not descend into a symlinked root: it reports the link
+// itself and stops. So a symlinked schema/ measured as zero schema files,
+// while kit sync still copies that directory onto the host - so an
+// oversize schema file passed the gate. The target is resolved before the
+// walk, and this test fails if that ever stops happening.
+func TestBudgetMeasuresASymlinkedSchemaDirectory(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/install.sh", "#!/bin/sh\n")
+
+	// The schema lives OUTSIDE the kit source, and schema/ points at it.
+	outside := t.TempDir()
+	writeFile(t, outside, "config.schema.json", "{}")
+	if err := os.Symlink(outside, filepath.Join(src, "schema")); err != nil {
+		t.Skipf("this platform cannot make a symlink: %v", err)
+	}
+
+	rep, err := Budget(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, f := range rep.Files {
+		if f.Path == "schema/config.schema.json" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the symlinked schema directory was not measured; the files measured were %v",
+			budgetPaths(rep))
+	}
+}
+
+// TestBudgetFailsOnAnUnreadableSchemaDirectory covers a stat error that is
+// not "the directory is absent".
+//
+// The old code skipped schema/ on ANY stat error, so a schema directory
+// that could not be read made the budget command pass without measuring
+// the schemas at all - the same silent hole as measuring zero files.
+func TestBudgetFailsOnAnUnreadableSchemaDirectory(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/install.sh", "#!/bin/sh\n")
+
+	// The stat has to FAIL, and it has to fail in a way that is not
+	// "the directory is absent". A symlink that points at itself does
+	// that: the stat fails with ELOOP, which is not os.IsNotExist.
+	//
+	// A mode-000 directory would not do: os.Stat on it SUCCEEDS, because
+	// the directory itself is readable - only its CONTENTS are not - so
+	// the failure branch would never be reached. A mode-000 PARENT
+	// would do it, but the axes are walked first, so the axis walk would
+	// fail before the schema stat was ever reached.
+	if err := os.Symlink("schema", filepath.Join(src, "schema")); err != nil {
+		t.Skipf("this platform cannot make a symlink: %v", err)
+	}
+
+	rep, err := Budget(src)
+	if err == nil {
+		t.Fatalf("the budget measured an unreadable schema directory without complaining: %v",
+			budgetPaths(rep))
+	}
+	if !strings.Contains(err.Error(), "schema") {
+		t.Errorf("the error does not name the schema directory: %v", err)
+	}
+}
+
+// TestBudgetSkipsAnAbsentSchemaDirectory pins the one stat error that is
+// not a failure: a kit source with no schema/ directory measures the rest
+// of the shipped set and says nothing about schemas.
+func TestBudgetSkipsAnAbsentSchemaDirectory(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, src, "components/pi/install.sh", "#!/bin/sh\n")
+
+	rep, err := Budget(src)
+	if err != nil {
+		t.Fatalf("an absent schema directory is not a failure: %v", err)
+	}
+	for _, f := range rep.Files {
+		if strings.HasPrefix(f.Path, "schema/") {
+			t.Errorf("a schema file was measured with no schema directory: %s", f.Path)
+		}
+	}
+}
+
+// budgetPaths lists the measured paths, for a failure message.
+func budgetPaths(rep *BudgetReport) []string {
+	out := make([]string, 0, len(rep.Files))
+	for _, f := range rep.Files {
+		out = append(out, f.Path)
+	}
+	return out
+}
