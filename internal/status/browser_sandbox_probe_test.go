@@ -29,7 +29,7 @@ func TestT3BrowserSandboxCheckVerifiesBeforeItReports(t *testing.T) {
 			Profile: "profile t3-chrome-headless-shell {}\n", Browser: refuses,
 		}, want: 2},
 		{name: "restriction flag absent still launches", host: browserHost{
-			OS: "Linux",
+			OS:      "Linux",
 			Profile: "profile t3-chrome-headless-shell {}\n", Browser: refuses,
 		}, want: 2},
 		// A probe without T3CODE_HOME looked under ~/.t3, found no
@@ -38,7 +38,7 @@ func TestT3BrowserSandboxCheckVerifiesBeforeItReports(t *testing.T) {
 		// dir now resolves from the drop-in the way upstream resolves it.
 		{name: "browser home read from the systemd drop-in", host: browserHost{
 			OS: "Linux", Restriction: "1",
-			Profile: "profile t3-chrome-headless-shell {}\n",
+			Profile:    "profile t3-chrome-headless-shell {}\n",
 			DropinHome: t.TempDir(), Browser: refuses,
 		}, want: 2},
 		// Chrome refuses to sandbox as root ("Running as root without
@@ -48,7 +48,7 @@ func TestT3BrowserSandboxCheckVerifiesBeforeItReports(t *testing.T) {
 		{name: "root probe without a sudo user cannot verify", host: browserHost{
 			OS: "Linux", Restriction: "1",
 			Profile: "profile t3-chrome-headless-shell {}\n",
-			UID: "0", Browser: launches,
+			UID:     "0", Browser: launches,
 		}, want: 3},
 		// The same refusal arriving from the browser's own output is the
 		// backstop for a drop that did not happen.
@@ -109,6 +109,7 @@ func TestT3BrowserSandboxUnverifiedMessageNamesTheLaunchFailure(t *testing.T) {
 		}
 	}
 }
+
 // only a confirmed block (exit 1 or 2) is advisory. A check that could not
 // complete - exit 3, or any unexpected code - is an ordinary failure and
 // lands in Problems, not in the degraded-capability note.

@@ -15,7 +15,7 @@ the near-miss could not recur while the `rename` verb is still missing.
 
 A machine has two names: the key in `config.toml` (`[machines.<name>]`)
 and the name the origin knows it by. Nothing enforces that they match.
-`ensureOrigin` (`internal/apply/machine.go:232`) passes the config key to
+`ensureOrigin` (`internal/apply/machine.go`) passes the config key to
 the origin's `exists <name>` verb, and on exit 1 - the documented "no" -
 falls through to `create <name>`. The tool therefore treats "the config
 does not name a machine this origin holds" and "this machine does not
