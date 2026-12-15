@@ -327,9 +327,10 @@ func sanitizeStderr(s string) string {
 }
 
 // sanitizeOutput makes vendor bytes safe to print in an error: control
-// characters (including the ESC that starts ANSI sequences) become '?',
-// and the result is capped so a runaway plugin cannot flood the
-// terminal.
+// characters become '?', except newline and tab, which are kept so a
+// multi-line message still reads as lines. The ESC that starts an ANSI
+// sequence is a control character like any other, so it goes. The result
+// is capped so a runaway plugin cannot flood the terminal.
 func sanitizeOutput(s string) string {
 	const max = 400
 	var b strings.Builder
