@@ -273,20 +273,43 @@ FLEET_BASE_POINTER="$HOME/.rb-t3-fleet-base-dir"
 # Set before the removal, so the pointer's removal below does not depend
 # on there having been a record to remove.
 fleet_failed=0
-if [ -f "$FLEET_BASE_POINTER" ]; then
-  POINTER_BASE_DIR="$(head -1 "$FLEET_BASE_POINTER" 2>/dev/null)"
-  case "$POINTER_BASE_DIR" in
-    "~") POINTER_BASE_DIR="$HOME" ;;
-    "~/"*) POINTER_BASE_DIR="$HOME/${POINTER_BASE_DIR#\~/}" ;;
-  esac
-  if [ -n "$POINTER_BASE_DIR" ] && [ "$POINTER_BASE_DIR" != "$SERVICE_ENV_DIR" ] &&
-     [ -f "$POINTER_BASE_DIR/userdata/.stratum-owned-settings" ]; then
-    FLEET_SETTINGS="$POINTER_BASE_DIR/userdata/settings.json"
-    FLEET_RECORD="$POINTER_BASE_DIR/userdata/.stratum-owned-settings"
-    SETTINGS_DIR="$POINTER_BASE_DIR/userdata"
-  fi
+# The pointer is read through fleet-base-dir.sh, the same helper the
+# install writes it with, so the two cannot disagree about the format.
+FLEET_BASE_DIRS="$SERVICE_ENV_DIR"
+if [ -f "$(dirname "$0")/fleet-base-dir.sh" ]; then
+  while IFS= read -r POINTER_BASE_DIR; do
+    [ -z "$POINTER_BASE_DIR" ] && continue
+    case "$POINTER_BASE_DIR" in
+      "~") POINTER_BASE_DIR="$HOME" ;;
+      "~/"*) POINTER_BASE_DIR="$HOME/${POINTER_BASE_DIR#\~/}" ;;
+    esac
+    [ -n "$POINTER_BASE_DIR" ] || continue
+    case "
+$FLEET_BASE_DIRS
+" in
+      *"
+$POINTER_BASE_DIR
+"*) ;;
+      *) FLEET_BASE_DIRS="$FLEET_BASE_DIRS
+$POINTER_BASE_DIR" ;;
+    esac
+  done <<EOF
+$(bash "$(dirname "$0")/fleet-base-dir.sh" list)
+EOF
 fi
-
+# The pointer holds one base dir per line, because the install keeps
+# every base dir it has written fleet settings into: when T3CODE_HOME
+# moves, the old one still holds the settings - and any resolved
+# credential - and a single-line pointer lost it, so the uninstall
+# searched the new base, found nothing and printed success.
+#
+# Every listed base dir that holds an ownership record is removed, not
+# just the first, so a relocated fleet is cleaned up completely.
+#
+# The list is built first and then walked, because the removal below
+# takes the fleet settings back and clears the record - and a base dir
+# that is only reached while the list is being built would never be
+# visited.
 if [ -f "$FLEET_RECORD" ]; then
   MARKER_BASE_DIR="$(python3 -c 'import json,sys
 try:
@@ -298,19 +321,40 @@ base = record.get("base_dir") if isinstance(record, dict) else None
 if isinstance(base, str) and base:
     print(base)
 ' "$FLEET_RECORD")"
-  if [ -n "$MARKER_BASE_DIR" ] && [ "$MARKER_BASE_DIR" != "$SERVICE_ENV_DIR" ]; then
-    FLEET_SETTINGS="$MARKER_BASE_DIR/userdata/settings.json"
-    FLEET_RECORD="$MARKER_BASE_DIR/userdata/.stratum-owned-settings"
-    SETTINGS_DIR="$MARKER_BASE_DIR/userdata"
+  if [ -n "$MARKER_BASE_DIR" ]; then
+    case "
+$FLEET_BASE_DIRS
+" in
+      *"
+$MARKER_BASE_DIR
+"*) ;;
+      *) FLEET_BASE_DIRS="$FLEET_BASE_DIRS
+$MARKER_BASE_DIR" ;;
+    esac
   fi
 fi
 
-if [ -f "$FLEET_RECORD" ]; then
+# The fleet settings are taken back from EVERY base dir that holds an
+# ownership record: the one the drop-in names, the ones the pointer
+# recorded, and the one a record's marker names. A base dir with no
+# record is skipped - there is nothing of stratum's there to take back.
+#
+# Every base dir is visited, not just the first that had a record. The
+# pointer used to name one base dir and was overwritten by the next
+# install, so a fleet whose T3CODE_HOME had moved kept its settings -
+# and any resolved credential - in the old base dir with nothing
+# pointing at it. The uninstall found nothing, printed success, and the
+# credential stayed on disk.
+while IFS= read -r FLEET_BASE_DIR; do
+  [ -z "$FLEET_BASE_DIR" ] && continue
+  FLEET_RECORD="$FLEET_BASE_DIR/userdata/.stratum-owned-settings"
+  [ -f "$FLEET_RECORD" ] || continue
+  FLEET_SETTINGS="$FLEET_BASE_DIR/userdata/settings.json"
   fleet_removed=0
   fleet_failed=0
   if [ -f "$(dirname "$0")/settings-converge.py" ]; then
     if STRATUM_COMPONENT_SETTINGS_UNSET=1 \
-         STRATUM_T3_BASE_DIR="$(dirname "$SETTINGS_DIR")" \
+         STRATUM_T3_BASE_DIR="$FLEET_BASE_DIR" \
          python3 "$(dirname "$0")/settings-converge.py" "$FLEET_SETTINGS"; then
       fleet_removed=1
     else
@@ -331,9 +375,9 @@ if [ -f "$FLEET_RECORD" ]; then
   # is kept instead.
   if [ -f "$FLEET_RECORD" ]; then
     if [ "$fleet_removed" -eq 1 ]; then
-      echo "    [..] left the fleet settings in settings.json; they are not the value stratum set"
+      echo "    [..] left the fleet settings in $FLEET_SETTINGS; they are not the value stratum set"
     else
-      echo "    [WARN] could not remove the fleet settings; their ownership record was kept so they can still be removed" >&2
+      echo "    [WARN] could not remove the fleet settings in $FLEET_SETTINGS; their ownership record was kept so they can still be removed" >&2
     fi
   else
     echo "    [OK] removed the fleet settings stratum set and its ownership record"
@@ -351,7 +395,9 @@ if [ -f "$FLEET_RECORD" ]; then
     echo "    [FAIL] the fleet settings were not removed; the fleet credential is still in $FLEET_SETTINGS" >&2
     exit 1
   fi
-fi
+done <<EOF
+$FLEET_BASE_DIRS
+EOF
 
 # The pointer has done its job, so it goes. It is left behind when the
 # fleet removal FAILED, because it is the only thing that knows where

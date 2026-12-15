@@ -133,6 +133,38 @@ def read_owned(path):
             print(f"    [FAIL] the ownership record {owned_file_for(path)} "
                   f"does not describe {key} as a table", file=sys.stderr)
             sys.exit(10)
+        # The entry shape is checked, not just its type. An entry with
+        # no "written" digest is not an entry this reader can act on:
+        # settings_flow.py compares the value in settings.json against
+        # entry["written"] to decide whether the operator took the key
+        # over, and a missing digest compares unequal, so the key reads
+        # as operator-owned, the converge reports success without
+        # applying the declared value, and the credential refusal is
+        # skipped because the key IS in the record. A half-written entry
+        # therefore fails in the one place that must not fail quietly.
+        #
+        # The same applies to the restore metadata: a removal gives the
+        # operator's previous value back, so an entry with no
+        # "previous_present" flag or a "previous" of the wrong type
+        # would restore the wrong thing, or clear a key that was never
+        # there.
+        if not isinstance(entry.get("written"), str) or not entry["written"]:
+            print(f"    [FAIL] the ownership record {owned_file_for(path)} "
+                  f"does not record what stratum wrote for {key}: the "
+                  f"'written' digest is missing or not a string",
+                  file=sys.stderr)
+            sys.exit(10)
+        if not isinstance(entry.get("previous_present"), bool):
+            print(f"    [FAIL] the ownership record {owned_file_for(path)} "
+                  f"does not record whether {key} was there before stratum "
+                  f"wrote it: 'previous_present' is missing or not a bool",
+                  file=sys.stderr)
+            sys.exit(10)
+        if "previous" not in entry:
+            print(f"    [FAIL] the ownership record {owned_file_for(path)} "
+                  f"does not record the value {key} had before stratum "
+                  f"wrote it: 'previous' is missing", file=sys.stderr)
+            sys.exit(10)
     return entries, base_dir
 
 

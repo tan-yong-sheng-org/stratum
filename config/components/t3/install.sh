@@ -380,7 +380,21 @@ fi
 # settings file before it can read the marker that would have told it
 # where to look. The pointer breaks the circle: it is at a fixed path
 # under $HOME, and it names the base dir the marker is in.
-printf '%s\n' "$SERVICE_ENV_DIR" > "$HOME/.rb-t3-fleet-base-dir"
+#
+# The pointer holds a LIST, one base dir per line, because it is
+# overwritten on every install and a single line loses the old one. If
+# T3CODE_HOME moves, or a later deploy declares no fleet settings at
+# all, the previous base dir was the only pointer to the settings (and
+# any resolved credential) that were written there. The uninstall then
+# searched the new base, found nothing, and printed success while the
+# old settings stayed on disk. Every base dir the kit has written fleet
+# settings into is kept until the uninstall clears them.
+#
+# The list itself lives in fleet-base-dir.sh, so the install and the
+# uninstall cannot disagree about the format or the path.
+if [ -f "$SERVICE_ENV_DIR/userdata/.stratum-owned-settings" ]; then
+  bash "$SCRIPT_DIR/fleet-base-dir.sh" record "$SERVICE_ENV_DIR"
+fi
 
 # The server read settings.json when it started, which was before the
 # blocks above wrote it. The permission mode, the provider enablement and

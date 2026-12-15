@@ -82,8 +82,19 @@ def parse_declaration():
     # A plain-string apiKey is refused so a secret never lives in fleet
     # config; it must be {"secret": NAME}, read from STRATUM_SECRETS_DIR.
     secrets_dir = os.environ.get("STRATUM_SECRETS_DIR", "")
+    # Key PRESENCE, not a non-None value. `wanted.get("textGenerators")`
+    # returns None for both an absent key and an explicit
+    # `textGenerators = null`, so a null passed the shape check and was
+    # written into settings.json as an invalid value while the run
+    # reported success. An explicit null is not a value stratum can
+    # write, so it is refused.
+    has_gens = "textGenerators" in wanted
     gens = wanted.get("textGenerators")
-    if gens is not None and not unset:
+    if has_gens and gens is None:
+        print("    [FAIL] textGenerators is null; it must be a table or an "
+              "array of tables", file=sys.stderr)
+        sys.exit(1)
+    if has_gens and not unset:
         items = gens.values() if isinstance(gens, dict) else gens if isinstance(gens, list) else None
         if items is None:
             print("    [FAIL] textGenerators must be a table or array", file=sys.stderr)
@@ -100,24 +111,42 @@ def parse_declaration():
                       " every generator must be a table with its apiKey",
                       file=sys.stderr)
                 sys.exit(1)
-            if gen.get("apiKey") in (None, ""):
-                # An absent or empty apiKey is a keyless endpoint: allowed.
+            # An ABSENT apiKey is a keyless endpoint: allowed. An EXPLICIT
+            # null is not: `gen.get("apiKey") in (None, "")` treats both the
+            # same, so a null bypassed the malformed-reference refusal
+            # below and was written as a keyless generator. Presence and
+            # value are different questions here.
+            if "apiKey" not in gen:
                 continue
             key = gen["apiKey"]
-            label = gen.get("label") or gen.get("baseUrl") or "?"
+            if key == "":
+                continue
+            if key is None:
+                print("    [FAIL] textGenerators entry has apiKey = null; "
+                      "an endpoint with no key omits apiKey entirely, and a "
+                      "keyed endpoint must be {secret = NAME}",
+                      file=sys.stderr)
+                sys.exit(4)
+            # The entry is identified by its INDEX, never by its
+            # label or baseUrl. Both are operator-controlled strings and
+            # either can hold a credential: printing them put a secret
+            # into the deploy log, which is exactly the thing the
+            # {secret = NAME} form exists to prevent. The index says
+            # which entry to look at and reveals nothing.
+            where = f"entry {index}" if isinstance(gens, list) else "an entry"
             if isinstance(key, str):
                 # The value itself is never printed; only where it was found.
-                print(f"    [FAIL] textGenerators {label}: apiKey is a literal value;"
+                print(f"    [FAIL] textGenerators {where}: apiKey is a literal value;"
                       " it must be {secret = NAME} so the secret stays out of fleet config",
                       file=sys.stderr)
                 sys.exit(3)
             if not isinstance(key, dict) or set(key) != {"secret"} or not isinstance(key["secret"], str) or not key["secret"]:
-                print(f"    [FAIL] textGenerators {label}: apiKey must be {{secret = NAME}}", file=sys.stderr)
+                print(f"    [FAIL] textGenerators {where}: apiKey must be {{secret = NAME}}", file=sys.stderr)
                 sys.exit(4)
             name = key["secret"]
             sp = os.path.join(secrets_dir, name) if secrets_dir and "/" not in name else ""
             if not sp or not os.path.isfile(sp):
-                print(f'    [FAIL] textGenerators {label}: secret "{name}" not staged in {secrets_dir or "(no STRATUM_SECRETS_DIR)"}',
+                print(f'    [FAIL] textGenerators {where}: secret "{name}" not staged in {secrets_dir or "(no STRATUM_SECRETS_DIR)"}',
                       file=sys.stderr)
                 sys.exit(5)
             # A staged secret that exists but cannot be read, or that is not
@@ -130,7 +159,7 @@ def parse_declaration():
                 with open(sp) as fh:
                     value = fh.read().strip()
             except (OSError, UnicodeDecodeError) as e:
-                print(f'    [FAIL] textGenerators {label}: secret "{name}" could not be read: {e}',
+                print(f'    [FAIL] textGenerators {where}: secret "{name}" could not be read: {e}',
                       file=sys.stderr)
                 sys.exit(5)
             # A staged secret that is present but empty carries no credential.
@@ -138,7 +167,7 @@ def parse_declaration():
             # fleet config and report success. A DECLARED empty apiKey (the
             # keyless-endpoint form) is a different thing and stays allowed.
             if not value:
-                print(f'    [FAIL] textGenerators {label}: secret "{name}" is empty',
+                print(f'    [FAIL] textGenerators {where}: secret "{name}" is empty',
                       file=sys.stderr)
                 sys.exit(6)
             gen["apiKey"] = value
