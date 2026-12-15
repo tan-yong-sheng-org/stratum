@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -69,10 +68,15 @@ func TestSettingsConvergeNeverRecordsACredentialBearingOperatorValue(t *testing.
 			}
 
 			// Nothing was recorded, so no credential is on disk in a
-			// second file.
-			record, err := os.ReadFile(filepath.Join(dir, ".stratum-owned-settings"))
-			if err == nil && strings.Contains(string(record), secret) {
-				t.Fatalf("the ownership record holds the operator's credential in clear:\n%s", record)
+			// second file. The record must be ABSENT, not merely
+			// free of the credential: a record left behind by a
+			// refused converge is a record of a value stratum never
+			// took over, and the next removal would try to put that
+			// value back.
+			recordPath := filepath.Join(dir, ".stratum-owned-settings")
+			if _, err := os.Stat(recordPath); !os.IsNotExist(err) {
+				record, _ := os.ReadFile(recordPath)
+				t.Fatalf("the ownership record was left behind after a refused converge: %s", record)
 			}
 		})
 	}
