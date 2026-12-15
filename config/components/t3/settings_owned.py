@@ -186,6 +186,38 @@ def value_digest(value):
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def same_value(left, right):
+    """Whether two settings values are the same value.
+
+    Plain equality is not enough. In Python, True == 1 and False == 0,
+    so a declared value of true compares equal to a settings file that
+    holds 1. A converge would then read the key as already converged,
+    report success, and leave the operator's 1 in place when the
+    declaration said true.
+
+    The comparison is therefore type-sensitive: a boolean and an
+    integer are different values even when Python says they are equal.
+    Numbers of different types still compare by value, because JSON
+    does not distinguish 1 from 1.0 the way it distinguishes 1 from
+    true, and a declared 1 against a stored 1.0 is the same number.
+    """
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return left == right
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        if set(left) != set(right):
+            return False
+        return all(same_value(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        if len(left) != len(right):
+            return False
+        return all(same_value(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def write_owned(path, entries, base_dir):
     """Record what stratum wrote, so a later removal can recognise it."""
     target = owned_file_for(path)

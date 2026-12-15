@@ -82,6 +82,7 @@ from settings_owned import (
     read_owned,
     resolve_base_dir,
     restore_owned,
+    same_value,
     value_digest,
     write_owned,
 )
@@ -97,6 +98,22 @@ from settings_secrets import settings_hold_a_secret
 path = sys.argv[1]
 
 wanted, unset = parse_declaration()
+
+# Nothing declared, and this is not a removal: there is nothing to
+# converge, so nothing is read and nothing is written.
+#
+# The run used to go on to read the settings file and the ownership
+# record anyway. A malformed local settings.json - the operator's file,
+# not stratum's - then failed the deployment with exit 8, even though
+# the fleet declared nothing and the deployment was supposed to be a
+# no-op. An unreadable ownership record failed it the same way, with
+# exit 10.
+#
+# The no-op is now a no-op: the file is not opened, the record is not
+# read, and the run exits 0.
+if not unset and not wanted:
+    print("    [OK] no fleet settings declared; nothing to converge")
+    sys.exit(0)
 
 try:
     with open(path) as fh:
@@ -122,13 +139,22 @@ except ValueError as e:
 owned, marker_base_dir = read_owned(path)
 base_dir = resolve_base_dir(path)
 
-changed = [k for k, v in wanted.items() if k not in settings or settings[k] != v]
+# The comparison is type-sensitive: a declared true and a stored 1 are
+# different values, so the key counts as changed and the declared value
+# is written. A plain != would report the key as already converged and
+# leave the operator's 1 in place.
+changed = [k for k, v in wanted.items()
+           if k not in settings or not same_value(settings[k], v)]
 
 refuse_unowned_credentials(path, settings, owned, changed)
 operator_owned, changed = operator_owned_keys(settings, owned, changed)
 
 if unset:
-    remove_fleet_settings(path, settings, owned, base_dir)
+    # The removal rewrites the record with the base dir the RECORD
+    # names, not the one this run resolves: the record says where the
+    # settings it owns were written, and a recomputed base dir would
+    # point a later cleanup at the wrong tree.
+    remove_fleet_settings(path, settings, owned, base_dir, marker_base_dir)
 
 if not changed:
     report_already_converged(path, settings, wanted, owned, operator_owned)

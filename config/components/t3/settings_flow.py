@@ -22,7 +22,7 @@ Usage: imported by settings-converge.py, not run.
 
 import os, sys
 
-from settings_owned import value_digest
+from settings_owned import same_value, value_digest
 from settings_secrets import settings_hold_a_secret, value_holds_a_secret
 
 
@@ -198,7 +198,7 @@ def report_already_converged(path, settings, wanted, owned, operator_owned):
     for key in sorted(wanted):
         if key in owned:
             continue
-        if key not in settings or settings[key] != wanted[key]:
+        if key not in settings or not same_value(settings[key], wanted[key]):
             continue
         if not value_holds_a_secret(wanted[key]):
             continue

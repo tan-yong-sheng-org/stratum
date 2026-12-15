@@ -18,14 +18,22 @@ from settings_owned import clear_owned, value_digest, write_owned
 from settings_secrets import settings_hold_a_secret
 
 
-def remove_fleet_settings(path, settings, owned, base_dir):
+def remove_fleet_settings(path, settings, owned, base_dir, marker_base_dir=None):
     """Take back only what stratum wrote.
 
     A key is removed only when settings.json still holds the value the
     record names. If the operator changed it since, the value is theirs
     and stays. The key's previous value is put back, and a key the
     operator never had is removed rather than set to an empty value.
+
+    marker_base_dir is the base directory the RECORD names, which is
+    not always the one this run resolves. The record is rewritten with
+    the recorded base dir, not the resolved one: a record that says it
+    was written into /old/base must keep saying that, or a later
+    cleanup looks in the wrong settings tree for the record.
     """
+    if marker_base_dir:
+        base_dir = marker_base_dir
     # A key the record names that is NOT in settings.json any more has
     # no value left to take back, so it is not stratum's to keep
     # owning: leaving its entry in the record keeps the uninstaller on

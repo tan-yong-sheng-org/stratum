@@ -117,12 +117,24 @@ func TestSettingsConvergeWritesOwnedKeysOnly(t *testing.T) {
 	if !ok || len(fav) != 1 {
 		t.Fatalf("favorites not written: %v", out["favorites"])
 	}
-	// The machine-local keys are untouched.
-	if _, ok := out["providerInstances"]; !ok {
-		t.Error("providerInstances was removed")
+	// The machine-local keys are untouched. "Untouched" means the
+	// VALUE is unchanged, not merely that the key is still there: a
+	// merge that replaced the operator's providerInstances with an
+	// empty table would still pass a presence check.
+	want, err := json.Marshal(map[string]any{
+		"providerInstances":         map[string]any{"pi": map[string]any{"enabled": true}},
+		"linkedEnvironmentsEnabled": true,
+		"favorites":                 []any{map[string]any{"provider": "codex", "model": "gpt-5"}},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if out["linkedEnvironmentsEnabled"] != true {
-		t.Error("linkedEnvironmentsEnabled was changed")
+	got, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("the converged settings are not what was expected:\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -158,19 +170,59 @@ func TestSettingsConvergeRejectsNonOwnedKey(t *testing.T) {
 // time: convergence is idempotent.
 func TestSettingsConvergeIsIdempotent(t *testing.T) {
 	declared := `{"defaultModelSelection":{"provider":"codex","model":"gpt-5"}}`
-	first, _, err := runSettingsConverge(t, map[string]any{}, declared)
-	if err != nil {
-		t.Fatalf("first run failed: %v", err)
+
+	// Both runs share ONE settings path and ONE sidecar. The second
+	// run used to happen in a fresh temp directory, which dropped the
+	// ownership sidecar the first run wrote and changed the state
+	// under test: the second run then had no record of what stratum
+	// wrote, so it was not the "already converged" path at all.
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	second, out, err := runSettingsConverge(t, first, declared)
+	pyPath := stageSettingsConverge(t, dir)
+
+	run := func() (string, error) {
+		cmd := exec.Command("python3", pyPath, settingsPath)
+		cmd.Env = append(os.Environ(), "STRATUM_COMPONENT_SETTINGS="+declared)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	out, err := run()
 	if err != nil {
-		t.Fatalf("second run failed: %v", err)
+		t.Fatalf("first run failed: %v\n%s", err, out)
+	}
+	// The first run wrote a sidecar. Without it the second run would
+	// be a different test.
+	if _, err := os.Stat(filepath.Join(dir, ".stratum-owned-settings")); err != nil {
+		t.Fatalf("the first run wrote no ownership record: %v", err)
+	}
+
+	out, err = run()
+	if err != nil {
+		t.Fatalf("second run failed: %v\n%s", err, out)
 	}
 	if !strings.Contains(out, "already converged") {
 		t.Errorf("second run did not report convergence: %s", out)
 	}
+
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second map[string]any
+	if err := json.Unmarshal(data, &second); err != nil {
+		t.Fatalf("settings.json is not valid JSON after the second run: %v\n%s", err, data)
+	}
 	if second["defaultModelSelection"] == nil {
 		t.Error("defaultModelSelection lost on the second run")
+	}
+	// The declared value is still the value in the file.
+	sel, ok := second["defaultModelSelection"].(map[string]any)
+	if !ok || sel["model"] != "gpt-5" {
+		t.Errorf("the second run changed the converged value: %v", second["defaultModelSelection"])
 	}
 }
 

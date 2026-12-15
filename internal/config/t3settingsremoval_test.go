@@ -245,19 +245,24 @@ func TestSettingsConvergeUnsetKeepsTheRecordWhenTheSettingsWriteFails(t *testing
 		t.Fatalf("the converge wrote no ownership record: %v", err)
 	}
 
-	// The settings rename fails. In the removal path the settings write
-	// is the FIRST os.replace, so the stub fails that one; the ownership
-	// record's own rename never runs.
+	// The settings rename fails. The stub fails the rename whose
+	// TARGET is settings.json, so it fails the settings write and no
+	// other rename: the ownership record's own rename, if the script
+	// gets that far, still works.
+	//
+	// Failing the FIRST os.replace instead would not test what this
+	// test says it tests. A removal path that wrote the record first
+	// would fail before it ever reached the settings, so the removal
+	// would fail while the record was already gone - and the
+	// assertions below, which want the record to SURVIVE, would
+	// still pass on the untouched record from the converge above.
 	runner := filepath.Join(dir, "runner.py")
 	stub := "import os,sys,runpy\n" +
 		"_replace = os.replace\n" +
-		"_calls = 0\n" +
-		"def boom(*a, **kw):\n" +
-		"    global _calls\n" +
-		"    _calls += 1\n" +
-		"    if _calls == 1:\n" +
+		"def boom(src, dst, *a, **kw):\n" +
+		"    if str(dst).endswith('settings.json'):\n" +
 		"        raise OSError(28, 'No space left on device')\n" +
-		"    return _replace(*a, **kw)\n" +
+		"    return _replace(src, dst, *a, **kw)\n" +
 		"os.replace = boom\n" +
 		"sys.argv = [sys.argv[1], sys.argv[2]]\n" +
 		"runpy.run_path(sys.argv[0], run_name='__main__')\n"

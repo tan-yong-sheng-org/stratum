@@ -117,3 +117,107 @@ func TestT3UninstallRemovesTheFleetSettingsFromEveryRecordedBaseDir(t *testing.T
 		t.Errorf("the fleet settings were not taken back:\n%s", out)
 	}
 }
+
+// The pointer is the only thing that knows where a surviving fleet
+// setting is, so it has to outlive an uninstall that did not take every
+// fleet key back.
+//
+// A fleet key the operator has since changed keeps its ownership
+// record: the record names a value stratum set, so a later removal can
+// still take the rest back. The uninstall must not delete the pointer
+// in that case - and for a custom T3CODE_HOME the systemd drop-in, which
+// holds the same path, is already gone by then. A later uninstall
+// would search the default base, find no record, and report success
+// while the fleet credential stayed on disk.
+func TestT3UninstallKeepsTheBaseDirPointerWhileAnOwnershipRecordSurvives(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, ".t3-custom")
+	userdata := filepath.Join(base, "userdata")
+	if err := os.MkdirAll(userdata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(userdata, "settings.json")
+	// The operator changed the fleet key after stratum wrote it, so
+	// the removal keeps the key and keeps the record.
+	if err := os.WriteFile(settings, []byte(`{"favorites":["operator-fav"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	converge := filepath.Join(filepath.Dir(uninstallScript(t)), "settings-converge.py")
+	cmd := exec.Command("python3", converge, settings)
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		`STRATUM_COMPONENT_SETTINGS={"favorites":["fleet-fav"]}`,
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("converging the fleet settings failed: %v\n%s", err, out)
+	}
+
+	// The operator takes the key over.
+	if err := os.WriteFile(settings, []byte(`{"favorites":["operator-fav"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	helper := filepath.Join(filepath.Dir(uninstallScript(t)), "fleet-base-dir.sh")
+	record := exec.Command("bash", helper, "record", base)
+	record.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	if out, err := record.CombinedOutput(); err != nil {
+		t.Fatalf("recording the base dir failed: %v\n%s", err, out)
+	}
+
+	cmd = exec.Command("bash", uninstallScript(t), "1.0.0")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("uninstall.sh failed: %v\n%s", err, out)
+	}
+
+	pointer := filepath.Join(home, ".rb-t3-fleet-base-dir")
+	if _, err := os.Stat(pointer); err != nil {
+		t.Errorf("the fleet base dir pointer was deleted while an ownership record survived:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(userdata, ".stratum-owned-settings")); err != nil {
+		t.Errorf("the ownership record was deleted even though the operator owns the key now:\n%s", out)
+	}
+}
+
+// A purge removes the operator's data, and that includes a fleet whose
+// T3CODE_HOME was not the default. The default tree went at the top of
+// the uninstall; a custom base dir is only known once the drop-in has
+// been read, so it is removed after the ownership cleanup.
+func TestT3UninstallPurgeRemovesACustomBaseDir(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, ".t3-custom")
+	userdata := filepath.Join(base, "userdata")
+	if err := os.MkdirAll(userdata, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The operator's own data, which a purge is meant to remove.
+	if err := os.WriteFile(filepath.Join(userdata, "settings.json"), []byte(`{"a":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".rb-installed-t3"), []byte("1.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", uninstallScript(t), "1.0.0")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=" + os.Getenv("PATH"),
+		"T3CODE_HOME=" + base,
+		"STRATUM_PURGE=true",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("uninstall.sh failed: %v\n%s", err, out)
+	}
+
+	if _, err := os.Stat(base); err == nil {
+		t.Errorf("the custom base dir survived the purge:\n%s", out)
+	}
+}

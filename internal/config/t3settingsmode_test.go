@@ -18,6 +18,15 @@ func runSettingsConvergeWithMode(t *testing.T, mode os.FileMode, initial string,
 	if err := os.WriteFile(settingsPath, []byte(initial), mode); err != nil {
 		t.Fatal(err)
 	}
+	// os.WriteFile applies the process umask to the mode it creates
+	// the file with, so a fixture that must be world-readable can
+	// come out 0600 on a host with a hardened umask - and the mode
+	// tests below then fail for a reason that has nothing to do with
+	// the code under test. The mode is set explicitly after creation,
+	// so the fixture is exactly the mode the test asked for.
+	if err := os.Chmod(settingsPath, mode); err != nil {
+		t.Fatal(err)
+	}
 	secretsDir := filepath.Join(dir, "secrets")
 	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
 		t.Fatal(err)

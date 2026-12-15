@@ -72,13 +72,29 @@ func TestSettingsConvergeFailsWithItsOwnCodeWhenTheSettingsCannotBeWritten(t *te
 	if string(data) != "{}" {
 		t.Fatalf("the settings changed despite the failed write: %s", data)
 	}
+	// The ownership record must NOT survive the failed write. The
+	// record is committed before the settings are written, so a
+	// settings write that fails has to take it back: a record naming a
+	// value the settings never got makes the removal path compare the
+	// current value against a digest it can never match, and keep the
+	// key FOREVER.
+	//
+	// The record was absent before the run, so it has to be absent
+	// after it. The temp-file check below used to ALLOW the record to
+	// be there, so a regression that stopped rolling it back would
+	// have passed this test.
+	recordPath := filepath.Join(dir, ".stratum-owned-settings")
+	if _, err := os.Stat(recordPath); err == nil {
+		data, _ := os.ReadFile(recordPath)
+		t.Errorf("the ownership record survived a failed settings write:\n%s\n(output %s)", data, out)
+	}
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
 		if e.Name() != "settings.json" && e.Name() != "runner.py" &&
-			e.Name() != ".stratum-owned-settings" &&
 			!stagedSettingsConvergeModule(e.Name()) {
 			t.Errorf("a temp file was left behind: %s (output %s)", e.Name(), out)
 		}

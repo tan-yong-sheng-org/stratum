@@ -151,6 +151,13 @@ func TestSettingsConvergeRefusesEmptyStagedSecret(t *testing.T) {
 		if code == 0 {
 			t.Errorf("an empty staged secret (%s) was accepted (exit 0): %s", name, out)
 		}
+		// The documented exit code for a staged-but-empty secret is 6.
+		// Asserting it exactly is what separates "the secret is empty"
+		// from every other refusal: a change to exit 1 or 13 would
+		// otherwise pass unnoticed.
+		if code != 6 {
+			t.Errorf("an empty staged secret (%s) exited %d, not the documented 6: %s", name, code, out)
+		}
 		if !strings.Contains(out, "empty") {
 			t.Errorf("the failure (%s) does not say the secret is empty: %s", name, out)
 		}

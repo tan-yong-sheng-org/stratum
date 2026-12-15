@@ -359,11 +359,34 @@ fi
 
 # Fleet-wide model/favorite settings (issue #92). settings-converge.py
 # writes only an allowlist of keys and leaves everything else alone.
-if [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ] && [ -d "$SETTINGS_DIR" ]; then
-  STRATUM_T3_BASE_DIR="$SERVICE_ENV_DIR" \
-    python3 "$SCRIPT_DIR/settings-converge.py" "$SETTINGS"
-elif [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ]; then
-  echo "    [WARN] $SETTINGS_DIR does not exist; skipping settings" >&2
+#
+# A declaration that cannot be converged FAILS the install. It used to
+# be a warning: the fleet declared settings, the settings directory was
+# not there, the converge was skipped, and the deploy reported success
+# with the declared settings never applied. An unsupported key - one
+# that is not fleet-owned - would then deploy without ever being
+# validated, because the validation is the converge.
+if [ -n "${STRATUM_COMPONENT_SETTINGS:-}" ]; then
+  # An EMPTY declaration declares nothing, so it needs no settings
+  # directory and fails nothing. Only a declaration with something in
+  # it has to be converged.
+  fleet_declares_something=0
+  if python3 -c 'import json,sys
+try:
+    d = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(d, dict) and d else 1)' "$STRATUM_COMPONENT_SETTINGS"; then
+    fleet_declares_something=1
+  fi
+  if [ "$fleet_declares_something" -eq 1 ] && [ ! -d "$SETTINGS_DIR" ]; then
+    echo "    [FAIL] $SETTINGS_DIR does not exist, so the declared fleet settings cannot be converged" >&2
+    fail "the declared fleet settings were not applied"
+  fi
+  if [ -d "$SETTINGS_DIR" ]; then
+    STRATUM_T3_BASE_DIR="$SERVICE_ENV_DIR" \
+      python3 "$SCRIPT_DIR/settings-converge.py" "$SETTINGS"
+  fi
 fi
 
 # Remember the base dir the fleet settings were written into, at a path

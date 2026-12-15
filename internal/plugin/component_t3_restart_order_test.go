@@ -64,8 +64,16 @@ func TestInstallScriptRestartsAfterTheSettingsConverge(t *testing.T) {
 		}
 	}
 
+	// A COMMENT is not an invocation. The install script explains each
+	// step in a comment that names the script it runs, and a matcher
+	// that counted those comments would still find a restart when the
+	// executable restart was deleted - so the test would pass while
+	// the converged settings never reached the server.
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
 		switch {
 		case strings.HasPrefix(trimmed, "if t3 service install"):
 			serviceLines = append(serviceLines, i)
@@ -97,6 +105,14 @@ func TestInstallScriptRestartsAfterTheSettingsConverge(t *testing.T) {
 	}
 	if len(restartLines) == 0 {
 		t.Fatalf("install.sh never restarts the t3 service, so the converged settings never reach the server")
+	}
+	// EXACTLY ONE restart. A second restart is a second chance for the
+	// server to read a half-written settings file, and the guarantee
+	// this test states is "the restart happens after every writer" -
+	// with two restarts that is not the same statement.
+	if len(restartLines) != 1 {
+		t.Fatalf("install.sh restarts the t3 service %d times, want exactly 1: %v",
+			len(restartLines), restartLines)
 	}
 
 	// EVERY writer must come before EVERY restart. Comparing the last

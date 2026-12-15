@@ -1,10 +1,15 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -227,6 +232,24 @@ func TestSettingsConvergeWritesTheRecordBeforeTheSettings(t *testing.T) {
 	if string(record) == string(firstRecord) {
 		t.Fatalf("the record was not updated before the settings were written: %s", record)
 	}
+	// The record names the DECLARED value, not just "something
+	// different". The bytes changing is not the claim: the claim is
+	// that the record's written digest is the digest of the value
+	// stratum wrote - here gpt-6, the value the crashed converge
+	// declared - so the next run can tell that what is in the file
+	// (still gpt-5) is not the value the record names.
+	crashed := recordEntry(t, dir, "defaultModelSelection")
+	wantDigest := valueDigest(t, map[string]any{"model": "gpt-6"})
+	if crashed["written"] != wantDigest {
+		t.Fatalf("the record does not name the declared gpt-6 value: written = %v, want %s\n%s",
+			crashed["written"], wantDigest, record)
+	}
+	// And it is NOT the digest of the value still in the file: that is
+	// the whole point of the crash test.
+	staleDigest := valueDigest(t, map[string]any{"model": "gpt-5"})
+	if crashed["written"] == staleDigest {
+		t.Fatalf("the record still names the value in the settings file: %s", record)
+	}
 	entry := recordEntry(t, dir, "defaultModelSelection")
 	previous, ok := entry["previous"].(map[string]any)
 	if !ok || previous["model"] != "operator-model" {
@@ -266,5 +289,87 @@ func TestSettingsConvergeAfterTheCrashDoesNotOverwriteTheValueInTheFile(t *testi
 	}
 	if !strings.Contains(out, "operator owns") {
 		t.Fatalf("the run did not report that the operator owns the key:\n%s", out)
+	}
+}
+
+// valueDigest is the digest the ownership record holds, computed the
+// same way the Python side computes it: the canonical JSON encoding of
+// the value with the keys sorted, hashed with SHA-256.
+//
+// The Go side has to be able to compute it, because a test that only
+// checks "the record changed" cannot tell a record that names the
+// declared value from one that names something else. The digest is
+// what the record actually claims, so it is what the test compares.
+func valueDigest(t *testing.T, value any) string {
+	t.Helper()
+
+	// json.Marshal sorts the keys of a map, which is what
+	// sort_keys=True does in Python, and both encoders put no space
+	// after the separators - but Python's json.dumps DOES put a space
+	// after the colon, so the encoding is built by hand here to match
+	// it exactly.
+	encoded, err := pythonCanonicalJSON(t, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(encoded))
+	return hex.EncodeToString(sum[:])
+}
+
+// pythonCanonicalJSON renders a value the way Python's
+// json.dumps(value, sort_keys=True, default=str) does.
+func pythonCanonicalJSON(t *testing.T, value any) (string, error) {
+	t.Helper()
+
+	switch v := value.(type) {
+	case nil:
+		return "null", nil
+	case bool:
+		if v {
+			return "true", nil
+		}
+		return "false", nil
+	case string:
+		b, err := json.Marshal(v)
+		return string(b), err
+	case float64:
+		// Python prints an integral float without a fractional part.
+		if v == float64(int64(v)) {
+			return strconv.FormatInt(int64(v), 10), nil
+		}
+		return strconv.FormatFloat(v, 'g', -1, 64), nil
+	case int:
+		return strconv.Itoa(v), nil
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			part, err := pythonCanonicalJSON(t, v[k])
+			if err != nil {
+				return "", err
+			}
+			kb, err := json.Marshal(k)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, string(kb)+": "+part)
+		}
+		return "{" + strings.Join(parts, ", ") + "}", nil
+	case []any:
+		parts := make([]string, 0, len(v))
+		for _, item := range v {
+			part, err := pythonCanonicalJSON(t, item)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, part)
+		}
+		return "[" + strings.Join(parts, ", ") + "]", nil
+	default:
+		return "", fmt.Errorf("no canonical JSON for %T", value)
 	}
 }

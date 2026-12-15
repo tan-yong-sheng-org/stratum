@@ -399,11 +399,45 @@ done <<EOF
 $FLEET_BASE_DIRS
 EOF
 
-# The pointer has done its job, so it goes. It is left behind when the
-# fleet removal FAILED, because it is the only thing that knows where
-# the settings that survived are, and a later uninstall needs it.
-if [ "$fleet_failed" -eq 0 ]; then
+# The pointer has done its job, so it goes - but only when every base
+# dir it named is really clear of stratum's ownership records.
+#
+# The KEY is what decides, not the exit status. A run that removed the
+# fleet keys but left a key the operator had since changed keeps the
+# ownership RECORD for that key: the record names a value stratum set
+# that is no longer in settings.json, so a later removal can still take
+# the rest back. Deleting the pointer then would lose the only thing
+# that knows where that record lives - and for a custom T3CODE_HOME the
+# drop-in, which holds the same path, is already gone by this point. A
+# later uninstall would search the default base, find no record, and
+# report success while the fleet credential stayed on disk.
+fleet_record_left=0
+while IFS= read -r FLEET_BASE_DIR; do
+  [ -z "$FLEET_BASE_DIR" ] && continue
+  if [ -f "$FLEET_BASE_DIR/userdata/.stratum-owned-settings" ]; then
+    fleet_record_left=1
+  fi
+done <<EOF
+$FLEET_BASE_DIRS
+EOF
+
+if [ "$fleet_failed" -eq 0 ] && [ "$fleet_record_left" -eq 0 ]; then
   rm -f "$FLEET_BASE_POINTER"
+else
+  echo "    [..] kept the fleet base directory pointer; it is the only record of where the surviving fleet settings are" >&2
+fi
+
+# A purge removes the operator's data too, and that includes a fleet
+# whose T3CODE_HOME was not the default. The default tree went at the
+# top of this script; a custom base dir is only known once the drop-in
+# has been read, so its data is removed here, after the ownership
+# cleanup has had its chance to take the operator's values back.
+if [ "${STRATUM_PURGE:-false}" = "true" ] \
+   && [ -n "${SERVICE_ENV_DIR:-}" ] \
+   && [ "$SERVICE_ENV_DIR" != "$HOME/.t3" ] \
+   && [ -d "$SERVICE_ENV_DIR" ]; then
+  rm -rf -- "$SERVICE_ENV_DIR"
+  echo "    [OK] purged the operator data in $SERVICE_ENV_DIR"
 fi
 
 # The runtime is gone and the fleet settings that belonged to it are

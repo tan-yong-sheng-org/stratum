@@ -119,6 +119,18 @@ func TestSettingsConvergeRefusesToTakeOverAnOperatorCredentialAndLeavesNoCopy(t 
 	if runErr == nil {
 		t.Fatalf("the converge took over a key holding the operator's credential: %s", out)
 	}
+	// The documented exit code for "the settings file holds a
+	// credential in a key stratum does not own" is 14. Asserting it
+	// exactly is what makes this the credential refusal: any nonzero
+	// exit would also pass if the converge had failed for some other
+	// reason, which is what the test could not tell apart before.
+	exitErr, ok := runErr.(*exec.ExitError)
+	if !ok {
+		t.Fatalf("the converge did not exit with a status: %v", runErr)
+	}
+	if got := exitErr.ExitCode(); got != 14 {
+		t.Fatalf("the converge exited %d, not the documented 14: %s", got, out)
+	}
 
 	// The refusal is the credential-copy refusal, not some other
 	// failure, and it names the key.
