@@ -36,7 +36,7 @@ func runKit(args []string) error {
 		}
 		return kitBudget(dir)
 	default:
-		return fmt.Errorf("unknown kit command %q", args[0])
+		return fmt.Errorf("unknown kit command %q (want status, sync or budget)", args[0])
 	}
 }
 
