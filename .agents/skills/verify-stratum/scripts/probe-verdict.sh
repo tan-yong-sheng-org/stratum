@@ -71,8 +71,17 @@ fi
 # from the marker alone. Reporting the trap as replaced here would turn
 # a slow but correct harness into a reported leak, which is exactly
 # what this check must never do.
+#
+# EXIT TRAP REMOVED is the exception, and it is kept. The child PRINTS
+# that line, so it is positive evidence: it was observed before the
+# kill, and the kill does not un-observe it. Overwriting it would drop
+# a real leak and leave the verdict saying the trap was not checked
+# while the LEAK line above reports that the trap was removed.
 if [ "$source_bound_hit" -eq 1 ]; then
-  trap_verdict='EXIT TRAP NOT CHECKED (the harness was killed at the source bound)'
+  case "$trap_verdict" in
+    'EXIT TRAP REMOVED') ;;
+    *) trap_verdict='EXIT TRAP NOT CHECKED (the harness was killed at the source bound)' ;;
+  esac
 fi
 
 printf '%s\n' "$trap_verdict"
@@ -252,9 +261,11 @@ fi
 # bound and its own markers, so its verdict stands on its own - but the
 # single-source check proved nothing, so the probe cannot call the
 # whole run clean either. That is an inconclusive result, not a pass.
+#
+# The reason was already printed above, next to the bound that caused
+# it, so this block only exits. Printing it a second time put the same
+# INCONCLUSIVE line on each stream twice.
 if [ "$source_inconclusive" -eq 1 ]; then
-  printf '\nINCONCLUSIVE: the source check was killed at its bound, so it proves nothing about leaks\n'
-  printf 'INCONCLUSIVE: the source check was killed at its bound, so it proves nothing about leaks\n' >&2
   exit 2
 fi
 

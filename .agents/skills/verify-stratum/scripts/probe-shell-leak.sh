@@ -55,7 +55,7 @@
 #     /tmp/old-harness.sh
 #
 # Environment:
-#   STRATUM_REPO   repo root (default: two levels above this script)
+#   STRATUM_REPO   repo root (default: four levels above the scripts directory)
 
 set -uo pipefail
 # Job control is off by default and switched ON only around the launch
@@ -273,9 +273,23 @@ if [ -e "$work/sourced2" ] && [ ! -e "$work/marker2" ]; then
     printf 'LEAK: sourcing the harness twice makes the shell hang at exit\n'
   fi
   resourced_leak=1
-elif [ "$resourced_status" -eq 0 ]; then
+elif [ "$resourced_status" -eq 0 ] && [ -e "$work/sourced2" ]; then
   # The child ran to completion on its own and its EXIT trap ran and
   # returned. Nothing to interpret.
+  #
+  # The `sourced2` marker is REQUIRED here, not just in the branch
+  # above. Without it, a child that exited 0 BEFORE the second source
+  # returned - so the second source never happened - would take this
+  # branch and report no leak. The exit status alone does not show
+  # that the second source ran.
+  resourced_leak=0
+elif [ "$resourced_status" -eq 0 ]; then
+  # The child exited 0 but the second source never returned, so the
+  # check did not observe what it set out to observe. That is not a
+  # leak and not a pass.
+  printf 'INCONCLUSIVE: the re-source check exited 0 without finishing the second source, so it proves nothing about recursion\n'
+  printf 'INCONCLUSIVE: the re-source check exited 0 without finishing the second source, so it proves nothing about recursion\n' >&2
+  resourced_inconclusive=1
   resourced_leak=0
 elif [ -e "$work/sourced2" ] && [ -e "$work/marker2" ]; then
   # Both sources finished and the EXIT trap ran and returned. The

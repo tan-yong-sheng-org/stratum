@@ -37,6 +37,10 @@ expect_stdout "$F" reapply "unchanged since last apply"
 rm -f "$MARKER_DIR/marker.txt"
 expect_exit "$F" apply-dry-run 0 -- "$STRATUM_BIN" apply "$FIXTURE" --dry-run
 expect_no_file "$F" apply-dry-run "$MARKER_DIR/marker.txt"
+# The dry run must actually PRINT the plan. Without this the check
+# above would pass for a dry run that printed nothing at all, which is
+# exactly the failure the operator would not notice.
+expect_stdout "$F" apply-dry-run "marker"
 
 # The dry run changed nothing on the host, and the lockfile still records
 # the component as applied, so a plain apply still skips it.

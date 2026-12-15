@@ -60,9 +60,6 @@ PROBE_DIR="$(cd "$(dirname "$PROBE")" && pwd)"
 CHILD="$PROBE_DIR/probe-child.sh"
 [ -f "$CHILD" ] || CHILD="$SCRIPT_DIR/probe-child.sh"
 
-# The repository root, so a mutated copy of the probe still builds the
-# CLI from THIS repository. Four levels up from scripts/: scripts ->
-# verify-stratum -> skills -> .agents -> the repository root.
 # The repository root. The skill lives at <repo>/.agents/skills/verify-stratum,
 # so the root is four levels up from the scripts directory.
 #
@@ -107,11 +104,25 @@ run_probe() {
   rp_probe="$2"
   rp_harness="$3"
   shift 3
+  # A BOUND, so a probe that hangs FAILS a case instead of blocking the
+  # suite forever.
+  #
+  # Without it the "the probe did not hang" checks could not fail: the
+  # suite would wait on the hang, and exit status 124 - the code
+  # `timeout` returns - was never reachable. A check that cannot fail
+  # is not evidence. `timeout` is used when it exists; where it does
+  # not, the bound is simply absent and those checks say nothing (the
+  # suite still runs, it just cannot make that claim).
+  rp_prefix=""
+  if command -v timeout >/dev/null 2>&1; then
+    rp_prefix="timeout ${PROBE_CASE_BOUND:-120}"
+  fi
   # STRATUM_REPO is passed explicitly because a mutated copy of the
   # probe lives outside the skill directory, and the probe would
   # otherwise resolve the repo root relative to ITS OWN location and
   # point the harness at a directory that is not this repository.
-  env STRATUM_REPO="$REPO_ROOT" "$@" bash "$rp_probe" "$rp_harness" > "$rp_out" 2> "$rp_out.err"
+  # shellcheck disable=SC2086
+  env STRATUM_REPO="$REPO_ROOT" "$@" $rp_prefix bash "$rp_probe" "$rp_harness" > "$rp_out" 2> "$rp_out.err"
   return $?
 }
 
@@ -151,6 +162,23 @@ require_working_harness() {
     printf 'verify-probe: proves nothing about the probe. The harness said:\n' >&2
     sed 's/^/  /' "$rwh_log" >&2
     exit 2
+  fi
+  # The preflight BUILT a CLI and left a scratch directory behind. The
+  # harness was run in `executed` mode, which deliberately keeps its
+  # fixture so env.sh stays usable - but nobody is going to use it, and
+  # every suite run would otherwise leak a binary and a directory under
+  # /tmp. The directory is removed here, through the same guarded
+  # pattern the harness's own cleanup uses: only a mktemp directory
+  # under TMPDIR, and never anything else.
+  rwh_env="$(tail -1 "$rwh_log")"
+  if [ -f "$rwh_env" ]; then
+    rwh_run_dir="$(sed -n 's/^export RUN_DIR=//p' "$rwh_env" | tail -1)"
+    # The value is shell-escaped by the harness, so it is read back by
+    # the shell that wrote it, not by a pattern match.
+    eval "rwh_run_dir=$rwh_run_dir"
+    case "${rwh_run_dir:-}" in
+      "${TMPDIR:-/tmp}"/stratum-verify-*) rm -rf -- "$rwh_run_dir" ;;
+    esac
   fi
 }
 

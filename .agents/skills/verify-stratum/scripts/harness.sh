@@ -18,7 +18,7 @@
 # fixture of the day. Proof artifacts are the only thing that survives.
 #
 # Environment:
-#   STRATUM_REPO   repo root (default: two levels above this script)
+#   STRATUM_REPO   repo root (default: four levels above the scripts directory)
 #   EVIDENCE_DIR   where proof artifacts go (default: $STRATUM_REPO/.pi/verify-evidence)
 
 # How this file was entered.
@@ -74,6 +74,12 @@ RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stratum-verify-$RUN_ID-XXXXXX")" || {
 }
 export RUN_DIR
 
+# Every scratch directory this shell has created, so re-sourcing the
+# harness does not strand the previous one. The cleanup trap reads the
+# LAST value of RUN_DIR, so a re-source would leave the first directory
+# on disk with nothing pointing at it. The list is what gets cleaned.
+VERIFY_HARNESS_RUN_DIRS="${VERIFY_HARNESS_RUN_DIRS:-} $RUN_DIR"
+
 # Each feature script sources this file and owns its fixture, so the scratch
 # directory is removed when that script exits: one run-all.sh pass leaves
 # nothing behind in /tmp. Executed directly (the hand-driving recipe in
@@ -81,9 +87,12 @@ export RUN_DIR
 # no trap is set. The pattern guard keeps the delete pointed at the mktemp
 # directory and nowhere else.
 cleanup() {
-  case "${RUN_DIR:-}" in
-    "${TMPDIR:-/tmp}"/stratum-verify-*) rm -rf -- "$RUN_DIR" ;;
-  esac
+  # Every directory this shell created, not just the last one.
+  for vd in ${VERIFY_HARNESS_RUN_DIRS:-}; do
+    case "$vd" in
+      "${TMPDIR:-/tmp}"/stratum-verify-*) rm -rf -- "$vd" ;;
+    esac
+  done
 }
 if [ "$VERIFY_HARNESS_MODE" != executed ]; then
   # The caller may already have an EXIT trap of its own. Remember it and
@@ -166,19 +175,20 @@ install = "install.sh"
 uninstall = "uninstall.sh"
 probe = "true"
 EOF
-cat > "$FIXTURE/components/marker/install.sh" <<'EOF'
+cat > "$FIXTURE/components/marker/install.sh" <<'EOF' || { harness_fail "cannot write the marker install script"; return 1 2>/dev/null || exit 1; }
 #!/usr/bin/env bash
 set -euo pipefail
 echo "marker installed" > "$STRATUM_MARKER_DIR/marker.txt"
 EOF
-cat > "$FIXTURE/components/marker/uninstall.sh" <<'EOF'
+cat > "$FIXTURE/components/marker/uninstall.sh" <<'EOF' || { harness_fail "cannot write the marker uninstall script"; return 1 2>/dev/null || exit 1; }
 #!/usr/bin/env bash
 set -euo pipefail
 rm -f "$STRATUM_MARKER_DIR/marker.txt"
 EOF
-chmod +x "$FIXTURE/components/marker/install.sh" "$FIXTURE/components/marker/uninstall.sh"
+chmod +x "$FIXTURE/components/marker/install.sh" "$FIXTURE/components/marker/uninstall.sh" \
+  || { harness_fail "cannot make the marker scripts executable"; return 1 2>/dev/null || exit 1; }
 
-cat > "$FIXTURE/config.toml" <<'EOF'
+cat > "$FIXTURE/config.toml" <<'EOF' || { harness_fail "cannot write the fixture config"; return 1 2>/dev/null || exit 1; }
 [kit]
 version = 1
 default_runtime = "bare"
@@ -192,7 +202,7 @@ components = ["marker"]
 
 [secrets]
 EOF
-echo '{}' > "$FIXTURE/auth.json"
+echo '{}' > "$FIXTURE/auth.json" || { harness_fail "cannot write the fixture auth file"; return 1 2>/dev/null || exit 1; }
 
 export STRATUM_MARKER_DIR="$MARKER_DIR"
 
@@ -212,19 +222,26 @@ fi
 # hand with or without a HOME prefix.
 export STRATUM_USER_HOME="$FIXTURE_HOME/.stratum/plugins"
 
-cat > "$RUN_DIR/env.sh" <<EOF
-# source this to reuse the fixture
-export STRATUM_REPO="$STRATUM_REPO"
-export RUN_DIR="$RUN_DIR"
-export EVIDENCE_DIR="$EVIDENCE_DIR"
-export STRATUM_BIN="$STRATUM_BIN"
-export FIXTURE="$FIXTURE"
-export FIXTURE_HOME="$FIXTURE_HOME"
-export STRATUM_USER_HOME="$STRATUM_USER_HOME"
-export MARKER_DIR="$MARKER_DIR"
-export STRATUM_MARKER_DIR="$MARKER_DIR"
-export RUN_ID="$RUN_ID"
-EOF
+# The values are shell-ESCAPED, not interpolated raw. A path with a
+# quote, a newline or a `$(...)` in it would otherwise produce a file
+# that is invalid shell, or worse, one that runs code when it is
+# sourced - and this file exists to be sourced.
+{
+  printf '# source this to reuse the fixture\n'
+  printf 'export STRATUM_REPO=%q\n' "$STRATUM_REPO"
+  printf 'export RUN_DIR=%q\n' "$RUN_DIR"
+  printf 'export EVIDENCE_DIR=%q\n' "$EVIDENCE_DIR"
+  printf 'export STRATUM_BIN=%q\n' "$STRATUM_BIN"
+  printf 'export FIXTURE=%q\n' "$FIXTURE"
+  printf 'export FIXTURE_HOME=%q\n' "$FIXTURE_HOME"
+  printf 'export STRATUM_USER_HOME=%q\n' "$STRATUM_USER_HOME"
+  printf 'export MARKER_DIR=%q\n' "$MARKER_DIR"
+  printf 'export STRATUM_MARKER_DIR=%q\n' "$MARKER_DIR"
+  printf 'export RUN_ID=%q\n' "$RUN_ID"
+} > "$RUN_DIR/env.sh" || {
+  harness_fail "cannot write $RUN_DIR/env.sh"
+  return 1 2>/dev/null || exit 1
+}
 
 printf 'fixture ready\n'
 printf '  repo      %s\n' "$STRATUM_REPO"

@@ -4,9 +4,12 @@
 # Usage: . probe-lib.sh   (sourced, never executed)
 #
 # The probe runs two check children. Each one has to be killable as a
-# GROUP, because a harness whose EXIT trap hangs leaves a grandchild
-# holding the output pipe open: killing only the direct child would
-# leave the grandchild alive and the probe would hang forever.
+# GROUP, because a harness whose EXIT trap hangs can leave a grandchild
+# running after the direct child dies: killing only the direct child
+# would leave that grandchild alive. Output is written to a FILE, not
+# to a pipe, so a live grandchild cannot block the probe on the output
+# stream - the reason for the group kill is REAPING an orphan, not
+# unblocking a read.
 #
 # This file holds the three pieces that make that safe:
 #

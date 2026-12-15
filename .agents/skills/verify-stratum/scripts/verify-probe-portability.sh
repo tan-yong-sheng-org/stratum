@@ -71,13 +71,15 @@ SHIM
 chmod +x "$mktemp_shim/mktemp"
 
 # The stray files the empty scratch dir would have produced. They are
-# recorded BEFORE the run, so a file that already existed is not
-# blamed on the suite.
+# detected by MODIFICATION TIME, not by existence: a file that already
+# existed before the run and was NOT written during it is not the
+# suite's doing, but a file that existed and WAS overwritten is. An
+# existence check would exempt both.
 stray_paths="/clean.out /hang.out /forkbin /probe.out /clean.out.err"
-stray_before=""
-for p in $stray_paths; do
-  [ -e "$p" ] && stray_before="$stray_before $p"
-done
+# The stamp is created just before the run, so anything modified after
+# it was touched by the run.
+stray_stamp="$WORK/stray-stamp"
+: > "$stray_stamp"
 
 run_suite_with_shim "$mktemp_shim" "$WORK/mktemp-fail.out"
 status=$?
@@ -92,13 +94,16 @@ check_no_grep 'a failed mktemp reports no passing cases' 'passed' \
 
 # No new file may appear at the filesystem root. This is the actual
 # harm of the unguarded assignment, so it is checked directly.
+#
+# A file counts as written by this run when it is NEWER than the stamp.
+# A file that already existed and was not touched does not count; a
+# file that already existed and WAS overwritten does.
 stray_new=""
 for p in $stray_paths; do
   [ -e "$p" ] || continue
-  case " $stray_before " in
-    *" $p "*) ;;
-    *) stray_new="$stray_new $p" ;;
-  esac
+  if [ "$p" -nt "$stray_stamp" ]; then
+    stray_new="$stray_new $p"
+  fi
 done
 check 'a failed mktemp writes nothing at the filesystem root' \
   "$([ -z "$stray_new" ] && echo 0 || echo 1)" \
@@ -120,11 +125,16 @@ cat > "$sed_shim/sed" <<SHIM
 #!/bin/sh
 # A sed that behaves like BSD sed: -i REQUIRES a suffix argument, so a
 # bare -i is an error and the file is left alone.
+#
+# The check covers the CLUSTER form too: BSD sed treats "-Ei" as
+# -E plus -i, so "-Ei" is just as GNU-only as "-i" alone.
 for a in "\$@"; do
-  if [ "\$a" = "-i" ]; then
-    echo "sed: -i requires an extension" >&2
-    exit 1
-  fi
+  case "\$a" in
+    -[a-zA-Z]*i)
+      echo "sed: -i requires an extension" >&2
+      exit 1
+      ;;
+  esac
 done
 exec "$REAL_SED" "\$@"
 SHIM
@@ -144,8 +154,8 @@ check_grep 'the suite reports no failures under a BSD sed' \
 # NAMES the GNU-only form is the rule being written down, not the rule
 # being broken.
 check_no_grep 'the suite does not use the GNU-only sed -i' \
-  '^[^#]*sed +-i([^.]|$)' "$SUITE" \
-  "found a bare 'sed -i' in a command line of $SUITE"
+  '^[^#]*sed +-[a-zA-Z]*i([^.]|$)' "$SUITE" \
+  "found a GNU-only 'sed -i' in a command line of $SUITE"
 
 # ---------------------------------------------------------------------------
 # Case P3: a strict BRE grep must not break the suite.

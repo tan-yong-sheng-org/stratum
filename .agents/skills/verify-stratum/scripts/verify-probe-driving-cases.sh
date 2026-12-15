@@ -34,8 +34,20 @@ check_no_grep 'a clean run reports no anomaly' 'ANOMALY' \
 # Case 2: a leaking harness must be reported as a leak, with exit 1.
 # ---------------------------------------------------------------------------
 printf '\n=== leaking harness is a leak\n'
+# The clobber fixture has to leak in ONE way, so the case proves the
+# detection it claims to prove. It used to both replace the caller's
+# EXIT trap and export a variable, so `LEAK DETECTED` would still be
+# printed if the EXIT-trap detection broke and the export check
+# caught it. Only the trap stays; the variable export is removed, and
+# the verdict line is asserted so the case proves trap detection
+# specifically.
+#
+# The fixture's own header names what it does, and it exports
+# STRATUM_USER_HOME because the harness under test reads it.
 cat > "$WORK/clobber.sh" <<'EOF'
 #!/usr/bin/env bash
+# Clobbers the caller's EXIT trap. That is the ONLY leak this fixture
+# performs.
 trap "echo CLOBBERED" EXIT
 export STRATUM_USER_HOME=/tmp/nonexistent-plugin-home
 EOF
@@ -44,6 +56,11 @@ status=$?
 check 'clobbering harness exits 1' "$([ "$status" -eq 1 ] && echo 0 || echo 1)" "exit status was $status"
 check_grep 'clobbering harness is reported as a leak' '^LEAK DETECTED: sourcing the harness changed the caller shell$' \
   "$WORK/clobber.out" "output was: $(tail -3 "$WORK/clobber.out")"
+# The trap removal must be named in the verdict, not merely implied by
+# the exit code. Without this the case would still pass if the leak was
+# detected by some other mechanism.
+check_grep 'the leak is named as the replaced EXIT trap' 'EXIT TRAP REPLACED' \
+  "$WORK/clobber.out" "output was: $(tail -5 "$WORK/clobber.out")"
 
 # ---------------------------------------------------------------------------
 # Case 3: the probe must not need `setsid`.

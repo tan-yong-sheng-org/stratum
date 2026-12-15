@@ -39,7 +39,25 @@ expect_exit "$F" reset 0 -- "$STRATUM_BIN" plugin reset "$FIXTURE" origins/local
 expect_no_file "$F" reset "$FIXTURE_HOME/.stratum/plugins/origins/local/origin.sh"
 
 # kit status compares the installed kit with its source.
+#
+# The source and the installed kit must be DIFFERENT directories, or the
+# comparison is the fixture against itself and "in sync" would be
+# printed even if the kit were broken. So the installed kit is a copy of
+# the fixture's plugin tree, and the source stays the fixture.
+KIT_INSTALLED="$RUN_DIR/kit-installed"
+mkdir -p "$KIT_INSTALLED"
+cp -R "$FIXTURE/origins" "$FIXTURE/components" "$FIXTURE/clients" "$FIXTURE/schema" "$KIT_INSTALLED/"
+export STRATUM_KIT_DIR="$KIT_INSTALLED"
+
 expect_exit "$F" kit-status 0 -- "$STRATUM_BIN" kit status "$FIXTURE"
 expect_stdout "$F" kit-status "in sync"
+
+# The control: with the comparison genuinely between two trees, an edit
+# in the INSTALLED kit must be reported. If the check compared the
+# fixture with itself, this would still say "in sync" and the line
+# above would prove nothing.
+printf '\n# kit drift\n' >> "$KIT_INSTALLED/origins/local/origin.sh"
+expect_exit "$F" kit-status-drift 0 -- "$STRATUM_BIN" kit status "$FIXTURE"
+expect_no_stdout "$F" kit-status-drift "in sync"
 
 summary "$F"

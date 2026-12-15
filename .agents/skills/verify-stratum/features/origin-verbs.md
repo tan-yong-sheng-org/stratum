@@ -21,8 +21,12 @@ must never look like a "no".
 
 ## How to get to it (user POV)
 
-The user does not run these directly; the kit does, on every apply. They
-are driven here the same way the kit drives them:
+The user does not run these directly; the kit does, during an apply.
+It invokes the verb each operation actually needs - `exists` to check a
+machine, `exec` to run a command, `push` to copy files, `list` to read
+a fleet - rather than every verb on every apply. The verbs that no
+operation needs (`info`, and `pull` where the origin has one) are
+driven here directly, because that is the only coverage they get.
 
 - `bash config/origins/local/origin.sh exists <machine>`
 - `bash config/origins/local/origin.sh list <machine>`
@@ -61,6 +65,10 @@ Recipe (`scripts/verify-origin-verbs.sh`):
 
 - The verb is the first argument; the machine name comes next and is
   accepted and ignored for the local origin.
-- `exec` needs the `--` separator: `exec <name> -- <argv...>`.
+- `exec` accepts a `--` separator: `exec <name> -- <argv...>`. It is
+  optional here - `config/origins/local/origin.sh` shifts it off when
+  present and runs the rest either way - but always passing it keeps a
+  command whose first word is `--` unambiguous, and it is what the kit
+  sends.
 - The exit codes are the contract. `create` and `delete` fail with `2`,
   not `1`: `1` means "no" and is reserved for the `exists` verb.

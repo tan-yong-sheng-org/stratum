@@ -100,6 +100,23 @@ expect_stdout() {
   return 0
 }
 
+# expect_no_stdout <feature-id> <step> <pattern> - the last run's stdout must
+# NOT match. Used for the control half of a pair: an assertion that
+# something is reported needs a matching assertion that the opposite is
+# not reported in a case where it should not be.
+expect_no_stdout() {
+  local feature="$1" step="$2" pattern="$3"
+  local dir; dir="$(step_dir "$feature")"
+  if [ ! -f "$dir/$step.stdout" ]; then
+    bad "$feature" "$step" "$step.stdout was never written"
+  elif grep -Eq -- "$pattern" "$dir/$step.stdout"; then
+    bad "$feature" "$step" "stdout matches /$pattern/, and it should not"
+  else
+    ok "$feature" "$step" "stdout does not match /$pattern/"
+  fi
+  return 0
+}
+
 # expect_stderr <feature-id> <step> <pattern>
 expect_stderr() {
   local feature="$1" step="$2" pattern="$3"

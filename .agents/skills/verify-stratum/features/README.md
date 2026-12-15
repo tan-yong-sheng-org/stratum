@@ -28,10 +28,13 @@ to rewrite.
 - The fixture fleet config has one machine (`testbox`) on the `local`
   origin, with one component (`marker`) whose install script writes a
   file. The file is the observable side effect.
-- `HOME` is redirected to the run's scratch dir, so `~/.stratum` on the
-  operator's machine is never read or written. The user plugin home
-  (`STRATUM_USER_HOME`) is redirected to the fixture too, so `plugin
-  eject` and `plugin reset` cannot touch the operator's real plugins.
+- `HOME` is redirected to the run's scratch dir when a FEATURE SCRIPT runs
+  the harness, so `~/.stratum` on the operator's machine is never read or
+  written. A harness sourced by hand leaves `HOME` alone, because the hand
+  driver is its own shell - prefix each command with
+  `HOME="$FIXTURE_HOME"` there. The user plugin home (`STRATUM_USER_HOME`)
+  is redirected to the fixture in both cases, so `plugin eject` and
+  `plugin reset` cannot touch the operator's real plugins.
 - Every run starts from a fresh fixture. Nothing carries over between
   runs.
 - Never drive an instance that this run did not start.
