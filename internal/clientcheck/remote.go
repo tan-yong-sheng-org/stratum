@@ -1,6 +1,8 @@
 package clientcheck
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -56,19 +58,23 @@ func RemoteFindings(c *config.ClientPlugin, run Runner) ([]Finding, error) {
 		}
 		return findings, nil
 	}
-	script, marks := remoteScript(runnable)
+	script, starts, ends := remoteScript(runnable)
 	out, _, err := run(script)
 	if err != nil {
 		return nil, err
 	}
-	sections := splitRemoteOutput(out, marks)
-	byID := map[string]string{}
-	for i, p := range runnable {
-		byID[p.ID] = sections[i]
-	}
+	sections := splitRemoteOutput(out, starts, ends)
+	// Sections are matched to checks by position, not by ID: a config
+	// with duplicate IDs still gets each check's own result.
 	findings := make([]Finding, 0, len(checks))
+	ri := 0
 	for _, p := range checks {
-		findings = append(findings, remoteFinding(p, byID[p.ID]))
+		if (p.Kind == "binary" || p.Kind == "min_version") && !validCommandName(p.Bin) {
+			findings = append(findings, remoteFinding(p, ""))
+			continue
+		}
+		findings = append(findings, remoteFinding(p, sections[ri]))
+		ri++
 	}
 	return findings, nil
 }
@@ -92,60 +98,97 @@ func remoteChecks(c *config.ClientPlugin) []config.ClientPreflight {
 // locations the profile does not.
 const RemotePathExport = `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH"; `
 
+// remoteNonce is a random token per batch. The markers carry it, so a
+// check's own output cannot contain a marker-shaped line that passes
+// for the wrapper's record.
+func remoteNonce() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
 // remoteMarker names one check's section in the batch's output. The
 // start and end markers are distinct strings, so the sections can be
 // told apart, and the end marker carries the check's exit code.
-func remoteMarker(i int, end bool) string {
+func remoteMarker(nonce string, i int, end bool) string {
 	if end {
-		return fmt.Sprintf("__stratum_check_%d_end__ rc=", i)
+		return fmt.Sprintf("__stratum_%s_check_%d_end__ rc=", nonce, i)
 	}
-	return fmt.Sprintf("__stratum_check_%d_start__", i)
+	return fmt.Sprintf("__stratum_%s_check_%d_start__", nonce, i)
+}
+
+// remoteCheckOutputCap is how much of one check's output the batch keeps
+// on the target, as a tail. Every check is bounded before its markers
+// are printed, so a noisy check cannot push an earlier check's markers
+// past the caller's combined capture limit.
+func remoteCheckOutputCap(checks int) int {
+	const budget = 48 * 1024
+	const markerOverhead = 128
+	if checks < 1 {
+		checks = 1
+	}
+	c := budget/checks - markerOverhead
+	if c > 4096 {
+		c = 4096
+	}
+	if c < probeDetailBytes+64 {
+		c = probeDetailBytes + 64
+	}
+	return c
 }
 
 // remoteScript builds the one command that runs every remote check.
 //
-// Each check is bracketed by its own markers, so its output and exit
-// code can be told apart from the others'. Every check runs under
-// `timeout`, so a probe that hangs on the target is reported as a
-// failure instead of holding the link or the doctor open.
-func remoteScript(checks []config.ClientPreflight) (string, []string) {
+// Each check's output is piped through `tail -c` on the target and then
+// bracketed by its own markers, so its tail and exit code can be told
+// apart from the others'. Every check runs under `timeout`, so a probe
+// that hangs on the target is reported as a failure instead of holding
+// the link or the doctor open.
+func remoteScript(checks []config.ClientPreflight) (string, []string, []string) {
 	var b strings.Builder
-	marks := make([]string, len(checks))
+	nonce := remoteNonce()
+	starts := make([]string, len(checks))
+	ends := make([]string, len(checks))
+	perCheck := remoteCheckOutputCap(len(checks))
 	for i, p := range checks {
-		marks[i] = remoteMarker(i, false)
-		fmt.Fprintf(&b, "printf '%%s\\n' %s\n", shellQuote(marks[i]))
-		b.WriteString(remoteSnippet(p))
-		fmt.Fprintf(&b, "printf '%%s%%d\\n' %s \"$rc\"\n", shellQuote(remoteMarker(i, true)))
+		starts[i] = remoteMarker(nonce, i, false)
+		ends[i] = remoteMarker(nonce, i, true)
+		fmt.Fprintf(&b, "printf '%%s\\n' %s\n", shellQuote(starts[i]))
+		fmt.Fprintf(&b, "{ %s; } 2>&1 | tail -c %d\n", remoteSnippet(p), perCheck)
+		b.WriteString("rc=${PIPESTATUS[0]}\n")
+		fmt.Fprintf(&b, "printf '\\n%%s%%s\\n' %s \"$rc\"\n", shellQuote(ends[i]))
 	}
-	return b.String(), marks
+	return b.String(), starts, ends
 }
 
-// remoteSnippet is the shell body that runs one check and leaves its
-// exit code in $rc.
+// remoteSnippet is the shell body that runs one check; its exit status
+// is the check's answer.
 func remoteSnippet(p config.ClientPreflight) string {
 	switch p.Kind {
 	case "probe":
-		return fmt.Sprintf("timeout -k 5 %d bash -c %s; rc=$?\n",
+		return fmt.Sprintf("timeout -k 5 %d bash -c %s",
 			remoteProbeSeconds(), shellQuote(p.Command))
 	case "binary":
 		if !validCommandName(p.Bin) {
 			// A bin that is not a bare command name never reaches the
 			// shell: the check is refused, not run.
-			return "rc=1\n"
+			return "exit 1"
 		}
-		return fmt.Sprintf("command -v %s; rc=$?\n", shellQuote(p.Bin))
+		return fmt.Sprintf("command -v %s", shellQuote(p.Bin))
 	case "min_version":
 		if !validCommandName(p.Bin) {
-			return "rc=1\n"
+			return "exit 1"
 		}
 		bin := shellQuote(p.Bin)
 		return fmt.Sprintf(
 			"if command -v %s >/dev/null 2>&1; then "+
-				"timeout -k 5 %d %s --version; rc=$?; "+
-				"else printf '%%s\\n' %s; rc=127; fi\n",
+				"timeout -k 5 %d %s --version; "+
+				"else printf '%%s\\n' %s; exit 127; fi",
 			bin, remoteProbeSeconds(), bin, shellQuote(remoteMissingMarker))
 	default:
-		return "rc=1\n"
+		return "exit 1"
 	}
 }
 
@@ -158,14 +201,15 @@ const remoteMissingMarker = "__stratum_remote_missing__"
 // splitRemoteOutput splits a batch's output into one section per check.
 // A check whose end marker is missing did not finish: it gets an empty
 // section and the code -1, so it is reported as not answered rather than
-// as passed.
-func splitRemoteOutput(out string, marks []string) []string {
-	sections := make([]string, len(marks))
+// as passed. The end marker is searched from the end of the output, so
+// the wrapper's own final record is the one that counts.
+func splitRemoteOutput(out string, starts, ends []string) []string {
+	sections := make([]string, len(starts))
 	lines := strings.Split(out, "\n")
-	for i := range marks {
+	for i := range starts {
 		start := -1
 		for j, l := range lines {
-			if strings.TrimSpace(l) == marks[i] {
+			if strings.TrimRight(l, "\r") == starts[i] {
 				start = j
 				break
 			}
@@ -173,17 +217,23 @@ func splitRemoteOutput(out string, marks []string) []string {
 		if start < 0 {
 			continue
 		}
-		var body []string
+		end := -1
 		rc := -1
-		for j := start + 1; j < len(lines); j++ {
-			l := strings.TrimSpace(lines[j])
-			if strings.HasPrefix(l, remoteMarker(i, true)) {
-				rc = remoteRC(strings.TrimSpace(strings.TrimPrefix(l, remoteMarker(i, true))))
+		for j := len(lines) - 1; j > start; j-- {
+			l := strings.TrimRight(lines[j], "\r")
+			if !strings.HasPrefix(l, ends[i]) {
+				continue
+			}
+			if code := remoteRC(strings.TrimPrefix(l, ends[i])); code >= 0 {
+				end = j
+				rc = code
 				break
 			}
-			body = append(body, lines[j])
 		}
-		sections[i] = fmt.Sprintf("%d\n%s", rc, strings.Join(body, "\n"))
+		if end < 0 {
+			continue
+		}
+		sections[i] = fmt.Sprintf("%d\n%s", rc, strings.Join(lines[start+1:end], "\n"))
 	}
 	return sections
 }

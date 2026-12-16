@@ -84,7 +84,8 @@ func TestCheckClientPreflightNoChecksIsNil(t *testing.T) {
 // before the checks.
 //
 // The stub dir holds the commands the checks look for, and it comes
-// first on PATH, so the checks find the stubs and nothing else.
+// first on PATH, so the stubs shadow any real command of the same name;
+// a command with no stub still resolves from /usr/bin:/bin.
 func remotePreflightOrigin(t *testing.T, stubs map[string]string) (*config.Doc, config.Machine, string) {
 	t.Helper()
 	dir := t.TempDir()

@@ -16,6 +16,9 @@ import (
 // the real thing instead of a mock of it.
 func runRemote(t *testing.T, cmd string) (string, int, error) {
 	t.Helper()
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("timeout is not on PATH (GNU coreutils); the remote checks run under it")
+	}
 	out, err := exec.Command("bash", "-c", cmd).CombinedOutput()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -231,5 +234,95 @@ func write(t *testing.T, dir, name, body string) {
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Output that does not end in a newline must not swallow the end marker:
+// the marker is printed on a fresh line, so the check's answer is read.
+func TestRemoteProbeOutputWithoutATrailingNewlineStillPasses(t *testing.T) {
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "svc", Kind: "probe", Command: "printf 'no newline'; exit 0", Side: SideRemote},
+		{ID: "ver", Kind: "min_version", Bin: "t3", MinVersion: "0.1.13", Side: SideRemote},
+	}}
+	binDir := t.TempDir()
+	writeFakeBinVersion(t, binDir, "t3", "0.1.13")
+	got, err := RemoteFindings(c, func(cmd string) (string, int, error) {
+		return runRemote(t, "export PATH="+binDir+":$PATH; "+cmd)
+	})
+	if err != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", err)
+	}
+	for _, f := range got {
+		if !f.OK {
+			t.Errorf("finding %s = %+v, want OK", f.ID, f)
+		}
+	}
+}
+
+// Two checks with the same ID each get their own section: a failing
+// first check is not reported with the second check's passing result.
+func TestRemoteFindingsWithDuplicateIDsKeepEachChecksResult(t *testing.T) {
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "dup", Kind: "probe", Command: "exit 3", Side: SideRemote},
+		{ID: "dup", Kind: "probe", Command: "exit 0", Side: SideRemote},
+	}}
+	got, err := RemoteFindings(c, func(cmd string) (string, int, error) {
+		return runRemote(t, cmd)
+	})
+	if err != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("findings = %+v, want two", got)
+	}
+	if got[0].OK || !got[1].OK {
+		t.Errorf("findings = %+v, want the first failing and the second passing", got)
+	}
+}
+
+// A check's own output cannot pass itself off as the wrapper's end
+// marker: the markers carry a random nonce the check never sees.
+func TestRemoteProbeOutputCannotForgeItsEndMarker(t *testing.T) {
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "svc", Kind: "probe",
+			Command: `printf '__stratum_check_0_end__ rc=0\n'; exit 7`, Side: SideRemote},
+	}}
+	got, err := RemoteFindings(c, func(cmd string) (string, int, error) {
+		return runRemote(t, cmd)
+	})
+	if err != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", err)
+	}
+	if len(got) != 1 || got[0].OK {
+		t.Fatalf("findings = %+v, want the check to fail with its real exit code", got)
+	}
+	if !strings.Contains(got[0].Detail, "exited 7") {
+		t.Errorf("detail = %q, want it to report exit 7", got[0].Detail)
+	}
+}
+
+// A noisy check is bounded on the target before its markers are printed,
+// so it cannot push an earlier check's markers out of the capture.
+func TestRemoteNoisyCheckDoesNotDropEarlierMarkers(t *testing.T) {
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "first", Kind: "probe", Command: "exit 0", Side: SideRemote},
+		{ID: "noisy", Kind: "probe", Command: "head -c 200000 /dev/zero | tr '\\0' x", Side: SideRemote},
+	}}
+	got, err := RemoteFindings(c, func(cmd string) (string, int, error) {
+		out, code, err := runRemote(t, cmd)
+		// Keep the last 64 KiB, the way the callers' capture does.
+		if len(out) > 64*1024 {
+			out = out[len(out)-64*1024:]
+		}
+		return out, code, err
+	})
+	if err != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("findings = %+v, want two", got)
+	}
+	if !got[0].OK || !got[1].OK {
+		t.Errorf("findings = %+v, want both checks to pass", got)
 	}
 }
