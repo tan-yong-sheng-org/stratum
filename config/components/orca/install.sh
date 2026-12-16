@@ -64,9 +64,11 @@ case "$(uname -m)" in
 esac
 
 # Resolve "latest" to a concrete version, so the pin can be keyed to it.
+# The `|| true` keeps a failing curl or an empty grep from ending the
+# script inside the assignment; the explicit fail below reports it.
 if [ "$version" = "latest" ]; then
   tag="$(curl -fsSL https://api.github.com/repos/stablyai/orca/releases/latest \
-    | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+    | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
   [ -n "$tag" ] || fail "could not resolve the latest Orca release"
   version="${tag#v}"
 fi
@@ -94,7 +96,10 @@ echo "    [..] downloading Orca AppImage from $url"
 mkdir -p "$HOME/.local/bin"
 # A predictable temp path lets another user on the host swap the file
 # between the download and the move. mktemp makes the name unique.
-tmpfile=$(mktemp "${TMPDIR:-/tmp}/stratum-orca-ide.XXXXXX.AppImage")
+# The temp file is created in the destination directory so the final
+# mv is a rename on the same filesystem, never a copy that could be
+# interrupted halfway over the installed binary.
+tmpfile=$(mktemp "$HOME/.local/bin/.stratum-orca-ide.XXXXXX")
 trap 'rm -f "$tmpfile"' EXIT
 
 curl -fsSL "$url" -o "$tmpfile" || fail "could not download the Orca AppImage from $url"
@@ -113,9 +118,10 @@ trap - EXIT
 echo "    [OK] orca-ide installed to ~/.local/bin/orca-ide"
 
 # Check linger: the systemd user service stops at logout without it.
-if loginctl show-user "$USER" 2>/dev/null | grep -q "Linger=no"; then
+user="${USER:-$(id -un 2>/dev/null || true)}"
+if [ -n "$user" ] && loginctl show-user "$user" 2>/dev/null | grep -q "Linger=no"; then
   echo "    [WARN] loginctl enable-linger is not set; the Orca service will stop at logout" >&2
-  echo "    [WARN] run: sudo loginctl enable-linger $USER" >&2
+  echo "    [WARN] run: sudo loginctl enable-linger $user" >&2
 fi
 
 # Install the systemd user service when requested.

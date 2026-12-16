@@ -39,6 +39,13 @@ install_version = "1.4.308"
 
 # The systemd user unit this component owns. The kit wires the machine's
 # environment into it and restarts it when the values change.
+#
+# The unit is declared statically: the kit cannot see the `service`
+# setting below. A machine with service = false has no unit, so it must
+# not opt into `systemd_env` for this component. If it does, the kit
+# writes a drop-in for a unit that does not exist and restarts nothing
+# (its load state is not-found), so the apply reports nothing to
+# restart rather than failing.
 service_unit = "orca-serve.service"
 
 # Config keys an operator may override per machine. These are exactly

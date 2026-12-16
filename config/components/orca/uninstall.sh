@@ -4,14 +4,30 @@
 # Removes the systemd user service (if installed) and the orca-ide binary.
 set -euo pipefail
 
-if command -v orca-ide >/dev/null 2>&1; then
+bin="$HOME/.local/bin/orca-ide"
+unit="orca-serve.service"
+
+if [ -x "$bin" ]; then
   echo "    [..] stopping Orca service"
-  orca-ide serve service stop 2>/dev/null || true
-  orca-ide serve service uninstall 2>/dev/null || true
+  "$bin" serve service stop >/dev/null 2>&1 || true
+
+  # The service is optional (service = false), so an absent unit is not
+  # a failure. Ask systemd (or the unit file) whether it exists: if it
+  # does, a failed uninstall must stop the teardown before the binary
+  # is removed, otherwise the unit stays registered and points at a
+  # deleted executable.
+  load_state="$(systemctl --user show --property=LoadState --value "$unit" 2>/dev/null || true)"
+  unit_file="$HOME/.config/systemd/user/$unit"
+  if [ "$load_state" = "not-found" ] || { [ -z "$load_state" ] && [ ! -f "$unit_file" ]; }; then
+    echo "    [SKIP] $unit is not installed"
+  elif ! "$bin" serve service uninstall >/dev/null 2>&1; then
+    echo "    [FAIL] could not uninstall $unit; the binary was left in place" >&2
+    exit 1
+  fi
 fi
 
-if [ -f "$HOME/.local/bin/orca-ide" ]; then
-  rm -f "$HOME/.local/bin/orca-ide"
+if [ -f "$bin" ]; then
+  rm -f "$bin"
   echo "    [OK] removed ~/.local/bin/orca-ide"
 else
   echo "    [SKIP] orca-ide not found in ~/.local/bin"

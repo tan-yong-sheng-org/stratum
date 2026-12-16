@@ -40,9 +40,11 @@ case "$(uname -m)" in
 esac
 
 # Resolve "latest" to a concrete version, so the pin can be keyed to it.
+# The `|| true` keeps a failing curl or an empty grep from ending the
+# script inside the assignment; the explicit fail below reports it.
 if [ "$version" = "latest" ]; then
   tag="$(curl -fsSL https://api.github.com/repos/stablyai/orca/releases/latest \
-    | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+    | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
   [ -n "$tag" ] || fail "could not resolve the latest Orca release"
   version="${tag#v}"
 fi
@@ -63,13 +65,30 @@ esac
 
 url="https://github.com/stablyai/orca/releases/download/v${version}/${asset}"
 
+installed="$HOME/.local/bin/orca-ide"
+
+# If the installed binary already hashes to the pinned digest, the
+# update has nothing to do. Re-downloading and restarting anyway would
+# drop the live terminals and agent sessions the service keeps alive.
+if [ -f "$installed" ]; then
+  have="$( { sha256sum "$installed" 2>/dev/null || shasum -a 256 "$installed" 2>/dev/null; } | cut -d' ' -f1 || true)"
+  if [ "$have" = "$expected_sha256" ]; then
+    echo "    [OK] orca-ide already matches the pinned $version build; nothing to update"
+    exit 0
+  fi
+fi
+
 echo "    [..] downloading Orca AppImage from $url"
-tmpfile=$(mktemp "${TMPDIR:-/tmp}/stratum-orca-ide.XXXXXX.AppImage")
+mkdir -p "$HOME/.local/bin"
+# The temp file is created in the destination directory so the final
+# mv is a rename on the same filesystem, never a copy that could be
+# interrupted halfway over the installed binary.
+tmpfile=$(mktemp "$HOME/.local/bin/.stratum-orca-ide.XXXXXX")
 trap 'rm -f "$tmpfile"' EXIT
 
 curl -fsSL "$url" -o "$tmpfile" || fail "could not download the Orca AppImage from $url"
 
-got="$( { sha256sum "$tmpfile" 2>/dev/null || shasum -a 256 "$tmpfile" 2>/dev/null; } | cut -d' ' -f1)"
+got="$( { sha256sum "$tmpfile" 2>/dev/null || shasum -a 256 "$tmpfile" 2>/dev/null; } | cut -d' ' -f1 || true)"
 if [ "$got" != "$expected_sha256" ]; then
   echo "    [FAIL] $asset digest $got != pinned $expected_sha256" >&2
   echo "    [FAIL] The upstream asset changed; review it and update the pin deliberately" >&2
@@ -77,17 +96,29 @@ if [ "$got" != "$expected_sha256" ]; then
 fi
 
 chmod +x "$tmpfile"
-mv "$tmpfile" "$HOME/.local/bin/orca-ide"
+mv -f "$tmpfile" "$installed"
 trap - EXIT
 
 echo "    [OK] orca-ide updated"
 
 # Restart the service if it is running. The unit is named orca-serve,
 # not orca-ide: the installer creates orca-serve.service.
-if systemctl --user is-active "$ORCA_SERVICE_UNIT" >/dev/null 2>&1; then
-  echo "    [..] restarting Orca service"
-  systemctl --user restart "$ORCA_SERVICE_UNIT"
-  echo "    [OK] Orca service restarted"
-else
-  echo "    [..] Orca service is not running; nothing to restart"
-fi
+#
+# A failed systemctl call (no user bus, for example) is NOT "not
+# running": it means the running service cannot be checked, so the
+# update says so instead of succeeding while the old binary is still
+# in use.
+state="$(systemctl --user is-active "$ORCA_SERVICE_UNIT" 2>/dev/null || true)"
+case "$state" in
+  active|activating|reloading)
+    echo "    [..] restarting Orca service"
+    systemctl --user restart "$ORCA_SERVICE_UNIT" || fail "could not restart $ORCA_SERVICE_UNIT; the running service still uses the old binary"
+    echo "    [OK] Orca service restarted"
+    ;;
+  inactive|deactivating|unknown)
+    echo "    [..] Orca service is not running; nothing to restart"
+    ;;
+  *)
+    fail "could not determine the state of $ORCA_SERVICE_UNIT (systemctl is-active answered: ${state:-nothing}); the running service may still use the old binary"
+    ;;
+esac

@@ -23,7 +23,7 @@ func orcaDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); err != nil {
-		t.Skipf("the orca component is not present: %v", err)
+		t.Fatalf("the orca component is not present: %v", err)
 	}
 	return dir
 }
@@ -87,8 +87,8 @@ func TestOrcaDownloadsAreDigestPinned(t *testing.T) {
 			if strings.Contains(text, "mktemp /tmp/orca-ide-") {
 				t.Errorf("%s writes to a predictable temp path", script)
 			}
-			if !strings.Contains(text, "mktemp \"${TMPDIR:-/tmp}/stratum-orca-ide.") {
-				t.Errorf("%s does not use a unique temp path", script)
+			if !strings.Contains(text, `mktemp "$HOME/.local/bin/.stratum-orca-ide.`) {
+				t.Errorf("%s does not use a unique temp path in the destination directory", script)
 			}
 		})
 	}
@@ -120,45 +120,69 @@ func TestOrcaDigestPinMatchesTheKnownAsset(t *testing.T) {
 
 // The scripts must not leave the downloaded executable behind on any
 // exit path, and the installed binary must be replaced only after the
-// digest has been checked.
+// digest has been checked. Both install.sh and update.sh download and
+// replace the executable, so both are driven here.
 func TestOrcaInstallRefusesAnUnpinnedAsset(t *testing.T) {
 	dir := orcaDir(t)
-	// A stand-in for curl that serves a file whose digest is not the
-	// pinned one. The install must fail and must not install it.
-	//
-	// The release-API call still has to answer, because the script
-	// resolves "latest" to a concrete version before it looks up the
-	// pin. The stand-in answers that one and serves the wrong bytes for
-	// the asset.
-	fake := t.TempDir()
-	bin := filepath.Join(fake, "curl")
-	script := `#!/usr/bin/env bash
+	for _, scriptName := range []string{"install.sh", "update.sh"} {
+		t.Run(scriptName, func(t *testing.T) {
+			// A stand-in for curl that serves a file whose digest is not the
+			// pinned one. It writes the bytes to the -o target, the way the
+			// real curl does, so the digest check runs on the stated bytes.
+			//
+			// The release-API call still has to answer, because the script
+			// resolves "latest" to a concrete version before it looks up the
+			// pin. The stand-in answers that one and serves the wrong bytes for
+			// the asset.
+			fake := t.TempDir()
+			writeExec(t, filepath.Join(fake, "uname"), "#!/usr/bin/env bash\necho x86_64\n")
+			curl := filepath.Join(fake, "curl")
+			script := `#!/usr/bin/env bash
 case "$*" in
-  *api.github.com*) printf '{"tag_name": "v1.4.308"}' ;;
-  *) printf 'not the pinned bytes' ;;
+  *api.github.com*) printf '{"tag_name": "v1.4.308"}'; exit 0 ;;
 esac
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"; fi
+  prev="$a"
+done
+if [ -n "$out" ]; then printf 'not the pinned bytes' > "$out"; else printf 'not the pinned bytes'; fi
 `
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+			writeExec(t, curl, script)
 
-	home := t.TempDir()
-	cmd := exec.Command("bash", filepath.Join(dir, "install.sh"))
-	cmd.Env = []string{
-		"HOME=" + home,
-		"PATH=" + fake + ":" + os.Getenv("PATH"),
-		"STRATUM_COMPONENT_SERVICE=false",
+			home := t.TempDir()
+			cmd := exec.Command("bash", filepath.Join(dir, scriptName))
+			cmd.Env = []string{
+				"HOME=" + home,
+				"PATH=" + fake + ":" + os.Getenv("PATH"),
+				"STRATUM_COMPONENT_SERVICE=false",
+			}
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("%s accepted an asset whose digest does not match the pin:\n%s", scriptName, out)
+			}
+			if !strings.Contains(string(out), "digest mismatch") {
+				t.Errorf("the failure does not say the digest did not match:\n%s", out)
+			}
+			// The unverified bytes must not have been installed.
+			if _, err := os.Stat(filepath.Join(home, ".local", "bin", "orca-ide")); err == nil {
+				t.Errorf("%s installed the binary even though the digest did not match", scriptName)
+			}
+			// And the temp file must not be left behind either.
+			leftovers, _ := filepath.Glob(filepath.Join(home, ".local", "bin", ".stratum-orca-ide.*"))
+			if len(leftovers) > 0 {
+				t.Errorf("%s left a temp file behind: %v", scriptName, leftovers)
+			}
+		})
 	}
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("install.sh accepted an asset whose digest does not match the pin:\n%s", out)
-	}
-	if !strings.Contains(string(out), "digest mismatch") {
-		t.Errorf("the failure does not say the digest did not match:\n%s", out)
-	}
-	// The unverified bytes must not have been installed.
-	if _, err := os.Stat(filepath.Join(home, ".local", "bin", "orca-ide")); err == nil {
-		t.Errorf("install.sh installed the binary even though the digest did not match")
+}
+
+// writeExec writes an executable stand-in command.
+func writeExec(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -293,32 +317,34 @@ func shellValue(script, name string) string {
 }
 
 // A host whose architecture upstream does not publish for must be
-// refused by name, before anything is downloaded.
+// refused by name, before anything is downloaded. Both scripts make
+// the same choice.
 func TestOrcaRefusesAnUnsupportedArchitecture(t *testing.T) {
 	dir := orcaDir(t)
-	fake := t.TempDir()
-	// A stand-in for uname that reports an architecture upstream has no
-	// asset for.
-	uname := filepath.Join(fake, "uname")
-	if err := os.WriteFile(uname, []byte("#!/usr/bin/env bash\necho ppc64le\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	home := t.TempDir()
-	cmd := exec.Command("bash", filepath.Join(dir, "install.sh"))
-	cmd.Env = []string{
-		"HOME=" + home,
-		"PATH=" + fake + ":" + os.Getenv("PATH"),
-		"STRATUM_COMPONENT_SERVICE=false",
-	}
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("the install ran on an unsupported architecture:\n%s", out)
-	}
-	if !strings.Contains(string(out), "does not support this host's architecture") {
-		t.Errorf("the failure does not name the architecture problem:\n%s", out)
-	}
-	if !strings.Contains(string(out), "ppc64le") {
-		t.Errorf("the failure does not say which architecture it saw:\n%s", out)
+	for _, scriptName := range []string{"install.sh", "update.sh"} {
+		t.Run(scriptName, func(t *testing.T) {
+			fake := t.TempDir()
+			// A stand-in for uname that reports an architecture upstream has no
+			// asset for.
+			writeExec(t, filepath.Join(fake, "uname"), "#!/usr/bin/env bash\necho ppc64le\n")
+			home := t.TempDir()
+			cmd := exec.Command("bash", filepath.Join(dir, scriptName))
+			cmd.Env = []string{
+				"HOME=" + home,
+				"PATH=" + fake + ":" + os.Getenv("PATH"),
+				"STRATUM_COMPONENT_SERVICE=false",
+			}
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("%s ran on an unsupported architecture:\n%s", scriptName, out)
+			}
+			if !strings.Contains(string(out), "does not support this host's architecture") {
+				t.Errorf("the failure does not name the architecture problem:\n%s", out)
+			}
+			if !strings.Contains(string(out), "ppc64le") {
+				t.Errorf("the failure does not say which architecture it saw:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -329,26 +355,34 @@ func TestOrcaRefusesAnUnsupportedArchitecture(t *testing.T) {
 // A version with no reviewed digest must be refused, not installed.
 func TestOrcaRefusesAVersionWithNoReviewedDigest(t *testing.T) {
 	dir := orcaDir(t)
-	home := t.TempDir()
-	cmd := exec.Command("bash", filepath.Join(dir, "install.sh"), "9.9.9")
-	cmd.Env = []string{
-		"HOME=" + home,
-		"PATH=" + os.Getenv("PATH"),
-		"STRATUM_COMPONENT_SERVICE=false",
-	}
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("the install ran for a version with no reviewed digest:\n%s", out)
-	}
-	if !strings.Contains(string(out), "no reviewed AppImage digest is pinned") {
-		t.Errorf("the failure does not say the version has no reviewed digest:\n%s", out)
-	}
-	if !strings.Contains(string(out), "9.9.9") {
-		t.Errorf("the failure does not name the version:\n%s", out)
-	}
-	// Nothing may be installed.
-	if _, err := os.Stat(filepath.Join(home, ".local", "bin", "orca-ide")); err == nil {
-		t.Errorf("the binary was installed for an unreviewed version")
+	for _, scriptName := range []string{"install.sh", "update.sh"} {
+		t.Run(scriptName, func(t *testing.T) {
+			// Stub uname so the test checks only the version refusal, not the
+			// host's architecture.
+			fake := t.TempDir()
+			writeExec(t, filepath.Join(fake, "uname"), "#!/usr/bin/env bash\necho x86_64\n")
+			home := t.TempDir()
+			cmd := exec.Command("bash", filepath.Join(dir, scriptName), "9.9.9")
+			cmd.Env = []string{
+				"HOME=" + home,
+				"PATH=" + fake + ":" + os.Getenv("PATH"),
+				"STRATUM_COMPONENT_SERVICE=false",
+			}
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("%s ran for a version with no reviewed digest:\n%s", scriptName, out)
+			}
+			if !strings.Contains(string(out), "no reviewed AppImage digest is pinned") {
+				t.Errorf("the failure does not say the version has no reviewed digest:\n%s", out)
+			}
+			if !strings.Contains(string(out), "9.9.9") {
+				t.Errorf("the failure does not name the version:\n%s", out)
+			}
+			// Nothing may be installed.
+			if _, err := os.Stat(filepath.Join(home, ".local", "bin", "orca-ide")); err == nil {
+				t.Errorf("the binary was installed for an unreviewed version")
+			}
+		})
 	}
 }
 
@@ -376,5 +410,184 @@ func TestOrcaManifestPinsTheReviewedVersion(t *testing.T) {
 		if !strings.Contains(string(data), "1.4.308)") {
 			t.Errorf("%s does not know the version the manifest pins", script)
 		}
+	}
+}
+
+// orcaPinnedX86Digest is the reviewed digest for the x86_64 1.4.308
+// asset, as the stand-in hash commands below report it.
+const orcaPinnedX86Digest = "927dc38bae2c514266687a07f7ba877c34f9b9a278fb249cc0ac6fb36719dff0"
+
+// The update replaces the installed binary only when it differs from
+// the pinned build. When the installed binary already hashes to the
+// pinned digest, re-downloading and restarting would drop the live
+// terminals and agent sessions the service keeps alive.
+func TestOrcaUpdateSkipsWhenTheInstalledBinaryAlreadyMatchesThePin(t *testing.T) {
+	dir := orcaDir(t)
+	fake := t.TempDir()
+	writeExec(t, filepath.Join(fake, "uname"), "#!/usr/bin/env bash\necho x86_64\n")
+	writeExec(t, filepath.Join(fake, "sha256sum"),
+		"#!/usr/bin/env bash\necho \""+orcaPinnedX86Digest+"  $1\"\n")
+	logPath := filepath.Join(t.TempDir(), "calls.log")
+	writeExec(t, filepath.Join(fake, "curl"), "#!/usr/bin/env bash\necho \"curl $*\" >> \""+logPath+"\"\nexit 1\n")
+	writeExec(t, filepath.Join(fake, "systemctl"), "#!/usr/bin/env bash\necho \"systemctl $*\" >> \""+logPath+"\"\nexit 1\n")
+
+	home := t.TempDir()
+	installed := filepath.Join(home, ".local", "bin", "orca-ide")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("already the pinned build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", filepath.Join(dir, "update.sh"), "1.4.308")
+	cmd.Env = []string{"HOME=" + home, "PATH=" + fake + ":" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("update.sh failed when the binary already matched the pin: %v:\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "nothing to update") {
+		t.Errorf("update.sh did not say it had nothing to update:\n%s", out)
+	}
+	if data, err := os.ReadFile(logPath); err == nil {
+		t.Errorf("update.sh re-downloaded or restarted although the binary matched the pin:\n%s", data)
+	}
+}
+
+// The update restarts the service after replacing the binary. A
+// failed systemctl status check (no user bus, for example) is not
+// "not running": treating it that way lets the update succeed while
+// the running process keeps using the old executable.
+func TestOrcaUpdateReportsAFailedServiceCheck(t *testing.T) {
+	dir := orcaDir(t)
+	for _, tc := range []struct {
+		name        string
+		isActive    string
+		wantErr     bool
+		wantRestart bool
+	}{
+		{name: "active", isActive: "echo active; exit 0", wantRestart: true},
+		{name: "inactive", isActive: "echo inactive; exit 3"},
+		{name: "bus failure", isActive: "echo 'Failed to connect to bus: No medium found'; exit 1", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := t.TempDir()
+			writeExec(t, filepath.Join(fake, "uname"), "#!/usr/bin/env bash\necho x86_64\n")
+			// The installed binary hashes to something else; the downloaded
+			// temp file hashes to the pinned digest.
+			writeExec(t, filepath.Join(fake, "sha256sum"), `#!/usr/bin/env bash
+case "$1" in
+  */orca-ide) echo "0000000000000000000000000000000000000000000000000000000000000000  $1" ;;
+  *) echo "`+orcaPinnedX86Digest+`  $1" ;;
+esac
+`)
+			logPath := filepath.Join(t.TempDir(), "calls.log")
+			writeExec(t, filepath.Join(fake, "curl"), `#!/usr/bin/env bash
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then printf 'new build' > "$a"; fi
+  prev="$a"
+done
+exit 0
+`)
+			writeExec(t, filepath.Join(fake, "systemctl"), `#!/usr/bin/env bash
+echo "$*" >> "`+logPath+`"
+case "$*" in
+  *is-active*) `+tc.isActive+` ;;
+  *restart*) exit 0 ;;
+  *) exit 0 ;;
+esac
+`)
+			home := t.TempDir()
+			installed := filepath.Join(home, ".local", "bin", "orca-ide")
+			if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(installed, []byte("old build"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := exec.Command("bash", filepath.Join(dir, "update.sh"), "1.4.308")
+			cmd.Env = []string{"HOME=" + home, "PATH=" + fake + ":" + os.Getenv("PATH")}
+			out, err := cmd.CombinedOutput()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("update.sh succeeded although the service state could not be read:\n%s", out)
+				}
+				if !strings.Contains(string(out), "could not determine the state") {
+					t.Errorf("the failure does not say the service state could not be read:\n%s", out)
+				}
+			} else if err != nil {
+				t.Fatalf("update.sh failed: %v:\n%s", err, out)
+			}
+			log, _ := os.ReadFile(logPath)
+			gotRestart := strings.Contains(string(log), "restart orca-serve.service")
+			if gotRestart != tc.wantRestart {
+				t.Errorf("restart called = %v, want %v; systemctl log:\n%s", gotRestart, tc.wantRestart, log)
+			}
+		})
+	}
+}
+
+// The service is optional, so an absent unit is not a failure. But a
+// real uninstall failure must stop the teardown before the binary is
+// removed: otherwise orca-serve.service stays registered and points at
+// a deleted executable.
+func TestOrcaUninstallKeepsTheBinaryWhenServiceUninstallFails(t *testing.T) {
+	dir := orcaDir(t)
+	for _, tc := range []struct {
+		name          string
+		loadState     string
+		uninstallRC   string
+		wantErr       bool
+		wantUninstall bool
+		wantRemoved   bool
+	}{
+		{name: "absent optional service", loadState: "not-found", uninstallRC: "1", wantUninstall: false, wantRemoved: true},
+		{name: "installed service uninstalls", loadState: "loaded", uninstallRC: "0", wantUninstall: true, wantRemoved: true},
+		{name: "installed service uninstall fails", loadState: "loaded", uninstallRC: "1", wantErr: true, wantUninstall: true, wantRemoved: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := t.TempDir()
+			writeExec(t, filepath.Join(fake, "systemctl"), `#!/usr/bin/env bash
+case "$*" in
+  *"show --property=LoadState"*) echo "`+tc.loadState+`" ;;
+  *) exit 0 ;;
+esac
+`)
+			home := t.TempDir()
+			bin := filepath.Join(home, ".local", "bin", "orca-ide")
+			if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(t.TempDir(), "calls.log")
+			writeExec(t, bin, `#!/usr/bin/env bash
+echo "$*" >> "`+logPath+`"
+case "$*" in
+  *uninstall*) exit `+tc.uninstallRC+` ;;
+esac
+exit 0
+`)
+
+			cmd := exec.Command("bash", filepath.Join(dir, "uninstall.sh"))
+			cmd.Env = []string{"HOME=" + home, "PATH=" + fake + ":" + os.Getenv("PATH")}
+			out, err := cmd.CombinedOutput()
+			if tc.wantErr && err == nil {
+				t.Fatalf("uninstall.sh succeeded although the service uninstall failed:\n%s", out)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("uninstall.sh failed: %v:\n%s", err, out)
+			}
+			log, _ := os.ReadFile(logPath)
+			gotUninstall := strings.Contains(string(log), "serve service uninstall")
+			if gotUninstall != tc.wantUninstall {
+				t.Errorf("service uninstall called = %v, want %v; orca-ide log:\n%s", gotUninstall, tc.wantUninstall, log)
+			}
+			_, statErr := os.Stat(bin)
+			removed := statErr != nil
+			if removed != tc.wantRemoved {
+				t.Errorf("binary removed = %v, want %v", removed, tc.wantRemoved)
+			}
+		})
 	}
 }
