@@ -41,7 +41,7 @@ Module `github.com/tan-yong-sheng/stratum`.
   command templates. Capabilities are free-form names (ADR-009); validation
   checks only the ones the kit knows.
 - Tests live next to the code (`*_test.go`); the suite is
-  `go test ./...` (~920 tests).
+  `go test ./...` (11 packages, ~1000 tests).
 - **Shipped plugin files have a token budget: 5000 tokens (20000 bytes)
   max, 4000 tokens is the warning line.** Every file the kit ships
   (`config/origins/*/`, `config/components/*/`, `config/clients/*/`,
@@ -52,3 +52,7 @@ Module `github.com/tan-yong-sheng/stratum`.
   into a sibling module, do not trim it** - see
   `config/components/agent-context/` for the worked example. Run
   `go run ./cmd/stratum kit budget config` to see the current standings.
+- `.agents/skills/verify-stratum/` drives the CLI and the local origin's
+  shell verbs end to end without a real host, and is the scripted proof
+  for a change that touches the CLI or a plugin's exit codes. Run
+  `.agents/skills/verify-stratum/scripts/run-all.sh`.
