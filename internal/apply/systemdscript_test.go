@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -184,7 +185,13 @@ func TestSystemdInstallScriptRestartsOnAChangedDropin(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexit 0\n"
+	// The stand-in has to answer the load-state question, because the
+	// script only restarts a unit whose load state says it is a real,
+	// startable unit.
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\n" +
+		"case \"$*\" in\n" +
+		"  *\"show --property=LoadState --value\"*) echo loaded ;;\n" +
+		"esac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +413,13 @@ func TestEnvFileOnlyChangeStillRestarts(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexit 0\n"
+	// The stand-in has to answer the load-state question, because the
+	// script only restarts a unit whose load state says it is a real,
+	// startable unit.
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\n" +
+		"case \"$*\" in\n" +
+		"  *\"show --property=LoadState --value\"*) echo loaded ;;\n" +
+		"esac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +453,13 @@ func TestUnchangedApplyDoesNotRestart(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexit 0\n"
+	// The stand-in has to answer the load-state question, because the
+	// script only restarts a unit whose load state says it is a real,
+	// startable unit.
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\n" +
+		"case \"$*\" in\n" +
+		"  *\"show --property=LoadState --value\"*) echo loaded ;;\n" +
+		"esac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -680,5 +699,360 @@ func TestSystemdRemoveStaleDropinsScriptChecksTheUnitNameGrammar(t *testing.T) {
 	// removed for it.
 	if _, err := os.Stat(filepath.Join(home, systemdDropinPath(traversal))); err != nil {
 		t.Errorf("the script removed a drop-in for a name that is not a unit: %v", err)
+	}
+}
+
+// A component can own a unit that is not installed on the host: the
+// component offers an optional service and the operator turned it off
+// for this machine. Restarting a unit that was never installed fails,
+// and treating that as a failed restart left the pending-restart record
+// set forever, so every later apply warned about a unit nobody wanted.
+//
+// So a unit that is not installed must not be a failure, and must not
+// leave the pending record behind.
+func TestRestartOfAUnitThatIsNotInstalledIsNotAFailure(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+	// A systemctl that knows about the manager but has no such unit.
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) echo not-found; exit 0 ;;
+  *restart*) exit 5 ;;
+  *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The drop-in on disk differs from what the script writes, so the
+	// script sees a change and the restart path runs.
+	dropin := filepath.Join(home, systemdDropinPath("a.service"))
+	if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	generated := systemdInstallScript(units)
+	cmd := exec.Command("bash", "-c", generated)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the script failed: %v:\n%s", err, out)
+	}
+	// The unit was not installed, so no restart was attempted.
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "restart a.service") {
+		t.Errorf("the script restarted a unit that is not installed:\n%s", log)
+	}
+	// And no pending record is left behind.
+	pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+	if _, err := os.Stat(pending); err == nil {
+		t.Errorf("a unit that is not installed left the pending-restart record behind")
+	}
+}
+
+// A unit that IS installed but fails to restart is still a failure: the
+// service keeps its old environment, so the next apply has to retry.
+func TestRestartOfAnInstalledUnitThatFailsIsStillAFailure(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) echo loaded; exit 0 ;;
+  *restart*) exit 1 ;;
+  *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The drop-in on disk differs from what the script writes, so the
+	// script sees a change and the restart path runs.
+	dropin := filepath.Join(home, systemdDropinPath("a.service"))
+	if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	generated := systemdInstallScript(units)
+	cmd := exec.Command("bash", "-c", generated)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the script failed: %v:\n%s", err, out)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "restart a.service") {
+		t.Errorf("the script did not restart the installed unit:\n%s", log)
+	}
+	pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+	if _, err := os.Stat(pending); err != nil {
+		t.Errorf("a failed restart did not leave the pending-restart record behind")
+	}
+}
+
+// A unit whose LoadState is "merged" - a unit that exists only as a
+// merge of other unit files - is still a real, startable unit, so it
+// must be restarted like "loaded". Dropping it from the list would
+// leave the service on its old environment forever.
+func TestAMergedUnitIsRestarted(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) echo merged; exit 0 ;;
+  *restart*) exit 0 ;;
+  *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dropin := filepath.Join(home, systemdDropinPath("a.service"))
+	if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	generated := systemdInstallScript(units)
+	cmd := exec.Command("bash", "-c", generated)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the script failed: %v:\n%s", err, out)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "restart a.service") {
+		t.Errorf("the script did not restart a merged unit:\n%s", log)
+	}
+	pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+	if _, err := os.Stat(pending); err == nil {
+		t.Errorf("a restarted merged unit left the pending-restart record behind")
+	}
+}
+
+// A LoadState that cannot be read - systemctl failing, or answering
+// with nothing - is not "nothing to restart". It is a failed check:
+// the script must keep the pending record so the next apply retries,
+// and must not restart a unit whose state it does not know.
+func TestAnUnreadableLoadStateIsAFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer string
+		rc     int
+	}{
+		{name: "systemctl fails", answer: "", rc: 1},
+		{name: "systemctl answers empty", answer: "", rc: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			units := []systemdUnit{{name: "a.service", restart: true}}
+			home := t.TempDir()
+			prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+			bin := t.TempDir()
+			logPath := filepath.Join(t.TempDir(), "systemctl.log")
+			script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) printf '%s' "` + tc.answer + `"; exit ` + strconv.Itoa(tc.rc) + ` ;;
+  *restart*) exit 0 ;;
+  *) exit 0 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			dropin := filepath.Join(home, systemdDropinPath("a.service"))
+			if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			generated := systemdInstallScript(units)
+			cmd := exec.Command("bash", "-c", generated)
+			cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("the script failed: %v:\n%s", err, out)
+			}
+			log, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(log), "restart a.service") {
+				t.Errorf("the script restarted a unit whose load state it could not read:\n%s", log)
+			}
+			pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+			if _, err := os.Stat(pending); err != nil {
+				t.Errorf("an unreadable load state did not leave the pending-restart record behind")
+			}
+		})
+	}
+}
+
+// The check reads the unit's load state from systemd. The stand-in
+// tests above prove the control flow; this one proves the question the
+// script asks is one systemd actually answers the way the script
+// expects. Only the absent-unit answer is probed here: a "present"
+// probe would have to write a unit file into the operator's own user
+// manager and reload it, which a test must not do. The present case
+// is covered by the stand-in tests.
+//
+// It is skipped on a host with no user systemd session, because there
+// is nothing to ask.
+func TestLoadStateDistinguishesAnAbsentUnitFromAPresentOne(t *testing.T) {
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		t.Skip("systemctl is not available")
+	}
+	if out, err := exec.Command("systemctl", "--user", "show-environment").CombinedOutput(); err != nil {
+		t.Skipf("no user systemd session on this host: %v: %s", err, out)
+	}
+
+	absent := "stratum-definitely-absent-" + t.Name() + ".service"
+	state, err := exec.Command("systemctl", "--user", "show",
+		"--property=LoadState", "--value", absent).Output()
+	if err != nil {
+		t.Fatalf("could not ask systemd about a unit that does not exist: %v", err)
+	}
+	if got := strings.TrimSpace(string(state)); got != "not-found" {
+		t.Errorf("systemd reports %q for a unit that does not exist, want %q", got, "not-found")
+	}
+}
+
+// A unit that can never be restarted - masked by the operator, or
+// broken by a bad unit file - would fail every restart. Treating that
+// as a failed restart left the pending record set forever, so the apply
+// warned about a unit that could never restart.
+func TestRestartOfAUnitThatCannotBeRestartedIsNotAFailure(t *testing.T) {
+	for _, state := range []string{"masked", "masked-runtime", "bad-setting", "error"} {
+		t.Run(state, func(t *testing.T) {
+			units := []systemdUnit{{name: "a.service", restart: true}}
+			home := t.TempDir()
+			prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+			bin := t.TempDir()
+			logPath := filepath.Join(t.TempDir(), "systemctl.log")
+			script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) echo ` + state + `; exit 0 ;;
+  *restart*) exit 5 ;;
+  *) exit 0 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			// The drop-in on disk differs from what the script writes, so
+			// the script sees a change and the restart path runs.
+			dropin := filepath.Join(home, systemdDropinPath("a.service"))
+			if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			generated := systemdInstallScript(units)
+			cmd := exec.Command("bash", "-c", generated)
+			cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("the script failed: %v:\n%s", err, out)
+			}
+			log, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(log), "restart a.service") {
+				t.Errorf("the script restarted a unit in state %s:\n%s", state, log)
+			}
+			pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+			if _, err := os.Stat(pending); err == nil {
+				t.Errorf("a unit in state %s left the pending-restart record behind", state)
+			}
+		})
+	}
+}
+
+// A load state nobody has thought of yet must not leave a pending
+// record that can never clear. The check is a positive list of the
+// states that mean "this unit is a real, startable unit", so an
+// unknown state falls into "nothing to restart".
+func TestAnUnknownLoadStateIsTreatedAsNothingToRestart(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) echo some-future-state; exit 0 ;;
+  *restart*) exit 5 ;;
+  *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dropin := filepath.Join(home, systemdDropinPath("a.service"))
+	if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	generated := systemdInstallScript(units)
+	cmd := exec.Command("bash", "-c", generated)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the script failed: %v:\n%s", err, out)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "restart a.service") {
+		t.Errorf("the script restarted a unit in an unknown load state:\n%s", log)
+	}
+	pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+	if _, err := os.Stat(pending); err == nil {
+		t.Errorf("an unknown load state left the pending-restart record behind")
 	}
 }

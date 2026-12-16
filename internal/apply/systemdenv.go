@@ -343,11 +343,57 @@ func systemdInstallScript(units []systemdUnit) string {
 			if !u.restart {
 				continue
 			}
+			// A unit the component owns may not be restartable on this
+			// host. A component can offer an optional service and the
+			// operator can turn it off per machine, so the unit may
+			// never have been installed. It may also be masked by the
+			// operator, or have a broken unit file.
+			//
+			// Restarting any of those fails, and treating that as a
+			// failed restart would leave the pending record set forever
+			// and warn on every apply about a unit that can never
+			// restart.
+			//
+			// So the unit's load state decides. Only a state that
+			// means the unit exists as a real, startable unit is
+			// restarted at all: "loaded" and "merged". Every other
+			// state - not-found, masked, masked-runtime, bad-setting,
+			// error - describes a unit that cannot be activated, so
+			// there is nothing to restart and that is not a failure.
+			//
+			// The check is a positive list rather than a list of the
+			// bad states, so a state nobody has thought of yet is
+			// treated as "nothing to restart" instead of leaving a
+			// pending record that can never clear.
+			//
+			// A state that cannot be read at all - systemctl
+			// failing or answering empty - is NOT "nothing to
+			// restart": it is a failed check, so it sets failed=1
+			// and keeps the pending record for the next apply.
+			//
+			// A unit that CAN be restarted but fails to restart is
+			// still a failure, because the service keeps its old
+			// environment and the next apply has to retry it.
+			sb.WriteString("    state=\"\"\n")
+			sb.WriteString("    rc=0\n")
+			sb.WriteString("    state=$(systemctl --user show --property=LoadState --value " + u.name + " 2>/dev/null) || rc=$?\n")
+			sb.WriteString("    if [ \"$rc\" -ne 0 ] || [ -z \"$state\" ]; then\n")
+			sb.WriteString("      failed=1\n")
+			sb.WriteString("      echo \"[warn] cannot read the load state of " + u.name + "; the next apply retries it\" >&2\n")
+			sb.WriteString("    else\n")
+			sb.WriteString("      case \"$state\" in\n")
+			sb.WriteString("        loaded|merged)\n")
 			sb.WriteString("    if systemctl --user restart " + u.name + " >/dev/null 2>&1; then\n")
 			sb.WriteString("      echo \"[ok] restarted " + u.name + "\"\n")
 			sb.WriteString("    else\n")
 			sb.WriteString("      failed=1\n")
 			sb.WriteString("      echo \"[warn] restart of " + u.name + " failed; the next apply retries it\" >&2\n")
+			sb.WriteString("    fi\n")
+			sb.WriteString("          ;;\n")
+			sb.WriteString("        *)\n")
+			sb.WriteString("          echo \"[ok] " + u.name + " cannot be restarted; nothing to restart\"\n")
+			sb.WriteString("          ;;\n")
+			sb.WriteString("      esac\n")
 			sb.WriteString("    fi\n")
 		}
 		sb.WriteString("    if [ \"$failed\" = 1 ]; then\n")
