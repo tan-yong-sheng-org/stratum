@@ -1,0 +1,65 @@
+# component.toml - manifest for Orca headless server.
+#
+# kind = "install": the Orca server/CLI artifact. The component installs
+# the AppImage and optionally sets up the systemd user service for
+# headless operation.
+#
+# Orca's remote-server mode keeps projects, worktrees, terminals, agents,
+# and provider accounts alive on a VM while a desktop or mobile client
+# connects to it. This complements magpie: magpie owns model/provider
+# pooling and the agent gateway; stratum owns installing and operating
+# the Orca server on the remote host.
+
+name = "orca"
+description = "Orca headless server for remote VMs."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "bare"
+
+daemon = true
+
+# The probe must succeed for an install the component actually made.
+# The systemd service is optional (service = false below), so probing
+# it would report every service-less install as broken.
+probe = "orca-ide --version"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+update = "update.sh"
+# The upstream release to install. This is pinned rather than "latest"
+# because the AppImage digest pin is keyed by version: "latest" would
+# resolve to a version whose digest may not be reviewed yet, and the
+# install would fail closed until the pin is updated. To move to a new
+# Orca release, review it and add its digest to install.sh and
+# update.sh, then change this line.
+install_version = "1.4.308"
+
+# The systemd user unit this component owns. The kit wires the machine's
+# environment into it and restarts it when the values change.
+#
+# The unit is declared statically: the kit cannot see the `service`
+# setting below. A machine with service = false has no unit, so it must
+# not opt into `systemd_env` for this component. If it does, the kit
+# writes a drop-in for a unit that does not exist and restarts nothing
+# (its load state is not-found), so the apply reports nothing to
+# restart rather than failing.
+service_unit = "orca-serve.service"
+
+# Config keys an operator may override per machine. These are exactly
+# the values that differ between hosts: the port, whether the service
+# runs at all, and the pairing address to advertise.
+per_machine = ["port", "service", "pairing_address"]
+
+[config]
+# The port the Orca server listens on.
+port = 6768
+
+# Whether to install the systemd user service. When false, the operator
+# runs `orca-ide serve` manually.
+service = true
+
+# The pairing address to advertise. When empty, Orca auto-detects.
+pairing_address = ""
