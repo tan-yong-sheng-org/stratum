@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -810,10 +811,124 @@ esac
 	}
 }
 
+// A unit whose LoadState is "merged" - a unit that exists only as a
+// merge of other unit files - is still a real, startable unit, so it
+// must be restarted like "loaded". Dropping it from the list would
+// leave the service on its old environment forever.
+func TestAMergedUnitIsRestarted(t *testing.T) {
+	units := []systemdUnit{{name: "a.service", restart: true}}
+	home := t.TempDir()
+	prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "systemctl.log")
+	script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) echo merged; exit 0 ;;
+  *restart*) exit 0 ;;
+  *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dropin := filepath.Join(home, systemdDropinPath("a.service"))
+	if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	generated := systemdInstallScript(units)
+	cmd := exec.Command("bash", "-c", generated)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the script failed: %v:\n%s", err, out)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "restart a.service") {
+		t.Errorf("the script did not restart a merged unit:\n%s", log)
+	}
+	pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+	if _, err := os.Stat(pending); err == nil {
+		t.Errorf("a restarted merged unit left the pending-restart record behind")
+	}
+}
+
+// A LoadState that cannot be read - systemctl failing, or answering
+// with nothing - is not "nothing to restart". It is a failed check:
+// the script must keep the pending record so the next apply retries,
+// and must not restart a unit whose state it does not know.
+func TestAnUnreadableLoadStateIsAFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer string
+		rc     int
+	}{
+		{name: "systemctl fails", answer: "", rc: 1},
+		{name: "systemctl answers empty", answer: "", rc: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			units := []systemdUnit{{name: "a.service", restart: true}}
+			home := t.TempDir()
+			prepareSystemdMachine(t, home, "TOKEN=\"old\"\n", units)
+
+			bin := t.TempDir()
+			logPath := filepath.Join(t.TempDir(), "systemctl.log")
+			script := `#!/usr/bin/env bash
+echo "$*" >> "` + logPath + `"
+case "$*" in
+  *show-environment*) exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *"show --property=LoadState --value a.service"*) printf '%s' "` + tc.answer + `"; exit ` + strconv.Itoa(tc.rc) + ` ;;
+  *restart*) exit 0 ;;
+  *) exit 0 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			dropin := filepath.Join(home, systemdDropinPath("a.service"))
+			if err := os.WriteFile(dropin, []byte("[Service]\nEnvironmentFile=/old/path\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			generated := systemdInstallScript(units)
+			cmd := exec.Command("bash", "-c", generated)
+			cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("the script failed: %v:\n%s", err, out)
+			}
+			log, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(log), "restart a.service") {
+				t.Errorf("the script restarted a unit whose load state it could not read:\n%s", log)
+			}
+			pending := filepath.Join(home, kitLandingDir, kitSystemdRestartPending)
+			if _, err := os.Stat(pending); err != nil {
+				t.Errorf("an unreadable load state did not leave the pending-restart record behind")
+			}
+		})
+	}
+}
+
 // The check reads the unit's load state from systemd. The stand-in
 // tests above prove the control flow; this one proves the question the
 // script asks is one systemd actually answers the way the script
-// expects.
+// expects. Only the absent-unit answer is probed here: a "present"
+// probe would have to write a unit file into the operator's own user
+// manager and reload it, which a test must not do. The present case
+// is covered by the stand-in tests.
 //
 // It is skipped on a host with no user systemd session, because there
 // is nothing to ask.
@@ -833,33 +948,6 @@ func TestLoadStateDistinguishesAnAbsentUnitFromAPresentOne(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(state)); got != "not-found" {
 		t.Errorf("systemd reports %q for a unit that does not exist, want %q", got, "not-found")
-	}
-
-	// And the state of a unit that IS installed, which is the state the
-	// script restarts on. The unit file has to go in the real user
-	// manager's directory, so it is written to the operator's own
-	// HOME and removed again afterwards.
-	unitDir := filepath.Join(os.Getenv("HOME"), ".config", "systemd", "user")
-	if err := os.MkdirAll(unitDir, 0o755); err != nil {
-		t.Skipf("no user unit directory: %v", err)
-	}
-	unitName := "stratum-loadstate-probe.service"
-	unitPath := filepath.Join(unitDir, unitName)
-	if err := os.WriteFile(unitPath,
-		[]byte("[Unit]\nDescription=stratum load state probe\n[Service]\nType=oneshot\nExecStart=/bin/true\n"), 0o644); err != nil {
-		t.Skipf("could not write the probe unit: %v", err)
-	}
-	defer os.Remove(unitPath)
-	if out, err := exec.Command("systemctl", "--user", "daemon-reload").CombinedOutput(); err != nil {
-		t.Skipf("could not reload the user manager: %v: %s", err, out)
-	}
-	state, err = exec.Command("systemctl", "--user", "show",
-		"--property=LoadState", "--value", unitName).Output()
-	if err != nil {
-		t.Fatalf("could not ask systemd about a unit that exists: %v", err)
-	}
-	if got := strings.TrimSpace(string(state)); got != "loaded" {
-		t.Errorf("systemd reports %q for a unit that is installed, want %q", got, "loaded")
 	}
 }
 
