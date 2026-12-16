@@ -120,9 +120,16 @@ func remoteMarker(nonce string, i int, end bool) string {
 }
 
 // remoteCheckOutputCap is how much of one check's output the batch keeps
-// on the target, as a tail. Every check is bounded before its markers
-// are printed, so a noisy check cannot push an earlier check's markers
-// past the caller's combined capture limit.
+// on the target. Every check is bounded before its markers are printed,
+// so a noisy check cannot push an earlier check's markers past the
+// caller's combined capture limit.
+//
+// A probe keeps its TAIL, because the cause of a failure is at the end
+// of its output. A binary and a min_version check keep their HEAD,
+// because that is where the answer is: a `--version` that prints a
+// banner before the version still has the version in its head, and a
+// local version check reads the head of the output too, so the two
+// sides agree on what a version check sees.
 func remoteCheckOutputCap(checks int) int {
 	const budget = 48 * 1024
 	const markerOverhead = 128
@@ -141,23 +148,64 @@ func remoteCheckOutputCap(checks int) int {
 
 // remoteScript builds the one command that runs every remote check.
 //
-// Each check's output is piped through `tail -c` on the target and then
-// bracketed by its own markers, so its tail and exit code can be told
-// apart from the others'. Every check runs under `timeout`, so a probe
-// that hangs on the target is reported as a failure instead of holding
-// the link or the doctor open.
+// Each check's output is bounded on the target and then bracketed by its
+// own markers, so its output and exit code can be told apart from the
+// others'. Every check runs under `timeout`, so a probe that hangs on
+// the target is reported as a failure instead of holding the link or the
+// doctor open.
+//
+// The bounding differs by kind. A probe keeps a tail, through `tail -c`,
+// because the cause of a failure is at the end of its output; a binary
+// and a min_version check keep a head, through the shell function below,
+// because that is where their answer is.
+//
+// The head is kept in the shell rather than with `head -c` for two
+// reasons. `head` closes the pipe as soon as it has its bytes, which
+// makes the check's writer die of SIGPIPE and turns a successful check
+// into exit 141. And it would add a second binary the target may not
+// have, next to the one the tail already needs.
+//
+// The tail IS a dependency, so the batch checks for it and fails the
+// probe explicitly when it is missing: a check whose output could not
+// be bounded is a check that did not run, and it must not read as a
+// pass.
 func remoteScript(checks []config.ClientPreflight) (string, []string, []string) {
 	var b strings.Builder
 	nonce := remoteNonce()
 	starts := make([]string, len(checks))
 	ends := make([]string, len(checks))
 	perCheck := remoteCheckOutputCap(len(checks))
+
+	// __t_head keeps the first N bytes of a stream. It reads the whole
+	// stream and prints only the head, so the writer never meets a
+	// closed pipe.
+	b.WriteString(`__t_head() { __t_budget=$1; __t_used=0; ` +
+		`while IFS= read -r __t_line || [ -n "$__t_line" ]; do ` +
+		`__t_len=${#__t_line}; ` +
+		`if [ $((__t_used + __t_len + 1)) -gt "$__t_budget" ]; then ` +
+		`__t_room=$((__t_budget - __t_used)); ` +
+		`if [ "$__t_room" -gt 0 ]; then printf %s "${__t_line:0:$__t_room}"; fi; break; fi; ` +
+		`printf '%s\n' "$__t_line"; __t_used=$((__t_used + __t_len + 1)); done; return 0; }; `)
+
 	for i, p := range checks {
 		starts[i] = remoteMarker(nonce, i, false)
 		ends[i] = remoteMarker(nonce, i, true)
 		fmt.Fprintf(&b, "printf '%%s\\n' %s\n", shellQuote(starts[i]))
-		fmt.Fprintf(&b, "{ %s; } 2>&1 | tail -c %d\n", remoteSnippet(p), perCheck)
-		b.WriteString("rc=${PIPESTATUS[0]}\n")
+		if p.Kind == "probe" {
+			// The tail is the dependency here, so its absence is named
+			// instead of being papered over.
+			fmt.Fprintf(&b, "if ! command -v tail >/dev/null 2>&1; then "+
+				"printf '%%s\\n' 'tail is not available on the target, the probe output could not be bounded'; "+
+				"rc=127; else { %s; } 2>&1 | tail -c %d; "+
+				"__t_st=(${PIPESTATUS[@]}); rc=${__t_st[0]}; __t_frame=${__t_st[1]}; "+
+				"if [ \"$__t_frame\" != \"0\" ]; then rc=127; fi; fi\n",
+				remoteSnippet(p), perCheck)
+		} else {
+			fmt.Fprintf(&b, "{ %s; } 2>&1 | __t_head %d; "+
+				"__t_st=(${PIPESTATUS[@]}); rc=${__t_st[0]}; __t_frame=${__t_st[1]}; "+
+				"if [ \"$__t_frame\" != \"0\" ]; then rc=127; fi\n",
+				remoteSnippet(p), perCheck)
+		}
 		fmt.Fprintf(&b, "printf '\\n%%s%%s\\n' %s \"$rc\"\n", shellQuote(ends[i]))
 	}
 	return b.String(), starts, ends

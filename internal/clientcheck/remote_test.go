@@ -326,3 +326,66 @@ func TestRemoteNoisyCheckDoesNotDropEarlierMarkers(t *testing.T) {
 		t.Errorf("findings = %+v, want both checks to pass", got)
 	}
 }
+
+// A min_version check reads the HEAD of the target's output. A CLI that
+// prints a banner before its version still answers, the way a local
+// version check does.
+func TestRemoteMinVersionReadsTheHeadOfTheOutput(t *testing.T) {
+	dir := t.TempDir()
+	// The version first, then far more output than the per-check cap.
+	write(t, dir, "t3-noisy", "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then "+
+		"echo '0.1.20'; head -c 200000 /dev/zero | tr '\\0' x; echo; exit 0; fi\nexit 0\n")
+	got, err := RemoteFindings(remotePlugin("min_version", "t3-noisy", "", "0.1.13"),
+		func(cmd string) (string, int, error) {
+			return runRemote(t, "export PATH="+dir+":$PATH; "+cmd)
+		})
+	if err != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("RemoteFindings = %+v, want one finding", got)
+	}
+	if !got[0].OK {
+		t.Fatalf("the check failed although the version was in the head of the output: %+v", got[0])
+	}
+	if !strings.Contains(got[0].Detail, "0.1.20") {
+		t.Errorf("Detail = %q, want the version from the head of the output", got[0].Detail)
+	}
+}
+
+// The batch names the dependency it cannot satisfy. A target without
+// `tail` cannot bound a probe's output, so the probe must fail loudly
+// instead of reading as a pass with no output.
+func TestRemoteProbeFailsWhenTheTargetHasNoTail(t *testing.T) {
+	// A PATH with only the tools the batch needs and no tail at all.
+	dir := t.TempDir()
+	for _, tool := range []string{"timeout", "bash", "sh", "cat", "printf"} {
+		src, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s is not available", tool)
+		}
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Skipf("%s is not readable: %v", tool, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, tool), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := RemoteFindings(remotePlugin("probe", "", "echo hello", ""),
+		func(cmd string) (string, int, error) {
+			return runRemote(t, "export PATH="+dir+"; "+cmd)
+		})
+	if err != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("RemoteFindings = %+v, want one finding", got)
+	}
+	if got[0].OK {
+		t.Fatalf("the probe passed although the target could not bound its output: %+v", got[0])
+	}
+	if !strings.Contains(got[0].Detail, "tail") {
+		t.Errorf("Detail = %q, want it to name the missing dependency", got[0].Detail)
+	}
+}
