@@ -42,33 +42,53 @@ func checkClientRemotePreflight(mc *ctx, c *config.ClientPlugin) error {
 	// and an unreachable host is not a failed check: the checks did not
 	// run. It gets its own exit code and is never read as a pass or as a
 	// missing binary.
-	if _, code, err := mc.captureOutput("true"); err != nil {
+	if _, code, err := mc.capturePreflight("true"); err != nil {
 		return clientcheck.Unreachable(c.Name, err)
 	} else if code != 0 {
 		return clientcheck.Unreachable(c.Name, fmt.Errorf("origin exec exited %d", code))
 	}
 
-	// A transport failure after the reachability probe is the same
-	// outcome: the checks did not run. It is recorded once and turned
-	// into the unreachable code, so it can never read as a missing
-	// binary or as a pass.
-	var transport error
-	findings := clientcheck.RemoteFindings(c, func(cmd string) (string, int) {
-		if transport != nil {
-			return "", 1
-		}
-		out, code, err := mc.captureOutput(cmd)
-		if err != nil {
-			transport = err
-			return "", 1
-		}
-		return out, code
+	// The runner reports a transport failure as an error, distinct from
+	// a check's non-zero exit. RemoteFindings stops at the first one and
+	// returns it, so an unreachable target mid-run is the same outcome as
+	// one that failed the reachability probe: the checks did not run. It
+	// gets the unreachable code and can never read as a missing binary
+	// or as a pass.
+	findings, rerr := clientcheck.RemoteFindings(c, func(cmd string) (string, int, error) {
+		return mc.capturePreflight(cmd)
 	})
-	if transport != nil {
-		fmt.Printf("[preflight] SKIPPED %s: target unreachable: %v\n", c.Name, transport)
-		return clientcheck.Unreachable(c.Name, transport)
+	if rerr != nil {
+		fmt.Printf("[preflight] SKIPPED %s: target unreachable: %v\n", c.Name, rerr)
+		return clientcheck.Unreachable(c.Name, rerr)
+	}
+
+	// A failed check can also be a dropped connection that surfaced as a
+	// non-zero exit rather than a transport error. Re-probe reachability
+	// before believing it: a target that no longer answers `true` did
+	// not fail the check, it became unreachable.
+	for _, f := range findings {
+		if f.OK {
+			continue
+		}
+		if _, code, err := mc.capturePreflight("true"); err != nil {
+			fmt.Printf("[preflight] SKIPPED %s: target unreachable: %v\n", c.Name, err)
+			return clientcheck.Unreachable(c.Name, err)
+		} else if code != 0 {
+			fmt.Printf("[preflight] SKIPPED %s: target unreachable: origin exec exited %d\n", c.Name, code)
+			return clientcheck.Unreachable(c.Name, fmt.Errorf("origin exec exited %d", code))
+		}
+		break
 	}
 	return reportPreflight(c.Name, findings)
+}
+
+// capturePreflight runs one remote preflight command on the target in
+// its login shell with the PATH the link script uses
+// (clientcheck.RemotePathExport), and returns the combined output, exit
+// code, and transport error.
+func (c *ctx) capturePreflight(cmd string) (string, int, error) {
+	return runCapture(c.script,
+		[]string{"exec", c.name, "--", "bash", "-lc", clientcheck.RemotePathExport + cmd}, c.env)
 }
 
 // reportPreflight prints each finding and returns an error naming every

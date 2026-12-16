@@ -10,19 +10,22 @@ import (
 
 // A client-preflight failure keeps its own exit code, so an operator or
 // a wrapper script can tell a missing binary from an unreachable target
-// without reading the message. Everything else stays exit 1.
+// without reading the message. The wants are the literal codes (20
+// unreachable, 21 missing binary, 22 incompatible, 23 wrong mode, 24 no
+// link) so a change to the constants cannot silently move the CLI
+// contract. Everything else stays exit 1.
 func TestExitCodeKeepsPreflightOutcomesDistinct(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
 		want int
 	}{
-		{"unreachable", clientcheck.Unreachable("t3", errors.New("origin exec exited 255")), clientcheck.CodeUnreachable},
-		{"missing binary", &clientcheck.Error{Code: clientcheck.CodeMissingBinary, Client: "t3"}, clientcheck.CodeMissingBinary},
-		{"incompatible", &clientcheck.Error{Code: clientcheck.CodeIncompatible, Client: "t3"}, clientcheck.CodeIncompatible},
-		{"wrong mode", &clientcheck.Error{Code: clientcheck.CodeWrongMode, Client: "t3"}, clientcheck.CodeWrongMode},
-		{"no link", &clientcheck.Error{Code: clientcheck.CodeNoLink, Client: "t3"}, clientcheck.CodeNoLink},
-		{"wrapped", fmt.Errorf("client t3 remote preflight failed: %w", clientcheck.Unreachable("t3", errors.New("down"))), clientcheck.CodeUnreachable},
+		{"unreachable", clientcheck.Unreachable("t3", errors.New("origin exec exited 255")), 20},
+		{"missing binary", &clientcheck.Error{Code: 21, Client: "t3"}, 21},
+		{"incompatible", &clientcheck.Error{Code: 22, Client: "t3"}, 22},
+		{"wrong mode", &clientcheck.Error{Code: 23, Client: "t3"}, 23},
+		{"no link", &clientcheck.Error{Code: 24, Client: "t3"}, 24},
+		{"wrapped", fmt.Errorf("client t3 remote preflight failed: %w", clientcheck.Unreachable("t3", errors.New("down"))), 20},
 		{"other", errors.New("boom"), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -147,7 +147,7 @@ reason = "remote-link.sh needs the t3 server running on the target"
 [[preflight]]
 id = "t3-pair-protocol"
 kind = "probe"
-command = "t3 pair --help 2>&1 | grep -q -- '--tailscale' && t3 auth pairing create --help 2>&1 | grep -q -- '--ttl'"
+command = "t3 pair --help 2>&1 | grep -q -- '--tailscale' || t3 auth pairing create --help 2>&1 | grep -q -- '--ttl'"
 failure = "incompatible"
 side = "remote"
 reason = "remote-link.sh mints with `t3 pair --tailscale` or `t3 auth pairing create --ttl`"

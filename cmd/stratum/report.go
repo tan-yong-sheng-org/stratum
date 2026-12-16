@@ -376,7 +376,14 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 				label = "degraded"
 			}
 		}
-		out = append(out, fact{label, p.Component + " " + verdict + " (" + p.Command + ")"})
+		what := p.Command
+		if p.Detail != "" {
+			if what != "" {
+				what += "; "
+			}
+			what += p.Detail
+		}
+		out = append(out, fact{label, p.Component + " " + verdict + " (" + what + ")"})
 	}
 	for _, n := range m.Notes {
 		out = append(out, fact{"note", n})

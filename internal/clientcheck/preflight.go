@@ -205,28 +205,67 @@ var probeOutputCap int64 = 64 * 1024
 // carries. Enough to name the cause, not enough to flood the report.
 const probeDetailBytes = 400
 
+// TailWriter is an io.Writer that keeps only the last limit bytes
+// written, so a command that prints without end cannot make the kit
+// hold an unbounded amount of output. It is set as both stdout and
+// stderr, so their interleaving is preserved up to the cap.
+type TailWriter struct {
+	// Limit is how many trailing bytes are kept.
+	Limit int
+	buf   []byte
+}
+
+func (w *TailWriter) Write(p []byte) (int, error) {
+	if w.Limit <= 0 {
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	if len(w.buf) > 2*w.Limit {
+		w.buf = append([]byte(nil), w.buf[len(w.buf)-w.Limit:]...)
+	}
+	return len(p), nil
+}
+
+// String returns the kept tail.
+func (w *TailWriter) String() string {
+	if len(w.buf) > w.Limit {
+		return string(w.buf[len(w.buf)-w.Limit:])
+	}
+	return string(w.buf)
+}
+
 // probeCommand runs one probe command and returns its output and exit
 // code. It is a variable so a test can replace it; nothing else changes
 // it.
+//
+// The output is bounded by probeOutputCap and kept as a tail, so a probe
+// that prints a banner before its answer still shows the answer. The
+// timeout is classified by how the child ended: a child that exited on
+// its own before the deadline reports its exit code even when the
+// deadline expired as it did, while a child the deadline killed is a
+// timeout.
 var probeCommand = func(command string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-lc", command)
 	cmd.WaitDelay = probeTimeout
-	out, err := cmd.CombinedOutput()
+	var out TailWriter
+	out.Limit = int(probeOutputCap)
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	if err == nil {
+		return out.String(), 0, nil
+	}
+	if ee, ok := err.(*exec.ExitError); ok && ee.ProcessState.Exited() {
+		// The child exited on its own, with or without the deadline
+		// expiring as it did. Its code is the probe's answer.
+		return out.String(), ee.ExitCode(), nil
+	}
 	if ctx.Err() != nil {
-		return string(out), -1, fmt.Errorf("did not answer within %s", probeTimeout)
+		return out.String(), -1, fmt.Errorf("did not answer within %s", probeTimeout)
 	}
-	if len(out) > int(probeOutputCap) {
-		out = out[:probeOutputCap]
-	}
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return string(out), ee.ExitCode(), nil
-		}
-		return string(out), -1, err
-	}
-	return string(out), 0, nil
+	return out.String(), -1, err
 }
 
 // tail returns the last n bytes of s, on a line boundary where there is

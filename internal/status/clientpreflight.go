@@ -16,6 +16,10 @@ import (
 
 // clientRemoteProbes runs the remote preflight checks of every client the
 // machine links, and reports one probe per check.
+//
+// A transport failure is reported as its own probe: the checks did not
+// run, so they are unknown rather than passed, and the report says so
+// instead of showing nothing.
 func clientRemoteProbes(d *config.Doc, script, name string, env map[string]string, m config.Machine) []Probe {
 	var out []Probe
 	for _, clientName := range m.Clients {
@@ -23,18 +27,49 @@ func clientRemoteProbes(d *config.Doc, script, name string, env map[string]strin
 		if c == nil {
 			continue
 		}
-		findings := clientcheck.RemoteFindings(c, func(cmd string) (string, int) {
-			out, code, err := runOriginCapture(script, []string{"exec", name, "--", "bash", "-lc", cmd}, env)
-			if err != nil {
-				return "", 1
-			}
-			return out, code
+		commands := remoteCheckCommands(c)
+		findings, rerr := clientcheck.RemoteFindings(c, func(cmd string) (string, int, error) {
+			return runOriginCapture(script,
+				[]string{"exec", name, "--", "bash", "-lc", clientcheck.RemotePathExport + cmd}, env)
 		})
+		if rerr != nil {
+			out = append(out, Probe{
+				Component: clientName + " preflight",
+				OK:        false,
+				Command:   "remote checks",
+				Detail:    "target unreachable, checks did not run: " + rerr.Error(),
+			})
+			continue
+		}
+		// A failed check can also be a dropped connection that surfaced
+		// as a non-zero exit rather than a transport error. Re-probe
+		// reachability before believing it: a target that no longer
+		// answers `true` did not fail the check, it became unreachable.
+		unreachable := false
+		for _, f := range findings {
+			if f.OK {
+				continue
+			}
+			_, code, perr := runOriginCapture(script,
+				[]string{"exec", name, "--", "bash", "-lc", clientcheck.RemotePathExport + "true"}, env)
+			unreachable = perr != nil || code != 0
+			break
+		}
+		if unreachable {
+			out = append(out, Probe{
+				Component: clientName + " preflight",
+				OK:        false,
+				Command:   "remote checks",
+				Detail:    "target unreachable, checks did not run",
+			})
+			continue
+		}
 		for _, f := range findings {
 			out = append(out, Probe{
 				Component: clientName + " preflight " + f.ID,
 				OK:        f.OK,
-				Command:   f.Detail,
+				Command:   commands[f.ID],
+				Detail:    f.Detail,
 				// A warning check that fails reports a degraded
 				// capability, not a broken machine: the host is up
 				// and everything on it works, it just cannot do one
@@ -44,4 +79,25 @@ func clientRemoteProbes(d *config.Doc, script, name string, env map[string]strin
 		}
 	}
 	return out
+}
+
+// remoteCheckCommands maps each remote preflight check's id to the
+// command the operator declared, for display. It is the check itself,
+// not the wrapper the kit runs it through.
+func remoteCheckCommands(c *config.ClientPlugin) map[string]string {
+	m := map[string]string{}
+	for _, p := range c.Preflight {
+		if p.Side != clientcheck.SideRemote {
+			continue
+		}
+		switch p.Kind {
+		case "probe":
+			m[p.ID] = p.Command
+		case "binary":
+			m[p.ID] = p.Bin
+		case "min_version":
+			m[p.ID] = p.Bin + " --version"
+		}
+	}
+	return m
 }

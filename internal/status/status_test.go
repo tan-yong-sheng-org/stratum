@@ -334,6 +334,14 @@ esac
 	if err := os.Chmod(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The client also declares python3 as a local binary preflight
+	// check; stub it so the test does not depend on the host having
+	// python3 on PATH.
+	py := filepath.Join(binDir, "python3")
+	write(t, py, "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(py, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

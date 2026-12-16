@@ -151,7 +151,7 @@ func TestCheckClientRemotePreflightUnreachableIsDistinct(t *testing.T) {
 func TestCheckClientRemotePreflightMissingBinaryIsDistinct(t *testing.T) {
 	d, m, calls := remotePreflightOrigin(t, `
 case "$6" in
-  true) exit 0 ;;
+  *"; true") exit 0 ;;
   *) exit 1 ;;
 esac
 `)
@@ -168,8 +168,11 @@ esac
 		t.Fatalf("exit code = %d, %v, want %d", code, ok, clientcheck.CodeMissingBinary)
 	}
 	got := callsFile(t, calls)
-	if !strings.HasPrefix(got, "true\n") {
-		t.Errorf("calls = %q, want the reachability probe first", got)
+	first := strings.SplitN(got, "\n", 2)[0]
+	// The reachability probe runs first, in the login shell with the
+	// link script's PATH export ahead of it.
+	if !strings.HasSuffix(first, "; true") {
+		t.Errorf("first call = %q, want the reachability probe", first)
 	}
 }
 
@@ -178,10 +181,9 @@ esac
 func TestCheckClientRemotePreflightProbeFailureClass(t *testing.T) {
 	d, m, _ := remotePreflightOrigin(t, `
 case "$6" in
-  true) exit 0 ;;
-  "command -v t3 >/dev/null 2>&1") exit 0 ;;
-  "t3 --version") echo "t3 v0.1.16-nightly.20261209.5954"; exit 0 ;;
-  "systemctl --user is-active t3code.service") exit 3 ;;
+  *"; true") exit 0 ;;
+  *"command -v"*) exit 0 ;;
+  *"is-active"*) exit 3 ;;
   *) exit 1 ;;
 esac
 `)

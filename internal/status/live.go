@@ -16,8 +16,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/tan-yong-sheng/stratum/internal/clientcheck"
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
@@ -66,8 +68,14 @@ func Live(d *config.Doc, host string) (*Report, error) {
 				// broken component: the host is up and everything on it
 				// works, it just cannot do one extra thing. Note it and
 				// leave the machine's state alone.
-				r.Machines[idx].Notes = append(r.Machines[idx].Notes,
-					"degraded: "+p.Component+" ("+p.Command+")")
+				note := "degraded: " + p.Component
+				if p.Command != "" {
+					note += " (" + p.Command + ")"
+				}
+				if p.Detail != "" {
+					note += ": " + p.Detail
+				}
+				r.Machines[idx].Notes = append(r.Machines[idx].Notes, note)
 				continue
 			}
 			r.Problems = append(r.Problems, name+": probe "+p.Component+" failed")
@@ -219,13 +227,18 @@ func runOrigin(script string, args []string, extraEnv map[string]string) (int, e
 	}
 }
 
+// originCaptureOutputCap bounds how much of a captured command's output
+// the report keeps. It is a tail: a preflight check's answer is at the
+// end of what the command printed.
+const originCaptureOutputCap = 64 * 1024
+
 // runOriginCapture runs an origin.sh verb and returns what it printed
 // and the exit code.
 //
 // It is runOrigin with the output kept. A preflight check needs the
 // version a binary printed, so the output cannot be swallowed the way a
-// probe's is. The output is bounded by the same 30s wait, so a wedged
-// machine cannot hang the report.
+// probe's is. The output is bounded in size and by the same 30s wait, so
+// a wedged machine cannot hang the report or fill its memory.
 func runOriginCapture(script string, args []string, extraEnv map[string]string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -234,15 +247,31 @@ func runOriginCapture(script string, args []string, extraEnv map[string]string) 
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	out, err := cmd.CombinedOutput()
+	// The adapter runs with the origin's credentials in its environment
+	// and executes the command on the remote host. Kill the whole process
+	// group on timeout: CommandContext kills only the adapter, and a
+	// grandchild it spawned would otherwise be orphaned. WaitDelay bounds
+	// the wait for an output pipe a killed grandchild still holds.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 5 * time.Second
+	var out clientcheck.TailWriter
+	out.Limit = originCaptureOutputCap
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	if err == nil {
+		return out.String(), 0, nil
+	}
+	if ee, ok := err.(*exec.ExitError); ok && ee.ProcessState.Exited() {
+		// The command exited on its own; its code is the answer, even
+		// when the deadline expired as it did.
+		return out.String(), ee.ExitCode(), nil
+	}
 	if ctx.Err() != nil {
-		return string(out), -1, fmt.Errorf("timed out after 30s")
+		return out.String(), -1, fmt.Errorf("timed out after 30s")
 	}
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return string(out), ee.ExitCode(), nil
-		}
-		return string(out), -1, err
-	}
-	return string(out), 0, nil
+	return out.String(), -1, err
 }

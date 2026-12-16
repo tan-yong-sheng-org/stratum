@@ -93,6 +93,12 @@ func (d *Doc) clientRefs() []Problem {
 						problems = append(problems, Problem{at,
 							fmt.Sprintf("%s has min_version = %q, which is not an X.Y.Z version", where, p.MinVersion)})
 					}
+				} else if p.MinVersion != "" {
+					problems = append(problems, Problem{at, where + " is a binary check, which takes no min_version"})
+				}
+				if p.Bin != "" && !isCommandName(p.Bin) {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("%s has bin = %q, which is not a command name", where, p.Bin)})
 				}
 			case "probe":
 				if p.Command == "" {
@@ -100,6 +106,9 @@ func (d *Doc) clientRefs() []Problem {
 				}
 				if p.Bin != "" {
 					problems = append(problems, Problem{at, where + " is a probe check, which takes a command, not a bin"})
+				}
+				if p.MinVersion != "" {
+					problems = append(problems, Problem{at, where + " is a probe check, which takes no min_version"})
 				}
 				switch p.Failure {
 				case "", "incompatible", "wrong_mode", "no_link":
@@ -186,4 +195,23 @@ func (d *Doc) clientIgnoredOverrides(c *ClientPlugin, at string) []Problem {
 		}
 	}
 	return problems
+}
+
+// isCommandName reports whether s is a bare command name: letters, digits
+// and the punctuation real binaries use (. _ + -), with no path separator,
+// whitespace or shell metacharacter, and not starting with a dash. It is
+// the same rule the preflight checks apply before a bin reaches a shell.
+func isCommandName(s string) bool {
+	if s == "" || s[0] == '-' {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.' || r == '_' || r == '+' || r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }

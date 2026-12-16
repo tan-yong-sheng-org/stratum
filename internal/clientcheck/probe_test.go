@@ -100,15 +100,21 @@ func TestRemoteProbePassesWhenTheCommandExitsZero(t *testing.T) {
 		{ID: "svc", Kind: "probe", Command: "systemctl --user is-active t3code.service", Side: SideRemote},
 	}}
 	var ran string
-	got := RemoteFindings(c, func(cmd string) (string, int) {
+	got, rerr := RemoteFindings(c, func(cmd string) (string, int, error) {
 		ran = cmd
-		return "", 0
+		return "", 0, nil
 	})
+	if rerr != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", rerr)
+	}
 	if len(got) != 1 {
 		t.Fatalf("RemoteFindings = %+v, want one finding", got)
 	}
-	if ran != "systemctl --user is-active t3code.service" {
-		t.Errorf("runner got %q, want the declared command", ran)
+	// The probe runs under `timeout` and through a quoted bash -c, so a
+	// probe that hangs is bounded on the target and its command cannot
+	// be re-parsed by the login shell.
+	if !strings.Contains(ran, "timeout") || !strings.Contains(ran, "systemctl --user is-active t3code.service") {
+		t.Errorf("runner got %q, want the declared command bounded by timeout", ran)
 	}
 	if !got[0].OK {
 		t.Errorf("a remote probe whose command exits 0 must pass: %+v", got[0])
@@ -121,7 +127,10 @@ func TestRemoteProbeFailsWhenTheCommandExitsNonZero(t *testing.T) {
 	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
 		{ID: "svc", Kind: "probe", Command: "false", Failure: "wrong_mode", Side: SideRemote},
 	}}
-	got := RemoteFindings(c, func(cmd string) (string, int) { return "inactive", 3 })
+	got, rerr := RemoteFindings(c, func(cmd string) (string, int, error) { return "inactive", 3, nil })
+	if rerr != nil {
+		t.Fatalf("RemoteFindings error = %v, want nil", rerr)
+	}
 	if len(got) != 1 {
 		t.Fatalf("RemoteFindings = %+v, want one finding", got)
 	}
