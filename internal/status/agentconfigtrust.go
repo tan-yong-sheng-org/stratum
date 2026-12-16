@@ -116,6 +116,14 @@ var (
 		"/bin/sort",
 		"/usr/local/bin/sort",
 	}
+	// stat is the independent metadata read the trust rule cross-checks
+	// ls against. Without it the rule cannot confirm an owner or mode
+	// reading, so it fails closed.
+	hashHelperTrustedSTAT = []string{
+		"/usr/bin/stat",
+		"/bin/stat",
+		"/usr/local/bin/stat",
+	}
 )
 
 // hashToolReferenceOwner and hashToolCallerUID are TEST SEAMS for the
@@ -194,6 +202,7 @@ func hashToolSetup() string {
 		{"__t_dn", hashHelperTrustedDirname, "no trusted dirname helper found"},
 		{"__t_find", hashHelperTrustedFind, "no trusted find helper found"},
 		{"__t_sort", hashHelperTrustedSort, "no trusted sort helper found"},
+		{"__t_stat", hashHelperTrustedSTAT, "no trusted stat helper found"},
 	} {
 		b.WriteString(helper.varName + `=""; for __t_c in`)
 		for _, p := range helper.paths {
@@ -237,12 +246,24 @@ $1
 EOF
 printf %s "$__t_first_field"; }; `)
 
+	// The independent metadata reads and the ancestor walk. These are
+	// defined before the reference owner is read, because the reference
+	// owner itself is cross-checked against them: ls alone must not be
+	// able to certify the owner of / and then certify itself.
+	b.WriteString(hashToolTrustChainShell())
+
 	// The reference principal: the owner of / as the target namespace
 	// sees it. A test may bake a literal instead, because a test cannot
 	// create files owned by another uid.
+	//
+	// The ls reading is confirmed by stat: a compromised ls that
+	// reports a chosen owner for / is caught here, before it can
+	// certify anything else.
 	b.WriteString(`__t_ref=` + shellDoubleQuote(hashToolReferenceOwner) + `; ` +
 		`if [ -z "$__t_ref" ]; then __t_refline=$("$__t_ls" -dn / 2>/dev/null) || __t_refline=""; __t_ref=$(__t_f3 "$__t_refline"); ` +
-		`if [ -z "$__t_ref" ]; then echo "cannot read the reference owner of /" >&2; return 1; fi; fi; `)
+		`if [ -z "$__t_ref" ]; then echo "cannot read the reference owner of /" >&2; return 1; fi; ` +
+		`__t_stat_meta / || { echo "cannot read the reference owner of /" >&2; return 1; }; ` +
+		`[ "$__t_su" = "$__t_ref" ] || { echo "cannot read the reference owner of /" >&2; return 1; }; fi; `)
 
 	// The caller. A pinned id is required: ${EUID} and ${UID} are
 	// inherited from the environment and can be spoofed, and id is the
@@ -315,12 +336,23 @@ printf %s "$__t_first_field"; }; `)
 		`__t_rd=$("$__t_dn" "$__t_res"); __t_rp=$(CDPATH= cd -P "$__t_rd" 2>/dev/null && pwd -P) || { echo "cannot resolve the directory: $__t_res" >&2; return 1; }; ` +
 		`[ -n "$__t_rp" ] || { echo "cannot resolve the directory: $__t_res" >&2; return 1; }; ` +
 		`if ! __t_dir_ok "$__t_rp"; then echo "the directory is not trusted: $__t_rp" >&2; return 1; fi; ` +
+		// The ls readings are confirmed by the independent primitives:
+		// find's owner predicate, stat's owner and mode, and the
+		// shell's own type builtins. A helper that misreports itself
+		// or another file disagrees with at least one of them.
+		`__t_xcheck "$__t_res" "$__t_rm" "$__t_ru" || { echo "the resolved file is not trusted: $__t_res" >&2; return 1; }; ` +
+		`__t_xcheck "$__t_p" "$__t_om" "$__t_ou" || { echo "the path is not trusted: $__t_p" >&2; return 1; }; ` +
+		// Every ancestor of the original path and of the resolved
+		// path is a trust boundary: a caller who owns any directory on
+		// either chain can replace what is below it before the exec.
+		`__t_ancestors_ok "$__t_p" || { echo "an ancestor directory is not trusted: $__t_p" >&2; return 1; }; ` +
+		`__t_ancestors_ok "$__t_res" || { echo "an ancestor directory is not trusted: $__t_res" >&2; return 1; }; ` +
 		`__t_exec="$__t_res"; return 0; }; `)
 
 	// The helpers are trusted by the same rule as the digest tool. They
 	// are checked before they are used, so a hijacked ls cannot decide
 	// the trust question.
-	b.WriteString(`for __t_h in "$__t_ls" "$__t_id" "$__t_dn" "$__t_find" "$__t_sort"; do ` +
+	b.WriteString(`for __t_h in "$__t_ls" "$__t_id" "$__t_dn" "$__t_find" "$__t_sort" "$__t_stat"; do ` +
 		`if ! __t_check "$__t_h"; then echo "untrusted helper: $__t_h" >&2; return 1; fi; done; `)
 
 	// The digest tool. The first trusted absolute path that passes the
