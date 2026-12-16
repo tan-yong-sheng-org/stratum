@@ -27,23 +27,62 @@ type Runner func(cmd string) (string, int, error)
 // RemoteFindings runs the checks a client declares for the remote side
 // of a link, through run. It returns the findings in declaration order.
 //
-// A transport error aborts the run and is returned with the findings
-// gathered so far: the target could not be asked, so the checks that did
-// not run are unknown rather than passed. Callers map the error to the
-// unreachable exit code.
+// The checks run in ONE remote invocation: a script that runs each check
+// and prints a marker around it. One SSH round trip per client keeps
+// `status --live` and `apply` from paying a hop per declared check, and
+// one transport error then means the whole batch did not run.
+//
+// A transport error aborts the run and is returned: the target could not
+// be asked, so the checks did not run and are unknown rather than
+// passed. Callers map the error to the unreachable exit code.
 func RemoteFindings(c *config.ClientPlugin, run Runner) ([]Finding, error) {
-	var out []Finding
+	checks := remoteChecks(c)
+	if len(checks) == 0 {
+		return nil, nil
+	}
+	// A bin that is not a bare command name is refused before it reaches
+	// a shell: it is not run at all, and its finding says so.
+	var runnable []config.ClientPreflight
+	for _, p := range checks {
+		if (p.Kind == "binary" || p.Kind == "min_version") && !validCommandName(p.Bin) {
+			continue
+		}
+		runnable = append(runnable, p)
+	}
+	if len(runnable) == 0 {
+		findings := make([]Finding, 0, len(checks))
+		for _, p := range checks {
+			findings = append(findings, remoteFinding(p, ""))
+		}
+		return findings, nil
+	}
+	script, marks := remoteScript(runnable)
+	out, _, err := run(script)
+	if err != nil {
+		return nil, err
+	}
+	sections := splitRemoteOutput(out, marks)
+	byID := map[string]string{}
+	for i, p := range runnable {
+		byID[p.ID] = sections[i]
+	}
+	findings := make([]Finding, 0, len(checks))
+	for _, p := range checks {
+		findings = append(findings, remoteFinding(p, byID[p.ID]))
+	}
+	return findings, nil
+}
+
+// remoteChecks returns the client's remote checks, in declaration order.
+func remoteChecks(c *config.ClientPlugin) []config.ClientPreflight {
+	var out []config.ClientPreflight
 	for _, p := range c.Preflight {
 		if p.Side != SideRemote {
 			continue
 		}
-		f, err := remoteOne(p, run)
-		if err != nil {
-			return out, err
-		}
-		out = append(out, f)
+		out = append(out, p)
 	}
-	return out, nil
+	return out
 }
 
 // RemotePathExport is the PATH prefix a remote preflight command runs
@@ -53,150 +92,226 @@ func RemoteFindings(c *config.ClientPlugin, run Runner) ([]Finding, error) {
 // locations the profile does not.
 const RemotePathExport = `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH"; `
 
-// remoteMissingMarker is printed by the min_version probe when the binary
-// is absent, so a missing binary is told apart from a version that could
-// not be read. It is a single line that no real version output contains.
+// remoteMarker names one check's section in the batch's output. The
+// start and end markers are distinct strings, so the sections can be
+// told apart, and the end marker carries the check's exit code.
+func remoteMarker(i int, end bool) string {
+	if end {
+		return fmt.Sprintf("__stratum_check_%d_end__ rc=", i)
+	}
+	return fmt.Sprintf("__stratum_check_%d_start__", i)
+}
+
+// remoteScript builds the one command that runs every remote check.
+//
+// Each check is bracketed by its own markers, so its output and exit
+// code can be told apart from the others'. Every check runs under
+// `timeout`, so a probe that hangs on the target is reported as a
+// failure instead of holding the link or the doctor open.
+func remoteScript(checks []config.ClientPreflight) (string, []string) {
+	var b strings.Builder
+	marks := make([]string, len(checks))
+	for i, p := range checks {
+		marks[i] = remoteMarker(i, false)
+		fmt.Fprintf(&b, "printf '%%s\\n' %s\n", shellQuote(marks[i]))
+		b.WriteString(remoteSnippet(p))
+		fmt.Fprintf(&b, "printf '%%s%%d\\n' %s \"$rc\"\n", shellQuote(remoteMarker(i, true)))
+	}
+	return b.String(), marks
+}
+
+// remoteSnippet is the shell body that runs one check and leaves its
+// exit code in $rc.
+func remoteSnippet(p config.ClientPreflight) string {
+	switch p.Kind {
+	case "probe":
+		return fmt.Sprintf("timeout -k 5 %d bash -c %s; rc=$?\n",
+			remoteProbeSeconds(), shellQuote(p.Command))
+	case "binary":
+		if !validCommandName(p.Bin) {
+			// A bin that is not a bare command name never reaches the
+			// shell: the check is refused, not run.
+			return "rc=1\n"
+		}
+		return fmt.Sprintf("command -v %s; rc=$?\n", shellQuote(p.Bin))
+	case "min_version":
+		if !validCommandName(p.Bin) {
+			return "rc=1\n"
+		}
+		bin := shellQuote(p.Bin)
+		return fmt.Sprintf(
+			"if command -v %s >/dev/null 2>&1; then "+
+				"timeout -k 5 %d %s --version; rc=$?; "+
+				"else printf '%%s\\n' %s; rc=127; fi\n",
+			bin, remoteProbeSeconds(), bin, shellQuote(remoteMissingMarker))
+	default:
+		return "rc=1\n"
+	}
+}
+
+// remoteMissingMarker is printed by the min_version check when the
+// binary is absent, so a missing binary is told apart from a version
+// that could not be read. It is a single line that no real version
+// output contains.
 const remoteMissingMarker = "__stratum_remote_missing__"
 
-func remoteOne(p config.ClientPreflight, run Runner) (Finding, error) {
+// splitRemoteOutput splits a batch's output into one section per check.
+// A check whose end marker is missing did not finish: it gets an empty
+// section and the code -1, so it is reported as not answered rather than
+// as passed.
+func splitRemoteOutput(out string, marks []string) []string {
+	sections := make([]string, len(marks))
+	lines := strings.Split(out, "\n")
+	for i := range marks {
+		start := -1
+		for j, l := range lines {
+			if strings.TrimSpace(l) == marks[i] {
+				start = j
+				break
+			}
+		}
+		if start < 0 {
+			continue
+		}
+		var body []string
+		rc := -1
+		for j := start + 1; j < len(lines); j++ {
+			l := strings.TrimSpace(lines[j])
+			if strings.HasPrefix(l, remoteMarker(i, true)) {
+				rc = remoteRC(strings.TrimSpace(strings.TrimPrefix(l, remoteMarker(i, true))))
+				break
+			}
+			body = append(body, lines[j])
+		}
+		sections[i] = fmt.Sprintf("%d\n%s", rc, strings.Join(body, "\n"))
+	}
+	return sections
+}
+
+// remoteRC reads the exit code out of a check's end marker line.
+func remoteRC(s string) int {
+	if s == "" {
+		return -1
+	}
+	rc := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		rc = rc*10 + int(r-'0')
+	}
+	return rc
+}
+
+// remoteFinding turns one check's section of the batch output into a
+// finding.
+func remoteFinding(p config.ClientPreflight, section string) Finding {
 	severity := p.Severity
 	if severity == "" {
 		severity = Blocking
 	}
 	f := Finding{ID: p.ID, Kind: p.Kind, Severity: severity, OK: true,
 		Failure: p.Failure}
+	if f.Kind == "probe" && f.Failure == "" {
+		f.Failure = FailureWrongMode
+	}
 
+	rc, out := splitSection(section)
 	switch p.Kind {
 	case "probe":
-		return remoteProbe(p, f, run)
+		if rc == 0 {
+			return f
+		}
+		f.OK = false
+		if rc < 0 {
+			f.Detail = fmt.Sprintf("probe %q did not answer on the target", p.Command)
+		} else {
+			f.Detail = fmt.Sprintf("probe %q exited %d on the target: %s", p.Command, rc,
+				tail(out, probeDetailBytes))
+		}
 	case "binary":
-		return remoteBinary(p, f, run)
+		if !validCommandName(p.Bin) {
+			f.OK = false
+			f.Detail = fmt.Sprintf("%s is not a command name; a bin must be looked up on PATH", p.Bin)
+			break
+		}
+		if rc != 0 {
+			f.OK = false
+			f.Detail = fmt.Sprintf("%s is not on PATH on the target", p.Bin)
+			break
+		}
+		f.Detail = strings.TrimSpace(out)
 	case "min_version":
-		return remoteMinVersion(p, f, run)
+		if !validCommandName(p.Bin) {
+			f.OK = false
+			f.Detail = fmt.Sprintf("%s is not a command name; a bin must be looked up on PATH", p.Bin)
+			break
+		}
+		if strings.Contains(out, remoteMissingMarker) {
+			f.OK = false
+			f.Detail = fmt.Sprintf("%s is not on PATH on the target", p.Bin)
+			break
+		}
+		if rc != 0 {
+			f.OK = false
+			if rc < 0 {
+				f.Detail = fmt.Sprintf("could not read the version of %s on the target", p.Bin)
+			} else {
+				f.Detail = fmt.Sprintf("could not read the version of %s on the target (exit %d)", p.Bin, rc)
+			}
+			break
+		}
+		found, err := version.Parse(out)
+		if err != nil {
+			f.OK = false
+			f.Detail = fmt.Sprintf("could not read a version from %s on the target", p.Bin)
+			break
+		}
+		cmp, cerr := version.Compare(found.String(), p.MinVersion)
+		if cerr != nil {
+			f.OK = false
+			f.Detail = fmt.Sprintf("could not compare %s version %q with required %q",
+				p.Bin, found.String(), p.MinVersion)
+			break
+		}
+		if cmp < 0 {
+			f.OK = false
+			f.Detail = fmt.Sprintf("%s is %s on the target, older than required %s",
+				p.Bin, found.String(), p.MinVersion)
+			break
+		}
+		f.Detail = fmt.Sprintf("%s is %s on the target (requires >= %s)",
+			p.Bin, found.String(), p.MinVersion)
 	default:
 		f.OK = false
 		f.Detail = fmt.Sprintf("unknown preflight kind %q", p.Kind)
-		return f, nil
 	}
+	if !f.OK && p.Reason != "" {
+		f.Detail += " (" + p.Reason + ")"
+	}
+	return f
 }
 
-// remoteProbe runs a declared read-only command on the target. The
-// command runs under `timeout` so a probe that hangs is reported as a
-// failure instead of holding the link or the doctor open, and its output
-// is capped by the caller's capture.
-func remoteProbe(p config.ClientPreflight, f Finding, run Runner) (Finding, error) {
-	if f.Failure == "" {
-		f.Failure = FailureWrongMode
+// splitSection splits a check's section into its exit code and its
+// output.
+func splitSection(section string) (int, string) {
+	if section == "" {
+		return -1, ""
 	}
-	cmd := fmt.Sprintf("timeout -k 5 %d bash -c %s",
-		remoteProbeSeconds(), shellQuote(p.Command))
-	out, code, err := run(cmd)
-	if err != nil {
-		return f, err
-	}
-	if code != 0 {
-		f.OK = false
-		f.Detail = fmt.Sprintf("probe %q exited %d on the target: %s", p.Command, code,
-			tail(out, probeDetailBytes))
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
+	parts := strings.SplitN(section, "\n", 2)
+	rc := 0
+	for _, r := range parts[0] {
+		if r < '0' || r > '9' {
+			rc = -1
+			break
 		}
+		rc = rc*10 + int(r-'0')
 	}
-	return f, nil
-}
-
-// remoteBinary checks that the binary is on the target's PATH and records
-// where it was found. `command -v` prints the resolved path, which the
-// finding keeps as its detail.
-func remoteBinary(p config.ClientPreflight, f Finding, run Runner) (Finding, error) {
-	if !validCommandName(p.Bin) {
-		f.OK = false
-		f.Detail = fmt.Sprintf("%s is not a command name; a bin must be looked up on PATH", p.Bin)
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
-		}
-		return f, nil
+	out := ""
+	if len(parts) > 1 {
+		out = parts[1]
 	}
-	out, code, err := run(fmt.Sprintf("command -v %s", shellQuote(p.Bin)))
-	if err != nil {
-		return f, err
-	}
-	if code != 0 {
-		f.OK = false
-		f.Detail = fmt.Sprintf("%s is not on PATH on the target", p.Bin)
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
-		}
-		return f, nil
-	}
-	f.Detail = strings.TrimSpace(out)
-	return f, nil
-}
-
-// remoteMinVersion asks the binary for its version on the target and
-// compares it with the declared minimum. One round trip does both the
-// presence check and the version read: when the binary is missing the
-// probe prints remoteMissingMarker and exits 127, which is reported as
-// "not on PATH" rather than "could not read a version".
-func remoteMinVersion(p config.ClientPreflight, f Finding, run Runner) (Finding, error) {
-	if !validCommandName(p.Bin) {
-		f.OK = false
-		f.Detail = fmt.Sprintf("%s is not a command name; a bin must be looked up on PATH", p.Bin)
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
-		}
-		return f, nil
-	}
-	bin := shellQuote(p.Bin)
-	cmd := fmt.Sprintf(
-		"command -v %s >/dev/null 2>&1 || { printf '%%s\\n' %s; exit 127; }; "+
-			"timeout -k 5 %d %s --version",
-		bin, shellQuote(remoteMissingMarker), remoteProbeSeconds(), bin)
-	out, code, err := run(cmd)
-	if err != nil {
-		return f, err
-	}
-	if strings.Contains(out, remoteMissingMarker) {
-		f.OK = false
-		f.Detail = fmt.Sprintf("%s is not on PATH on the target", p.Bin)
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
-		}
-		return f, nil
-	}
-	if code != 0 {
-		f.OK = false
-		f.Detail = fmt.Sprintf("could not read the version of %s on the target (exit %d)", p.Bin, code)
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
-		}
-		return f, nil
-	}
-	found, err := version.Parse(out)
-	if err != nil {
-		f.OK = false
-		f.Detail = fmt.Sprintf("could not read a version from %s on the target", p.Bin)
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
-		}
-		return f, nil
-	}
-	cmp, err := version.Compare(found.String(), p.MinVersion)
-	if err != nil {
-		f.OK = false
-		f.Detail = fmt.Sprintf("could not compare %s version %q with required %q", p.Bin, found.String(), p.MinVersion)
-		return f, nil
-	}
-	if cmp < 0 {
-		f.OK = false
-		f.Detail = fmt.Sprintf("%s is %s on the target, older than required %s", p.Bin, found.String(), p.MinVersion)
-		if p.Reason != "" {
-			f.Detail += " (" + p.Reason + ")"
-		}
-		return f, nil
-	}
-	f.Detail = fmt.Sprintf("%s is %s on the target (requires >= %s)", p.Bin, found.String(), p.MinVersion)
-	return f, nil
+	return rc, out
 }
 
 // remoteProbeSeconds is the per-check bound handed to `timeout` on the

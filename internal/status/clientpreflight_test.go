@@ -1,6 +1,7 @@
 package status
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,20 +26,34 @@ func remoteProbeDoc() *config.Doc {
 	}
 }
 
+// remoteProbeOrigin writes a fake origin that runs the command it is
+// handed, with the stub dir first on PATH. The stub dir holds the
+// commands the checks look for.
+func remoteProbeOrigin(t *testing.T, stubs map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	stubDir := filepath.Join(dir, "stubs")
+	if err := os.MkdirAll(stubDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range stubs {
+		if err := os.WriteFile(filepath.Join(stubDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := filepath.Join(dir, "origin.sh")
+	write(t, script, "#!/bin/sh\nexport PATH=\""+stubDir+":/usr/bin:/bin\"\nbash -c \"$6\"\n")
+	return script
+}
+
 // The remote preflight checks run on the target through the origin's
 // exec verb, one probe per check, with the command the operator
 // declared - not the wrapper the kit runs it through.
 func TestClientRemoteProbesReportsEachCheck(t *testing.T) {
-	dir := t.TempDir()
-	script := filepath.Join(dir, "origin.sh")
-	write(t, script, `#!/bin/sh
-case "$6" in
-  *"; true") exit 0 ;;
-  *"command -v"*) echo /usr/bin/t3; exit 0 ;;
-  *"is-active"*) exit 3 ;;
-  *) exit 1 ;;
-esac
-`)
+	script := remoteProbeOrigin(t, map[string]string{
+		"t3": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 0.1.13; fi\nexit 0\n",
+		"systemctl": "#!/bin/sh\nexit 3\n",
+	})
 	m := config.Machine{Clients: []string{"t3"}}
 	probes := clientRemoteProbes(remoteProbeDoc(), script, "box", nil, m)
 	if len(probes) != 2 {
@@ -47,7 +62,7 @@ esac
 	if probes[0].Component != "t3 preflight cli" || !probes[0].OK {
 		t.Errorf("binary probe = %+v, want a passing t3 preflight cli", probes[0])
 	}
-	if probes[0].Command != "t3" || probes[0].Detail != "/usr/bin/t3" {
+	if probes[0].Command != "t3" || !strings.HasSuffix(probes[0].Detail, "/t3") {
 		t.Errorf("binary probe command/detail = %q/%q, want the declared bin and the resolved path",
 			probes[0].Command, probes[0].Detail)
 	}
@@ -85,17 +100,14 @@ func TestClientRemoteProbesReportsATransportFailure(t *testing.T) {
 // failed check: the report re-probes `true` before believing the failure.
 func TestClientRemoteProbesTreatsAFailureAfterALostTargetAsUnreachable(t *testing.T) {
 	dir := t.TempDir()
-	calls := filepath.Join(dir, "calls")
 	script := filepath.Join(dir, "origin.sh")
-	write(t, script, `#!/bin/sh
-echo "$6" >> "`+calls+`"
-case "$6" in
-  *"command -v"*) exit 0 ;;
-  *"; true") exit 1 ;;
-  *"is-active"*) exit 3 ;;
-esac
-exit 1
-`)
+	// The target answers the batch but not the follow-up reachability
+	// probe: the connection dropped between the two.
+	write(t, script, "#!/bin/sh\nexport PATH=/usr/bin:/bin\n"+
+		"case \"$6\" in\n"+
+		"  *\"; true\") exit 1 ;;\n"+
+		"esac\n"+
+		"bash -c \"$6\"\n")
 	m := config.Machine{Clients: []string{"t3"}}
 	probes := clientRemoteProbes(remoteProbeDoc(), script, "box", nil, m)
 	if len(probes) != 1 || probes[0].OK {
