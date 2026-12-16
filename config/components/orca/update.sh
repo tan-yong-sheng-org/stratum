@@ -71,7 +71,12 @@ installed="$HOME/.local/bin/orca-ide"
 # the service has been restarted (or is confirmed not running). A failed
 # restart leaves it behind, so the next update retries the restart even
 # though the installed binary already matches the pin.
-pending="$HOME/.local/state/stratum/orca-serve.restart-pending"
+#
+# The marker lives under XDG_STATE_HOME, the same base the other
+# components' state files use, and in this component's own subdirectory
+# so it cannot collide with another component's state.
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/stratum/orca-serve"
+pending="$state_dir/restart-pending"
 
 # If the installed binary already hashes to the pinned digest and no
 # restart is pending, the update has nothing to do. Re-downloading and
@@ -112,7 +117,7 @@ chmod +x "$tmpfile"
 mv -f "$tmpfile" "$installed"
 trap - EXIT
 
-mkdir -p "$(dirname "$pending")"
+mkdir -p "$state_dir"
 : > "$pending"
 
 echo "    [OK] orca-ide updated"

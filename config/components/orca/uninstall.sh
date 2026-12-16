@@ -7,6 +7,11 @@ set -euo pipefail
 bin="$HOME/.local/bin/orca-ide"
 unit="orca-serve.service"
 
+# The pending-restart marker. A stale marker survives an uninstall and a
+# reinstall, and the next update would then restart the service once even
+# though nothing is pending. The uninstall removes it with the binary.
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/stratum/orca-serve"
+
 if [ -x "$bin" ]; then
   echo "    [..] stopping Orca service"
   "$bin" serve service stop >/dev/null 2>&1 || true
@@ -34,4 +39,9 @@ if [ -f "$bin" ]; then
   echo "    [OK] removed ~/.local/bin/orca-ide"
 else
   echo "    [SKIP] orca-ide not found in ~/.local/bin"
+fi
+
+if [ -f "$state_dir/restart-pending" ]; then
+  rm -f "$state_dir/restart-pending"
+  echo "    [OK] removed the pending Orca restart marker"
 fi

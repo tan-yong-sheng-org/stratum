@@ -648,7 +648,7 @@ exit 0
 	if out, err := run(); err == nil {
 		t.Fatalf("update.sh succeeded although the restart failed:\n%s", out)
 	}
-	pending := filepath.Join(home, ".local", "state", "stratum", "orca-serve.restart-pending")
+	pending := filepath.Join(home, ".local", "state", "stratum", "orca-serve", "restart-pending")
 	if _, err := os.Stat(pending); err != nil {
 		t.Fatalf("a failed restart must leave the pending marker: %v", err)
 	}
@@ -702,5 +702,103 @@ exit 1
 	}
 	if _, statErr := os.Stat(installed); statErr != nil {
 		t.Errorf("the binary was removed after a failed service uninstall: %v", statErr)
+	}
+}
+
+// The pending-restart marker follows XDG_STATE_HOME, like the other
+// components' state files, and lives in this component's own
+// subdirectory.
+func TestOrcaUpdateUsesTheXDGStateDirectoryForThePendingRestartMarker(t *testing.T) {
+	dir := orcaDir(t)
+	fake := t.TempDir()
+	writeExec(t, filepath.Join(fake, "uname"), "#!/usr/bin/env bash\necho x86_64\n")
+	writeExec(t, filepath.Join(fake, "sha256sum"), `#!/usr/bin/env bash
+if [ "$(cat "$1")" = "new build" ]; then
+  echo "`+orcaPinnedX86Digest+`  $1"
+else
+  echo "0000000000000000000000000000000000000000000000000000000000000000  $1"
+fi
+`)
+	writeExec(t, filepath.Join(fake, "curl"), `#!/usr/bin/env bash
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then printf 'new build' > "$a"; fi
+  prev="$a"
+done
+exit 0
+`)
+	restartRC := filepath.Join(t.TempDir(), "restart.rc")
+	if err := os.WriteFile(restartRC, []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeExec(t, filepath.Join(fake, "systemctl"), `#!/usr/bin/env bash
+case "$*" in
+  *is-active*) echo active; exit 0 ;;
+  *restart*) exit "$(cat "`+restartRC+`")" ;;
+esac
+exit 0
+`)
+
+	home := t.TempDir()
+	state := filepath.Join(t.TempDir(), "state")
+	installed := filepath.Join(home, ".local", "bin", "orca-ide")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("old build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", filepath.Join(dir, "update.sh"), "1.4.308")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"XDG_STATE_HOME=" + state,
+		"PATH=" + fake + ":" + os.Getenv("PATH"),
+	}
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("update.sh succeeded although the restart failed:\n%s", out)
+	}
+	pending := filepath.Join(state, "stratum", "orca-serve", "restart-pending")
+	if _, err := os.Stat(pending); err != nil {
+		t.Fatalf("the pending marker is not under XDG_STATE_HOME: %v", err)
+	}
+	stale := filepath.Join(home, ".local", "state", "stratum", "orca-serve", "restart-pending")
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("the pending marker was also written under the home state dir: %v", err)
+	}
+}
+
+// The uninstall removes the pending-restart marker, so a stale marker
+// cannot survive an uninstall and make the next update restart the
+// service once for nothing.
+func TestOrcaUninstallRemovesThePendingRestartMarker(t *testing.T) {
+	dir := orcaDir(t)
+	fake := t.TempDir()
+	writeExec(t, filepath.Join(fake, "systemctl"), "#!/usr/bin/env bash\necho not-found\n")
+	home := t.TempDir()
+	state := filepath.Join(t.TempDir(), "state")
+	installed := filepath.Join(home, ".local", "bin", "orca-ide")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeExec(t, installed, "#!/usr/bin/env bash\nexit 0\n")
+	pending := filepath.Join(state, "stratum", "orca-serve", "restart-pending")
+	if err := os.MkdirAll(filepath.Dir(pending), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pending, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", filepath.Join(dir, "uninstall.sh"))
+	cmd.Env = []string{
+		"HOME=" + home,
+		"XDG_STATE_HOME=" + state,
+		"PATH=" + fake + ":" + os.Getenv("PATH"),
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("uninstall.sh failed: %v:\n%s", err, out)
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Errorf("the pending marker survived the uninstall: %v", err)
 	}
 }
