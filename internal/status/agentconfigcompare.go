@@ -3,6 +3,7 @@ package status
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -20,11 +21,15 @@ type agentConfigMachine struct {
 // evaluateAgentConfig compares one agent's per-machine hashes into
 // findings. It never touches a machine, so its verdicts are testable.
 //
+// The paths are the canonical keys the hashes are keyed by; declared maps
+// each key to the spelling the manifest wrote, and that spelling is what
+// the finding reports.
+//
 // The reference is the hash a strict majority of the machines that have
 // the path agree on. With no strict majority there is no fleet source to
 // point at, and every machine reports drift rather than one machine being
 // picked as the winner by map order.
-func evaluateAgentConfig(agent string, paths []string, machines []agentConfigMachine) []AgentConfigFinding {
+func evaluateAgentConfig(agent string, paths []string, declared map[string]string, machines []agentConfigMachine) []AgentConfigFinding {
 	var out []AgentConfigFinding
 
 	for _, path := range paths {
@@ -47,10 +52,17 @@ func evaluateAgentConfig(agent string, paths []string, machines []agentConfigMac
 				continue
 			}
 			hash := m.Hashes[path]
+			// The report names the path the way the manifest declared it.
+			// A path with no declared spelling (a caller that keys the
+			// hashes some other way) falls back to the canonical key.
+			shown := declared[path]
+			if shown == "" {
+				shown = path
+			}
 			f := AgentConfigFinding{
 				Machine:   m.Name,
 				Agent:     agent,
-				Path:      path,
+				Path:      shown,
 				Hash:      hash,
 				Reference: reference,
 			}
@@ -58,8 +70,8 @@ func evaluateAgentConfig(agent string, paths []string, machines []agentConfigMac
 			case hash == "":
 				f.State = AgentConfigMissing
 			case reference == "":
-				// Every machine differs from every other, so none of them
-				// is the source the fleet should converge on.
+				// No hash has a strict majority, so no machine is the
+				// source the fleet should converge on.
 				f.State = AgentConfigDrift
 			case hash == reference:
 				f.State = AgentConfigMatch
@@ -113,6 +125,11 @@ func agentConfigReference(hashes []string) string {
 // CheckAgentConfigDrift compares portable agent config paths across
 // machines. It is a live check: it runs commands on each machine via the
 // origin's exec verb.
+//
+// The host filter narrows what is REPORTED, not what is COMPARED. A
+// machine's verdict is always computed against the whole fleet, so a
+// drifted host is still drifted when it is the only machine selected;
+// comparing it against itself would make every path on it read as a match.
 func CheckAgentConfigDrift(d *config.Doc, host string) (*AgentConfigReport, error) {
 	return checkAgentConfigDrift(d, host, nil)
 }
@@ -123,7 +140,16 @@ func CheckAgentConfigDrift(d *config.Doc, host string) (*AgentConfigReport, erro
 // down, and stall the report for every healthy machine behind it.
 func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*AgentConfigReport, error) {
 	r := &AgentConfigReport{}
-	machines, err := selectedMachines(d, host)
+	// The host filter narrows what is REPORTED, not what is COMPARED.
+	// The reference is the fleet's majority, so a host can only be
+	// judged against the other machines: hashing the host alone would
+	// make it its own reference, and every path on it would read as a
+	// match while its real drift went unnoticed.
+	selected, err := selectedMachines(d, host)
+	if err != nil {
+		return nil, err
+	}
+	machines, err := selectedMachines(d, "")
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +159,7 @@ func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*A
 	// fleet must not read as a clean one.
 	type agentGroup struct {
 		paths    []string
+		declared map[string]string
 		machines []agentConfigMachine
 	}
 	byAgent := make(map[string]*agentGroup)
@@ -154,6 +181,7 @@ func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*A
 			// An agent with no portable paths hashes nothing: agentConfigHashes
 			// returns an empty map without probing, so nothing is compared.
 			paths := agentConfigPortablePaths(c.Agent)
+			declared := agentConfigDeclaredPaths(c.Agent)
 			hashes, err := agentConfigHashes(d, name, m, c.Agent)
 			unhashed := map[string]bool{}
 			if err != nil {
@@ -178,7 +206,7 @@ func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*A
 			}
 			group, ok := byAgent[compName]
 			if !ok {
-				group = &agentGroup{paths: paths}
+				group = &agentGroup{paths: paths, declared: declared}
 				byAgent[compName] = group
 				order = append(order, compName)
 			}
@@ -189,7 +217,49 @@ func checkAgentConfigDrift(d *config.Doc, host string, skip map[string]bool) (*A
 	for _, agent := range order {
 		group := byAgent[agent]
 		r.Findings = append(r.Findings,
-			evaluateAgentConfig(agent, group.paths, group.machines)...)
+			evaluateAgentConfig(agent, group.paths, group.declared, group.machines)...)
 	}
-	return r, nil
+	return filterAgentConfigReport(r, selected), nil
+}
+
+// filterAgentConfigReport narrows a fleet-wide comparison to the machines
+// that were SELECTED.
+//
+// The verdicts are already computed against the whole fleet, so a filter
+// never changes what a machine's verdict is - it only decides which
+// machines the report talks about. The problems are filtered the same way:
+// a hashing failure on another machine is not this machine's problem, and
+// an unhashable fleet must still not read as a clean one.
+func filterAgentConfigReport(r *AgentConfigReport, selected []string) *AgentConfigReport {
+	keep := make(map[string]bool, len(selected))
+	for _, name := range selected {
+		keep[name] = true
+	}
+	out := &AgentConfigReport{}
+	for _, f := range r.Findings {
+		if keep[f.Machine] {
+			out.Findings = append(out.Findings, f)
+		}
+	}
+	for _, p := range r.Problems {
+		if agentConfigProblemNames(p, keep) {
+			out.Problems = append(out.Problems, p)
+		}
+	}
+	return out
+}
+
+// agentConfigProblemNames reports whether a problem is about one of the
+// kept machines. A problem names its machine first, so the machine is the
+// prefix.
+func agentConfigProblemNames(problem string, keep map[string]bool) bool {
+	if len(keep) == 0 {
+		return false
+	}
+	for name := range keep {
+		if strings.HasPrefix(problem, name+": ") {
+			return true
+		}
+	}
+	return false
 }

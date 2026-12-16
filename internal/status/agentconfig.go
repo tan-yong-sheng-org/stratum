@@ -13,6 +13,16 @@
 // The comparison is split from the probing so it can be tested without a
 // machine: agentConfigHashScript and parseAgentConfigOutput handle the
 // remote side, evaluateAgentConfig turns the hashes into findings.
+//
+// A directory path is hashed through the REGULAR FILES under it, and a
+// symlinked entry is EXCLUDED. The exclusion is deliberate: find does not
+// follow links, and a link's target may live outside the portable path -
+// in machine-local state, which machine_local_paths exists to keep out of
+// a portable verdict. Hashing the target's content would pull that state
+// back in, and hashing the link path itself would need a readlink that
+// the trust rule cannot vouch for. So two machines whose only difference
+// is a symlink's target hash equal, and the report says the directory
+// matches; the link is not part of the portable content.
 
 package status
 
@@ -112,13 +122,17 @@ func (f AgentConfigFinding) referenceNote() string {
 // so "config.json" and "~/.pi/agent/config.json" are seen as one path, and
 // an empty declaration is skipped rather than hashing the config dir itself.
 //
-// The path returned is the canonical one (agentConfigPathKey), which is
-// both the path that gets probed and the path the hashes are keyed by.
+// The paths returned are the CANONICAL ones (agentConfigPathKey), which are
+// both the paths that get probed and the keys the hashes are stored under.
 // The exclusion test canonicalizes a spelling, so the probe has to use
 // the same spelling: probing the raw declaration would run the target's
 // "[ -f ]" test against a relative path the target cannot resolve, and
 // report MISSING for a file that is there. One spelling, one probe, one
 // key.
+//
+// The DECLARED spelling is kept separately, by
+// agentConfigDeclaredPaths, because the report has to name the path the
+// way the manifest wrote it.
 func agentConfigPortablePaths(agent *config.AgentContract) []string {
 	machineLocal := make(map[string]bool, len(agent.MachineLocalPaths))
 	for _, p := range agent.MachineLocalPaths {
@@ -136,6 +150,30 @@ func agentConfigPortablePaths(agent *config.AgentContract) []string {
 		}
 		seen[key] = true
 		out = append(out, key)
+	}
+	return out
+}
+
+// agentConfigDeclaredPaths maps each portable path's canonical key to the
+// spelling the manifest declared it with.
+//
+// The hash map is keyed by the canonical key, because that is the path the
+// probe runs against. The report, though, has to name the path the way the
+// operator wrote it: "config.json" is what the manifest declares, and
+// "$HOME/.pi/agent/config.json" is the probe's internal spelling. A path
+// declared under two spellings keeps the first one, so one path is
+// reported under one name.
+func agentConfigDeclaredPaths(agent *config.AgentContract) map[string]string {
+	out := make(map[string]string)
+	for _, p := range agent.PortablePaths {
+		key := agentConfigPathKey(agent, p)
+		if key == "" {
+			continue
+		}
+		if _, ok := out[key]; ok {
+			continue
+		}
+		out[key] = strings.TrimSpace(p)
 	}
 	return out
 }
@@ -169,6 +207,11 @@ func agentConfigPathKey(agent *config.AgentContract, p string) string {
 //   - A directory is hashed relative to itself, so the same content under
 //     two different home directories hashes the same. Hashing absolute
 //     paths would report drift that is only the machines' layout.
+//   - A directory is hashed through its REGULAR FILES only: find -type f
+//     skips symlinked entries. That is deliberate - see the file's
+//     doc comment - because a link's target may be machine-local state,
+//     which must not enter a portable verdict. Two machines whose only
+//     difference is a symlink's target therefore hash equal.
 //   - The declared path is printed through printf with an escaped label,
 //     so a path containing a quote or a dollar sign cannot break out of the
 //     quoting and run as shell on the target.
@@ -202,10 +245,17 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 	}
 	script.WriteString("exit 0\nfi\n")
 	for _, p := range paths {
-		// The path is already the probed one (agentConfigProbePath), so
+		// The path is already the probed one (agentConfigPathKey), so
 		// it must not be resolved against the config dir a second time.
 		expr := remotePathExpr(p)
+		// The label is the canonical key, because the hash map is keyed
+		// by it. The DECLARED spelling is reported by the comparison.
 		label := shellEscape(p)
+		// The directory branch hashes through "find . -type f", so
+		// symlinked entries are EXCLUDED from a directory's digest.
+		// The exclusion is deliberate - the file's doc comment says
+		// why - and it is what the digest means: the regular files
+		// under the path, not the links among them.
 		script.WriteString(fmt.Sprintf(
 			`if [ -d %s ]; then __t_out=$(set -o pipefail; cd %s && "$__t_find" . -type f -exec "$__t_run" $__t_arg {} + 2>/dev/null | LC_ALL=C "$__t_sort" | "$__t_run" $__t_arg) || __t_out=""; h=$(__t_first "$__t_out"); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; elif [ -f %s ]; then __t_out=$("$__t_run" $__t_arg %s 2>/dev/null) || __t_out=""; h=$(__t_first "$__t_out"); if [ -z "$h" ]; then h="ERROR"; fi; printf '%%s\t%%s\n' %s "$h"; else printf '%%s\t%%s\n' %s 'MISSING'; fi
 `,

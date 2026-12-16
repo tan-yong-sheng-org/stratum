@@ -162,6 +162,26 @@ func TestAgentConfigHashesKeepsTheOtherPathsOnAFailure(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a failed hash must be reported as a problem")
 	}
+	// The error names the path that failed, so the operator can see
+	// WHICH path it was.
+	if !strings.Contains(err.Error(), "skills") {
+		t.Fatalf("the error does not name the failed path: %v", err)
+	}
+	// The failed path is kept under the ERROR sentinel, not under a
+	// digest: it was present, so it is not missing, and nothing was
+	// compared, so it has no content to compare.
+	if hashes["$HOME/.pi/agent/skills"] != agentConfigHashError {
+		t.Fatalf("the failed path did not carry the ERROR sentinel: %v", hashes)
+	}
+	// And it is absent from the hashes the comparison uses: an unhashed
+	// path must not be compared as if it had content.
+	comparable, unhashed := agentConfigComparableHashes(hashes)
+	if !unhashed["$HOME/.pi/agent/skills"] {
+		t.Fatalf("the failed path was not reported as unhashed: %v", unhashed)
+	}
+	if _, ok := comparable["$HOME/.pi/agent/skills"]; ok {
+		t.Fatalf("the failed path is still in the comparable hashes: %v", comparable)
+	}
 	// The path that hashed is still there.
 	if hashes["$HOME/.pi/agent/config.json"] == "" {
 		t.Fatalf("the hash that succeeded was discarded: %v", hashes)
@@ -185,11 +205,12 @@ func TestCheckAgentConfigDriftStillComparesThePathsThatHashed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// One machine has a skills path that fails to hash. It is a FILE,
-	// not a directory: the probe's directory branch pipes the digest
-	// command's output into another digest command, so a failure there
-	// is swallowed and the path looks like it hashed. The file branch
-	// reports the ERROR sentinel.
+	// One machine has a skills path that fails to hash. It is a FILE:
+	// the digest is run on the path itself, so the stub's match on the
+	// path fires. For a directory the digest runs on the files INSIDE
+	// it, so the stub never sees the directory path at all. (The
+	// directory branch sets pipefail, so a digest failure there would
+	// reach the ERROR sentinel rather than be swallowed.)
 	if err := os.WriteFile(filepath.Join(homeA, ".pi", "agent", "skills"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +234,7 @@ func TestCheckAgentConfigDriftStillComparesThePathsThatHashed(t *testing.T) {
 	// exists to catch.
 	found := false
 	for _, f := range r.Findings {
-		if f.Machine == "a" && f.Path == "$HOME/.pi/agent/config.json" && f.Hash != "" {
+		if f.Machine == "a" && f.Path == "config.json" && f.Hash != "" {
 			found = true
 		}
 	}
@@ -262,7 +283,7 @@ func TestCheckAgentConfigDriftFindsDriftOnAHashedPath(t *testing.T) {
 	}
 	configFindings := 0
 	for _, f := range r.Findings {
-		if f.Path != "$HOME/.pi/agent/config.json" {
+		if f.Path != "config.json" {
 			continue
 		}
 		configFindings++
@@ -343,7 +364,7 @@ func TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference(t *testing.T
 	// present, so it is not missing, and nothing was compared, so it is
 	// not drift.
 	for _, f := range r.Findings {
-		if f.Path == "$HOME/.pi/agent/skills" && f.Machine == "a" {
+		if f.Path == "skills" && f.Machine == "a" {
 			t.Errorf("the failed path produced a finding: %+v", f)
 		}
 	}
@@ -351,7 +372,7 @@ func TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference(t *testing.T
 	// MISSING findings are correct and stay.
 	missing := 0
 	for _, f := range r.Findings {
-		if f.Path == "$HOME/.pi/agent/skills" && f.State == AgentConfigMissing {
+		if f.Path == "skills" && f.State == AgentConfigMissing {
 			missing++
 		}
 	}
@@ -362,7 +383,7 @@ func TestCheckAgentConfigDriftTheFailedPathNeverBecomesTheReference(t *testing.T
 	// No machine may report drift against a sentinel, and the three
 	// machines that hashed config.json must all agree.
 	for _, f := range r.Findings {
-		if f.Path == "$HOME/.pi/agent/config.json" && f.State != AgentConfigMatch {
+		if f.Path == "config.json" && f.State != AgentConfigMatch {
 			t.Errorf("%s reported %s for config.json: %+v", f.Machine, f.State, f)
 		}
 	}

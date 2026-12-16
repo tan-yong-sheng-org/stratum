@@ -371,9 +371,15 @@ func AgentConfigPathKey(a *AgentContract, p string) string {
 // agentRemotePath resolves a declared path against the agent's config dir
 // when it is relative, leaving ~ and $HOME forms alone for the shell to
 // expand.
+//
+// Only $HOME (and $HOME/...) is home-rooted. Any other $-prefixed name is
+// a relative declaration: the probe's shell only expands $HOME, so
+// treating "$FOO/bar" as rooted would make the key name a path that
+// nothing on the machine has. Resolving it against the config dir keeps
+// the key a real path the probe can stat.
 func agentRemotePath(a *AgentContract, p string) string {
 	if filepath.IsAbs(p) || strings.HasPrefix(p, "~/") || p == "~" ||
-		strings.HasPrefix(p, "$") {
+		p == "$HOME" || strings.HasPrefix(p, "$HOME/") {
 		return p
 	}
 	return filepath.Join(a.ConfigDir, p)
@@ -381,12 +387,26 @@ func agentRemotePath(a *AgentContract, p string) string {
 
 // normalizeAgentPath makes two spellings of the same declared path compare
 // equal: "skills" and "skills/", "~/.pi/agent/skills" and its clean form.
+//
+// The root stays the root: trimming the trailing slash off "/" would leave
+// an empty path, which cleans to "." and would name the current directory
+// instead of the filesystem root. A path that cleans to "." has no key at
+// all: it names the directory the probe runs in, and nothing may be
+// hashed against it.
 func normalizeAgentPath(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return ""
 	}
-	return filepath.ToSlash(filepath.Clean(strings.TrimSuffix(p, "/")))
+	p = strings.TrimSuffix(p, "/")
+	if p == "" {
+		return "/"
+	}
+	p = filepath.ToSlash(filepath.Clean(p))
+	if p == "." {
+		return ""
+	}
+	return p
 }
 
 // validateAgentConfigPaths checks the two agent config path lists. They are
@@ -421,8 +441,25 @@ func validateAgentConfigPaths(at string, a *AgentContract) []Problem {
 					break
 				}
 			}
+			// A declared path is printed by the probe as "<path>\t<hash>".
+			// A TAB or a NEWLINE in the path collides with that delimiter
+			// and makes the parsed output ambiguous, so a path carrying one
+			// could forge a hash line. Reject every control character: no
+			// legitimate config path has one, and the probe's own output
+			// format depends on there being none.
+			if controlCharIndex(p) >= 0 {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent %s path %q contains a control character", kind, p)})
+				continue
+			}
 			key := AgentConfigPathKey(a, p)
 			if key == "" {
+				// The declaration has no canonical path: it names the
+				// directory the probe runs in (".") rather than a file or
+				// a directory of its own. Reporting it here keeps the
+				// manifest honest - the probe would silently skip it.
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent %s path %q does not name a path", kind, p)})
 				continue
 			}
 			if _, ok := into[key]; !ok {
@@ -433,11 +470,28 @@ func validateAgentConfigPaths(at string, a *AgentContract) []Problem {
 	declare("portable_paths", a.PortablePaths, portable)
 	declare("machine_local_paths", a.MachineLocalPaths, local)
 
-	for key, declared := range portable {
+	// The overlap check walks the keys in sorted order so the reported
+	// conflicts are the same on every run: Go randomizes map iteration,
+	// and a manifest error that changes order between runs is two bugs to
+	// chase instead of one.
+	for _, key := range sortedKeys(portable) {
 		if other, ok := local[key]; ok {
+			declared := portable[key]
 			problems = append(problems, Problem{at,
 				fmt.Sprintf("agent path %q is declared both portable and machine-local (as %q)", declared, other)})
 		}
 	}
 	return problems
+}
+
+// controlCharIndex returns the index of the first control character in s,
+// or -1 when there is none. Control characters are the C0 range plus DEL:
+// they are what makes the probe's TAB-delimited output ambiguous.
+func controlCharIndex(s string) int {
+	for i, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return i
+		}
+	}
+	return -1
 }

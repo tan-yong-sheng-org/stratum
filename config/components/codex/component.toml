@@ -59,12 +59,18 @@ mcp_list = "codex mcp list --json"
 capabilities = ["route", "packages", "mcp"]
 
 portable_paths = [
-  "config.toml",
   "AGENTS.md",
 ]
 machine_local_paths = [
+  # codex's config.toml holds per-machine entries: stratum registers the
+  # machine's own T3 endpoint into it through `codex mcp add`, and codex
+  # itself keeps entries such as project trust keyed by absolute path.
+  # Hashing it as portable would report that legitimate difference as
+  # drift, so it is machine-local.
+  "config.toml",
   "sessions/",
-  "history/",
+  # codex keeps its history in one file, not in a directory.
+  "history.jsonl",
   "log/",
 ]
 

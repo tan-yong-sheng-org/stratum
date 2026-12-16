@@ -58,9 +58,13 @@ capabilities = ["route", "packages", "extensions", "dotfiles", "skills", "mcp", 
 # Portable config paths that should match across the fleet. Relative to
 # config_dir unless they start with / or ~. Sessions, projects, and other
 # machine-local state are excluded.
+#
+# AGENTS.md is the one the kit MANAGES: agent-context writes its marked
+# block into the agent's dotfiles_dir, so the file the drift check has to
+# hash is dotfiles/AGENTS.md, not the bare AGENTS.md next to config.json.
 portable_paths = [
   "config.json",
-  "AGENTS.md",
+  "dotfiles/AGENTS.md",
   "skills/",
   "extensions/",
 ]

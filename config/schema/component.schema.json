@@ -240,7 +240,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "Agent config paths that should match across the fleet. Relative to config_dir unless they start with / or ~. Hashed on each machine for drift reporting."
+          "description": "Agent config paths that should match across the fleet. A path may be absolute, relative to the agent's config_dir, or spelled with ~ or $HOME. Hashed on each machine for drift reporting."
         },
         "machine_local_paths": {
           "type": "array",
@@ -248,7 +248,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "Agent config paths that are expected to differ per machine. Excluded from drift verdicts."
+          "description": "Agent config paths that are expected to differ per machine. A path may be absolute, relative to the agent's config_dir, or spelled with ~ or $HOME. Excluded from drift verdicts."
         }
       }
     },

@@ -88,30 +88,52 @@ func Live(d *config.Doc, host string) (*Report, error) {
 	// Agent config drift: portable paths hashed on each machine and
 	// compared across the fleet. Machine-local paths are excluded by the
 	// agent contract.
+	//
+	// The comparison is fleet-wide even when a host filter is set: the
+	// reference is the fleet's majority, so a host is judged against the
+	// other machines, not against itself. checkAgentConfigDrift filters
+	// what is REPORTED back to the selected host.
 	agentDrift, err := checkAgentConfigDrift(d, host, failed)
 	if err != nil {
 		r.Problems = append(r.Problems, "agent config drift: "+err.Error())
 	} else {
 		r.Problems = append(r.Problems, agentDrift.Problems...)
-	}
-	if err == nil && agentDrift.Drifted() {
+		// Every finding is reported, matches included: a fleet whose
+		// portable paths all agree has a path-level result too, and a
+		// report that only shows the failures cannot say what matched.
 		for _, f := range agentDrift.Findings {
-			if f.State == AgentConfigMatch {
-				continue
+			if f.State != AgentConfigMatch {
+				r.Problems = append(r.Problems, fmt.Sprintf("%s: agent %s config %s on %s",
+					f.Machine, f.Agent, f.State, f.Path))
 			}
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: agent %s config %s on %s",
-				f.Machine, f.Agent, f.State, f.Path))
 		}
 		// Add the per-path verdicts to each machine's notes, so the machine
 		// row says which path drifted or is missing instead of only that
 		// something did.
 		for i := range r.Machines {
+			drifted := false
 			for _, f := range agentDrift.Findings {
-				if f.Machine == r.Machines[i].Name && f.State != AgentConfigMatch {
-					r.Machines[i].Notes = append(r.Machines[i].Notes,
-						fmt.Sprintf("agent %s %s: %s", f.Agent, f.State, f.Path))
+				if f.Machine != r.Machines[i].Name {
+					continue
+				}
+				r.Machines[i].Notes = append(r.Machines[i].Notes,
+					fmt.Sprintf("agent %s %s: %s", f.Agent, f.State, f.Path))
+				if f.State != AgentConfigMatch {
+					drifted = true
 				}
 			}
+			// A drifting or missing portable path makes the machine's
+			// config wrong, so the row says so. A higher-priority
+			// verdict - failed, blocked, missing - stands: the machine
+			// is worse than merely drifting, and that is what the row
+			// must report.
+			if drifted && r.Machines[i].State == StateOK {
+				r.Machines[i].State = StateDrift
+			}
+			// settle() decides the row's state from the facts collected
+			// about it, and it is called again because the drift verdict
+			// is a new fact. It keeps a higher-priority state as it is.
+			r.Machines[i].settle()
 		}
 	}
 

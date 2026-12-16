@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,6 +19,17 @@ import (
 // agentConfigHashes turns it into a problem: a path that cannot be hashed
 // is not a path that is missing.
 const agentConfigHashError = "ERROR"
+
+// agentConfigHashTimeout bounds one hash probe. The origin adapter runs on
+// the operator's machine and talks to a remote host, so a wedged adapter
+// or an unreachable host must not stall the whole fleet report.
+var agentConfigHashTimeout = 30 * time.Second
+
+// agentConfigHashWaitDelay bounds the wait for a killed probe to be
+// reaped. A child that inherited the probe's output pipe would keep it
+// open, and the reap would then wait for that child to exit - after the
+// deadline, and for as long as the child lives.
+var agentConfigHashWaitDelay = 5 * time.Second
 
 // agentConfigHashPattern is the only hash shape the remote script produces.
 // Anything else on the stream is not a hash and is dropped rather than
@@ -101,7 +113,13 @@ func agentConfigComparableHashes(hashes map[string]string) (map[string]string, m
 //
 // The error is returned alongside the map so the caller records the
 // problem, and the map is returned too so the caller keeps the paths that
-// did hash.
+// did hash. The same holds for a probe that exited non-zero: the exit
+// status is reported as a problem, and the hashes the probe printed before
+// it failed are kept and compared.
+//
+// A path the probe never answered for is reported as a hashing problem
+// too, not as a missing path: the probe said nothing about it, so nothing
+// is known about the file.
 func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agent *config.AgentContract) (map[string]string, error) {
 	script := agentConfigHashScript(agent)
 	if script == "" {
@@ -115,19 +133,64 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 		return nil, fmt.Errorf("no origin")
 	}
 
-	out, code, err := runOriginCapture(originScript, []string{"exec", machineName, "--", "bash", "-lc", script}, env)
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("exit %d", code)
-	}
+	out, code, problem := runOriginCapture(originScript, []string{"exec", machineName, "--", "bash", "-lc", script}, env)
+
+	// Whatever the probe managed to print is parsed, even when the probe
+	// failed. A failure reports that the probe is not trustworthy; it
+	// does not make the hashes it already printed worthless. Dropping
+	// the whole output would hide the drift on every path that DID hash
+	// behind one failure at the end of the run.
 	hashes := parseAgentConfigOutput(out)
+
+	// A path the probe never answered for is NOT missing: "missing" means
+	// the target does not have the file, and the probe says nothing about
+	// that. It means the probe did not answer, which is a hashing problem
+	// like the ERROR sentinel: nothing is known about the file, and
+	// nothing was compared. Such a path is kept under the ERROR sentinel
+	// so the caller leaves it out of the comparison and records a
+	// problem, instead of reporting a false "missing" verdict.
+	declared := agentConfigPortablePaths(agent)
+	var unanswered []string
+	for _, p := range declared {
+		if _, ok := hashes[p]; !ok {
+			unanswered = append(unanswered, p)
+		}
+	}
+
+	// The problems are collected rather than returned one at a time, so
+	// the caller records one problem per machine that names every reason
+	// the probe failed.
+	var problems []string
+	if problem != nil {
+		problems = append(problems, problem.Error())
+	}
+	// A negative code means the probe never produced an exit status at
+	// all (it timed out or could not be run); the problem above already
+	// says so.
+	if code > 0 {
+		problems = append(problems, fmt.Sprintf("exit %d", code))
+	}
+	// The failed paths are named BEFORE the unanswered ones join the
+	// map, so a path the probe never answered for is reported once, as
+	// unanswered, and not twice.
 	if failed := agentConfigHashFailures(hashes); len(failed) > 0 {
 		// The failed path stays in the map under the ERROR sentinel, and
 		// the paths that did hash are returned with it. The caller records
 		// the problem and still compares the rest.
-		return hashes, fmt.Errorf("hash failed for %s", strings.Join(failed, ", "))
+		problems = append(problems, "hash failed for "+strings.Join(failed, ", "))
+	}
+	if len(unanswered) > 0 {
+		problems = append(problems, "no result for "+strings.Join(unanswered, ", "))
+		// The unanswered path joins the map under the ERROR sentinel, so
+		// the caller leaves it out of the comparison: nothing was
+		// compared for it, and a path that was never hashed is not a
+		// path that is missing.
+		for _, p := range unanswered {
+			hashes[p] = agentConfigHashError
+		}
+	}
+	if len(problems) > 0 {
+		return hashes, errors.New(strings.Join(problems, "; "))
 	}
 	return hashes, nil
 }
@@ -136,8 +199,13 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 // which for a hash probe carries only hashes. Standard error is dropped for
 // the same reason runOrigin swallows both: an adapter may echo an
 // authenticated request, and that must not reach a terminal or a CI log.
+//
+// It returns the output, the exit code, and the problem that stopped the
+// probe, if any. The output is returned even when there is a problem: the
+// caller decides what a partial answer is worth, and a probe that hashed
+// some paths before it failed still knows those paths' content.
 func runOriginCapture(script string, args []string, extraEnv map[string]string) (string, int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), agentConfigHashTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
@@ -145,15 +213,57 @@ func runOriginCapture(script string, args []string, extraEnv map[string]string) 
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	out, err := cmd.Output()
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", -1, fmt.Errorf("timed out after 30s")
-		}
-		if ee, ok := err.(*exec.ExitError); ok {
-			return string(out), ee.ExitCode(), nil
-		}
-		return string(out), -1, err
+	// Killing the adapter is not enough: a child that inherited the
+	// stdout pipe would hold it open, and a read that waits for the pipe
+	// to close would outlive the deadline. WaitDelay bounds that wait
+	// after the context fires, so the reap cannot hang either.
+	cmd.WaitDelay = agentConfigHashWaitDelay
+
+	// The read runs in a goroutine and the deadline is raced against it,
+	// the same shape runOrigin uses in live.go: the answer is the first
+	// of the two, so a probe that never finishes is a timeout, not a
+	// stall.
+	type capture struct {
+		out string
+		err error
 	}
-	return string(out), 0, nil
+	done := make(chan capture, 1)
+	go func() {
+		out, err := cmd.Output()
+		done <- capture{string(out), err}
+	}()
+
+	timeout := fmt.Errorf("timed out after %s", agentConfigHashTimeout)
+	select {
+	case res := <-done:
+		if res.err == nil {
+			return res.out, 0, nil
+		}
+		if ctx.Err() != nil {
+			return res.out, -1, timeout
+		}
+		// The probe's process ended but its output pipe stayed open,
+		// because a child of the probe inherited it. The reap gave up
+		// after WaitDelay, so the probe never finished as far as this
+		// call is concerned: that is a timeout, not a result.
+		if errors.Is(res.err, exec.ErrWaitDelay) {
+			return res.out, -1, timeout
+		}
+		if ee, ok := res.err.(*exec.ExitError); ok {
+			return res.out, ee.ExitCode(), nil
+		}
+		return res.out, -1, res.err
+	case <-ctx.Done():
+		// The deadline fired. The probe's own output is worth keeping
+		// if it can be had without waiting past the deadline: the read
+		// is bounded by WaitDelay, so the reap of a killed probe (and
+		// of a child holding its output pipe) cannot hold this open
+		// for longer than that.
+		select {
+		case res := <-done:
+			return res.out, -1, timeout
+		case <-time.After(agentConfigHashWaitDelay):
+			return "", -1, timeout
+		}
+	}
 }

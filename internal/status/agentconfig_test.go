@@ -85,7 +85,7 @@ func TestEvaluateAgentConfigStates(t *testing.T) {
 		{Name: "c", Hashes: map[string]string{"config.json": hash64("a")}}, // skills missing
 	}
 
-	got := evaluateAgentConfig("pi", paths, machines)
+	got := evaluateAgentConfig("pi", paths, nil, machines)
 
 	state := func(machine, path string) AgentConfigState {
 		t.Helper()
@@ -126,7 +126,7 @@ func TestEvaluateAgentConfigMissingIsAFinding(t *testing.T) {
 		{Name: "lacks", Hashes: map[string]string{}},
 	}
 
-	got := evaluateAgentConfig("pi", paths, machines)
+	got := evaluateAgentConfig("pi", paths, nil, machines)
 	if len(got) != 2 {
 		t.Fatalf("expected 2 findings, got %d", len(got))
 	}
@@ -160,9 +160,9 @@ func TestEvaluateAgentConfigNoMajority(t *testing.T) {
 		}
 	}
 
-	first := evaluateAgentConfig("pi", paths, machines())
+	first := evaluateAgentConfig("pi", paths, nil, machines())
 	for i := 0; i < 200; i++ {
-		got := evaluateAgentConfig("pi", paths, machines())
+		got := evaluateAgentConfig("pi", paths, nil, machines())
 		for j := range got {
 			if got[j].Reference != first[j].Reference || got[j].State != first[j].State {
 				t.Fatalf("verdict changed between runs: %+v then %+v", first[j], got[j])
@@ -189,7 +189,7 @@ func TestEvaluateAgentConfigMajority(t *testing.T) {
 		{Name: "c", Hashes: map[string]string{"config.json": hash64("b")}},
 	}
 
-	got := evaluateAgentConfig("pi", paths, machines)
+	got := evaluateAgentConfig("pi", paths, nil, machines)
 	for _, f := range got {
 		if f.Reference != hash64("a") {
 			t.Fatalf("%s reference = %q, want %q", f.Machine, f.Reference, hash64("a"))
@@ -300,7 +300,7 @@ func TestEvaluateAgentConfigIgnoresTheHashErrorSentinel(t *testing.T) {
 		{Name: "b", Hashes: map[string]string{"config.json": hash64("a")}},
 	}
 
-	got := evaluateAgentConfig("pi", paths, machines)
+	got := evaluateAgentConfig("pi", paths, nil, machines)
 	for _, f := range got {
 		if f.Reference == agentConfigHashError {
 			t.Fatalf("%s took the ERROR sentinel as the fleet reference", f.Machine)
@@ -344,7 +344,7 @@ func TestEvaluateAgentConfigTheSentinelNeverBecomesTheReference(t *testing.T) {
 			Unhashed: map[string]bool{"config.json": true}},
 	}
 
-	got := evaluateAgentConfig("pi", paths, machines)
+	got := evaluateAgentConfig("pi", paths, nil, machines)
 	if len(got) != 0 {
 		t.Fatalf("expected no findings when nothing could be hashed, got %+v", got)
 	}
