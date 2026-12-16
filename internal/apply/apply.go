@@ -86,7 +86,7 @@ func applyMachines(d *config.Doc, machines []string, byMachine map[string][]plan
 	flushErr := linker.flush()
 	if err != nil {
 		if flushErr != nil {
-			return fmt.Errorf("%v; client links: %v", err, flushErr)
+			return fmt.Errorf("%w; client links: %w", err, flushErr)
 		}
 		return err
 	}

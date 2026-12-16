@@ -61,19 +61,45 @@
     },
     "preflight": {
       "type": "array",
-      "description": "Read-only checks run before the client is linked, and by stratum doctor. A blocking failure stops apply before anything is pushed or minted.",
+      "description": "Read-only checks run before the client is linked, and by stratum doctor. A blocking failure stops apply before anything is pushed or minted. A check with side = remote runs on the target instead.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "kind", "bin"],
+        "required": ["id", "kind"],
         "properties": {
           "id": { "type": "string", "minLength": 1, "description": "Names the finding." },
-          "kind": { "type": "string", "enum": ["binary", "min_version"], "description": "binary: the binary is on PATH. min_version: the binary reports a version at least min_version." },
-          "bin": { "type": "string", "minLength": 1, "description": "The binary to check, resolved on PATH." },
+          "kind": { "type": "string", "enum": ["binary", "min_version", "probe"], "description": "binary: the binary is on PATH. min_version: the binary reports a version at least min_version. probe: a read-only command on the check's side exits 0." },
+          "bin": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9._+][A-Za-z0-9._+-]*$", "description": "The binary to check, resolved on PATH. Required for kind = binary and min_version; absent for probe. A bare command name, not a path." },
           "min_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$", "description": "Required for kind = min_version: X.Y.Z the binary must report at least. The pattern is the grammar the comparison reads, so a version it accepts is one the check can compare." },
+          "command": { "type": "string", "minLength": 1, "description": "Required for kind = probe: the read-only shell command to run on the check's side. It passes when it exits 0. It must not start a service or change state; the kit runs it on the operator's machine or, with side = remote, on the target." },
+          "failure": { "type": "string", "enum": ["", "incompatible", "wrong_mode", "no_link"], "default": "wrong_mode", "description": "For kind = probe: the exit-code class a failed probe maps to. incompatible for a version or protocol mismatch, wrong_mode for a pairing or address mode mismatch, no_link for a missing link. Empty means wrong_mode." },
           "severity": { "type": "string", "enum": ["blocking", "warning"], "default": "blocking", "description": "blocking stops apply; warning is reported and the link continues." },
+          "side": { "type": "string", "enum": ["local", "remote"], "default": "local", "description": "local runs the check on the operator's machine; remote runs it on the target, before the link script spends a pairing token." },
           "reason": { "type": "string", "description": "Why the check exists, shown in the finding." }
-        }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "kind": { "const": "binary" } }, "required": ["kind"] },
+            "then": {
+              "required": ["bin"],
+              "not": { "anyOf": [ { "required": ["command"] }, { "required": ["min_version"] }, { "required": ["failure"] } ] }
+            }
+          },
+          {
+            "if": { "properties": { "kind": { "const": "min_version" } }, "required": ["kind"] },
+            "then": {
+              "required": ["bin", "min_version"],
+              "not": { "anyOf": [ { "required": ["command"] }, { "required": ["failure"] } ] }
+            }
+          },
+          {
+            "if": { "properties": { "kind": { "const": "probe" } }, "required": ["kind"] },
+            "then": {
+              "required": ["command"],
+              "not": { "anyOf": [ { "required": ["bin"] }, { "required": ["min_version"] } ] }
+            }
+          }
+        ]
       }
     }
   }

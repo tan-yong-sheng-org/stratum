@@ -20,6 +20,9 @@ type Probe struct {
 	Component string `json:"component"`
 	OK        bool   `json:"ok"`
 	Command   string `json:"command,omitempty"`
+	// Detail says what the check found, for a probe whose result needs
+	// more than the command it ran.
+	Detail string `json:"detail,omitempty"`
 	// Advisory marks a check that reports a degraded capability rather
 	// than a broken component. An advisory check that fails is a Note,
 	// not a Problem: the machine is up and its components are healthy,

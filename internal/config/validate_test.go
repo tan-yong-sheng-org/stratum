@@ -553,7 +553,7 @@ kind = "service"
 bin = "t3"
 `)
 			},
-			wantSub: "not binary or min_version",
+			wantSub: "which is not binary, min_version or probe",
 		},
 		{
 			name: "min_version check with no min_version",

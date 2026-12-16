@@ -76,3 +76,87 @@ label = "stratum"
 port = ""
 # Explicit public URL override; wins over `port` when both are set.
 public_url = ""
+
+# Read-only checks run before the client is linked, and by
+# `stratum doctor`. A blocking failure stops apply before anything is
+# pushed to the target and before a pairing token is minted.
+#
+# side = "local" runs on the operator's machine; side = "remote" runs on
+# the target. A probe is a read-only command that passes when it exits 0;
+# it must not start a service or change state.
+[[preflight]]
+id = "t3-cli"
+kind = "binary"
+bin = "t3"
+side = "local"
+reason = "link.sh drives the local t3 CLI"
+
+[[preflight]]
+id = "t3-version"
+kind = "min_version"
+bin = "t3"
+min_version = "0.1.13"
+side = "local"
+reason = "the pairing commands link.sh and remote-link.sh use are verified on t3code 0.1.13"
+
+[[preflight]]
+id = "t3-link-protocol"
+kind = "probe"
+command = "t3 environment link --help 2>&1 | grep -q -- '--pairing-code'"
+failure = "incompatible"
+side = "local"
+reason = "link.sh links with `t3 environment link --pairing-code`"
+
+[[preflight]]
+id = "python3"
+kind = "binary"
+bin = "python3"
+side = "local"
+reason = "link.sh writes the Labs gate and reads settings.json with python3"
+
+[[preflight]]
+id = "t3-cli"
+kind = "binary"
+bin = "t3"
+side = "remote"
+reason = "remote-link.sh mints the pairing token with the t3 CLI on the target"
+
+[[preflight]]
+id = "t3-version"
+kind = "min_version"
+bin = "t3"
+min_version = "0.1.13"
+side = "remote"
+reason = "the pairing commands link.sh and remote-link.sh use are verified on t3code 0.1.13"
+
+[[preflight]]
+id = "python3"
+kind = "binary"
+bin = "python3"
+side = "remote"
+reason = "remote-link.sh parses the pairing JSON and the tailscale health with python3"
+
+[[preflight]]
+id = "t3-service"
+kind = "probe"
+command = "t3 service status >/dev/null 2>&1"
+failure = "wrong_mode"
+side = "remote"
+reason = "remote-link.sh needs the t3 server running on the target"
+
+[[preflight]]
+id = "t3-pair-protocol"
+kind = "probe"
+command = "t3 pair --help 2>&1 | grep -q -- '--tailscale' || t3 auth pairing create --help 2>&1 | grep -q -- '--ttl'"
+failure = "incompatible"
+side = "remote"
+reason = "remote-link.sh mints with `t3 pair --tailscale` or `t3 auth pairing create --ttl`"
+
+[[preflight]]
+id = "tailscale"
+kind = "probe"
+command = "tailscale status --json | python3 -c \"import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get('BackendState')=='Running' else 1)\""
+failure = "wrong_mode"
+severity = "warning"
+side = "remote"
+reason = "required for the tailnet pairing mode; a host pairing over an explicit public_url does not need tailscale"

@@ -454,6 +454,19 @@ func doctorTools(d *config.Doc, machines []string) Check {
 				c.Details = append(c.Details, "client "+name+" preflight "+f.ID+" (warning): "+f.Detail)
 			}
 		}
+		// Remote checks need the target, which doctor without --live
+		// cannot reach. Say so, so a pass here is not read as a pass on
+		// the target: apply and `status --live` run them there.
+		remote := 0
+		for _, p := range cl.Preflight {
+			if p.Side == clientcheck.SideRemote {
+				remote++
+			}
+		}
+		if remote > 0 {
+			c.Details = append(c.Details, fmt.Sprintf(
+				"client %s: %d remote preflight check(s) run on the target (apply, status --live)", name, remote))
+		}
 	}
 
 	if failed > 0 {

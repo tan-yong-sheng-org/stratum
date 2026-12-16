@@ -308,6 +308,43 @@ func writeT3FailingList(t *testing.T) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// writeT3PreflightOKListFailing puts a t3 on PATH that satisfies the
+// client's declared preflight checks - a version new enough, the link
+// protocol present - but fails `environment list`, so a recorded link
+// cannot be verified. Doctor's tools check passes and the client links
+// check stays a detail.
+func writeT3PreflightOKListFailing(t *testing.T) {
+	t.Helper()
+	binDir := t.TempDir()
+	path := filepath.Join(binDir, "t3")
+	write(t, path, `#!/bin/sh
+case "$1" in
+  --version) echo "t3 v0.1.16-nightly.20261209.5954"; exit 0 ;;
+  environment)
+    if [ "$2" = "link" ] && [ "$3" = "--help" ]; then
+      echo "  --pairing-code string    A pairing code from the other environment"
+      exit 0
+    fi
+    echo 'list failed' >&2
+    exit 1
+    ;;
+  *) exit 1 ;;
+esac
+`)
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The client also declares python3 as a local binary preflight
+	// check; stub it so the test does not depend on the host having
+	// python3 on PATH.
+	py := filepath.Join(binDir, "python3")
+	write(t, py, "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(py, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func writeT3LinkRecord(t *testing.T, dir, environmentID string) {
 	t.Helper()
 	write(t, filepath.Join(dir, "client-links", "t3", "box.json"), `{"environment_id":"`+environmentID+`"}`)

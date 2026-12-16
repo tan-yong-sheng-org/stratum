@@ -53,10 +53,13 @@ const (
 type Finding struct {
 	// ID is the check's id from client.toml.
 	ID string
-	// Kind is the check's kind: binary or min_version.
+	// Kind is the check's kind: binary, min_version or probe.
 	Kind string
 	// Severity is blocking or warning.
 	Severity string
+	// Failure is the exit-code class a failed probe declared: incompatible,
+	// wrong_mode or no_link. Empty for the other kinds.
+	Failure string
 	// OK is false when the check failed.
 	OK bool
 	// Detail says what was found, in words an operator can act on.
@@ -66,12 +69,19 @@ type Finding struct {
 // Blocking reports whether the finding stops apply.
 func (f Finding) Blocking() bool { return f.Severity == Blocking }
 
-// Check runs every check the client declares and returns one finding per
-// check, in declaration order. A client that declares none returns nil,
-// which callers read as "nothing to check" rather than "all passed".
+// Check runs the checks the client declares for the LOCAL side and
+// returns one finding per check, in declaration order. A client that
+// declares none returns nil, which callers read as "nothing to check"
+// rather than "all passed".
+//
+// A check that names the remote side is not run here: it needs the
+// target, and the target is not reachable from the operator's machine.
 func Check(c *config.ClientPlugin) []Finding {
 	var out []Finding
 	for _, p := range c.Preflight {
+		if p.Side == SideRemote {
+			continue
+		}
 		out = append(out, checkOne(p))
 	}
 	return out
@@ -83,6 +93,10 @@ func checkOne(p config.ClientPreflight) Finding {
 		severity = Blocking
 	}
 	f := Finding{ID: p.ID, Kind: p.Kind, Severity: severity, OK: true}
+
+	if p.Kind == "probe" {
+		return checkProbe(p, f)
+	}
 
 	// A bin is a NAME to look up on PATH, not a path to run. A value
 	// that carries a path separator would let a plugin point the kit
@@ -135,6 +149,137 @@ func checkOne(p config.ClientPreflight) Finding {
 	}
 	f.Detail = fmt.Sprintf("%s is %s (requires >= %s)", p.Bin, found, p.MinVersion)
 	return f
+}
+
+// checkProbe runs a declared read-only command locally. It passes when
+// the command exits 0; the command's own test decides what "ready" means
+// (a service active, an address reachable, a flag the CLI supports).
+//
+// The command is bounded in time and output, like --version: a probe
+// that hangs must not hang the link or the doctor.
+func checkProbe(p config.ClientPreflight, f Finding) Finding {
+	f.Failure = p.Failure
+	if f.Failure == "" {
+		f.Failure = FailureWrongMode
+	}
+	out, code, err := probeCommand(p.Command)
+	if err != nil {
+		f.OK = false
+		f.Detail = fmt.Sprintf("probe %q could not run: %v", p.Command, err)
+		return f
+	}
+	if code != 0 {
+		f.OK = false
+		f.Detail = fmt.Sprintf("probe %q exited %d: %s", p.Command, code, tail(out, probeDetailBytes))
+		if p.Reason != "" {
+			f.Detail += " (" + p.Reason + ")"
+		}
+		return f
+	}
+	f.Detail = fmt.Sprintf("probe %q passed", p.Command)
+	return f
+}
+
+// The probe classes a client.toml may name, and the exit code each maps
+// to. They are the same words the schema allows.
+const (
+	FailureIncompatible = "incompatible"
+	FailureWrongMode    = "wrong_mode"
+	FailureNoLink       = "no_link"
+)
+
+// probeTimeout bounds one probe command. A probe that hangs must not
+// hang the link or the doctor with it.
+//
+// It is a variable so a test can shorten it; nothing else changes it.
+var probeTimeout = 30 * time.Second
+
+// probeOutputCap bounds how much of a probe's output the kit reads. A
+// probe prints a line or two; the cap exists so a command that prints
+// far more cannot make the kit hold an unbounded amount of it.
+//
+// It is a variable so a test can shorten it; nothing else changes it.
+var probeOutputCap int64 = 64 * 1024
+
+// probeDetailBytes is how much of a failed probe's output the finding
+// carries. Enough to name the cause, not enough to flood the report.
+const probeDetailBytes = 400
+
+// TailWriter is an io.Writer that keeps only the last limit bytes
+// written, so a command that prints without end cannot make the kit
+// hold an unbounded amount of output. It is set as both stdout and
+// stderr, so their interleaving is preserved up to the cap.
+type TailWriter struct {
+	// Limit is how many trailing bytes are kept.
+	Limit int
+	buf   []byte
+}
+
+func (w *TailWriter) Write(p []byte) (int, error) {
+	if w.Limit <= 0 {
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	if len(w.buf) > 2*w.Limit {
+		w.buf = append([]byte(nil), w.buf[len(w.buf)-w.Limit:]...)
+	}
+	return len(p), nil
+}
+
+// String returns the kept tail.
+func (w *TailWriter) String() string {
+	if len(w.buf) > w.Limit {
+		return string(w.buf[len(w.buf)-w.Limit:])
+	}
+	return string(w.buf)
+}
+
+// probeCommand runs one probe command and returns its output and exit
+// code. It is a variable so a test can replace it; nothing else changes
+// it.
+//
+// The output is bounded by probeOutputCap and kept as a tail, so a probe
+// that prints a banner before its answer still shows the answer. The
+// timeout is classified by how the child ended: a child that exited on
+// its own before the deadline reports its exit code even when the
+// deadline expired as it did, while a child the deadline killed is a
+// timeout.
+var probeCommand = func(command string) (string, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-lc", command)
+	cmd.WaitDelay = probeTimeout
+	var out TailWriter
+	out.Limit = int(probeOutputCap)
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	if err == nil {
+		return out.String(), 0, nil
+	}
+	if ee, ok := err.(*exec.ExitError); ok && ee.ProcessState.Exited() {
+		// The child exited on its own, with or without the deadline
+		// expiring as it did. Its code is the probe's answer.
+		return out.String(), ee.ExitCode(), nil
+	}
+	if ctx.Err() != nil {
+		return out.String(), -1, fmt.Errorf("did not answer within %s", probeTimeout)
+	}
+	return out.String(), -1, err
+}
+
+// tail returns the last n bytes of s, on a line boundary where there is
+// one, so a finding names the cause rather than a fragment of it.
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
 }
 
 // readVersion runs `bin --version` and returns the first version it
