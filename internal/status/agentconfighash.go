@@ -133,7 +133,7 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 		return nil, fmt.Errorf("no origin")
 	}
 
-	out, code, problem := runOriginCapture(originScript, []string{"exec", machineName, "--", "bash", "-lc", script}, env)
+	out, code, problem := runHashOriginCapture(originScript, []string{"exec", machineName, "--", "bash", "-lc", script}, env)
 
 	// Whatever the probe managed to print is parsed, even when the probe
 	// failed. A failure reports that the probe is not trustworthy; it
@@ -195,7 +195,7 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 	return hashes, nil
 }
 
-// runOriginCapture runs an origin adapter and captures its standard output,
+// runHashOriginCapture runs an origin adapter and captures its standard output,
 // which for a hash probe carries only hashes. Standard error is dropped for
 // the same reason runOrigin swallows both: an adapter may echo an
 // authenticated request, and that must not reach a terminal or a CI log.
@@ -204,7 +204,7 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 // probe, if any. The output is returned even when there is a problem: the
 // caller decides what a partial answer is worth, and a probe that hashed
 // some paths before it failed still knows those paths' content.
-func runOriginCapture(script string, args []string, extraEnv map[string]string) (string, int, error) {
+func runHashOriginCapture(script string, args []string, extraEnv map[string]string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), agentConfigHashTimeout)
 	defer cancel()
 
