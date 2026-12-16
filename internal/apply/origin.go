@@ -93,11 +93,26 @@ func runCapture(script string, args []string, extraEnv map[string]string) (strin
 	return runCaptureTimeout(script, args, extraEnv, 0)
 }
 
+// runCaptureCleanEnv is runCapture with the loader variables stripped from
+// the environment the origin script inherits. The dynamic loader and libc
+// act on LD_* and GLIBC_TUNABLES before the first instruction of the
+// process runs, so a trust rule that clears them from inside the shell it
+// launched is too late: the library is already mapped and can influence the
+// checks the rule performs. The kit teardown uses this path because its
+// output decides a deletion.
+func runCaptureCleanEnv(script string, args []string, extraEnv map[string]string) (string, int, error) {
+	return runCaptureImpl(script, args, extraEnv, 0, true)
+}
+
 // runCaptureTimeout is runCapture with an optional wall-clock limit. A
 // timeout kills the plugin and returns the context error, so callers
 // that need a bounded wait (the create guard's list) fail closed instead
 // of hanging on a stuck vendor API.
 func runCaptureTimeout(script string, args []string, extraEnv map[string]string, timeout time.Duration) (string, int, error) {
+	return runCaptureImpl(script, args, extraEnv, timeout, false)
+}
+
+func runCaptureImpl(script string, args []string, extraEnv map[string]string, timeout time.Duration, cleanEnv bool) (string, int, error) {
 	ctx := context.Background()
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -105,7 +120,11 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
-	cmd.Env = os.Environ()
+	base := os.Environ()
+	if cleanEnv {
+		base = stripLoaderEnv(base)
+	}
+	cmd.Env = base
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -127,6 +146,25 @@ func runCaptureTimeout(script string, args []string, extraEnv map[string]string,
 		return string(out), -1, err
 	}
 	return string(out), 0, nil
+}
+
+// stripLoaderEnv drops the variables the dynamic loader and libc act on
+// before main() runs: every LD_* variable and GLIBC_TUNABLES. They are
+// removed rather than emptied because the loader reads the variable and
+// acts on it if it is present at all.
+func stripLoaderEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		key := kv
+		if i := strings.IndexByte(key, '='); i >= 0 {
+			key = key[:i]
+		}
+		if strings.HasPrefix(key, "LD_") || key == "GLIBC_TUNABLES" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // killProcessGroup makes the command a process-group leader and kills

@@ -126,6 +126,19 @@ func (c *ctx) cooldownErr(out, what string) error {
 }
 
 func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
+	return c.execRun(cmd, extraEnv, runCapture)
+}
+
+// execCleanEnv is exec with the loader variables stripped from the
+// environment the origin script inherits. The kit teardown's trust rule
+// decides what may be deleted, and the dynamic loader acts before the
+// shell that rule runs has a chance to clear anything, so the variables
+// must be gone before bash starts.
+func (c *ctx) execCleanEnv(cmd string, extraEnv map[string]string) error {
+	return c.execRun(cmd, extraEnv, runCaptureCleanEnv)
+}
+
+func (c *ctx) execRun(cmd string, extraEnv map[string]string, run func(string, []string, map[string]string) (string, int, error)) error {
 	env := c.env
 	if len(extraEnv) > 0 {
 		env = map[string]string{}
@@ -136,8 +149,8 @@ func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
 			env[k] = v
 		}
 	}
-	args := []string{"exec", c.name, "--", "bash", "-c", cmd}
-	out, code, err := runCapture(c.script, args, env)
+	args := append([]string{"exec", c.name, "--"}, remoteBashArgv(cmd)...)
+	out, code, err := run(c.script, args, env)
 	if out != "" {
 		fmt.Print(out)
 		if !strings.HasSuffix(out, "\n") {
@@ -156,9 +169,19 @@ func (c *ctx) exec(cmd string, extraEnv map[string]string) error {
 	return nil
 }
 
+// remoteBashArgv wraps a remote command in a non-interactive bash that the
+// caller cannot pre-load: --noprofile and --norc skip the profile and rc
+// files, and -p stops BASH_ENV and the import of exported functions. The
+// kit teardown's trust rule decides what may be deleted, so the shell that
+// runs it must not be one the caller can influence.
+func remoteBashArgv(cmd string) []string {
+	return []string{"bash", "--noprofile", "--norc", "-p", "-c", cmd}
+}
+
 // capture runs a remote command and returns its combined output.
 func (c *ctx) capture(cmd string) (string, error) {
-	out, code, err := runCapture(c.script, []string{"exec", c.name, "--", "bash", "-c", cmd}, c.env)
+	args := append([]string{"exec", c.name, "--"}, remoteBashArgv(cmd)...)
+	out, code, err := runCapture(c.script, args, c.env)
 	if err != nil {
 		return "", err
 	}

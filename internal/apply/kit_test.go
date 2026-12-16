@@ -59,18 +59,24 @@ func TestKitTeardownScriptFullReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`sha256sum "$HOME/.config/stratum/machine.env"`,
-		"grep -qxF -- ",
-		"grep -vxF -- ",
-		`rm -f "$HOME/.config/stratum/stratum.json"`,
-		`rmdir "$HOME/.config/stratum"`,
+		// The digest tool is chosen and vetted on the target, not looked
+		// up by name. A name lookup would let the caller pick the program
+		// that decides whether its own file is deleted.
+		`stratum_digest "$HOME/.config/stratum/machine.env"`,
+		"/usr/bin/sha256sum",
+		// The file-mutating commands are pinned to absolute paths too:
+		// the digest chooses WHICH file to delete, these decide WHETHER.
+		`"$stratum_grep" -qxF -- `,
+		`"$stratum_grep" -vxF -- `,
+		`"$stratum_rm" -f "$HOME/.config/stratum/stratum.json"`,
+		`"$stratum_rmdir" "$HOME/.config/stratum"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("teardown script missing %q\n---\n%s", want, script)
 		}
 	}
 	// The profile line is removed only on an exact match.
-	if !strings.Contains(script, "grep -qxF") {
+	if !strings.Contains(script, "-qxF") {
 		t.Errorf("teardown must check the exact line before removing it\n%s", script)
 	}
 	assertShellSyntax(t, script)
