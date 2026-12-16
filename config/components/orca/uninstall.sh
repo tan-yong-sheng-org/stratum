@@ -20,7 +20,10 @@ if [ -x "$bin" ]; then
   unit_file="$HOME/.config/systemd/user/$unit"
   if [ "$load_state" = "not-found" ] || { [ -z "$load_state" ] && [ ! -f "$unit_file" ]; }; then
     echo "    [SKIP] $unit is not installed"
-  elif ! "$bin" serve service uninstall >/dev/null 2>&1; then
+  elif ! out="$("$bin" serve service uninstall 2>&1)"; then
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out" >&2
+    fi
     echo "    [FAIL] could not uninstall $unit; the binary was left in place" >&2
     exit 1
   fi

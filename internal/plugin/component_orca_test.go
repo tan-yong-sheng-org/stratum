@@ -591,3 +591,116 @@ exit 0
 		})
 	}
 }
+
+// A restart that fails after the binary was replaced leaves a pending
+// marker. The next update must retry the restart even though the
+// installed binary already hashes to the pinned digest, and must not
+// re-download the AppImage to do so.
+func TestOrcaUpdateRetriesAPendingRestartAfterAFailedRestart(t *testing.T) {
+	dir := orcaDir(t)
+	fake := t.TempDir()
+	writeExec(t, filepath.Join(fake, "uname"), "#!/usr/bin/env bash\necho x86_64\n")
+	writeExec(t, filepath.Join(fake, "sha256sum"), `#!/usr/bin/env bash
+if [ "$(cat "$1")" = "new build" ]; then
+  echo "`+orcaPinnedX86Digest+`  $1"
+else
+  echo "0000000000000000000000000000000000000000000000000000000000000000  $1"
+fi
+`)
+	curlLog := filepath.Join(t.TempDir(), "curl.log")
+	writeExec(t, filepath.Join(fake, "curl"), `#!/usr/bin/env bash
+echo "curl $*" >> "`+curlLog+`"
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then printf 'new build' > "$a"; fi
+  prev="$a"
+done
+exit 0
+`)
+	restartRC := filepath.Join(t.TempDir(), "restart.rc")
+	if err := os.WriteFile(restartRC, []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	restartLog := filepath.Join(t.TempDir(), "systemctl.log")
+	writeExec(t, filepath.Join(fake, "systemctl"), `#!/usr/bin/env bash
+echo "$*" >> "`+restartLog+`"
+case "$*" in
+  *is-active*) echo active; exit 0 ;;
+  *restart*) exit "$(cat "`+restartRC+`")" ;;
+esac
+exit 0
+`)
+
+	home := t.TempDir()
+	installed := filepath.Join(home, ".local", "bin", "orca-ide")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(installed, []byte("old build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func() ([]byte, error) {
+		cmd := exec.Command("bash", filepath.Join(dir, "update.sh"), "1.4.308")
+		cmd.Env = []string{"HOME=" + home, "PATH=" + fake + ":" + os.Getenv("PATH")}
+		return cmd.CombinedOutput()
+	}
+
+	if out, err := run(); err == nil {
+		t.Fatalf("update.sh succeeded although the restart failed:\n%s", out)
+	}
+	pending := filepath.Join(home, ".local", "state", "stratum", "orca-serve.restart-pending")
+	if _, err := os.Stat(pending); err != nil {
+		t.Fatalf("a failed restart must leave the pending marker: %v", err)
+	}
+
+	if err := os.WriteFile(restartRC, []byte("0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run()
+	if err != nil {
+		t.Fatalf("the second update failed to retry the restart: %v:\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "retrying the pending restart") {
+		t.Errorf("the second update did not say it was retrying the restart:\n%s", out)
+	}
+	curl, _ := os.ReadFile(curlLog)
+	if n := strings.Count(string(curl), "curl "); n != 1 {
+		t.Errorf("curl ran %d times, want 1: the retry must not re-download:\n%s", n, curl)
+	}
+	log, _ := os.ReadFile(restartLog)
+	if n := strings.Count(string(log), "restart orca-serve.service"); n != 2 {
+		t.Errorf("restart called %d times, want 2 (once per update):\n%s", n, log)
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Errorf("the pending marker still exists after a successful restart: %v", err)
+	}
+}
+
+// A failed service uninstall says why: the service binary's own output
+// is printed to stderr before the [FAIL] line, not discarded.
+func TestOrcaUninstallPrintsTheReasonTheServiceUninstallFailed(t *testing.T) {
+	dir := orcaDir(t)
+	fake := t.TempDir()
+	writeExec(t, filepath.Join(fake, "systemctl"), "#!/usr/bin/env bash\necho loaded\n")
+	home := t.TempDir()
+	installed := filepath.Join(home, ".local", "bin", "orca-ide")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeExec(t, installed, `#!/usr/bin/env bash
+echo "Error: unit orca-serve.service is masked" >&2
+exit 1
+`)
+	cmd := exec.Command("bash", filepath.Join(dir, "uninstall.sh"))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + fake + ":" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("uninstall.sh succeeded although the service uninstall failed:\n%s", out)
+	}
+	if !strings.Contains(string(out), "unit orca-serve.service is masked") {
+		t.Errorf("the failure does not show why the uninstall failed:\n%s", out)
+	}
+	if _, statErr := os.Stat(installed); statErr != nil {
+		t.Errorf("the binary was removed after a failed service uninstall: %v", statErr)
+	}
+}

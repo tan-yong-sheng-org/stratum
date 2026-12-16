@@ -67,17 +67,30 @@ url="https://github.com/stablyai/orca/releases/download/v${version}/${asset}"
 
 installed="$HOME/.local/bin/orca-ide"
 
-# If the installed binary already hashes to the pinned digest, the
-# update has nothing to do. Re-downloading and restarting anyway would
-# drop the live terminals and agent sessions the service keeps alive.
+# A marker written after the binary is replaced and removed only once
+# the service has been restarted (or is confirmed not running). A failed
+# restart leaves it behind, so the next update retries the restart even
+# though the installed binary already matches the pin.
+pending="$HOME/.local/state/stratum/orca-serve.restart-pending"
+
+# If the installed binary already hashes to the pinned digest and no
+# restart is pending, the update has nothing to do. Re-downloading and
+# restarting anyway would drop the live terminals and agent sessions
+# the service keeps alive.
+need_download=1
 if [ -f "$installed" ]; then
   have="$( { sha256sum "$installed" 2>/dev/null || shasum -a 256 "$installed" 2>/dev/null; } | cut -d' ' -f1 || true)"
   if [ "$have" = "$expected_sha256" ]; then
-    echo "    [OK] orca-ide already matches the pinned $version build; nothing to update"
-    exit 0
+    if [ ! -f "$pending" ]; then
+      echo "    [OK] orca-ide already matches the pinned $version build; nothing to update"
+      exit 0
+    fi
+    echo "    [..] orca-ide already matches the pinned $version build; retrying the pending restart"
+    need_download=0
   fi
 fi
 
+if [ "$need_download" = 1 ]; then
 echo "    [..] downloading Orca AppImage from $url"
 mkdir -p "$HOME/.local/bin"
 # The temp file is created in the destination directory so the final
@@ -99,7 +112,11 @@ chmod +x "$tmpfile"
 mv -f "$tmpfile" "$installed"
 trap - EXIT
 
+mkdir -p "$(dirname "$pending")"
+: > "$pending"
+
 echo "    [OK] orca-ide updated"
+fi
 
 # Restart the service if it is running. The unit is named orca-serve,
 # not orca-ide: the installer creates orca-serve.service.
@@ -112,13 +129,17 @@ state="$(systemctl --user is-active "$ORCA_SERVICE_UNIT" 2>/dev/null || true)"
 case "$state" in
   active|activating|reloading)
     echo "    [..] restarting Orca service"
-    systemctl --user restart "$ORCA_SERVICE_UNIT" || fail "could not restart $ORCA_SERVICE_UNIT; the running service still uses the old binary"
+    if ! systemctl --user restart "$ORCA_SERVICE_UNIT"; then
+      fail "could not restart $ORCA_SERVICE_UNIT; the running service still uses the old binary, and the pending restart is retried on the next update"
+    fi
+    rm -f "$pending"
     echo "    [OK] Orca service restarted"
     ;;
   inactive|deactivating|unknown)
+    rm -f "$pending"
     echo "    [..] Orca service is not running; nothing to restart"
     ;;
   *)
-    fail "could not determine the state of $ORCA_SERVICE_UNIT (systemctl is-active answered: ${state:-nothing}); the running service may still use the old binary"
+    fail "could not determine the state of $ORCA_SERVICE_UNIT (systemctl is-active answered: ${state:-nothing}); the running service may still use the old binary, and the pending restart is retried on the next update"
     ;;
 esac
