@@ -219,6 +219,10 @@ printf '%s\0' "$@" > "$ALTR_CAPTURE"
 		cmd.Env = append(os.Environ(),
 			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"ALTR_CAPTURE="+capture,
+			// Pin the cli and clear a host team so the recorded argv is
+			// exactly ssh <name> <command> regardless of the host shell.
+			"STRATUM_ORIGIN_CLI=altr",
+			"STRATUM_ORIGIN_TEAM=",
 		)
 		return cmd.CombinedOutput()
 	}
