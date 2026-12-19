@@ -96,7 +96,7 @@ func remoteChecks(c *config.ClientPlugin) []config.ClientPreflight {
 // checks find too. Callers run checks through a login shell (`bash -lc`),
 // which already sources the target's profile; this covers install
 // locations the profile does not.
-const RemotePathExport = `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH"; `
+const RemotePathExport = pathExport
 
 // remoteNonce is a random token per batch. The markers carry it, so a
 // check's own output cannot contain a marker-shaped line that passes

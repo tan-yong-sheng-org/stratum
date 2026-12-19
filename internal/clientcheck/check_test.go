@@ -425,3 +425,25 @@ func TestCheckBinaryInKitPathDirsMustBeExecutable(t *testing.T) {
 		t.Fatalf("Check = %+v, want one failing finding", got)
 	}
 }
+
+// A probe must see the same PATH the binary check searches, so a binary
+// installed in ~/.local/bin passes a probe that runs it.
+func TestCheckProbeSeesKitPathDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "fakebin-probe-only"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "probe", Kind: "probe", Command: name + " --help >/dev/null"},
+	}}
+	got := Check(c)
+	if len(got) != 1 || !got[0].OK {
+		t.Fatalf("Check = %+v, want one passing finding", got)
+	}
+}

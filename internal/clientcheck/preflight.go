@@ -152,6 +152,16 @@ func checkOne(p config.ClientPreflight) Finding {
 	return f
 }
 
+// pathExport is the PATH prefix a preflight command runs under, so a binary
+// the kit installs into is one the checks find too. Callers run checks
+// through a login shell (`bash -lc`), which already sources the profile;
+// this covers install locations the profile does not.
+//
+// The local side uses it too: the binary lookup and the probe that follows
+// must see the same PATH, or a valid install is found by one and missed by
+// the other.
+const pathExport = `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH"; `
+
 // pathDirs are the install locations the kit's scripts prepend to PATH
 // before they look a binary up - the same list clientcheck.RemotePathExport
 // exports on the target. A local check has to find the binary the script
@@ -275,7 +285,7 @@ func (w *TailWriter) String() string {
 var probeCommand = func(command string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-lc", command)
+	cmd := exec.CommandContext(ctx, "bash", "-lc", pathExport+command)
 	cmd.WaitDelay = probeTimeout
 	var out TailWriter
 	out.Limit = int(probeOutputCap)
