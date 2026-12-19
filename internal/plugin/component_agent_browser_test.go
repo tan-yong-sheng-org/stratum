@@ -363,3 +363,61 @@ exit 0
 		t.Fatalf("codex was not registered: %v", got)
 	}
 }
+
+// pi exits 1 when a configured server fails its health check, while still
+// printing a complete list with an empty errors array. That list is
+// trusted; a nonzero exit with a populated errors array is a failed read
+// and leaves the agent's servers alone.
+func TestAgentBrowserOnlyTrustsANonzeroListWithEmptyErrors(t *testing.T) {
+	f := newAgentBrowserFixture(t)
+	corruptPi := `#!/usr/bin/env bash
+case "$1 $2" in
+  "mcp list")
+    printf '{"servers":[],"errors":["invalid config"]}\n'
+    exit 1
+    ;;
+  "mcp add"|"mcp remove")
+    echo "must not write from a failed list" >&2
+    exit 9
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "pi"), []byte(corruptPi), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.run(t, "install", map[string]string{"MCP_COMMAND": "agent-browser mcp"})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "could not read the agent's MCP servers") {
+		t.Fatalf("the failed list read was not reported: %s", out)
+	}
+	if got := f.servers(t, "pi"); len(got) != 0 {
+		t.Fatalf("pi was written after a failed list read: %v", got)
+	}
+
+	healthyPi := `#!/usr/bin/env bash
+case "$1 $2" in
+  "mcp list")
+    printf '{"servers":[{"name":"agent-browser","transport":{"type":"stdio","command":"agent-browser mcp"}}],"errors":[]}\n'
+    exit 1
+    ;;
+  "mcp add"|"mcp remove")
+    echo "must not rewrite an entry that already matches" >&2
+    exit 9
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "pi"), []byte(healthyPi), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.run(t, "install", map[string]string{"MCP_COMMAND": "agent-browser mcp"})
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "already points at") {
+		t.Fatalf("the existing pi entry was not recognised: %s", out)
+	}
+}
