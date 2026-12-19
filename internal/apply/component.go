@@ -92,12 +92,16 @@ func componentEnv(d *config.Doc, merged map[string]any, extras map[string]string
 // agentMCP is one targeted agent's MCP command templates, as the component
 // script receives them.
 type agentMCP struct {
-	Name   string `json:"name"`
-	CLI    string `json:"cli"`
-	Add    string `json:"add,omitempty"`
-	Remove string `json:"remove,omitempty"`
-	Login  string `json:"login,omitempty"`
-	List   string `json:"list,omitempty"`
+	Name string `json:"name"`
+	CLI  string `json:"cli"`
+	Add  string `json:"add,omitempty"`
+	// CommandAdd is the agent's stdio add template: the one that takes a
+	// command to start the server, not a URL. An agent may declare both
+	// shapes; a component asks for the one it needs.
+	CommandAdd string `json:"command_add,omitempty"`
+	Remove     string `json:"remove,omitempty"`
+	Login      string `json:"login,omitempty"`
+	List       string `json:"list,omitempty"`
 }
 
 // applyAgentMCPEnv passes the MCP command templates of every agent this
@@ -118,7 +122,7 @@ func applyAgentMCPEnv(env map[string]string, d *config.Doc, merged map[string]an
 			continue
 		}
 		a := c.Agent
-		if a.MCPAdd == "" {
+		if a.MCPAdd == "" && a.MCPAddCommand == "" {
 			continue
 		}
 		cli := name
@@ -126,12 +130,13 @@ func applyAgentMCPEnv(env map[string]string, d *config.Doc, merged map[string]an
 			cli = clis[i]
 		}
 		out = append(out, agentMCP{
-			Name:   name,
-			CLI:    cli,
-			Add:    a.MCPAdd,
-			Remove: a.MCPRemove,
-			Login:  a.MCPLogin,
-			List:   a.MCPList,
+			Name:       name,
+			CLI:        cli,
+			Add:        a.MCPAdd,
+			CommandAdd: a.MCPAddCommand,
+			Remove:     a.MCPRemove,
+			Login:      a.MCPLogin,
+			List:       a.MCPList,
 		})
 	}
 	if len(out) == 0 {

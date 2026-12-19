@@ -215,6 +215,26 @@ func TestValidateAgentContractMCPTemplates(t *testing.T) {
 			want:  0,
 		},
 		{
+			name:  "a stdio add template alone passes",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAddCommand: "a {name} -- {command}", MCPRemove: "r {name}", MCPList: "ls"},
+			want:  0,
+		},
+		{
+			name:  "both add templates pass",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPAddCommand: "a {name} -- {command}", MCPRemove: "r {name}", MCPList: "ls"},
+			want:  0,
+		},
+		{
+			name:  "a stdio add template without remove",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAddCommand: "a {name} -- {command}", MCPList: "ls"},
+			want:  1,
+		},
+		{
+			name:  "a stdio add template without list",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAddCommand: "a {name} -- {command}", MCPRemove: "r {name}"},
+			want:  1,
+		},
+		{
 			name:  "add without remove",
 			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPAdd: "a {name} {url}", MCPList: "ls"},
 			want:  1,
@@ -227,6 +247,16 @@ func TestValidateAgentContractMCPTemplates(t *testing.T) {
 		{
 			name:  "remove without add",
 			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPRemove: "r {name}"},
+			want:  1,
+		},
+		{
+			name:  "remove without any add",
+			agent: &AgentContract{Capabilities: []string{"mcp"}, MCPRemove: "r {name}", MCPList: "ls"},
+			want:  2,
+		},
+		{
+			name:  "a stdio add template without the capability",
+			agent: &AgentContract{Capabilities: []string{"route"}, Route: "r {group}", MCPAddCommand: "a {name} -- {command}", MCPRemove: "r {name}", MCPList: "ls"},
 			want:  1,
 		},
 		{
