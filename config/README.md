@@ -378,6 +378,7 @@ key lives in.
 | `version` / `min_kit_version` | both manifests | Plugin version + kit compatibility floor |
 | `cli` / `verbs` / `capabilities` | origin.toml | What the adapter can do |
 | `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings |
+| `auth-check` verb | origin.toml | Optional: is this origin instance's credential still accepted? Exit 0 accepted, 1 rejected (expired, revoked, wrong scope), any other code means the plugin could not tell. `stratum doctor` runs it and fails the check on a rejected credential |
 | `runtime` / `per_machine` | component.toml | Runtime default, overridable keys |
 | `install` / `uninstall` / `install_version` / `update` | component.toml | Bare-runtime scripts + upstream version + optional upgrade path |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |

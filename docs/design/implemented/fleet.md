@@ -372,3 +372,49 @@ and unknown digests, the `behind` finding with each verb and with both,
 the summary count, the doctor check, the unreadable-lockfile path and
 its interaction with a later drift finding, the update recording, and
 the skipped update. Each new test fails against the pre-change code.
+
+---
+
+## Origin credential check (2026-12-20)
+
+An origin instance's credential lives in `auth.json` and can expire or be
+revoked while the config stays exactly the same. Nothing in the kit
+noticed: `apply` preflight checks that a credential is PRESENT, never
+that it still works, and it stays offline on purpose.
+
+The check lives in the plugin, because the plugin is the only thing that
+knows the vendor. A plugin MAY declare the optional `auth-check` verb;
+the kit then runs it once per origin instance that carries a credential:
+
+    origins/<plugin>/origin.sh auth-check <instance>
+
+with the same environment the kit already builds for the instance
+(`<TYPE>_<KEY>` from `auth.json`, `STRATUM_ORIGIN_<KEY>` from the
+instance settings). The exit code is the whole contract:
+
+| exit | meaning | doctor |
+|------|---------|--------|
+| 0 | the vendor accepted the credential | ok |
+| 1 | the vendor rejected it (expired, revoked, wrong scope) | FAIL |
+| other | the plugin could not tell (API down, body unreadable) | ok, as a detail |
+
+The distinction between 1 and "other" is the point: a vendor that cannot
+be reached must not look like an expired key. The check runs on the
+machine that holds `auth.json`, not on the fleet - the credential is a
+local secret, and the point is to find out before an apply needs it.
+
+- `internal/status/auth_check.go`: `doctorAuthCheck` runs the verb for
+  every declared origin instance whose plugin declares the verb and whose
+  credential exists. It reads the plugin's output as a detail line and
+  redacts every credential value out of it first: a doctor output ends up
+  in a terminal, a CI log or a bug report.
+- `config/schema/origin.schema.json`: `auth-check` joins the canonical
+  verb enum.
+- `config/origins/instabox/`: the plugin declares the verb and answers it
+  with `GET /me`, the cheapest authenticated endpoint the API exposes. A
+  200 that carries no account is not proof the key works, so it counts as
+  "could not tell" rather than accepted.
+
+The check is skipped, not failed, for an origin whose plugin does not
+declare the verb, and for an instance with no credential (the secrets
+check owns that finding).

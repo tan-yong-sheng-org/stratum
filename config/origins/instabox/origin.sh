@@ -18,7 +18,8 @@
 # Verified against the instabox OpenAPI spec (api.instabox.sh/v1/openapi.json)
 # and live calls on 2026-12-02.
 #
-# Exit codes: 0 ok, 1 "no" (exists only), 2 error/unknown.
+# Exit codes: 0 ok, 1 "no" (exists only) or "rejected" (auth-check),
+# 2 error/unknown.
 
 set -euo pipefail
 
@@ -195,6 +196,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/verbs/remote.sh"
 . "$SCRIPT_DIR/verbs/cli.sh"
 . "$SCRIPT_DIR/verbs/usage.sh"
+. "$SCRIPT_DIR/verbs/auth.sh"
 
 case "$verb" in
 
@@ -209,6 +211,7 @@ case "$verb" in
   pull)              verb_pull "$@" ;;
   url)               verb_url "$@" ;;
   usage)             verb_usage "$@" ;;
+  auth-check)        verb_auth_check "$@" ;;
   ssh-config|snapshot|secrets) verb_ssh_config_snapshot_secrets "$@" ;;
   *)
     fail "unknown verb '$verb' (see origins/instabox/origin.toml)"
