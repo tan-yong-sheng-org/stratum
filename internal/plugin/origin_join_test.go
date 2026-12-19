@@ -17,7 +17,7 @@ import (
 // characters. These tests run the real origin scripts with a shim on PATH,
 // take the joined command they produce, and run it through sh to prove the
 // argv arrives intact - including a multiline argument and an argument
-// with a single quote, inside the issue #109 eval program.
+// with a single quote, inside the issue #109 loader-clearing program.
 
 // sq returns s as a POSIX single-quoted shell word.
 func sq(s string) string {
@@ -25,9 +25,10 @@ func sq(s string) string {
 }
 
 // joinProbeArgv is the argv shape the kit sends for a shell-parsed origin,
-// built by the same remoteexec.Argv the kit calls: eval plus the program
-// that unsets the loader variables and execs bash running a script that
-// prints its own arguments, one per line.
+// built by the same remoteexec.Argv the kit calls: the @program@ marker
+// plus the program that turns on POSIX mode, unsets the loader variables
+// and execs bash running a script that prints its own arguments, one per
+// line.
 func joinProbeArgv() []string {
 	hostile := []string{
 		"it's", "multi\nline", "a b", "", "dollar$HOME", "star*",
@@ -110,14 +111,17 @@ printf '%s' "${@: -1}" > "$SSH_CAPTURE"
 		t.Fatalf("fake ssh captured nothing: %v", err)
 	}
 	joined := string(b)
-	// The argv must lead with the bare word `eval` followed by the
-	// single-quoted program: quoting any part of the program differently
-	// stops the remote shell running it.
-	if !strings.HasPrefix(joined, "eval '") {
-		t.Fatalf("joined command does not lead with the bare eval word: %q", joined)
+	// The origin must consume the @program@ marker and send the program
+	// verbatim: it leads with the POSIX-mode assignment and the unset of
+	// the loader variables, with no eval word and no @program@ left.
+	if !strings.HasPrefix(joined, "POSIXLY_CORRECT=1; unset LD_ASSUME_KERNEL") {
+		t.Fatalf("joined command does not lead with the loader-clearing program: %q", joined)
 	}
-	if !strings.Contains(joined, "command unset LD_ASSUME_KERNEL") || !strings.Contains(joined, "command exec") {
-		t.Fatalf("joined command does not carry the issue #109 eval program: %q", joined)
+	if strings.Contains(joined, "@program@") || strings.Contains(joined, "\neval ") {
+		t.Fatalf("joined command still carries the marker or an eval word: %q", joined)
+	}
+	if !strings.Contains(joined, "; exec 'bash' '--noprofile' '--norc' '-p' '-c'") {
+		t.Fatalf("joined command does not carry the issue #109 exec program: %q", joined)
 	}
 	if strings.Contains(joined, "$'") {
 		t.Fatalf("joined command contains bash ANSI-C quoting a POSIX sh cannot parse: %q", joined)
@@ -175,11 +179,14 @@ printf '200'
 		t.Fatalf("request body is not JSON: %v\n%s", err, b)
 	}
 	joined := body.Cmd
-	if !strings.HasPrefix(joined, "eval '") {
-		t.Fatalf("cmd does not lead with the bare eval word: %q", joined)
+	if !strings.HasPrefix(joined, "POSIXLY_CORRECT=1; unset LD_ASSUME_KERNEL") {
+		t.Fatalf("cmd does not lead with the loader-clearing program: %q", joined)
 	}
-	if !strings.Contains(joined, "command unset LD_ASSUME_KERNEL") || !strings.Contains(joined, "command exec") {
-		t.Fatalf("cmd does not carry the issue #109 eval program: %q", joined)
+	if strings.Contains(joined, "@program@") {
+		t.Fatalf("cmd still carries the marker: %q", joined)
+	}
+	if !strings.Contains(joined, "; exec 'bash' '--noprofile' '--norc' '-p' '-c'") {
+		t.Fatalf("cmd does not carry the issue #109 exec program: %q", joined)
 	}
 	if strings.Contains(joined, "$'") {
 		t.Fatalf("cmd contains bash ANSI-C quoting a POSIX sh cannot parse: %q", joined)

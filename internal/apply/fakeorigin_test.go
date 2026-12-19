@@ -13,11 +13,12 @@ import (
 
 // fakeOriginScript is the fake origin the apply tests share. The kit calls
 // it as `exec <machine> -- <argv>`, where <argv> for a shell-parsed origin
-// is the issue #109 shape: eval plus the program that unsets the loader
-// variables and execs bash. The fixture records the exact argv of every
-// exec in $ARGV_LOG and refuses an argv that is not that shape, so a
-// regression that drops the env-clearing program fails every test that
-// uses it instead of running unguarded.
+// is the issue #109 shape: the @program@ marker plus the loader-clearing
+// program that turns on POSIX mode, unsets the loader variables and execs
+// bash. The fixture records the exact argv of every exec in $ARGV_LOG and
+// refuses an argv that is not that shape, so a regression that drops the
+// env-clearing program fails every test that uses it instead of running
+// unguarded.
 const fakeOriginScript = `#!/usr/bin/env bash
 case "$1" in
   exists) exit 0 ;;
@@ -26,11 +27,11 @@ case "$1" in
     [ "$1" = "--" ] && shift
     printf '\037' >> "$ARGV_LOG"
     for a in "$@"; do printf '%s\036' "$a" >> "$ARGV_LOG"; done
-    if [ "$1" != "eval" ] || [ "$#" -ne 2 ]; then
-      echo "fake origin: argv is not the issue #109 eval shape: $*" >&2
+    if [ "$1" != "@program@" ] || [ "$#" -ne 2 ]; then
+      echo "fake origin: argv is not the issue #109 program shape: $*" >&2
       exit 97
     fi
-    eval "$2"
+    bash -c "$2"
     exit $?
     ;;
   push)
@@ -87,8 +88,9 @@ func readArgvLog(t *testing.T, path string) [][]string {
 }
 
 // TestFakeOriginSeesTheIssue109Program proves the shared fixture receives
-// and runs the exact argv the kit sends a shell-parsed origin: eval plus
-// the program that unsets the loader variables and execs bash.
+// and runs the exact argv the kit sends a shell-parsed origin: the
+// @program@ marker plus the program that unsets the loader variables and
+// execs bash.
 func TestFakeOriginSeesTheIssue109Program(t *testing.T) {
 	dir := t.TempDir()
 	log := writeFakeOrigin(t, dir)
@@ -111,10 +113,10 @@ func TestFakeOriginSeesTheIssue109Program(t *testing.T) {
 		t.Fatalf("recorded argv = %q, want %q", got, want)
 	}
 	prog := got[0][1]
-	if !strings.HasPrefix(prog, "command unset LD_ASSUME_KERNEL") || !strings.Contains(prog, " LD_PRELOAD ") {
+	if !strings.HasPrefix(prog, "POSIXLY_CORRECT=1; unset LD_ASSUME_KERNEL") || !strings.Contains(prog, " LD_PRELOAD ") {
 		t.Fatalf("program does not unset the loader variables: %q", prog)
 	}
-	if !strings.Contains(prog, "command exec 'bash' '--noprofile' '--norc' '-p' '-c'") {
+	if !strings.Contains(prog, "; exec 'bash' '--noprofile' '--norc' '-p' '-c'") {
 		t.Fatalf("program does not exec the hardened bash: %q", prog)
 	}
 }

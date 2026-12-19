@@ -22,15 +22,15 @@ func wantLoaderVars() []string {
 	}
 }
 
-// wantProgram builds the eval program the tests expect, independently of
-// the package's builder.
+// wantProgram builds the loader-clearing program the tests expect,
+// independently of the package's builder.
 func wantProgram(args ...string) string {
 	var b strings.Builder
-	b.WriteString("command unset")
+	b.WriteString("POSIXLY_CORRECT=1; unset")
 	for _, v := range wantLoaderVars() {
 		b.WriteString(" " + v)
 	}
-	b.WriteString("; command exec")
+	b.WriteString("; exec")
 	for _, a := range args {
 		b.WriteString(" '" + strings.ReplaceAll(a, "'", `'\''`) + "'")
 	}
@@ -43,7 +43,7 @@ func wantProgram(args ...string) string {
 // edit cannot silently drop the unset or the flags.
 func TestArgvShellParsedOrigin(t *testing.T) {
 	got := Argv("ssh", "echo hi")
-	want := []string{"eval", wantProgram("bash", "--noprofile", "--norc", "-p", "-c", "echo hi")}
+	want := []string{ProgramMarker, wantProgram("bash", "--noprofile", "--norc", "-p", "-c", "echo hi")}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Argv(ssh) = %q, want %q", got, want)
 	}
@@ -61,7 +61,7 @@ func TestArgvDirectExecOrigin(t *testing.T) {
 
 func TestLoginArgvShellParsedOrigin(t *testing.T) {
 	got := LoginArgv("ssh", "probe")
-	want := []string{"eval", wantProgram("bash", "-l", "-c", "probe")}
+	want := []string{ProgramMarker, wantProgram("bash", "-l", "-c", "probe")}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("LoginArgv(ssh) = %q, want %q", got, want)
 	}
@@ -78,13 +78,14 @@ func TestLoginArgvDirectExecOrigin(t *testing.T) {
 }
 
 // An origin type this package does not know is assumed to parse the argv
-// as a shell command, so it gets the hardened eval shape. The plain shape
-// is only for the origins known to exec the argv directly; guessing wrong
-// there would hand a shell-parsed origin an `eval` it would read as a
-// program name.
+// as a shell command, so it gets the hardened program shape. The plain
+// shape is only for the origins known to exec the argv directly, and
+// guessing wrong either way is bad: a shell-parsed origin mistaken for
+// direct-exec would get no loader clearing, and a direct-exec origin
+// mistaken for shell-parsed would try to exec a program named @program@.
 func TestUnknownOriginTypeGetsTheHardenedShape(t *testing.T) {
 	got := Argv("some-custom-origin", "echo hi")
-	want := []string{"eval", wantProgram("bash", "--noprofile", "--norc", "-p", "-c", "echo hi")}
+	want := []string{ProgramMarker, wantProgram("bash", "--noprofile", "--norc", "-p", "-c", "echo hi")}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Argv(unknown) = %q, want %q", got, want)
 	}
@@ -112,26 +113,26 @@ func TestLoaderVarsClearsTheLoaderSet(t *testing.T) {
 	}
 }
 
-// The eval program must actually unset the variables in the shell that
-// execs bash. This exports a poisoned environment INSIDE a shell that is
-// already running (the way an rc file would), then runs the program: if
-// any loader variable survived, bash would either act like ldd
+// The loader-clearing program must actually unset the variables in the
+// shell that execs bash. This exports a poisoned environment INSIDE a
+// shell that is already running (the way an rc file would), then runs the
+// program: if any loader variable survived, bash would either act like ldd
 // (LD_TRACE_LOADED_OBJECTS), print the aux vector (LD_SHOW_AUXV) or see
 // the poisoned value, and the script's output would not be exactly "-".
-func TestEvalProgramUnsetsLoaderVars(t *testing.T) {
+func TestLoaderClearProgramUnsetsLoaderVars(t *testing.T) {
 	poison := []string{
 		"LD_PRELOAD=1", "LD_AUDIT=1", "LD_LIBRARY_PATH=1", "LD_SHOW_AUXV=1",
 		"LD_TRACE_LOADED_OBJECTS=1", "GLIBC_TUNABLES=glibc.malloc.check=3",
 		"BASH_ENV=1", "ENV=1",
 	}
-	program := evalProgram("bash", "--noprofile", "--norc", "-p", "-c", `printf '%s\n' "$LD_PRELOAD-$LD_SHOW_AUXV"`)
+	program := loaderClearProgram("bash", "--noprofile", "--norc", "-p", "-c", `printf '%s\n' "$LD_PRELOAD-$LD_SHOW_AUXV"`)
 	// export, not t.Setenv: the poison must be set by a shell that has
 	// already started, so the loader has already run for it.
 	wrapper := "export " + strings.Join(poison, " ") + "; " + program
 	cmd := exec.Command("sh", "-c", wrapper)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("eval program failed: %v\n%s", err, out)
+		t.Fatalf("loader-clearing program failed: %v\n%s", err, out)
 	}
 	if got, want := string(out), "-\n"; got != want {
 		t.Fatalf("script saw loader variables: got %q, want %q", got, want)

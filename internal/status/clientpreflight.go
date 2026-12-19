@@ -31,7 +31,7 @@ func clientRemoteProbes(d *config.Doc, script, originType, name string, env map[
 		commands := remoteCheckCommands(c)
 		// The checks run in a login shell for the PATH the link script
 		// uses. remoteexec.LoginArgv keeps that login shell and applies
-		// the issue #109 env-clearing prefix.
+		// the issue #109 env-clearing program.
 		findings, rerr := clientcheck.RemoteFindings(c, func(cmd string) (string, int, error) {
 			return runOriginCapture(script,
 				append([]string{"exec", name, "--"},

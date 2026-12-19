@@ -43,7 +43,7 @@ func remoteProbeOrigin(t *testing.T, stubs map[string]string) string {
 	}
 	script := filepath.Join(dir, "origin.sh")
 	// The command is the last argv element: the kit wraps it in the
-	// issue #109 env-clearing prefix and the login bash flags, so the
+	// issue #109 env-clearing program and the login bash flags, so the
 	// position of the command text depends on the origin type.
 	write(t, script, "#!/bin/bash\nexport PATH=\""+stubDir+":/usr/bin:/bin\"\nbash -c \"${@: -1}\"\n")
 	return script

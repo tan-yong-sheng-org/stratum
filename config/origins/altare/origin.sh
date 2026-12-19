@@ -76,7 +76,15 @@ case "$verb" in
     [ $# -gt 0 ] || fail "exec needs a command"
     # altr has no server-side exec; `ssh` runs a command and returns its
     # status. This needs an SSH key registered with the team (altr keys).
-    "$cli" ssh "$name" "$@" "${team_arg[@]}"
+    # A leading @program@ is the issue #109 loader-clearing shape: the
+    # program is already a complete shell command, so it goes as one
+    # argument instead of being joined with the rest of argv.
+    if [ "$1" = "@program@" ]; then
+      [ $# -eq 2 ] || fail "@program@ takes exactly one program argument"
+      "$cli" ssh "$name" "$2" "${team_arg[@]}"
+    else
+      "$cli" ssh "$name" "$@" "${team_arg[@]}"
+    fi
     ;;
 
   ssh-config)

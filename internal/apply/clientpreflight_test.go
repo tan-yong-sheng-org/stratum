@@ -104,7 +104,7 @@ func remotePreflightOrigin(t *testing.T, stubs map[string]string) (*config.Doc, 
 	}
 	calls := filepath.Join(dir, "calls")
 	// The command is the last argv element: the kit wraps it in the
-	// issue #109 env-clearing prefix and the login bash flags, so the
+	// issue #109 env-clearing program and the login bash flags, so the
 	// position of the command text depends on the origin type.
 	script := "#!/usr/bin/env bash\ncmd=\"${@: -1}\"\necho \"$cmd\" >> \"$CALLS\"\n" +
 		"export PATH=\"" + stubDir + ":/usr/bin:/bin\"\n" +
@@ -184,7 +184,7 @@ func TestCheckClientRemotePreflightMissingBinaryIsDistinct(t *testing.T) {
 	first := strings.SplitN(got, "\n", 2)[0]
 	// The reachability probe runs first, in the login shell with the
 	// link script's PATH export ahead of it. The argv is the issue #109
-	// eval program, whose last quoted word is the probe script.
+	// loader-clearing program, whose last quoted word is the probe script.
 	if !strings.HasSuffix(first, "; true'") {
 		t.Errorf("first call = %q, want the reachability probe", first)
 	}

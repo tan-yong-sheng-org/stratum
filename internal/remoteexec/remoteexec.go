@@ -17,34 +17,48 @@
 //
 // The shape below closes both. For a shell-parsed origin the argv is:
 //
-//	eval '<unset every loader variable; exec bash --noprofile --norc -p -c <script>>'
+//	@program@
+//	POSIXLY_CORRECT=1; unset <every loader variable>; exec bash --noprofile --norc -p -c <script>
 //
-// The remote shell runs eval, which unsets the loader variables in the
-// shell that is about to exec bash, so bash is born unmapped. `exec`
-// replaces that shell, so the exit status is the script's.
-// `--noprofile --norc -p` reads no profile, no rc and no BASH_ENV and
-// imports no functions.
+// The first word tells the origin to send the second word verbatim as the
+// remote command instead of quoting each argv word; see ProgramMarker. The
+// remote shell then runs the program itself: POSIXLY_CORRECT puts the
+// shell in POSIX mode, where the special builtins (unset, exec) are looked
+// up before functions, so a function named `unset`, `exec` or `eval` in
+// the target account's rc cannot shadow them. If the rc made
+// POSIXLY_CORRECT readonly the assignment fails and a non-interactive
+// shell exits, so the probe fails closed instead of running forged code.
+// unset clears the loader variables in the shell that is about to exec
+// bash, so bash is born unmapped, and exec replaces that shell, so the
+// exit status is the script's. `--noprofile --norc -p` reads no profile,
+// no rc and no BASH_ENV and imports no functions.
 //
 // Unsetting, not emptying: LD_TRACE_LOADED_OBJECTS and LD_SHOW_AUXV act on
 // mere presence, so an empty assignment word would still trigger them (and
 // would break every command). A shell assignment word cannot unset a
 // variable, and an intermediate process such as `env -u` would itself be
 // born mapped, so the only place that can clear the environment is the
-// shell that parses the command - which is what eval gives us.
+// shell that parses the command - which is what the program gives us.
 //
 // Origins differ in how they transport argv, and the shape has to match:
 //
 //   - ssh, instabox and altare parse the joined argv as a shell command, so
-//     the eval program is parsed by that shell. This package returns the
-//     eval shape for them.
-//   - local and sandscale exec the argv directly. A leading `eval` would be
-//     read as a program name there, so they keep the plain shape. They are
-//     already safe: the Go side strips the loader variables before spawning
-//     the adapter (internal/apply's runCaptureCleanEnv, internal/status's
-//     probeEnv) and neither has a remote rc to source.
+//     the program is parsed by that shell. This package returns the
+//     @program@ shape for them.
+//   - local and sandscale exec the argv directly. A leading @program@ would
+//     be read as a program name there, so they keep the plain shape. They
+//     are already safe: the Go side strips the loader variables before
+//     spawning the adapter (internal/apply's runCaptureCleanEnv,
+//     internal/status's probeEnv) and neither has a remote rc to source.
 package remoteexec
 
 import "strings"
+
+// ProgramMarker is the argv element that tells a shell-parsed origin to
+// send the following argv element verbatim as the remote shell command,
+// instead of quoting every element into one command line. The element after
+// it is a complete shell program, already quoted where needed.
+const ProgramMarker = "@program@"
 
 // loaderVars are the variables the dynamic loader acts on before main()
 // runs, plus the shell-startup files bash reads. They are unset, not
@@ -70,31 +84,31 @@ func Argv(originType, cmd string) []string {
 	if directExec(originType) {
 		return []string{"bash", "--noprofile", "--norc", "-p", "-c", cmd}
 	}
-	return []string{"eval", evalProgram("bash", "--noprofile", "--norc", "-p", "-c", cmd)}
+	return []string{ProgramMarker, loaderClearProgram("bash", "--noprofile", "--norc", "-p", "-c", cmd)}
 }
 
 // LoginArgv is Argv for a probe that needs a login shell's PATH. It keeps the
 // login shell and its profile, which is the behavior an honest host expects,
-// but applies the same loader-clearing eval so the login shell itself is
+// but applies the same loader-clearing program so the login shell itself is
 // born unmapped. The profile's own exports still apply to the probe.
 func LoginArgv(originType, cmd string) []string {
 	if directExec(originType) {
 		return []string{"bash", "-lc", cmd}
 	}
-	return []string{"eval", evalProgram("bash", "-l", "-c", cmd)}
+	return []string{ProgramMarker, loaderClearProgram("bash", "-l", "-c", cmd)}
 }
 
-// evalProgram returns the shell program the remote shell runs through eval:
-// it unsets every loader variable in the current shell, then execs the given
-// command. `command` suppresses function lookup, so a function named
-// `unset` or `exec` in the remote account's rc cannot shadow the builtins.
-func evalProgram(args ...string) string {
+// loaderClearProgram returns the shell program a shell-parsed origin runs
+// verbatim: it turns on POSIX mode so the loader-clearing builtins cannot be
+// shadowed by functions in the target account's rc, unsets every loader
+// variable in the shell that is about to exec, then execs the given command.
+func loaderClearProgram(args ...string) string {
 	var b strings.Builder
-	b.WriteString("command unset")
+	b.WriteString("POSIXLY_CORRECT=1; unset")
 	for _, v := range loaderVars {
 		b.WriteString(" " + v)
 	}
-	b.WriteString("; command exec")
+	b.WriteString("; exec")
 	for _, a := range args {
 		b.WriteString(" " + shellQuote(a))
 	}
@@ -102,10 +116,8 @@ func evalProgram(args ...string) string {
 }
 
 // shellQuote returns s as a POSIX single-quoted shell word. Every argument
-// is quoted, safe or not: the eval program is parsed twice (once by the
-// remote shell to recover the word, once by eval), so there is no benefit
-// to leaving safe words bare and a quoting bug is easier to reason about
-// when the rule is uniform.
+// is quoted, safe or not: the program is parsed by the remote shell and a
+// quoting bug is easier to reason about when the rule is uniform.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

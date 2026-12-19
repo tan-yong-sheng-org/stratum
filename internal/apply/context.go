@@ -22,7 +22,7 @@ type ctx struct {
 	env    map[string]string
 	// originType is the plugin type of the machine's origin (ssh, local,
 	// ...). remoteexec needs it to pick the argv shape the origin can
-	// deliver: a shell-parsed origin takes the env-clearing prefix, a
+	// deliver: a shell-parsed origin takes the env-clearing program, a
 	// direct-exec origin takes the plain shape.
 	originType string
 	// linking collects fresh client links for the fleet batch; nil on a
@@ -176,7 +176,7 @@ func (c *ctx) execRun(cmd string, extraEnv map[string]string, run func(string, [
 }
 
 // remoteBashArgv wraps a remote command in the hardened shell shape of
-// issue #109: the env-clearing prefix is applied by the shell that spawns
+// issue #109: the env-clearing program is applied by the shell that spawns
 // the script shell, and the script shell reads no profile, rc or BASH_ENV
 // and imports no functions. The kit teardown's trust rule decides what may
 // be deleted, so the shell that runs it must not be one the caller can

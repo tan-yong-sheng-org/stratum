@@ -103,12 +103,12 @@ func TestLiveReportsUnreachableOrigin(t *testing.T) {
 	}
 }
 
-// TestProbeMachineSendsTheLoginEvalArgv proves probeMachine hands a
-// shell-parsed origin the issue #109 login-shell argv: eval plus the
-// program that unsets the loader variables and execs `bash -l -c`. A
-// regression in the originType threading would send a plain argv and fail
-// this test.
-func TestProbeMachineSendsTheLoginEvalArgv(t *testing.T) {
+// TestProbeMachineSendsTheLoginArgv proves probeMachine hands a
+// shell-parsed origin the issue #109 login-shell argv: the @program@
+// marker plus the program that turns on POSIX mode, unsets the loader
+// variables and execs `bash -l -c`. A regression in the originType
+// threading would send a plain argv and fail this test.
+func TestProbeMachineSendsTheLoginArgv(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "argv.log")
 	t.Setenv("ARGV_LOG", log)
@@ -167,7 +167,7 @@ func TestProbeMachineSendsTheLoginEvalArgv(t *testing.T) {
 		t.Fatalf("probe argv = %q, want %q", calls[1], wantProbe)
 	}
 	prog := calls[1][len(calls[1])-1]
-	if !strings.Contains(prog, "command exec 'bash' '-l' '-c'") {
+	if !strings.HasPrefix(prog, "POSIXLY_CORRECT=1; unset LD_ASSUME_KERNEL") || !strings.Contains(prog, "; exec 'bash' '-l' '-c'") {
 		t.Fatalf("probe program does not exec the login shell: %q", prog)
 	}
 }

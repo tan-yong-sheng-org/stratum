@@ -90,7 +90,7 @@ func checkClientRemotePreflight(mc *ctx, c *config.ClientPlugin) error {
 func (c *ctx) capturePreflight(cmd string) (string, int, error) {
 	// The check runs in a login shell for the PATH the link script uses.
 	// remoteexec.LoginArgv keeps that login shell and applies the issue
-	// #109 env-clearing prefix.
+	// #109 env-clearing program.
 	args := append([]string{"exec", c.name, "--"}, remoteexec.LoginArgv(c.originType, clientcheck.RemotePathExport+cmd)...)
 	return runCapture(c.script, args, c.env)
 }

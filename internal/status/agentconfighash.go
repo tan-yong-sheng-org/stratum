@@ -171,7 +171,7 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 	// function can reach it. `-lc` would source the remote user's
 	// profile, which is exactly the attacker-influenced PATH the trust
 	// rule exists to ignore. remoteexec.Argv adds the issue #109
-	// env-clearing prefix for a shell-parsed origin, so the probe shell
+	// env-clearing program for a shell-parsed origin, so the probe shell
 	// is born unmapped.
 	args := append([]string{"exec", machineName, "--"}, remoteexec.Argv(originType, script)...)
 	out, code, problem := runHashOriginCapture(originScript, args, env)
