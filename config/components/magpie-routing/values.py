@@ -108,7 +108,12 @@ def parse_tokens(value):
         return text
     if number < 0:
         return text
-    return int(number)
+    try:
+        return int(number)
+    except (ValueError, OverflowError):
+        # nan and inf parse as floats but have no integer form; hand the
+        # text back so magpie reports the invalid value itself.
+        return text
 
 
 def canon_context(value):

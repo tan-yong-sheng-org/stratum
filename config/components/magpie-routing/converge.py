@@ -521,8 +521,10 @@ def uninstall():
     purge = env("STRATUM_PURGE").strip().lower() in ("1", "true", "yes")
     owned = read_owned()
     if owned is None:
-        owned = {"providers": sorted(table("PROVIDERS")),
-                 "groups": sorted(table("GROUPS"))}
+        # No readable ownership record means this component cannot prove
+        # it owns anything, so purge removes nothing rather than guessing
+        # from the current declarations.
+        owned = {"providers": [], "groups": []}
 
     if not purge:
         if owned["providers"] or owned["groups"]:
