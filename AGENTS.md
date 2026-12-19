@@ -31,6 +31,16 @@ Module `github.com/tan-yong-sheng/stratum`.
 - `config validate` must accept the repo's own `config/` directory; run
   `go run ./cmd/stratum config validate config` after changing manifests
   or the schema.
+- The config directory is the `[dir]` argument or `$STRATUM_CONFIG_DIR`;
+  there is no `--config` flag. For a scratch config dir, `mkdir -p` it
+  first, and point `STRATUM_KIT_DIR` at the repo's `config/` so the
+  plugin axes resolve without an installed kit:
+
+  ```
+  mkdir -p /tmp/stratum-dev && cp config/config.toml /tmp/stratum-dev/config.toml
+  STRATUM_CONFIG_DIR=/tmp/stratum-dev STRATUM_KIT_DIR=$PWD/config \
+    go run ./cmd/stratum config validate
+  ```
 - The agent block in `component.schema.json` is `additionalProperties:
   false` — a new agent-contract field needs a schema property, a Go field
   on `AgentContract` (`internal/config/agentcontract.go`), validation in
