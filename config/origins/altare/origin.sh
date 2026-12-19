@@ -16,6 +16,22 @@ cli="${STRATUM_ORIGIN_CLI:-altr}"
 fail() { echo "    [FAIL] $*" >&2; exit 1; }
 need() { command -v "$cli" >/dev/null 2>&1 || fail "$cli is not on PATH (see origin.toml)"; }
 
+# sh_quote prints one argv word so a POSIX sh on the far side re-parses it
+# as the same word. printf %q is not portable: for control characters it
+# emits bash's $'...' ANSI-C quoting, which dash and other POSIX shells
+# pass through literally, so the remote shell would hand bash a different
+# word. Words made only of safe characters stay bare and anything else is
+# single-quoted with the '\'' escape. The stream form keeps a trailing
+# newline: command substitution would strip it from inside the quotes.
+sh_quote() {
+  case "$1" in
+    ''|*[!A-Za-z0-9_./:@%+=,-]*)
+      printf "'"; printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf "'"
+      ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 verb="${1:-}"; shift || true
 need
 
@@ -76,7 +92,20 @@ case "$verb" in
     [ $# -gt 0 ] || fail "exec needs a command"
     # altr has no server-side exec; `ssh` runs a command and returns its
     # status. This needs an SSH key registered with the team (altr keys).
-    "$cli" ssh "$name" "$@" "${team_arg[@]}"
+    # A leading @program@ is the issue #109 loader-clearing shape: the
+    # program is already a complete shell command, so it goes as one
+    # argument instead of being joined with the rest of argv. Every other
+    # argv is joined into one quoted command, like the ssh origin, so the
+    # remote shell re-parses each word unchanged.
+    if [ "$1" = "@program@" ]; then
+      [ $# -eq 2 ] || fail "@program@ takes exactly one program argument"
+      "$cli" ssh "$name" "$2" "${team_arg[@]}"
+    else
+      joined=""
+      for a in "$@"; do joined="$joined $(sh_quote "$a")"; done
+      joined="${joined# }"
+      "$cli" ssh "$name" "$joined" "${team_arg[@]}"
+    fi
     ;;
 
   ssh-config)
