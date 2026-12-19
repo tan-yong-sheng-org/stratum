@@ -299,3 +299,67 @@ func TestAgentBrowserSkipsAnAgentWithoutACommandTemplate(t *testing.T) {
 		t.Fatalf("the skip was not reported: %s", out)
 	}
 }
+
+// An entry whose transport the script cannot parse is still an existing
+// entry: the name is taken, so install must leave it alone and uninstall
+// must not remove it.
+func TestAgentBrowserLeavesAnEntryWithAnUnknownTransportAlone(t *testing.T) {
+	f := newAgentBrowserFixture(t)
+	unknown := `#!/usr/bin/env bash
+case "$1 $2" in
+  "mcp list")
+    printf '{"servers":[{"name":"agent-browser","transport":{"type":"sse","url":"http://127.0.0.1:1234"}}]}\n'
+    ;;
+  "mcp add"|"mcp remove")
+    echo "must not touch a foreign entry" >&2
+    exit 9
+    ;;
+esac
+exit 0
+`
+	for _, cli := range []string{"pi", "codex"} {
+		if err := os.WriteFile(filepath.Join(f.bin, cli), []byte(unknown), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, command := range []string{"install", "uninstall"} {
+		out, err := f.run(t, command, map[string]string{"MCP_COMMAND": "agent-browser mcp"})
+		if err != nil {
+			t.Fatalf("%s failed: %v\n%s", command, err, out)
+		}
+		if !strings.Contains(out, "transport this component does not recognise") {
+			t.Fatalf("%s: the unknown-transport skip was not reported: %s", command, out)
+		}
+	}
+}
+
+// A failed registration is an install failure, not a warning that apply
+// could mistake for success.
+func TestAgentBrowserFailsTheRunWhenRegistrationFails(t *testing.T) {
+	f := newAgentBrowserFixture(t)
+	failingPi := `#!/usr/bin/env bash
+case "$1 $2" in
+  "mcp list")
+    printf '{"servers":[]}\n'
+    ;;
+  "mcp add")
+    echo "boom" >&2
+    exit 1
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "pi"), []byte(failingPi), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.run(t, "install", map[string]string{"MCP_COMMAND": "agent-browser mcp"})
+	if err == nil {
+		t.Fatalf("install succeeded even though pi's registration failed: %s", out)
+	}
+	if !strings.Contains(out, "could not register agent-browser with pi") {
+		t.Fatalf("the registration failure was not reported: %s", out)
+	}
+	if got := f.servers(t, "codex")["agent-browser"]; got != "agent-browser mcp" {
+		t.Fatalf("codex was not registered: %v", got)
+	}
+}
