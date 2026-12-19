@@ -51,14 +51,14 @@ Module `github.com/tan-yong-sheng/stratum`.
   command templates. Capabilities are free-form names (ADR-009); validation
   checks only the ones the kit knows.
 - Tests live next to the code (`*_test.go`); the suite is
-  `go test ./...` (11 packages, ~1000 tests).
+  `go test ./...` (12 packages, ~1400 tests).
 - **Shipped plugin files have a token budget: 5000 tokens (20000 bytes)
   max, 4000 tokens is the warning line.** Every file the kit ships
   (`config/origins/*/`, `config/components/*/`, `config/clients/*/`,
   `config/schema/`) is measured by `TestShippedPluginFilesStayWithinBudget`
   in `internal/kit`, with one exception: generated Python bytecode
   (`.pyc`/`.pyo`) is not measured, because it is build output rather
-  than source. A file over the limit fails the tests and CI: **split it
+  than source. A file over the limit fails the test suite: **split it
   into a sibling module, do not trim it** - see
   `config/components/agent-context/` for the worked example. Run
   `go run ./cmd/stratum kit budget config` to see the current standings.

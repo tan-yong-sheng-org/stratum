@@ -51,7 +51,7 @@ func remoteProbeOrigin(t *testing.T, stubs map[string]string) string {
 // declared - not the wrapper the kit runs it through.
 func TestClientRemoteProbesReportsEachCheck(t *testing.T) {
 	script := remoteProbeOrigin(t, map[string]string{
-		"t3": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 0.1.13; fi\nexit 0\n",
+		"t3":        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 0.1.13; fi\nexit 0\n",
 		"systemctl": "#!/bin/sh\nexit 3\n",
 	})
 	m := config.Machine{Clients: []string{"t3"}}
