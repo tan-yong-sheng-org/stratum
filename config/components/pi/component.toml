@@ -55,6 +55,29 @@ mcp_login = "pi mcp login {name}"
 mcp_list = "pi mcp list --json"
 capabilities = ["route", "packages", "extensions", "dotfiles", "skills", "mcp", "hooks"]
 
+# Portable config paths that should match across the fleet. Relative to
+# config_dir unless they start with / or ~. Sessions, projects, and other
+# machine-local state are excluded.
+#
+# AGENTS.md is the file the kit writes its marked block into: agent-context
+# merges that block into the agent's dotfiles_dir and preserves any foreign
+# content outside it, so the drift check hashes dotfiles/AGENTS.md, not the
+# bare AGENTS.md next to config.json. Only the marked block is kit-owned;
+# foreign content outside it is operator-owned, and because the whole file
+# is hashed, an edit there reads as drift like any other portable-path
+# difference.
+portable_paths = [
+  "config.json",
+  "dotfiles/AGENTS.md",
+  "skills/",
+  "extensions/",
+]
+machine_local_paths = [
+  "sessions/",
+  "projects/",
+  "history/",
+]
+
 [config]
 # No knobs: the installer is https://pi.dev/install.sh (managed install,
 # always latest). package_manager/package existed for the old npm/bun

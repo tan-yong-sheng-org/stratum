@@ -254,3 +254,71 @@ func TestValidateAgentContractMCPTemplates(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateAgentContractRejectsBadConfigPaths: the two path lists are
+// keyed by the SAME canonical key the drift probe uses, so a path declared
+// portable as "config.json" and machine-local as "~/.pi/agent/config.json"
+// is a conflict even though the spellings differ. Keying them by their
+// raw spelling would let that manifest pass validation, and the probe
+// would then drop the portable entry silently: the path would never be
+// hashed, never reported, and the fleet would read clean.
+func TestValidateAgentContractRejectsBadConfigPaths(t *testing.T) {
+	c := &Component{
+		Name: "pi", Kind: KindAgent,
+		Agent: &AgentContract{
+			ConfigDir:         "~/.pi/agent",
+			PortablePaths:     []string{"", "config.json", "../escape", "skills/"},
+			MachineLocalPaths: []string{"sessions", "skills"},
+		},
+	}
+
+	problems := ValidateAgentContract("at", c)
+	var got []string
+	for _, p := range problems {
+		got = append(got, p.Msg)
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{"empty path", ".. segment", "both portable and machine-local"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("problems missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+// TestValidateAgentContractRejectsAPathDeclaredUnderTwoSpellings: the
+// conflict check must survive a different spelling of the same path.
+func TestValidateAgentContractRejectsAPathDeclaredUnderTwoSpellings(t *testing.T) {
+	c := &Component{
+		Name: "pi", Kind: KindAgent,
+		Agent: &AgentContract{
+			ConfigDir:         "~/.pi/agent",
+			PortablePaths:     []string{"config.json"},
+			MachineLocalPaths: []string{"~/.pi/agent/config.json"},
+		},
+	}
+
+	problems := ValidateAgentContract("at", c)
+	var joined []string
+	for _, p := range problems {
+		joined = append(joined, p.Msg)
+	}
+	if len(joined) == 0 {
+		t.Fatalf("a path declared portable and machine-local under two spellings must be reported")
+	}
+	if !strings.Contains(strings.Join(joined, "\n"), "both portable and machine-local") {
+		t.Fatalf("problems = %v, want the both-lists conflict", joined)
+	}
+}
+
+func TestValidateAgentContractAcceptsCleanConfigPaths(t *testing.T) {
+	c := &Component{
+		Name: "pi", Kind: KindAgent,
+		Agent: &AgentContract{
+			PortablePaths:     []string{"config.json", "skills/", "~/.pi/agent/AGENTS.md"},
+			MachineLocalPaths: []string{"sessions", "projects/"},
+		},
+	}
+	if problems := ValidateAgentContract("at", c); len(problems) != 0 {
+		t.Errorf("clean paths must validate, got %+v", problems)
+	}
+}
