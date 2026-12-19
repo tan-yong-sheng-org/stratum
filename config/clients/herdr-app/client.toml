@@ -81,7 +81,7 @@ id = "hc"
 kind = "binary"
 bin = "hc"
 side = "remote"
-reason = "remote-link.sh ensures hc is installed on the target"
+reason = "remote-link.sh requires hc on the target and fails with HC_FAIL when it is missing"
 
 [[preflight]]
 id = "hc-server"
