@@ -341,9 +341,9 @@ func (d *Doc) MachineOriginPlugin(m Machine) *OriginPlugin {
 
 // Dir resolves the configuration directory: the dir argument, then
 // $STRATUM_CONFIG_DIR, then $XDG_CONFIG_HOME/stratum, then ~/.config/stratum.
-func Dir(flag string) string {
-	if flag != "" {
-		return flag
+func Dir(dir string) string {
+	if dir != "" {
+		return dir
 	}
 	if v := os.Getenv("STRATUM_CONFIG_DIR"); v != "" {
 		return v
