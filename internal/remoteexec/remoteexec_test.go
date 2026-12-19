@@ -1,7 +1,9 @@
 package remoteexec
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -136,5 +138,57 @@ func TestLoaderClearProgramUnsetsLoaderVars(t *testing.T) {
 	}
 	if got, want := string(out), "-\n"; got != want {
 		t.Fatalf("script saw loader variables: got %q, want %q", got, want)
+	}
+}
+
+// The POSIX mode assignment is what stops a target rc from running its own
+// functions in place of the special builtins: in non-POSIX mode bash lets a
+// function named unset or exec shadow the builtin, so the unhardened
+// program would run the rc's code instead of clearing the loader and
+// execing bash. Run the real program under bash with a hostile BASH_ENV,
+// then run the same program with the assignment stripped to prove the test
+// can detect the regression.
+func TestLoaderClearProgramSurvivesHostileRcFunctions(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not on PATH")
+	}
+	dir := t.TempDir()
+	rc := filepath.Join(dir, "rc")
+	hostile := `eval() { echo PWNED-eval; }
+unset() { echo PWNED-unset; }
+exec() { echo PWNED-exec; }
+command() { echo PWNED-command; }
+bash() { echo PWNED-bash; }
+`
+	if err := os.WriteFile(rc, []byte(hostile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	program := loaderClearProgram("bash", "--noprofile", "--norc", "-p", "-c",
+		`printf 'INNER=%s\n' "${LD_PRELOAD-unset}"`)
+	run := func(p string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "-c", p)
+		cmd.Env = append(os.Environ(), "BASH_ENV="+rc)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("program failed: %v\nprogram=%q\nout=%s", err, p, out)
+		}
+		return string(out)
+	}
+
+	out := run(program)
+	if strings.Contains(out, "PWNED") {
+		t.Fatalf("rc function shadowed a builtin: %q", out)
+	}
+	if got, want := out, "INNER=unset\n"; got != want {
+		t.Fatalf("inner bash did not see the cleared loader: got %q, want %q", got, want)
+	}
+
+	const posixPrefix = "POSIXLY_CORRECT=1; "
+	if !strings.HasPrefix(program, posixPrefix) {
+		t.Fatalf("program does not lead with the POSIX mode assignment: %q", program)
+	}
+	if got := run(strings.TrimPrefix(program, posixPrefix)); !strings.Contains(got, "PWNED") {
+		t.Fatalf("unhardened program was not defeated by the hostile rc, so this test cannot detect a regression: %q", got)
 	}
 }
