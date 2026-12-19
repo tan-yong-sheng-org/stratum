@@ -68,6 +68,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | T3 telemetry is off unless asked | [t3-telemetry](implemented/t3-telemetry.md) | upstream T3 Code enables product analytics outside CI, so a provisioned VM would phone home with no knob to stop it (issue #85) |
 | T3 default permission mode | [t3-permission-mode](implemented/t3-permission-mode.md) | upstream defaults agents to Full access; the operator can now lower it (issue #86) |
 | The build reports its version | [build-version](implemented/build-version.md) | `stratum version` names the build, so a bug report can name it too |
+| A stdio MCP server is registered the same way | [agent-browser-mcp](implemented/agent-browser-mcp.md) | an agent can be told to start a server itself, not only to reach one at a URL (issue #108) |
 
 ## What ships now
 
