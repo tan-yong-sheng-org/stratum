@@ -79,6 +79,7 @@ func hashToolTrustChainShell() string {
 	// directory gets the full owner and mode agreement.
 	b.WriteString(`__t_xcheck() { __t_mp="$1"; __t_mm="$2"; __t_mu="$3"; ` +
 		`__t_k=$(__t_kind "$__t_mp"); case "$__t_k" in l|f|d) ;; *) return 1 ;; esac; ` +
+		`case "$__t_mm" in *+) return 1 ;; esac; ` +
 		`case "$__t_mm" in -*) [ "$__t_k" = f ] || return 1 ;; d*) [ "$__t_k" = d ] || return 1 ;; l*) [ "$__t_k" = l ] || return 1 ;; *) return 1 ;; esac; ` +
 		`if [ "$__t_k" != d ]; then [ -n "$("$__t_find" "$__t_mp" -user "$__t_mu" 2>/dev/null)" ] || return 1; fi; ` +
 		`if [ "$__t_k" != l ]; then __t_stat_meta "$__t_mp" || return 1; ` +
@@ -96,6 +97,7 @@ func hashToolTrustChainShell() string {
 		`__t_cl=$("$__t_ls" -dn "$__t_cp" 2>/dev/null) || return 1; ` +
 		`__t_cm=$(__t_f1 "$__t_cl"); __t_cu=$(__t_f3 "$__t_cl"); ` +
 		`[ -n "$__t_cm" ] && [ -n "$__t_cu" ] || return 1; ` +
+		`case "$__t_cm" in *+) return 1 ;; esac; ` +
 		`__t_xcheck "$__t_cp" "$__t_cm" "$__t_cu" || return 1; ` +
 		`__t_owner_ok "$__t_cu" || return 1; ` +
 		`case "$__t_cm" in d*) ` +

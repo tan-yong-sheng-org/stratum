@@ -1,6 +1,7 @@
 package status
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,36 @@ var agentConfigHashTimeout = 30 * time.Second
 // open, and the reap would then wait for that child to exit - after the
 // deadline, and for as long as the child lives.
 var agentConfigHashWaitDelay = 5 * time.Second
+
+// agentConfigHashOutputLimit bounds the probe's standard output. A hash
+// probe prints one line per declared path, so a few KiB is ample; a
+// remote or adapter that streams without end must not be able to
+// exhaust the control plane's memory during `status --live`.
+const agentConfigHashOutputLimit = 1 << 20
+
+// boundedBuffer keeps at most limit bytes and records that it dropped
+// the rest, so the caller can turn truncation into a probe error
+// instead of parsing a silently shortened answer.
+type boundedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if b.buf.Len() >= b.limit {
+		b.truncated = true
+		return len(p), nil
+	}
+	room := b.limit - b.buf.Len()
+	if len(p) > room {
+		b.buf.Write(p[:room])
+		b.truncated = true
+		return len(p), nil
+	}
+	b.buf.Write(p)
+	return len(p), nil
+}
 
 // agentConfigHashPattern is the only hash shape the remote script produces.
 // Anything else on the stream is not a hash and is dropped rather than
@@ -133,7 +164,13 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 		return nil, fmt.Errorf("no origin")
 	}
 
-	out, code, problem := runHashOriginCapture(originScript, []string{"exec", machineName, "--", "bash", "-lc", script}, env)
+	// The probe runs under a non-login, non-rc bash in privileged
+	// mode, the same shape internal/apply uses for its own remote
+	// commands: no profile, no rc file, no BASH_ENV and no imported
+	// function can reach it. `-lc` would source the remote user's
+	// profile, which is exactly the attacker-influenced PATH the trust
+	// rule exists to ignore.
+	out, code, problem := runHashOriginCapture(originScript, []string{"exec", machineName, "--", "bash", "--noprofile", "--norc", "-p", "-c", script}, env)
 
 	// Whatever the probe managed to print is parsed, even when the probe
 	// failed. A failure reports that the probe is not trustworthy; it
@@ -195,6 +232,34 @@ func agentConfigHashes(d *config.Doc, machineName string, m config.Machine, agen
 	return hashes, nil
 }
 
+// probeEnv returns the environment for the origin adapter: the
+// operator's environment minus the loader and interpreter variables a
+// caller could use to run code inside the probe's helpers. HOME and
+// PATH are kept - the script expands $HOME and the adapter needs its
+// own PATH to find ssh or the local shell - and the STRATUM_* and
+// SSH_* variables the adapter authenticates with are untouched. This is
+// the same boundary internal/apply's trusted digest uses, applied one
+// layer earlier so it also covers the adapter process itself.
+func probeEnv(extraEnv map[string]string) []string {
+	drop := map[string]bool{
+		"BASH_ENV": true, "ENV": true, "CDPATH": true,
+		"PERL5LIB": true, "PERL5OPT": true, "PYTHONPATH": true, "PYTHONSTARTUP": true,
+		"RUBYOPT": true, "RUBYLIB": true, "NODE_OPTIONS": true,
+	}
+	env := make([]string, 0, len(os.Environ())+len(extraEnv))
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if drop[key] || strings.HasPrefix(key, "LD_") || strings.HasPrefix(key, "DYLD_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	for k, v := range extraEnv {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
 // runHashOriginCapture runs an origin adapter and captures its standard output,
 // which for a hash probe carries only hashes. Standard error is dropped for
 // the same reason runOrigin swallows both: an adapter may echo an
@@ -209,10 +274,7 @@ func runHashOriginCapture(script string, args []string, extraEnv map[string]stri
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
-	cmd.Env = os.Environ()
-	for k, v := range extraEnv {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
+	cmd.Env = probeEnv(extraEnv)
 	// Killing the adapter is not enough: a child that inherited the
 	// stdout pipe would hold it open, and a read that waits for the pipe
 	// to close would outlive the deadline. WaitDelay bounds that wait
@@ -222,20 +284,27 @@ func runHashOriginCapture(script string, args []string, extraEnv map[string]stri
 	// The read runs in a goroutine and the deadline is raced against it,
 	// the same shape runOrigin uses in live.go: the answer is the first
 	// of the two, so a probe that never finishes is a timeout, not a
-	// stall.
+	// stall. The output is bounded, so a probe that streams without end
+	// is truncated and reported rather than buffered without limit.
+	stdout := &boundedBuffer{limit: agentConfigHashOutputLimit}
+	cmd.Stdout = stdout
 	type capture struct {
-		out string
-		err error
+		out       string
+		truncated bool
+		err       error
 	}
 	done := make(chan capture, 1)
 	go func() {
-		out, err := cmd.Output()
-		done <- capture{string(out), err}
+		err := cmd.Run()
+		done <- capture{stdout.buf.String(), stdout.truncated, err}
 	}()
 
 	timeout := fmt.Errorf("timed out after %s", agentConfigHashTimeout)
 	select {
 	case res := <-done:
+		if res.truncated {
+			return res.out, -1, fmt.Errorf("probe output exceeded %d bytes", agentConfigHashOutputLimit)
+		}
 		if res.err == nil {
 			return res.out, 0, nil
 		}

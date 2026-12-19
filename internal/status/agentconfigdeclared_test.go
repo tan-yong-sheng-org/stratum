@@ -209,13 +209,31 @@ func TestLiveMarksADriftedMachineAsDrift(t *testing.T) {
 				t.Errorf("machine c state = %q, want %q: a drifted portable path "+
 					"must not read as ok", m.State, StateDrift)
 			}
+			// The row has to name the drifted path, not only the state:
+			// the fixture has no lockfile, so the machine is already
+			// drift through Unapplied, and a state check alone cannot
+			// tell the two apart.
+			var sawDrift bool
+			for _, n := range m.Notes {
+				if strings.Contains(n, "drift") && strings.Contains(n, "config.json") {
+					sawDrift = true
+				}
+			}
+			if !sawDrift {
+				t.Errorf("machine c reported no drift for config.json: %v", m.Notes)
+			}
 		default:
-			// The fixture has no lockfile, so the machines are already
-			// unapplied - that is drift of its own and is not what this
-			// test is about.
-			if m.State == StateDrift && len(m.Unapplied) == 0 {
-				t.Errorf("machine %s state = %q, want ok: it agrees with the fleet: %v",
-					m.Name, m.State, m.Notes)
+			// a and b agree with the fleet: the notes must say the
+			// path matched, so the report cannot pass by saying
+			// nothing about the agent config.
+			var sawMatch bool
+			for _, n := range m.Notes {
+				if strings.Contains(n, "match") && strings.Contains(n, "config.json") {
+					sawMatch = true
+				}
+			}
+			if !sawMatch {
+				t.Errorf("machine %s reported no matching config.json: %v", m.Name, m.Notes)
 			}
 		}
 	}

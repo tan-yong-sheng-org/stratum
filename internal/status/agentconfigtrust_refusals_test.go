@@ -152,10 +152,11 @@ func TestTheTrustRuleKeepsTheScriptSingleQuoteFree(t *testing.T) {
 	}
 }
 
-// TestTheTrustRuleRefusesWhenTheReferenceOwnerCannotBeRead: a host
-// with no readable reference principal has no reference, and the rule
-// refuses.
-func TestTheTrustRuleRefusesWhenTheReferenceOwnerCannotBeRead(t *testing.T) {
+// TestTheTrustRuleRefusesWhenTheCallerIdentityCannotBeDetermined: with
+// no caller seam and no pinned id helper, the probe cannot tell who it
+// is running as. A trust rule that cannot name its caller cannot decide
+// whether the caller is the reference principal, so it refuses.
+func TestTheTrustRuleRefusesWhenTheCallerIdentityCannotBeDetermined(t *testing.T) {
 	f := newTrustFixture(t)
 	oldRef := hashToolReferenceOwner
 	oldCaller := hashToolCallerUID
@@ -163,9 +164,6 @@ func TestTheTrustRuleRefusesWhenTheReferenceOwnerCannotBeRead(t *testing.T) {
 		hashToolReferenceOwner = oldRef
 		hashToolCallerUID = oldCaller
 	})
-	// An empty reference makes the snippet read /, so the refusal has
-	// to come from the caller side: bake a caller of "" so the pinned
-	// id is used, and make the id helper absent.
 	hashToolReferenceOwner = "0"
 	hashToolCallerUID = ""
 	oldID := hashHelperTrustedID
@@ -174,7 +172,10 @@ func TestTheTrustRuleRefusesWhenTheReferenceOwnerCannotBeRead(t *testing.T) {
 
 	got := f.run(t)
 	if got != agentConfigHashError {
-		t.Fatalf("the probe reported %q with no pinned id, want %s", got, agentConfigHashError)
+		t.Fatalf("the probe reported %q with no caller identity, want %s", got, agentConfigHashError)
+	}
+	if !strings.Contains(f.stderr.String(), "no trusted id helper found") {
+		t.Fatalf("the refusal did not name the missing helper: %s", f.stderr.String())
 	}
 }
 
@@ -209,14 +210,30 @@ func TestTheTrustRuleKeepsTheSentinelOutOfTheComparison(t *testing.T) {
 }
 
 // TestTheTrustRuleIsNotSatisfiedByAnEmptyCaller: an empty caller
-// identity must not be treated as "not the reference principal".
+// identity must not be treated as "not the reference principal". The
+// probe runs with the caller seam empty and the id helper absent, so
+// the caller cannot be determined; every path must report ERROR.
 func TestTheTrustRuleIsNotSatisfiedByAnEmptyCaller(t *testing.T) {
-	script := agentConfigHashScript(&config.AgentContract{
-		ConfigDir:     "$HOME/.pi/agent",
-		PortablePaths: []string{"skills"},
+	f := newTrustFixture(t)
+	oldCaller := hashToolCallerUID
+	oldID := hashHelperTrustedID
+	t.Cleanup(func() {
+		hashToolCallerUID = oldCaller
+		hashHelperTrustedID = oldID
 	})
-	if !strings.Contains(script, `if [ -z "$__t_caller" ]; then echo "cannot determine the caller identity" >&2; return 1; fi;`) {
-		t.Fatalf("the setup does not fail closed on an empty caller identity:\n%s", script)
+	hashToolCallerUID = ""
+	// An id helper that answers nothing: the caller seam is empty and
+	// the pinned id cannot name a uid, so the caller identity is empty
+	// and the guard must refuse.
+	fakeID := f.writeTool(t, "id", "#!/bin/sh\nexit 0\n", 0o755)
+	hashHelperTrustedID = []string{fakeID}
+
+	got := f.run(t)
+	if got != agentConfigHashError {
+		t.Fatalf("the probe reported %q with an undeterminable caller, want %s", got, agentConfigHashError)
+	}
+	if !strings.Contains(f.stderr.String(), "cannot determine the caller identity") {
+		t.Fatalf("the refusal did not name the caller identity: %s", f.stderr.String())
 	}
 }
 

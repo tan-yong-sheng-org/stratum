@@ -87,10 +87,12 @@ func newTrustFixture(t *testing.T) *trustFixture {
 	// healthy control could never run. Under `unshare -r` the owner of /
 	// is an unmapped uid, which does not match the caller either.
 	//
-	// The fixture therefore pins both to literals: a reference owner
-	// that is NOT the caller, and a caller that is the fixture's own
-	// owner. That is the shape the rule accepts, and it is the same
-	// shape a real host has.
+	// The fixture therefore pins the CALLER to a literal that is
+	// neither the reference principal nor the fixture's own owner, and
+	// the REFERENCE to the production value (the owner of / as the
+	// target namespace sees it). The reference is left alone on
+	// purpose: the helpers on this host are owned by it, so a fixture
+	// that pinned a different reference would refuse every helper.
 	pinFixtureIdentities(t)
 	// The healthy control runs before any stub exists, with the REAL
 	// trusted tool.
@@ -138,10 +140,11 @@ func fixtureCallerUID(t *testing.T) string {
 
 // lsNumericOwner reads the numeric owner of a path the way the trust
 // rule does, so the test and the rule agree on what the reference
-// principal is.
+// principal is. The ls it runs is the one the rule trusts, resolved
+// from the same candidate list, not a hardcoded path.
 func lsNumericOwner(t *testing.T, path string) string {
 	t.Helper()
-	out, err := exec.Command("/usr/bin/ls", "-dn", path).Output()
+	out, err := exec.Command(trustedHelperPath(t, hashHelperTrustedLS), "-dn", path).Output()
 	if err != nil {
 		t.Skipf("cannot read the owner of %s: %v", path, err)
 	}
@@ -150,6 +153,31 @@ func lsNumericOwner(t *testing.T, path string) string {
 		t.Skipf("unexpected ls output for %s: %q", path, out)
 	}
 	return fields[2]
+}
+
+// trustedHelperPath returns the first candidate that is an executable
+// regular file, so a test runs the helper the rule would run.
+func trustedHelperPath(t *testing.T, candidates []string) string {
+	t.Helper()
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
+			return p
+		}
+	}
+	t.Skipf("no trusted helper found in %v", candidates)
+	return ""
+}
+
+// skipIfFixtureOwnedByReference skips a test whose refusal depends on
+// the fixture NOT being owned by the reference principal. Under root
+// (or a user namespace that maps the caller to the reference) every
+// fixture file is reference-owned, so the owner check accepts them and
+// the refusal the test wants cannot happen.
+func skipIfFixtureOwnedByReference(t *testing.T) {
+	t.Helper()
+	if currentUID() == lsNumericOwner(t, "/") {
+		t.Skip("the fixture files are owned by the reference principal under root")
+	}
 }
 
 // run executes the probe script the way the remote does and returns the

@@ -140,14 +140,23 @@ func TestTheTrustRuleDoesNotLetAwkDecideItsOwnTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The probe must still hash the directory correctly. A fake awk that
-	// claimed everything was trusted would let an UNTRUSTED tool
-	// through, so the tool here is the caller's own, which the rule
-	// must refuse.
+	// The healthy control, run WITH the shadow on PATH: the fake awk
+	// must not change the digest the probe reports. The rule parses ls
+	// with shell builtins, so awk is never consulted for a trust
+	// decision.
+	got := f.runWithShadow(t, shadowBin)
+	if got != f.healthy {
+		t.Fatalf("the probe reported %q with a fake awk on PATH, want the healthy digest %q", got, f.healthy)
+	}
+
+	// The refusal case: an untrusted tool must still be refused with
+	// the fake awk present. The fake awk would have claimed the stub
+	// was owned by the reference principal and not writable, so a
+	// refusal proves the rule did not consult it.
 	stub := f.writeTool(t, "sha256sum", "#!/bin/sh\nfor a in \"$@\"; do echo 0000000000000000000000000000000000000000000000000000000000000000  $a; done\n", 0o755)
 	useTrustedHashToolOwned(t, stub, stub, false)
 
-	got := f.runWithShadow(t, shadowBin)
+	got = f.runWithShadow(t, shadowBin)
 	if got != agentConfigHashError {
 		t.Fatalf("the probe reported %q, want %s; a fake awk decided the trust question", got, agentConfigHashError)
 	}
@@ -160,10 +169,11 @@ func TestTheTrustRuleDoesNotLetAwkDecideItsOwnTrust(t *testing.T) {
 func TestTheTrustRuleRefusesADigestToolInAnUntrustedLinkDirectory(t *testing.T) {
 	f := newTrustFixture(t)
 
-	// A directory that is NOT group or other writable, but whose owner
-	// is not a trusted owner, holding a link to the real trusted tool.
-	// The tool itself is trusted by owner, so only the containment check
-	// can refuse it.
+	// A directory whose owner IS a trusted owner but which is group
+	// writable, holding a link to the real trusted tool. The tool
+	// itself is trusted by owner, so only the containment check can
+	// refuse it: a writable directory lets its owner replace the link
+	// between the check and the exec.
 	loose := filepath.Join(f.home, "loose")
 	if err := os.MkdirAll(loose, 0o755); err != nil {
 		t.Fatal(err)
@@ -174,8 +184,9 @@ func TestTheTrustRuleRefusesADigestToolInAnUntrustedLinkDirectory(t *testing.T) 
 	}
 	// The link's OWNER is the caller, and the caller IS a trusted owner
 	// here, so the link owner check passes. The directory's owner is the
-	// caller too, so the directory check is what must refuse - and it
-	// refuses because the directory is group writable.
+	// caller too - also trusted - so the directory owner check passes
+	// as well. The directory check is what must refuse, and it refuses
+	// because the directory is group writable.
 	oldOwners := hashToolExtraOwners
 	t.Cleanup(func() { hashToolExtraOwners = oldOwners })
 	hashToolExtraOwners = []string{currentUID()}
@@ -228,6 +239,7 @@ func TestTheTrustRuleRefusesADigestToolThatIsNotExecutable(t *testing.T) {
 // trusted even when its directory is fine.
 func TestTheTrustRuleRefusesADigestToolOwnedByAnotherOwner(t *testing.T) {
 	f := newTrustFixture(t)
+	skipIfFixtureOwnedByReference(t)
 
 	stub := filepath.Join(f.binDir, "sha256sum")
 	realDigestTool(t, stub)
@@ -255,6 +267,7 @@ func TestTheTrustRuleRefusesADigestToolOwnedByAnotherOwner(t *testing.T) {
 // at any file at any time.
 func TestTheTrustRuleRefusesALinkOwnedByAnotherOwner(t *testing.T) {
 	f := newTrustFixture(t)
+	skipIfFixtureOwnedByReference(t)
 
 	link := filepath.Join(f.binDir, "sha256sum")
 	if err := os.Symlink(realDigestToolPath(t), link); err != nil {

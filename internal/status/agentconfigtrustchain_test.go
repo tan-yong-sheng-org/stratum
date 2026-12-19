@@ -113,7 +113,7 @@ func TestTheTrustRuleRefusesWhenTheLSHelperForgesMetadata(t *testing.T) {
 	f := newTrustFixture(t)
 	// The forged ls reports the reference principal (the owner of /) as
 	// the owner of everything it is asked about, and a clean mode.
-	hijacked := f.writeTool(t, "ls", "#!/bin/sh\nprintf 'drwxr-xr-x 1 0 0 4096 Jan 1 00:00 %s\\n' \"$2\"\n", 0o755)
+	hijacked := f.writeTool(t, "ls", "#!/bin/sh\nprintf '-rwxr-xr-x 1 0 0 4096 Jan 1 00:00 %s\\n' \"$2\"\n", 0o755)
 	oldLS := hashHelperTrustedLS
 	t.Cleanup(func() { hashHelperTrustedLS = oldLS })
 	hashHelperTrustedLS = []string{hijacked}
@@ -145,7 +145,7 @@ func TestTheTrustRuleRefusesWhenTheLSHelperForgesTheToolOwner(t *testing.T) {
 	// The ls helper is replaced by one that reports the owner of / for
 	// every path. It is trusted by the rule's own ownership check, so
 	// only the independent read can catch it.
-	hijacked := f.writeTool(t, "ls", "#!/bin/sh\nprintf 'drwxr-xr-x 1 0 0 4096 Jan 1 00:00 %s\\n' \"$2\"\n", 0o755)
+	hijacked := f.writeTool(t, "ls", "#!/bin/sh\nprintf '-rwxr-xr-x 1 0 0 4096 Jan 1 00:00 %s\\n' \"$2\"\n", 0o755)
 	oldLS := hashHelperTrustedLS
 	t.Cleanup(func() { hashHelperTrustedLS = oldLS })
 	hashHelperTrustedLS = []string{hijacked}

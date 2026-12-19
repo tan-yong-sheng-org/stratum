@@ -15,14 +15,23 @@
 // remote side, evaluateAgentConfig turns the hashes into findings.
 //
 // A directory path is hashed through the REGULAR FILES under it, and a
-// symlinked entry is EXCLUDED. The exclusion is deliberate: find does not
-// follow links, and a link's target may live outside the portable path -
-// in machine-local state, which machine_local_paths exists to keep out of
-// a portable verdict. Hashing the target's content would pull that state
-// back in, and hashing the link path itself would need a readlink that
-// the trust rule cannot vouch for. So two machines whose only difference
-// is a symlink's target hash equal, and the report says the directory
-// matches; the link is not part of the portable content.
+// symlinked entry INSIDE that directory is EXCLUDED. The exclusion is
+// deliberate: find does not follow links, and a link's target may live
+// outside the portable path - in machine-local state, which
+// machine_local_paths exists to keep out of a portable verdict. Hashing
+// the target's content would pull that state back in, and hashing the
+// link path itself would need a readlink that the trust rule cannot
+// vouch for. So two machines whose only difference is a symlink's target
+// hash equal, and the report says the directory matches; the link is not
+// part of the portable content.
+//
+// A declared path that is ITSELF a symlink is a different case, and it
+// is followed: the declaration names the path the operator means, and
+// the probe hashes what that path resolves to. That is the operator's
+// statement of what is portable - the same statement that makes the
+// whole config dir a symlink into a dotfiles repo legitimate - not an
+// accident of the walk. Only the entries discovered UNDER a declared
+// directory are subject to the exclusion above.
 
 package status
 
@@ -234,6 +243,15 @@ func agentConfigHashScript(agent *config.AgentContract) string {
 
 	var script strings.Builder
 	script.WriteString("set -e\n")
+	// The probe runs under `bash --noprofile --norc -p -c`, so no
+	// startup file and no imported function reaches it. The loader and
+	// interpreter variables are unset here as a second line, because
+	// the helpers this script execs inherit THIS environment: a
+	// caller-set LD_PRELOAD or PERL5LIB would otherwise run inside
+	// sha256sum or shasum before the trust rule's own checks matter.
+	// HOME and PATH are left alone: the path expressions expand $HOME,
+	// and PATH is not used to resolve any helper.
+	script.WriteString("unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_ORIGIN_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH BASH_ENV ENV CDPATH PERL5LIB PERL5OPT PYTHONPATH RUBYOPT NODE_OPTIONS\n")
 	// The trust rule runs ONCE, before any path is hashed. Every path
 	// then uses the resolved tool the rule proved, so the tool is
 	// selected and checked once per probe instead of once per path.

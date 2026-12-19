@@ -166,12 +166,14 @@ var hashToolExtraOwners = []string{}
 // group or other. A writable parent lets its owner replace a child
 // between the check and the exec.
 //
-// The snippet is POSIX sh. It uses no stat, no readlink and no test(1)
-// -w or -O, none of which can answer the question portably: stat -c does
-// not exist on BSD, and readlink -f is absent on macOS 12 and earlier.
-// The owner and mode come from `ls -l -n -d`, whose long form puts the
-// mode in field 1 and the numeric owner in field 3 on both GNU and
-// BusyBox.
+// The snippet is POSIX sh. It uses no readlink and no test(1) -w or
+// -O, neither of which can answer the question portably: readlink -f is
+// absent on macOS 12 and earlier, and test(1) -w answers for the
+// caller, not the reference principal. The owner and mode come from
+// `ls -l -n -d`, whose long form puts the mode in field 1 and the
+// numeric owner in field 3 on both GNU and BusyBox; stat is used only
+// as an independent cross-check, with its GNU (-c) and BSD (-f) forms
+// probed once and then pinned (see hashToolTrustChainShell).
 //
 // Every literal is double quoted and every generated value goes through
 // shellDoubleQuote, so the snippet stays single-quote-free.
@@ -306,6 +308,7 @@ printf %s "$__t_first_field"; }; `)
 	b.WriteString(`__t_dir_ok() { __t_dp="$1"; __t_dl=$("$__t_ls" -dn "$__t_dp" 2>/dev/null) || return 1; ` +
 		`__t_dm=$(__t_f1 "$__t_dl"); __t_du=$(__t_f3 "$__t_dl"); ` +
 		`[ -n "$__t_dm" ] && [ -n "$__t_du" ] || return 1; ` +
+		`case "$__t_dm" in *+) return 1 ;; esac; ` +
 		`case "$__t_dm" in d*) ;; *) return 1 ;; esac; ` +
 		`__t_owner_ok "$__t_du" || return 1; ` +
 		`[ "$(__t_bit "$__t_dl" 6)" != "w" ] || return 1; ` +

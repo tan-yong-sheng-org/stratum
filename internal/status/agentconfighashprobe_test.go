@@ -2,6 +2,7 @@ package status
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,11 +119,22 @@ func TestAgentConfigHashesTimesOutOnAProbeThatNeverFinishes(t *testing.T) {
 
 	// The adapter prints one hash, leaves a child holding the output
 	// pipe, and exits. The pipe stays open, so the read cannot finish.
+	// The child's pid is recorded so the test can kill it: a `sleep 30`
+	// left behind would hold the pipe for half a minute after the test
+	// has moved on.
+	pidFile := filepath.Join(t.TempDir(), "probe-child.pid")
 	adapter := "#!/bin/sh\n" +
 		"printf '%s\\t%s\\n' '$HOME/.pi/agent/config.json' " + hash64("a") + "\n" +
-		"sleep 30 &\n" +
+		"sleep 30 & echo $! > " + shellEscape(pidFile) + "\n" +
 		"exit 0\n"
 	d, m := agentHashProbeFixture(t, adapter)
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid := strings.TrimSpace(string(b)); pid != "" {
+				_ = exec.Command("kill", pid).Run()
+			}
+		}
+	})
 
 	start := time.Now()
 	hashes, err := agentConfigHashes(d, "up", m, agentHashProbeAgent())

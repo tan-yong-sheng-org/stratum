@@ -13,7 +13,7 @@ import (
 // A path carrying one could forge a hash line, so it must be rejected
 // before it ever reaches a machine.
 func TestValidateAgentConfigPathsRejectsControlCharacters(t *testing.T) {
-	for _, bad := range []string{"config\t.json", "skills\nAGENTS.md", "a\rb", "bell\x07"} {
+	for _, bad := range []string{"config\t.json", "skills\nAGENTS.md", "a\rb", "bell\x07", "del\x7f"} {
 		c := &Component{
 			Name: "pi", Kind: KindAgent,
 			Agent: &AgentContract{
@@ -70,7 +70,7 @@ func TestAgentConfigPathKeyKeepsTheRoot(t *testing.T) {
 func TestAgentConfigPathKeyNeverYieldsDot(t *testing.T) {
 	a := &AgentContract{ConfigDir: ""}
 
-	if got := AgentConfigPathKey(a, "."); got == "." {
+	if got := AgentConfigPathKey(a, "."); got != "" {
 		t.Errorf("AgentConfigPathKey(%q) = %q, want no key", ".", got)
 	}
 }

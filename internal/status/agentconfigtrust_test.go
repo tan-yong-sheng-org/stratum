@@ -9,6 +9,7 @@ import (
 
 func TestTheTrustRuleRefusesAUserOwnedDigestTool(t *testing.T) {
 	f := newTrustFixture(t)
+	skipIfFixtureOwnedByReference(t)
 	stub := f.writeTool(t, "sha256sum", "#!/bin/sh\nfor a in \"$@\"; do echo 0000000000000000000000000000000000000000000000000000000000000000  $a; done\n", 0o755)
 	useTrustedHashToolOwned(t, stub, stub, false)
 
@@ -176,6 +177,7 @@ func TestTheTrustRuleRefusesADigestToolWhoseResolvedFileIsNotOwned(t *testing.T)
 // enough.
 func TestTheTrustRuleRefusesACallerOwnedSymlinkToATrustedTool(t *testing.T) {
 	f := newTrustFixture(t)
+	skipIfFixtureOwnedByReference(t)
 	// The target is trusted: it is the host's real tool.
 	link := filepath.Join(f.binDir, "sha256sum")
 	if err := os.Symlink(realDigestToolPath(t), link); err != nil {
@@ -196,6 +198,7 @@ func TestTheTrustRuleRefusesACallerOwnedSymlinkToATrustedTool(t *testing.T) {
 // because that owner can chmod it.
 func TestTheTrustRuleRefusesADigestToolOwnedByAnotherUnprivilegedUser(t *testing.T) {
 	f := newTrustFixture(t)
+	skipIfFixtureOwnedByReference(t)
 	stub := filepath.Join(f.binDir, "sha256sum")
 	realDigestTool(t, stub)
 	// The tool's owner is the test user, and the trusted set holds only
