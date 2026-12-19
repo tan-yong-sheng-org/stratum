@@ -65,10 +65,11 @@ func TestShippedManifestsDeclareTheMCPTemplates(t *testing.T) {
 		}
 		a := c.Agent
 		for key, value := range map[string]string{
-			"mcp_add":    a.MCPAdd,
-			"mcp_remove": a.MCPRemove,
-			"mcp_login":  a.MCPLogin,
-			"mcp_list":   a.MCPList,
+			"mcp_add":         a.MCPAdd,
+			"mcp_add_command": a.MCPAddCommand,
+			"mcp_remove":      a.MCPRemove,
+			"mcp_login":       a.MCPLogin,
+			"mcp_list":        a.MCPList,
 		} {
 			if value == "" {
 				t.Errorf("the %s manifest does not declare %s", agent.name, key)
@@ -81,14 +82,46 @@ func TestShippedManifestsDeclareTheMCPTemplates(t *testing.T) {
 		// them as-is, so a template that names another CLI would
 		// register the server with the wrong agent.
 		for key, value := range map[string]string{
-			"mcp_add":    a.MCPAdd,
-			"mcp_remove": a.MCPRemove,
-			"mcp_login":  a.MCPLogin,
-			"mcp_list":   a.MCPList,
+			"mcp_add":         a.MCPAdd,
+			"mcp_add_command": a.MCPAddCommand,
+			"mcp_remove":      a.MCPRemove,
+			"mcp_login":       a.MCPLogin,
+			"mcp_list":        a.MCPList,
 		} {
 			if value != "" && !strings.Contains(value, agent.cli+" mcp ") {
 				t.Errorf("the %s manifest's %s = %q does not call the %s CLI", agent.name, key, value, agent.cli)
 			}
 		}
+	}
+}
+
+// The agent-browser component owns a local process, so it has to tell the
+// agents to start it. A manifest that lost the registration keys would
+// leave the browser installed and unreachable, which is the gap issue
+// #108 is about.
+func TestAgentBrowserManifestDeclaresTheMCPRegistration(t *testing.T) {
+	path, err := filepath.Abs("../../config/components/agent-browser/component.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c config.Component
+	if err := toml.Unmarshal(data, &c); err != nil {
+		t.Fatalf("the agent-browser manifest does not parse: %v", err)
+	}
+	if c.Kind != config.KindInstall {
+		t.Errorf("the agent-browser manifest declares kind = %v, want %v", c.Kind, config.KindInstall)
+	}
+	if c.Config["mcp_command"] != "agent-browser mcp" {
+		t.Errorf("the agent-browser manifest declares mcp_command = %v, want the browser's MCP command", c.Config["mcp_command"])
+	}
+	if c.Config["mcp_server_name"] != "agent-browser" {
+		t.Errorf("the agent-browser manifest declares mcp_server_name = %v, want the server name agents know it by", c.Config["mcp_server_name"])
+	}
+	if c.Config["agent_capability"] != "mcp" {
+		t.Errorf("the agent-browser manifest declares agent_capability = %v, want the capability that names the agents it can reach", c.Config["agent_capability"])
 	}
 }

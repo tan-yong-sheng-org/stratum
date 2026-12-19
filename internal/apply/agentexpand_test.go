@@ -143,6 +143,46 @@ func TestApplyAgentMCPEnvPassesTemplates(t *testing.T) {
 	}
 }
 
+// A stdio server is qualified by the command template, not by the URL one:
+// an agent that can only take a command still has to be told about the
+// browser.
+func TestApplyAgentMCPEnvPassesAnAgentQualifiedByTheCommandTemplateAlone(t *testing.T) {
+	d := &config.Doc{
+		Dir: t.TempDir(),
+		Components: map[string]*config.Component{
+			"pi": {
+				Name: "pi", Kind: config.KindAgent,
+				Agent: &config.AgentContract{
+					Capabilities:  []string{"mcp"},
+					MCPAddCommand: "pi mcp add {name} -- {command}",
+					MCPRemove:     "pi mcp remove {name}",
+					MCPList:       "pi mcp list --json",
+				},
+			},
+		},
+	}
+	merged := map[string]any{
+		"agents":     []string{"pi"},
+		"agent_clis": []string{"pi"},
+	}
+	env := map[string]string{}
+	applyAgentMCPEnv(env, d, merged)
+	raw := env["STRATUM_COMPONENT_AGENT_MCP"]
+	if raw == "" {
+		t.Fatal("STRATUM_COMPONENT_AGENT_MCP is empty")
+	}
+	var got []agentMCP
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("env is not JSON: %v (%q)", err, raw)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d agents, want 1: %+v", len(got), got)
+	}
+	if got[0].CommandAdd != "pi mcp add {name} -- {command}" {
+		t.Fatalf("command_add = %q", got[0].CommandAdd)
+	}
+}
+
 func TestApplyAgentMCPEnvOmitsAgentsWithoutTemplates(t *testing.T) {
 	d := &config.Doc{
 		Dir: t.TempDir(),
