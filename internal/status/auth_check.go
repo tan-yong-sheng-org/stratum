@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -19,6 +20,12 @@ import (
 // authCheckVerb is the optional verb a plugin declares to say "ask the
 // vendor whether this credential still works".
 const authCheckVerb = "auth-check"
+
+// authCheckTimeout bounds one credential check. The check talks to a
+// vendor over the network and runs once per origin instance, so it gets
+// a short leash: a vendor that does not answer must not hold up the
+// whole doctor run.
+const authCheckTimeout = 10 * time.Second
 
 // doctorAuthCheck asks every origin instance that carries a credential
 // whether the credential still works.
@@ -60,17 +67,19 @@ func doctorAuthCheck(d *config.Doc) (Check, bool) {
 			// that finding, and a check with nothing to ask is noise.
 			continue
 		}
+		checked++
 		script, env, err := originForInstance(d, name, inst, nil)
 		if err != nil {
-			details = append(details, fmt.Sprintf("%s: no origin adapter (%v)", name, err))
+			// No adapter to ask: the credential is unverified, not
+			// rejected, so the check stays green and says why.
+			details = append(details, fmt.Sprintf("%s: could not verify the credential (%v)", name, err))
 			continue
 		}
-		out, code, err := runOriginCapture(script, []string{authCheckVerb, name}, env)
+		out, code, err := runOriginCaptureTimeout(script, []string{authCheckVerb, name}, env, authCheckTimeout)
 		if err != nil {
 			details = append(details, fmt.Sprintf("%s: could not verify the credential (%v)", name, err))
 			continue
 		}
-		checked++
 		switch code {
 		case 0:
 			details = append(details, fmt.Sprintf("%s: credential accepted", name))
@@ -115,7 +124,9 @@ func credentialDetail(out string, values map[string]any) string {
 	}
 	for _, v := range values {
 		s, ok := v.(string)
-		if !ok || s == "" {
+		// A value too short to be a credential is skipped: replacing it
+		// would mangle the message it appears in.
+		if !ok || len(s) < 8 {
 			continue
 		}
 		msg = strings.ReplaceAll(msg, s, "[redacted]")
