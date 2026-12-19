@@ -6,9 +6,10 @@ reach it. The browser's server speaks MCP over stdin and stdout: there is
 no URL to point at, no port to probe, and no endpoint to resolve. The only
 way for an agent to use it is to be told to start the command.
 
-The agent contract could not say that. Its four MCP templates were all
-URL-shaped, so a component that owns a local process had no way to
-express itself.
+The agent contract could not say that. Its only add template, `mcp_add`,
+took a URL; the other MCP templates act on a server name or list the
+servers, so a component that owns a local process had no way to express
+itself.
 
 ## The contract gains one template
 

@@ -5,7 +5,7 @@
 # binaries into ~/.agent-browser. Container runtimes never call this -
 # they pull and run the [container] recipe themselves.
 #
-# The browser is a STDO MCP server, so an agent can only reach it if the
+# The browser is a stdio MCP server, so an agent can only reach it if the
 # agent is told to start it: the registration below runs on every apply,
 # including the one where the package was already installed, because a
 # newly installed agent needs the entry too.
@@ -35,8 +35,8 @@ fi
 # registration is per agent CLI, so it uses the agent's own CLI and is a
 # no-op when the entry is already there.
 if ! command -v python3 >/dev/null 2>&1; then
-  echo "    [FAIL] agent-browser: python3 is required to register the MCP server" >&2
-  exit 1
+  echo "    [WARN] agent-browser: python3 is missing; skipping MCP registration" >&2
+  exit 0
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 exec python3 mcp_register.py install

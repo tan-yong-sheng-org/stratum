@@ -44,8 +44,8 @@ uninstall = "uninstall.sh"
 install_version = "0.36.0"
 
 # The tunables of the service: which agents get the browser's MCP server,
-# and the command that starts it. Override them here or per machine under
-# [machines.<name>.overrides.agent-browser].
+# and the command that starts it. Override them in the component's
+# config.toml overlay (components/agent-browser/config.toml).
 [config]
 # Which agents get the browser's MCP server. "*" expands to every agent
 # installed on the machine; `agent_capability` then keeps only the ones

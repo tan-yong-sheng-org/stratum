@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-browser: register the browser's MCP server with the agents.
 
-The browser is a STDO server: `agent-browser mcp` speaks MCP over stdin
+The browser is a stdio server: `agent-browser mcp` speaks MCP over stdin
 and stdout, so there is no URL to point an agent at. The agent has to be
 told to start the command itself, through the agent's own CLI.
 
@@ -150,6 +150,15 @@ def entries(agent):
         data = json.loads(r.stdout)
     except Exception:
         return None
+    if r.returncode != 0:
+        # pi exits nonzero when one of its configured servers fails a
+        # health check, while still printing the complete list and an
+        # empty errors array. A list that itself failed has a non-empty
+        # errors array; trust nonzero output only when the agent says the
+        # list was complete.
+        errors = data.get("errors") if isinstance(data, dict) else None
+        if not isinstance(errors, list) or errors:
+            return None
     items = data.get("servers") if isinstance(data, dict) else data
     if not isinstance(items, list):
         return None
@@ -181,48 +190,61 @@ def install():
         skip("none of the stdio-capable agents is installed")
 
     wanted = " ".join(shlex.split(COMMAND))
+    failed = []
     for agent in present:
         aname = name_of(agent)
         current = entries(agent)
         if current is None:
             warn("%s: could not read the agent's MCP servers; leaving them alone" % aname)
             continue
-        have = current.get(SERVER_NAME)
-        if have is not None:
+        if SERVER_NAME in current:
+            have = current[SERVER_NAME]
             if have == wanted:
                 log("%s: %s already points at %s; leaving it" % (aname, SERVER_NAME, wanted))
-                continue
-            warn("%s: %s already points at %s, which this component did not "
-                 "write; leaving it" % (aname, SERVER_NAME, have))
+            elif have is None:
+                warn("%s: %s already exists with a transport this component "
+                     "does not recognise; leaving it" % (aname, SERVER_NAME))
+            else:
+                warn("%s: %s already points at %s, which this component did not "
+                     "write; leaving it" % (aname, SERVER_NAME, have))
             continue
         r = sh(render(agent["command_add"], SERVER_NAME, COMMAND), timeout=60)
         if r is None:
             warn("%s: registering %s timed out" % (aname, SERVER_NAME))
+            failed.append(aname)
             continue
         if r.returncode != 0:
             detail = (r.stderr or r.stdout or "").strip().replace("\n", " ")[:300]
             warn("%s: registering %s failed: %s" % (aname, SERVER_NAME, detail))
+            failed.append(aname)
             continue
         log("%s: registered %s -> %s" % (aname, SERVER_NAME, wanted))
+    if failed:
+        raise Fatal("could not register %s with %s" % (SERVER_NAME, ", ".join(failed)))
 
 
 # --- uninstall -------------------------------------------------------------
 
 def uninstall():
-    agents = [a for a in agent_list() if a.get("remove")]
+    agents = [a for a in agent_list() if a.get("remove") and a.get("command_add")]
     if not agents:
-        skip("no agent on this machine declares an mcp_remove template")
+        skip("no agent on this machine declares a stdio mcp_add_command template")
 
     wanted = " ".join(shlex.split(COMMAND))
+    failed = []
     for agent in agents:
         aname = name_of(agent)
         current = entries(agent)
         if current is None:
             warn("%s: could not read the agent's MCP servers; leaving them alone" % aname)
             continue
-        have = current.get(SERVER_NAME)
-        if have is None:
+        if SERVER_NAME not in current:
             log("%s: no %s entry; nothing to remove" % (aname, SERVER_NAME))
+            continue
+        have = current[SERVER_NAME]
+        if have is None:
+            log("%s: %s has a transport this component does not recognise; leaving it"
+                % (aname, SERVER_NAME))
             continue
         if have != wanted:
             # An entry of the same name that points somewhere else was not
@@ -233,12 +255,16 @@ def uninstall():
         r = sh(render(agent["remove"], SERVER_NAME, COMMAND), timeout=60)
         if r is None:
             warn("%s: removing %s timed out" % (aname, SERVER_NAME))
+            failed.append(aname)
             continue
         if r.returncode != 0:
             detail = (r.stderr or r.stdout or "").strip().replace("\n", " ")[:300]
             warn("%s: removing %s failed: %s" % (aname, SERVER_NAME, detail))
+            failed.append(aname)
             continue
         log("%s: removed %s" % (aname, SERVER_NAME))
+    if failed:
+        raise Fatal("could not remove %s from %s" % (SERVER_NAME, ", ".join(failed)))
 
 
 def main(argv):

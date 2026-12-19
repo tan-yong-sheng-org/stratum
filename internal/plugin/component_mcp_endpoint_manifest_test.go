@@ -124,4 +124,8 @@ func TestAgentBrowserManifestDeclaresTheMCPRegistration(t *testing.T) {
 	if c.Config["agent_capability"] != "mcp" {
 		t.Errorf("the agent-browser manifest declares agent_capability = %v, want the capability that names the agents it can reach", c.Config["agent_capability"])
 	}
+	agents, ok := c.Config["agents"].([]any)
+	if !ok || len(agents) != 1 || agents[0] != "*" {
+		t.Errorf("the agent-browser manifest declares agents = %v, want the wildcard target [\"*\"]", c.Config["agents"])
+	}
 }

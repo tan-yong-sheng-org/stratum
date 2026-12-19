@@ -7,9 +7,14 @@
 
 set -euo pipefail
 
-if command -v python3 >/dev/null 2>&1; then
-  cd "$(dirname "${BASH_SOURCE[0]}")"
-  python3 mcp_register.py uninstall || echo "    [WARN] agent-browser: could not remove the MCP entry" >&2
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "    [FAIL] agent-browser: python3 is required to remove the MCP entry; not uninstalling" >&2
+  exit 1
+fi
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+if ! python3 mcp_register.py uninstall; then
+  echo "    [FAIL] agent-browser: could not remove the MCP entry; not uninstalling" >&2
+  exit 1
 fi
 
 removed=0
