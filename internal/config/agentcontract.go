@@ -51,8 +51,10 @@ const (
 	CapabilitySkills = "skills"
 
 	// CapabilityMCP: the agent can be given an MCP server, and the agent's
-	// own CLI is how. The agent's `mcp_add`, `mcp_remove` and `mcp_login`
-	// templates say how; `mcp_list` says how to read the current entries
+	// own CLI is how. The agent's `mcp_add` (a server at a URL) or
+	// `mcp_add_command` (a server the agent starts itself), `mcp_remove`
+	// and `mcp_login` templates say how; `mcp_list` says how to read the
+	// current entries
 	// back. An agent that only reads a config file by hand declares the
 	// capability without the templates, and a component that needs to
 	// register servers skips it.
@@ -119,9 +121,21 @@ type AgentContract struct {
 	// replaced rather than duplicated.
 	MCPAdd string `toml:"mcp_add"`
 
+	// MCPAddCommand is the command template that registers a STDO MCP
+	// server with this agent. {name} is substituted with the server name
+	// and {command} with the command that starts the server. It is the
+	// sibling of MCPAdd: an agent that can take a server over HTTP can
+	// usually take one over stdio as well, and a component that installs a
+	// local server has nothing to offer a URL-shaped template.
+	//
+	// An agent may declare MCPAdd, MCPAddCommand, or both. A component
+	// asks for what it needs: `mcp_add` for a server that lives at a URL,
+	// `mcp_add_command` for one the agent starts itself.
+	MCPAddCommand string `toml:"mcp_add_command"`
+
 	// MCPRemove is the command template that removes the MCP server {name}
-	// from this agent. It is required when MCPAdd is set: a component that
-	// can add an entry it cannot take back out is a leak.
+	// from this agent. It is required when MCPAdd or MCPAddCommand is set:
+	// a component that can add an entry it cannot take back out is a leak.
 	MCPRemove string `toml:"mcp_remove"`
 
 	// MCPLogin is the command template that signs this agent in to an OAuth
@@ -305,31 +319,7 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 			}
 		}
 	}
-	// The mcp_* templates are a set: they only mean something for an agent
-	// that declares the mcp capability, and add/remove are a pair. Login
-	// and list hang off add, because both act on a server the agent was
-	// given.
-	mcpTemplates := c.Agent.MCPAdd != "" || c.Agent.MCPRemove != "" || c.Agent.MCPLogin != "" || c.Agent.MCPList != ""
-	if mcpTemplates && !c.Agent.HasCapability(CapabilityMCP) {
-		problems = append(problems, Problem{at,
-			fmt.Sprintf("agent declares mcp_* templates but not the %q capability", CapabilityMCP)})
-	}
-	if c.Agent.MCPAdd != "" && c.Agent.MCPRemove == "" {
-		problems = append(problems, Problem{at,
-			"agent has mcp_add but no mcp_remove: a component could not take its own entry back out"})
-	}
-	if c.Agent.MCPAdd != "" && c.Agent.MCPList == "" {
-		problems = append(problems, Problem{at,
-			"agent has mcp_add but no mcp_list: a component could not read the entry back to stay idempotent"})
-	}
-	if c.Agent.MCPRemove != "" && c.Agent.MCPAdd == "" {
-		problems = append(problems, Problem{at,
-			"agent has mcp_remove but no mcp_add: nothing would ever create the entry to remove"})
-	}
-	if (c.Agent.MCPLogin != "" || c.Agent.MCPList != "") && c.Agent.MCPAdd == "" {
-		problems = append(problems, Problem{at,
-			"agent has mcp_login or mcp_list but no mcp_add: both act on a server the agent was given"})
-	}
+	problems = append(problems, validateAgentMCPTemplates(at, c.Agent)...)
 	if home := c.Agent.ClientHome; home != "" {
 		if !filepath.IsAbs(home) {
 			problems = append(problems, Problem{at,

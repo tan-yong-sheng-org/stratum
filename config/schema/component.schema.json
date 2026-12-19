@@ -210,9 +210,13 @@
           "type": "string",
           "description": "Command template that registers an MCP server with this agent. {name} is the server name and {url} the server URL. Requires the 'mcp' capability and 'mcp_remove'."
         },
+        "mcp_add_command": {
+          "type": "string",
+          "description": "Command template that registers an MCP server this agent starts itself, over stdio. {name} is the server name and {command} the command and its arguments. Requires the 'mcp' capability, 'mcp_remove' and 'mcp_list'."
+        },
         "mcp_remove": {
           "type": "string",
-          "description": "Command template that removes the MCP server {name} from this agent. Required when 'mcp_add' is set."
+          "description": "Command template that removes the MCP server {name} from this agent. Required when 'mcp_add' or 'mcp_add_command' is set."
         },
         "mcp_login": {
           "type": "string",
@@ -220,7 +224,7 @@
         },
         "mcp_list": {
           "type": "string",
-          "description": "Command template that lists this agent's MCP servers as JSON, so a component can read the current entry back. Optional."
+          "description": "Command template that lists this agent's MCP servers as JSON, so a component can read the current entry back. Required when 'mcp_add' or 'mcp_add_command' is set."
         },
         "capabilities": {
           "type": "array",

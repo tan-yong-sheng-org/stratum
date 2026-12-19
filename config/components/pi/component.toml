@@ -50,6 +50,9 @@ package_remove = "pi remove --no-approve {source}"
 # own timeout and the sign-in output goes to the apply log, where a
 # headless host gets the URL to open elsewhere.
 mcp_add = "pi mcp add {name} --url {url}"
+# A server the agent starts itself (a stdio server) is added with the
+# `-- <command>` form instead. {command} is the command that starts it.
+mcp_add_command = "pi mcp add {name} -- {command}"
 mcp_remove = "pi mcp remove {name}"
 mcp_login = "pi mcp login {name}"
 mcp_list = "pi mcp list --json"

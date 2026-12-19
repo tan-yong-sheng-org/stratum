@@ -65,10 +65,11 @@ func TestShippedManifestsDeclareTheMCPTemplates(t *testing.T) {
 		}
 		a := c.Agent
 		for key, value := range map[string]string{
-			"mcp_add":    a.MCPAdd,
-			"mcp_remove": a.MCPRemove,
-			"mcp_login":  a.MCPLogin,
-			"mcp_list":   a.MCPList,
+			"mcp_add":         a.MCPAdd,
+			"mcp_add_command": a.MCPAddCommand,
+			"mcp_remove":      a.MCPRemove,
+			"mcp_login":       a.MCPLogin,
+			"mcp_list":        a.MCPList,
 		} {
 			if value == "" {
 				t.Errorf("the %s manifest does not declare %s", agent.name, key)
@@ -81,10 +82,11 @@ func TestShippedManifestsDeclareTheMCPTemplates(t *testing.T) {
 		// them as-is, so a template that names another CLI would
 		// register the server with the wrong agent.
 		for key, value := range map[string]string{
-			"mcp_add":    a.MCPAdd,
-			"mcp_remove": a.MCPRemove,
-			"mcp_login":  a.MCPLogin,
-			"mcp_list":   a.MCPList,
+			"mcp_add":         a.MCPAdd,
+			"mcp_add_command": a.MCPAddCommand,
+			"mcp_remove":      a.MCPRemove,
+			"mcp_login":       a.MCPLogin,
+			"mcp_list":        a.MCPList,
 		} {
 			if value != "" && !strings.Contains(value, agent.cli+" mcp ") {
 				t.Errorf("the %s manifest's %s = %q does not call the %s CLI", agent.name, key, value, agent.cli)
