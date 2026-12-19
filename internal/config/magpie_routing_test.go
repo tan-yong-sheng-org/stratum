@@ -167,11 +167,9 @@ func TestMagpieRoutingPurgeWithOwnershipRecordRemovesOwned(t *testing.T) {
 		t.Fatalf("uninstall failed: %v\n%s", err, out)
 	}
 	calls := r.magpieCalls(t)
-	joined := strings.Join(calls, "\n")
-	for _, want := range []string{"provider rm relay", "group rm coding"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("calls do not contain %q:\n%s", want, joined)
-		}
+	want := []string{"provider rm relay", "group rm coding"}
+	if len(calls) != len(want) || calls[0] != want[0] || calls[1] != want[1] {
+		t.Fatalf("calls = %v, want %v", calls, want)
 	}
 }
 
@@ -188,9 +186,12 @@ func TestMagpieRoutingTokenHelpersPassThroughNonFinite(t *testing.T) {
 import values
 for v in ("nan", "inf", "1e999"):
     got = values.parse_tokens(v)
-    assert got == v, (v, got)
-assert values.parse_tokens("200k") == 200000
-assert values.canon_tokens("nan") == "nan"
+    if got != v:
+        raise AssertionError((v, got))
+if values.parse_tokens("200k") != 200000:
+    raise AssertionError("200k")
+if values.canon_tokens("nan") != "nan":
+    raise AssertionError("canon_tokens nan")
 `
 	cmd := exec.Command("python3", "-c", program)
 	cmd.Env = append(os.Environ(), "PYTHONPATH="+comp)
