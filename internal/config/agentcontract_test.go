@@ -256,8 +256,8 @@ func TestValidateAgentContractMCPTemplates(t *testing.T) {
 		},
 		{
 			name:  "a stdio add template without the capability",
-			agent: &AgentContract{Capabilities: []string{"route"}, MCPAddCommand: "a {name} -- {command}", MCPRemove: "r {name}", MCPList: "ls"},
-			want:  2,
+			agent: &AgentContract{Capabilities: []string{"route"}, Route: "r {group}", MCPAddCommand: "a {name} -- {command}", MCPRemove: "r {name}", MCPList: "ls"},
+			want:  1,
 		},
 		{
 			name:  "login without add",

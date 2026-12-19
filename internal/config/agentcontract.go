@@ -121,7 +121,7 @@ type AgentContract struct {
 	// replaced rather than duplicated.
 	MCPAdd string `toml:"mcp_add"`
 
-	// MCPAddCommand is the command template that registers a STDO MCP
+	// MCPAddCommand is the command template that registers a stdio MCP
 	// server with this agent. {name} is substituted with the server name
 	// and {command} with the command that starts the server. It is the
 	// sibling of MCPAdd: an agent that can take a server over HTTP can
@@ -146,8 +146,8 @@ type AgentContract struct {
 
 	// MCPList is the command template that lists this agent's MCP servers as
 	// JSON, so a component can read the current entry back instead of
-	// guessing. Required when MCPAdd is set: without it the component cannot
-	// tell its own entry from one it did not write.
+	// guessing. Required when MCPAdd or MCPAddCommand is set: without it the
+	// component cannot tell its own entry from one it did not write.
 	MCPList string `toml:"mcp_list"`
 
 	// Capabilities names what this agent can be asked to do. A component

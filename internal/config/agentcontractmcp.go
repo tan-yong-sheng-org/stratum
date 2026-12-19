@@ -21,19 +21,19 @@ func validateAgentMCPTemplates(at string, a *AgentContract) []Problem {
 	}
 	if hasAdd && a.MCPRemove == "" {
 		problems = append(problems, Problem{at,
-			"agent has an mcp_add template but no mcp_remove: a component could not take its own entry back out"})
+			"agent has an mcp_add or mcp_add_command template but no mcp_remove: a component could not take its own entry back out"})
 	}
 	if hasAdd && a.MCPList == "" {
 		problems = append(problems, Problem{at,
-			"agent has an mcp_add template but no mcp_list: a component could not read the entry back to stay idempotent"})
+			"agent has an mcp_add or mcp_add_command template but no mcp_list: a component could not read the entry back to stay idempotent"})
 	}
 	if a.MCPRemove != "" && !hasAdd {
 		problems = append(problems, Problem{at,
-			"agent has mcp_remove but no mcp_add template: nothing would ever create the entry to remove"})
+			"agent has mcp_remove but no mcp_add or mcp_add_command template: nothing would ever create the entry to remove"})
 	}
 	if (a.MCPLogin != "" || a.MCPList != "") && !hasAdd {
 		problems = append(problems, Problem{at,
-			"agent has mcp_login or mcp_list but no mcp_add: both act on a server the agent was given"})
+			"agent has mcp_login or mcp_list but no mcp_add or mcp_add_command: both act on a server the agent was given"})
 	}
 	return problems
 }
