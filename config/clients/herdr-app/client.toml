@@ -47,3 +47,46 @@ label = ""
 session = ""
 # Mark the machine short-lived (a sandbox for a task).
 temp = false
+
+# Read-only checks run before the client is linked, and by `stratum
+# doctor`. A blocking failure stops apply before remote-link.sh prepares
+# the target. They mirror what link.sh and remote-link.sh need; the hc
+# server's own state is reported by remote-link.sh, which starts it when
+# it is stopped, so preflight does not require it running.
+[[preflight]]
+id = "hc"
+kind = "binary"
+bin = "hc"
+side = "local"
+reason = "link.sh drives the local hc CLI to add the machine"
+
+[[preflight]]
+id = "hc-machine-add"
+kind = "probe"
+command = "hc machine add --help 2>&1 | grep -q -- '--via' && hc machine add --help 2>&1 | grep -q -- '--name'"
+failure = "incompatible"
+side = "local"
+reason = "link.sh links with `hc machine add --via --name`"
+
+[[preflight]]
+id = "hc-machine-ls"
+kind = "probe"
+command = "hc machine ls --help 2>&1 | grep -q -- '--json'"
+failure = "incompatible"
+side = "local"
+reason = "link.sh reads the machine list as JSON to stay idempotent"
+
+[[preflight]]
+id = "hc"
+kind = "binary"
+bin = "hc"
+side = "remote"
+reason = "remote-link.sh ensures hc is installed on the target"
+
+[[preflight]]
+id = "hc-server"
+kind = "probe"
+command = "hc server status --help >/dev/null 2>&1 && hc server start --help >/dev/null 2>&1"
+failure = "incompatible"
+side = "remote"
+reason = "remote-link.sh runs `hc server status` and `hc server start`"
