@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # services/agent-browser/uninstall.sh - bare-metal removal.
 # Same contract as install.sh. Idempotent.
+#
+# The MCP entry goes first: the entry is a pointer at the command, and
+# removing the command first would leave the entry pointing at nothing.
 
 set -euo pipefail
+
+if command -v python3 >/dev/null 2>&1; then
+  cd "$(dirname "${BASH_SOURCE[0]}")"
+  python3 mcp_register.py uninstall || echo "    [WARN] agent-browser: could not remove the MCP entry" >&2
+fi
 
 removed=0
 if command -v npm >/dev/null 2>&1 && npm ls -g agent-browser >/dev/null 2>&1; then
