@@ -46,7 +46,10 @@ file: the agent's own CLI does the write, in the agent's own format.
 
 The `agent-browser` component declares `agents = ["*"]` and
 `agent_capability = "mcp"`, so it targets every agent on the machine
-whose contract offers a stdio add template. Its `mcp_register.py` script:
+whose contract declares the `mcp` capability. Its `mcp_register.py`
+script then keeps only agents whose contract also offers a stdio add
+template (`command_add`); an agent with only `mcp_add` has nothing to
+offer a stdio server and is skipped. The script:
 
 - asks each targeted agent for its servers, through that agent's
   `mcp_list`, and reads the current transport of the entry named

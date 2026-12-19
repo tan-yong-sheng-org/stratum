@@ -109,6 +109,9 @@ exit 0
 // run executes the registration script with the fixture's environment.
 func (f *agentBrowserFixture) run(t *testing.T, command string, settings map[string]string) (string, error) {
 	t.Helper()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required by the component")
+	}
 	env := []string{
 		"HOME=" + f.home,
 		"PATH=" + f.bin + ":/usr/bin:/bin",
@@ -147,9 +150,6 @@ func (f *agentBrowserFixture) servers(t *testing.T, cli string) map[string]strin
 }
 
 func TestAgentBrowserRegistersTheStdioCommandWithEveryAgent(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is required by the component")
-	}
 	f := newAgentBrowserFixture(t)
 	out, err := f.run(t, "install", map[string]string{"MCP_COMMAND": "agent-browser mcp"})
 	if err != nil {
@@ -209,6 +209,15 @@ func TestAgentBrowserNeverClobbersAForeignEntry(t *testing.T) {
 	}
 	if !strings.Contains(out, "which this component did not write; leaving it") {
 		t.Fatalf("the never-clobber warning was not reported: %s", out)
+	}
+	out, err = f.run(t, "uninstall", map[string]string{"MCP_COMMAND": "agent-browser mcp"})
+	if err != nil {
+		t.Fatalf("uninstall failed: %v\n%s", err, out)
+	}
+	for _, cli := range []string{"pi", "codex"} {
+		if got := f.servers(t, cli)["agent-browser"]; got != "/usr/bin/some-other-browser" {
+			t.Fatalf("%s removed the foreign entry on uninstall: %v", cli, got)
+		}
 	}
 }
 

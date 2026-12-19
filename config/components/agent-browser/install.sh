@@ -6,9 +6,10 @@
 # they pull and run the [container] recipe themselves.
 #
 # The browser is a stdio MCP server, so an agent can only reach it if the
-# agent is told to start it: the registration below runs on every apply,
-# including the one where the package was already installed, because a
-# newly installed agent needs the entry too.
+# agent is told to start it: the registration below runs whenever this
+# script runs (when the config or install code changed), even when the
+# package is already installed, because a newly installed agent needs the
+# entry too.
 #
 # Contract: $1 = version; STRATUM_COMPONENT_* env; $STRATUM_SECRETS_DIR staged
 # secrets. Idempotent.
