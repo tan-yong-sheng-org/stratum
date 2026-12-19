@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -112,7 +113,7 @@ func checkOne(p config.ClientPreflight) Finding {
 		return f
 	}
 
-	path, err := exec.LookPath(p.Bin)
+	path, err := lookPath(p.Bin)
 	if err != nil {
 		f.OK = false
 		f.Detail = fmt.Sprintf("%s is not on PATH", p.Bin)
@@ -149,6 +150,43 @@ func checkOne(p config.ClientPreflight) Finding {
 	}
 	f.Detail = fmt.Sprintf("%s is %s (requires >= %s)", p.Bin, found, p.MinVersion)
 	return f
+}
+
+// pathExport is the PATH prefix a preflight command runs under, so a binary
+// the kit installs into is one the checks find too. Callers run checks
+// through a login shell (`bash -lc`), which already sources the profile;
+// this covers install locations the profile does not.
+//
+// The local side uses it too: the binary lookup and the probe that follows
+// must see the same PATH, or a valid install is found by one and missed by
+// the other.
+const pathExport = `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH"; `
+
+// pathDirs are the install locations the kit's scripts prepend to PATH
+// before they look a binary up - the same list clientcheck.RemotePathExport
+// exports on the target. A local check has to find the binary the script
+// would find, so the lookup searches them after PATH.
+var pathDirs = []string{".local/bin", ".bun/bin", ".magpie/bin"}
+
+// lookPath resolves bin on PATH, then in the kit's install directories. It
+// mirrors the remote preflight's PATH export, so a binary installed where
+// the scripts install it is found by the same check on either side.
+func lookPath(bin string) (string, error) {
+	path, err := exec.LookPath(bin)
+	if err == nil {
+		return path, nil
+	}
+	home, herr := os.UserHomeDir()
+	if herr != nil {
+		return "", err
+	}
+	for _, dir := range pathDirs {
+		candidate := filepath.Join(home, dir, bin)
+		if info, serr := os.Stat(candidate); serr == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", err
 }
 
 // checkProbe runs a declared read-only command locally. It passes when
@@ -247,7 +285,7 @@ func (w *TailWriter) String() string {
 var probeCommand = func(command string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-lc", command)
+	cmd := exec.CommandContext(ctx, "bash", "-lc", pathExport+command)
 	cmd.WaitDelay = probeTimeout
 	var out TailWriter
 	out.Limit = int(probeOutputCap)

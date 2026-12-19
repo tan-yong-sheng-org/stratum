@@ -380,3 +380,70 @@ func TestCheckMinVersionFailsWhenAHelperHoldsStdoutOpen(t *testing.T) {
 		t.Fatal("Check did not return: the deadline was not enforced")
 	}
 }
+
+// A binary the kit's scripts would find in ~/.local/bin must pass the local
+// check even when the stratum process's own PATH does not carry that
+// directory. The remote side exports the same list (RemotePathExport).
+func TestCheckBinaryFoundInKitPathDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "fakebin-home-only"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "bin", Kind: "binary", Bin: name},
+	}}
+	got := Check(c)
+	if len(got) != 1 || !got[0].OK {
+		t.Fatalf("Check = %+v, want one passing finding", got)
+	}
+}
+
+// A file in a kit path directory that is not executable is not a binary the
+// scripts would run, so the check must still fail.
+func TestCheckBinaryInKitPathDirsMustBeExecutable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "fakebin-home-not-exec"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("not a script\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "bin", Kind: "binary", Bin: name},
+	}}
+	got := Check(c)
+	if len(got) != 1 || got[0].OK {
+		t.Fatalf("Check = %+v, want one failing finding", got)
+	}
+}
+
+// A probe must see the same PATH the binary check searches, so a binary
+// installed in ~/.local/bin passes a probe that runs it.
+func TestCheckProbeSeesKitPathDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "fakebin-probe-only"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &config.ClientPlugin{Preflight: []config.ClientPreflight{
+		{ID: "probe", Kind: "probe", Command: name + " --help >/dev/null"},
+	}}
+	got := Check(c)
+	if len(got) != 1 || !got[0].OK {
+		t.Fatalf("Check = %+v, want one passing finding", got)
+	}
+}

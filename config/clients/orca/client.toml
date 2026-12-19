@@ -62,3 +62,61 @@ port = ""
 # host part is used: it is passed to `orca-ide pair --address` as the
 # address the client should dial, and `pair` appends the port itself.
 public_url = ""
+
+# Read-only checks run before the client is linked, and by `stratum
+# doctor`. A blocking failure stops apply before remote-link.sh mints a
+# pairing offer. They mirror what link.sh and remote-link.sh need; the
+# runtime's own state (ACTIVE, INACTIVE, NO_ORCA) is reported by
+# remote-link.sh, not by preflight, because `orca-ide pair` must not be
+# spent by a check.
+[[preflight]]
+id = "orca-ide"
+kind = "binary"
+bin = "orca-ide"
+side = "local"
+reason = "link.sh drives the local orca-ide CLI to register the environment"
+
+[[preflight]]
+id = "python3"
+kind = "binary"
+bin = "python3"
+side = "local"
+reason = "link.sh reads the Orca environment list with python3"
+
+[[preflight]]
+id = "orca-environment-add"
+kind = "probe"
+command = "orca-ide environment add --help 2>&1 | grep -q -- '--pairing-code'"
+failure = "incompatible"
+side = "local"
+reason = "link.sh registers the environment with `orca-ide environment add --pairing-code`"
+
+[[preflight]]
+id = "orca-environment-list"
+kind = "probe"
+command = "orca-ide environment list --help 2>&1 | grep -q -- '--json'"
+failure = "incompatible"
+side = "local"
+reason = "link.sh and record.sh read the saved environments as JSON"
+
+[[preflight]]
+id = "orca-ide"
+kind = "binary"
+bin = "orca-ide"
+side = "remote"
+reason = "remote-link.sh mints the pairing offer with the orca-ide CLI on the target"
+
+[[preflight]]
+id = "python3"
+kind = "binary"
+bin = "python3"
+side = "remote"
+reason = "remote-link.sh reads the pairing offer JSON with python3"
+
+[[preflight]]
+id = "orca-pair"
+kind = "probe"
+command = "orca-ide pair --help 2>&1 | grep -q -- '--address' && orca-ide pair --help 2>&1 | grep -q -- '--json'"
+failure = "incompatible"
+side = "remote"
+reason = "remote-link.sh asks for an offer with `orca-ide pair --address --json`"
