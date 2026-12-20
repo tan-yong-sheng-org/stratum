@@ -407,14 +407,20 @@ local secret, and the point is to find out before an apply needs it.
   every declared origin instance whose plugin declares the verb and whose
   credential exists. It reads the plugin's output as a detail line and
   redacts every credential value out of it first: a doctor output ends up
-  in a terminal, a CI log or a bug report.
+  in a terminal, a CI log or a bug report. The counts are kept apart - an
+  inconclusive check is never counted as an accepted credential.
 - `config/schema/origin.schema.json`: `auth-check` joins the canonical
   verb enum.
 - `config/origins/instabox/`: the plugin declares the verb and answers it
   with `GET /me`, the cheapest authenticated endpoint the API exposes. A
   200 that carries no account is not proof the key works, so it counts as
-  "could not tell" rather than accepted.
+  "could not tell" rather than accepted. The body is parsed and only
+  top-level account fields count, so an error envelope with a nested `id`
+  cannot pass for an account. The Authorization header travels in a
+  private curl config file, never in curl's command line.
 
 The check is skipped, not failed, for an origin whose plugin does not
-declare the verb, and for an instance with no credential (the secrets
-check owns that finding).
+declare the verb, and for an instance with no credential - there is
+nothing to ask the vendor about. Such an instance is still named in the
+details, so the gap is never silent: `apply` preflight is what stops a
+deploy when a credential is missing outright.

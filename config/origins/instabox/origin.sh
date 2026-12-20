@@ -30,16 +30,39 @@ fail() { echo "    [FAIL] $*" >&2; exit 2; }
 need_cli() { command -v "$CLI" >/dev/null 2>&1 || fail "$CLI is not on PATH (see origin.toml)"; }
 need_py() { command -v python3 >/dev/null 2>&1 || fail "python3 is required to parse the instabox API"; }
 
+# api_run METHOD PATH BODY_FILE [curl args...]
+# Runs an authenticated request, writes the body to BODY_FILE and sets
+# API_CODE (HTTP status) and API_RC (curl's exit code).
+#
+# The Authorization header travels in a private header file, never in the
+# command line: a credential in argv is readable by every other process
+# on the machine and shows up in process listings.
+api_run() {
+  local method="$1" path="$2" body="$3"; shift 3
+  case "${INSTABOX_API_KEY:-}" in
+    *[$'\n\r']*) fail "INSTABOX_API_KEY must be a single line" ;;
+  esac
+  local hdr rc=0
+  hdr="$(mktemp)"
+  chmod 600 "$hdr"
+  printf 'Authorization: Bearer %s\n' "${INSTABOX_API_KEY:-}" >"$hdr"
+  API_CODE="$(curl -sS -o "$body" -w '%{http_code}' -X "$method" \
+    -H "@$hdr" "$@" "$API_BASE$path")" || rc=$?
+  API_RC="$rc"
+  rm -f "$hdr"
+  [ "$rc" -eq 0 ]
+}
+
 # api METHOD PATH [curl args...]
 # Sets API_CODE (HTTP status) and API_BODY_FILE (temp file with the body).
 api() {
   [ -n "${INSTABOX_API_KEY:-}" ] || fail "INSTABOX_API_KEY is not set (auth.json origins.<instance>.api_key)"
   local method="$1" path="$2"; shift 2
   API_BODY_FILE="$(mktemp)"
-  local rc=0
-  API_CODE="$(curl -sS -o "$API_BODY_FILE" -w '%{http_code}' -X "$method" \
-    -H "Authorization: Bearer $INSTABOX_API_KEY" "$@" "$API_BASE$path")" || rc=$?
-  [ "$rc" -eq 0 ] || { rm -f "$API_BODY_FILE"; fail "curl failed (exit $rc) calling $method $path"; }
+  api_run "$method" "$path" "$API_BODY_FILE" "$@" || {
+    rm -f "$API_BODY_FILE"
+    fail "curl failed (exit $API_RC) calling $method $path"
+  }
 }
 
 # api_body prints the response body and cleans up the temp file.

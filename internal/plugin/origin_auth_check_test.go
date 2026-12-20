@@ -20,21 +20,17 @@ import (
 // stdout, stderr and the exit code.
 func authCheckWith(t *testing.T, body string, code int) (string, string, int) {
 	t.Helper()
+	return authCheckRun(t, []string{"auth-check", "box"}, body, code)
+}
+
+// authCheckRun runs the instabox script with the given arguments against
+// a fake curl that answers every request with body and HTTP code. It
+// returns stdout, stderr and the exit code.
+func authCheckRun(t *testing.T, args []string, body string, code int) (string, string, int) {
+	t.Helper()
 	dir := t.TempDir()
-	shim := filepath.Join(dir, "curl")
-	writeScript(t, shim, `#!/usr/bin/env bash
-out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out="$a"; fi
-  prev="$a"
-done
-if [ -n "$out" ]; then
-  printf '%s' "$FAKE_BODY" > "$out"
-fi
-printf '%s' "$FAKE_CODE"
-`)
-	cmd := exec.Command("bash", instaboxScript(t), "auth-check", "box")
+	writeCurlShim(t, filepath.Join(dir, "curl"))
+	cmd := exec.Command("bash", append([]string{instaboxScript(t)}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"PATH="+dir+":"+os.Getenv("PATH"),
 		"INSTABOX_API_KEY=fake-key-for-the-auth-check-test",
@@ -54,6 +50,28 @@ printf '%s' "$FAKE_CODE"
 		exit = ee.ExitCode()
 	}
 	return stdout.String(), stderr.String(), exit
+}
+
+// writeCurlShim writes the fake curl. It records the arguments it was
+// called with when FAKE_ARGV_FILE is set, so a test can prove what the
+// credential did not travel in.
+func writeCurlShim(t *testing.T, path string) {
+	t.Helper()
+	writeScript(t, path, `#!/usr/bin/env bash
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"; fi
+  prev="$a"
+done
+if [ -n "${FAKE_ARGV_FILE:-}" ]; then
+  printf '%s\n' "$@" > "$FAKE_ARGV_FILE"
+fi
+if [ -n "$out" ]; then
+  printf '%s' "$FAKE_BODY" > "$out"
+fi
+printf '%s' "$FAKE_CODE"
+`)
 }
 
 // writeScript writes an executable script file.
@@ -110,6 +128,61 @@ func TestInstaboxAuthCheckDoesNotTrustAnEmptyAccount(t *testing.T) {
 		t.Fatalf("exit = %d, want 2 (stderr %q)", exit, stderr)
 	}
 	if !strings.Contains(stderr, "could not be verified") {
+		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
+// TestInstaboxAuthCheckDoesNotTrustAnErrorEnvelope: an error envelope can
+// carry a nested "id" that a loose match would take for an account, so a
+// 200 that carries an error is not an accepted credential.
+func TestInstaboxAuthCheckDoesNotTrustAnErrorEnvelope(t *testing.T) {
+	_, stderr, exit := authCheckWith(t, `{"error":{"id":"err_1","message":"nope"}}`, 200)
+	if exit != 2 {
+		t.Fatalf("exit = %d, want 2 (stderr %q)", exit, stderr)
+	}
+	if !strings.Contains(stderr, "could not be verified") {
+		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
+// TestInstaboxAuthCheckKeepsTheCredentialOutOfArgv: a credential in a
+// command line is readable by every other process on the machine and
+// shows up in process listings, so the Authorization header travels in a
+// private curl config file instead.
+func TestInstaboxAuthCheckKeepsTheCredentialOutOfArgv(t *testing.T) {
+	const key = "fake-key-for-the-auth-check-test"
+	dir := t.TempDir()
+	writeCurlShim(t, filepath.Join(dir, "curl"))
+	argvFile := filepath.Join(dir, "argv")
+	cmd := exec.Command("bash", instaboxScript(t), "auth-check", "box")
+	cmd.Env = append(os.Environ(),
+		"PATH="+dir+":"+os.Getenv("PATH"),
+		"INSTABOX_API_KEY="+key,
+		"FAKE_ARGV_FILE="+argvFile,
+		"FAKE_BODY="+`{"id":"acct_1"}`,
+		"FAKE_CODE=200",
+	)
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("running the auth-check verb: %v", err)
+	}
+	argv, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatalf("reading the recorded curl arguments: %v", err)
+	}
+	if strings.Contains(string(argv), key) {
+		t.Fatalf("the credential reached curl's command line: %q", argv)
+	}
+}
+
+// TestInstaboxAuthCheckNeedsAnInstance: a missing argument is a usage
+// error, and it must not exit 1 - for this verb exit 1 means the
+// credential was rejected.
+func TestInstaboxAuthCheckNeedsAnInstance(t *testing.T) {
+	_, stderr, exit := authCheckRun(t, []string{"auth-check"}, "", 200)
+	if exit != 2 {
+		t.Fatalf("exit = %d, want 2 (stderr %q)", exit, stderr)
+	}
+	if !strings.Contains(stderr, "usage: auth-check") {
 		t.Fatalf("stderr = %q", stderr)
 	}
 }

@@ -12,6 +12,16 @@ import (
 // stub the test provides, so the check can be driven without a vendor.
 func authCheckFixture(t *testing.T, script string, verbs string) string {
 	t.Helper()
+	return authCheckFixtureWithAuth(t, script, verbs, `{
+  "secrets": {"gateway-key": "fake-secret-value-1"},
+  "origins": {"box": {"api_key": "fake-key-value-1234"}}
+}`)
+}
+
+// authCheckFixtureWithAuth is authCheckFixture with a caller-chosen
+// auth.json, so a test can leave the credential out.
+func authCheckFixtureWithAuth(t *testing.T, script string, verbs string, authJSON string) string {
+	t.Helper()
 	kitDir, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -44,10 +54,7 @@ login = "fake login"
 keys = ["api_key"]
 `)
 	write(t, filepath.Join(dir, "origins", "fake", "origin.sh"), script)
-	write(t, filepath.Join(dir, "auth.json"), `{
-  "secrets": {"gateway-key": "secret-value"},
-  "origins": {"box": {"api_key": "fake-key-value-1234"}}
-}`)
+	write(t, filepath.Join(dir, "auth.json"), authJSON)
 	for _, axis := range []string{"components", "clients"} {
 		if err := os.MkdirAll(filepath.Join(dir, axis, "placeholder"), 0o755); err != nil {
 			t.Fatal(err)
@@ -70,7 +77,7 @@ func TestDoctorAuthCheckAcceptsALiveCredential(t *testing.T) {
 	if check.State != StateOK {
 		t.Fatalf("state = %q, want ok", check.State)
 	}
-	if !strings.Contains(check.Summary, "1 credential(s) accepted") {
+	if !strings.Contains(check.Summary, "1 accepted") {
 		t.Fatalf("summary = %q", check.Summary)
 	}
 }
@@ -87,7 +94,7 @@ func TestDoctorAuthCheckFailsOnARejectedCredential(t *testing.T) {
 	if check.State != StateFailed {
 		t.Fatalf("state = %q, want fail", check.State)
 	}
-	if !strings.Contains(check.Summary, "1 of 1 credential(s) rejected") {
+	if !strings.Contains(check.Summary, "1 rejected") {
 		t.Fatalf("summary = %q", check.Summary)
 	}
 	if !strings.Contains(strings.Join(check.Details, "\n"), "credential rejected") {
@@ -97,7 +104,8 @@ func TestDoctorAuthCheckFailsOnARejectedCredential(t *testing.T) {
 
 // TestDoctorAuthCheckKeepsAnUnverifiableCredentialGreen: a vendor that
 // cannot be reached must not look like an expired key. The check stays
-// green and the reason is a detail.
+// green and the reason is a detail. An inconclusive answer is not an
+// accepted credential either, so it must not be counted as one.
 func TestDoctorAuthCheckKeepsAnUnverifiableCredentialGreen(t *testing.T) {
 	dir := authCheckFixture(t, "#!/usr/bin/env bash\necho '    [FAIL] box: could not verify the API key (HTTP 000)' >&2\nexit 2\n", `, "auth-check"`)
 	check, found := doctorAuthCheck(load(t, dir))
@@ -108,6 +116,52 @@ func TestDoctorAuthCheckKeepsAnUnverifiableCredentialGreen(t *testing.T) {
 		t.Fatalf("state = %q, want ok", check.State)
 	}
 	if !strings.Contains(strings.Join(check.Details, "\n"), "could not verify") {
+		t.Fatalf("details = %v", check.Details)
+	}
+	if strings.Contains(check.Summary, "accepted") {
+		t.Fatalf("summary = %q, an unverifiable credential was counted as accepted", check.Summary)
+	}
+	if !strings.Contains(check.Summary, "1 unverifiable") {
+		t.Fatalf("summary = %q", check.Summary)
+	}
+}
+
+// TestDoctorAuthCheckNamesAnInstanceWithoutACredential: an instance with
+// no credential has nothing to ask the vendor about, but it must still be
+// named, so the gap is never silent.
+func TestDoctorAuthCheckNamesAnInstanceWithoutACredential(t *testing.T) {
+	dir := authCheckFixtureWithAuth(t, "#!/usr/bin/env bash\necho should-not-run >&2\nexit 1\n", `, "auth-check"`, `{
+  "secrets": {"gateway-key": "fake-secret-value-1"},
+  "origins": {"box": {}}
+}`)
+	check, found := doctorAuthCheck(load(t, dir))
+	if !found {
+		t.Fatal("the auth check did not run")
+	}
+	if check.State != StateOK {
+		t.Fatalf("state = %q, want ok", check.State)
+	}
+	if !strings.Contains(strings.Join(check.Details, "\n"), "no credential configured") {
+		t.Fatalf("details = %v", check.Details)
+	}
+	if !strings.Contains(check.Summary, "without a credential") {
+		t.Fatalf("summary = %q", check.Summary)
+	}
+}
+
+// TestDoctorAuthCheckIgnoresAnUndeclaredKey: an entry in auth.json that
+// the plugin does not declare as a credential is not a credential, so the
+// instance has nothing to check.
+func TestDoctorAuthCheckIgnoresAnUndeclaredKey(t *testing.T) {
+	dir := authCheckFixtureWithAuth(t, "#!/usr/bin/env bash\necho should-not-run >&2\nexit 1\n", `, "auth-check"`, `{
+  "secrets": {"gateway-key": "fake-secret-value-1"},
+  "origins": {"box": {"other_key": "fake-key-value-1234"}}
+}`)
+	check, found := doctorAuthCheck(load(t, dir))
+	if !found {
+		t.Fatal("the auth check did not run")
+	}
+	if !strings.Contains(strings.Join(check.Details, "\n"), "no credential configured") {
 		t.Fatalf("details = %v", check.Details)
 	}
 }
