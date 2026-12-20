@@ -47,7 +47,7 @@ An origin-scoped capture of a prepared machine's state, taken on demand and refe
 _Avoid_: Backup, restore point, rollback point, image
 
 **Observed**:
-What stratum knows about a **Machine** from direct contact, as opposed to what the config says or what was last applied. It is one of four things: not probed (nothing was tried), observed (we reached it), unreachable (contact could not be established), or probe failed (we reached it but a **Probe** did not pass).
+What stratum knows about a **Machine** from direct contact, as opposed to what the config says or what was last applied. It is one of four things: not probed (nothing was tried), observed (we reached it and no **Probe** failed), unreachable (contact could not be established), or probe failed (we reached it but a **Probe** did not pass).
 _Avoid_: Health, liveness, availability, live state
 
 ### Diffing
