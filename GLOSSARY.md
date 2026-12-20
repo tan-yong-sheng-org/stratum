@@ -7,23 +7,23 @@ Stratum manages fleets of coding-agent machines: it decides what should be on a 
 ### Fleet state
 
 **Machine**:
-One member of the fleet, named in the config and reached through an **Origin**.
+One member of the fleet, named in the config. It is reached through its **Origin**, or by address when it has none.
 _Avoid_: Host, node, server, instance
 
 **Origin**:
-The owned or adopted provider a **Machine** lives on, such as instabox, altare, ssh or local. Every remote action a **Machine** takes goes through its **Origin**.
+Where a **Machine** lives, such as an instabox or altare account. An origin is named by instance, not by plugin: the instance is the account, the machine is the role it plays. Its lifecycle says whether stratum owns the machines it makes or adopts the ones that already exist.
 _Avoid_: Provider, backend, platform
 
 **Component**:
-A piece of software the fleet manages, such as a runtime or an agent.
-_Avoid_: Package, plugin, service
+A piece of software the fleet manages, such as an agent or a dotfiles tree. The kinds are install, agent, sync, configure and package.
+_Avoid_: plugin, service
 
 **Probe**:
 The command a **Component** declares to say it is present and healthy: it exits 0 when the component is healthy. A probe's result is pass or fail, never a version - its output is not read.
 _Avoid_: Health check, inspection, version check
 
 **Step**:
-One action a **Plan** would take on a **Machine**: reach it, change a **Component** on it, or link a client to it.
+One action a **Plan** would take on a **Machine**: make it exist or reach it, change a **Component** on it, or link a client to it.
 _Avoid_: Task, action, command
 
 **Plan**:
@@ -43,7 +43,7 @@ The record of one **Apply**: the **Plan** it followed, the state it left on each
 _Avoid_: History, log, journal
 
 **Snapshot**:
-An origin-scoped capture of a prepared machine's state, taken on demand and referenced when a machine is created from it. It belongs to the account, not to a **Machine**.
+An origin-scoped capture of a prepared machine's state, taken on demand and referenced when a machine is created from it. It belongs to the account, not to a **Machine**. There is no restore: a snapshot is only used when creating a machine.
 _Avoid_: Backup, restore point, rollback point, image
 
 ### Diffing
@@ -69,9 +69,9 @@ The state of a **Machine** with no **Baseline record**, because no run has ever 
 _Avoid_: Untracked, unknown, new machine
 
 **Live drift**:
-A **Component** that the **Current record** says is applied but whose **Probe** no longer passes, so the machine no longer matches what was applied.
+A **Component** whose **Probe** no longer passes, so the machine no longer matches what was applied. The live check reaches only the components that declare a probe, and only on machines that have an **Origin**.
 _Avoid_: Drift, mismatch, failure, reality drift
 
 **Drift**:
-A **Component** where the config and the **Current record** disagree: the config no longer matches what was applied, the component was never applied, or it is applied but no longer in the config. A re-apply settles the first two and leaves the third unmanaged; this is what `status` reports.
+A **Component** where the config and the **Current record** disagree: the config no longer matches what was applied, or it is applied but no longer in the config. A re-apply settles the first and leaves the second unmanaged; this is what `status` reports. A component the config names that was never applied is not drift: `status` reports it as unapplied.
 _Avoid_: Live drift, change, mismatch, config drift
