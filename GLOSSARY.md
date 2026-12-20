@@ -19,7 +19,7 @@ A piece of software the fleet manages, such as a runtime or an agent.
 _Avoid_: Package, plugin, service
 
 **Probe**:
-The command a **Component** declares to say it is present and healthy: it exits 0 when the component is healthy. A probe reports pass or fail, never a version.
+The command a **Component** declares to say it is present and healthy: it exits 0 when the component is healthy. A probe's result is pass or fail, never a version - its output is not read.
 _Avoid_: Health check, inspection, version check
 
 **Step**:
@@ -35,7 +35,7 @@ The act of carrying out a **Plan** on **Machines**, one after another, stopping 
 _Avoid_: Deploy, install, run
 
 **Lockfile**:
-The per-**Machine** record of what was last successfully applied to it, with the hash of the merged configuration that was applied.
+The per-**Machine** record of the **Components** last successfully applied to it; each component's record carries a hash of the merged configuration that was applied.
 _Avoid_: State file, cache, manifest
 
 **Run record**:
