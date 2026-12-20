@@ -1,6 +1,6 @@
 # Stratum
 
-Stratum manages fleets of coding-agent machines: it decides what should be on a machine, applies it, and reports what is actually there. This glossary is the shared vocabulary for that domain, including work in flight: **Run record**, **Diff**, **Baseline record**, **Behind** and **No baseline** name capabilities stratum has not shipped yet.
+Stratum manages fleets of coding-agent machines: it decides what should be on a machine, applies it, and reports what is actually there. This glossary is the shared vocabulary for that domain, including work in flight: **Run record**, **Diff**, **Baseline record**, **Behind**, **No baseline** and **Observed** name capabilities stratum has not shipped yet.
 
 ## Language
 
@@ -45,6 +45,10 @@ _Avoid_: History, log, journal
 **Snapshot**:
 An origin-scoped capture of a prepared machine's state, taken on demand and referenced when a machine is created from it. It belongs to the account, not to a **Machine**. There is no restore: a snapshot is only used when creating a machine.
 _Avoid_: Backup, restore point, rollback point, image
+
+**Observed**:
+What stratum knows about a **Machine** from direct contact, as opposed to what the config says or what was last applied. It is one of four things: not probed (nothing was tried), observed (we reached it), unreachable (we tried and got no answer), or probe failed (we reached it but a **Probe** did not pass).
+_Avoid_: Health, liveness, availability, live state
 
 ### Diffing
 
