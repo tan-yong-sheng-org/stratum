@@ -35,7 +35,7 @@ func instaboxScript(t *testing.T) string {
 // instabox adapter makes before it sends the API key on stdin: the
 // header-from-stdin form of -H needs curl 7.55.0 (2017).
 const curlVersionProbe = `if [ "${1:-}" = "--version" ]; then
-  echo "curl ${FAKE_CURL_VERSION:-8.5.0} (x86_64-pc-linux-gnu) libcurl/${FAKE_CURL_VERSION:-8.5.0} OpenSSL/3.0.13"
+  echo "curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13"
   exit 0
 fi
 `

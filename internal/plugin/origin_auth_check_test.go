@@ -57,12 +57,11 @@ func authCheckRun(t *testing.T, args []string, body string, code int) (string, s
 func authCheckRunWithCurl(t *testing.T, curlVersion string, body string, code int) (string, string, int) {
 	t.Helper()
 	dir := t.TempDir()
-	writeCurlShim(t, filepath.Join(dir, "curl"))
+	writeCurlShimWithVersion(t, filepath.Join(dir, "curl"), curlVersion)
 	cmd := exec.Command("bash", instaboxScript(t), "auth-check", "box")
 	cmd.Env = append(os.Environ(),
 		"PATH="+dir+":"+os.Getenv("PATH"),
 		"INSTABOX_API_KEY=fake-key-for-the-auth-check-test",
-		"FAKE_CURL_VERSION="+curlVersion,
 		"FAKE_BODY="+body,
 		"FAKE_CODE="+itoa(code),
 	)
@@ -110,8 +109,19 @@ func TestInstaboxAuthCheckAcceptsTheOldestSupportedCurl(t *testing.T) {
 // when FAKE_STDIN_FILE is set, so a test can prove the header did.
 func writeCurlShim(t *testing.T, path string) {
 	t.Helper()
+	writeCurlShimWithVersion(t, path, "8.5.0")
+}
+
+// writeCurlShimWithVersion writes a fake curl that reports the given
+// version when it is asked for it.
+func writeCurlShimWithVersion(t *testing.T, path string, version string) {
+	t.Helper()
 	writeScript(t, path, `#!/usr/bin/env bash
-`+curlVersionProbe+`out=""
+if [ "${1:-}" = "--version" ]; then
+  echo "curl `+version+` (x86_64-pc-linux-gnu) libcurl/`+version+` OpenSSL/3.0.13"
+  exit 0
+fi
+out=""
 prev=""
 stdin_header=false
 for a in "$@"; do
