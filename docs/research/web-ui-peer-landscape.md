@@ -277,10 +277,6 @@ eight questions in the same order: one job, plan/diff plus approval, live
 state and history, auth model, API and MCP, remote shell or file access,
 CLI relationship, and evidence of demand.
 
-
----
-
-
 ---
 
 ## Part A: Remote development environments and their web UIs
@@ -1249,8 +1245,6 @@ approvals, inventory insights) rather than upstream AWX.
 
 ---
 
----
-
 ## Part C: Fleet and Compute Web UIs
 
 Scope: Fleet.dev (fleetdm/fleet), Runpod, Vast.ai, Fly.io Machines, HashiCorp Nomad (web UI / Nomad Enterprise).
@@ -1403,12 +1397,12 @@ primary source, it is written as "not verified from a primary source".
 - Retention is plan-tier and set at ingest: "Sentry retains different types of data for varying periods based on your plan tier and the specific data type." Error events 30 days (Developer) / 90 days (Team, Business/Enterprise); "Retention periods are set at the time data is ingested, based on the then-current plan." ([docs.sentry.io/security-legal-pii/security/data-retention-periods](https://docs.sentry.io/security-legal-pii/security/data-retention-periods/)).
 - Longer-lived aggregates are priced as "Data retention": Developer "30-day lookback", Team "Up to 90-day lookback", Business "Up to 90-day lookback & additional sampled retention", Enterprise "Custom"; "Insights lookback" is 90 days on Business/Enterprise ([sentry.io/pricing](https://sentry.io/pricing/)).
 - Storage is server-side and queryable, not client-held: "web -- Queries on event (errors, spans, etc) data (to snuba-api) --> snuba-api", with "snuba-api --> clickhouse" and "web --> postgres" ([develop.sentry.dev/self-hosted/data-flow](https://develop.sentry.dev/self-hosted/data-flow/)).
-- Long-term org-wide tracing: **not verified from a primary source**. The closest verified constructs are the pricing "Data retention" tiers above, "Spans/Transactions ... 30 days + 13 months sampled" on Business/Enterprise, and "Size Analysis ... 13 months" ([docs.sentry.io/security-legal-pii/security/data-retention-periods](https://docs.sentry.io/security-legal-pii/security/data-retention-periods/)); no docs.sentry.io page titled "Long-Term Organization-Wide Tracing" exists.
+- Long-term org-wide tracing: not verified from a primary source. The closest verified constructs are the pricing "Data retention" tiers above, "Spans/Transactions ... 30 days + 13 months sampled" on Business/Enterprise, and "Size Analysis ... 13 months" ([docs.sentry.io/security-legal-pii/security/data-retention-periods](https://docs.sentry.io/security-legal-pii/security/data-retention-periods/)); no docs.sentry.io page titled "Long-Term Organization-Wide Tracing" exists.
 
 **Auth model.**
 - Multi-tenant SaaS with org + team roles, not local creds. Org roles: "**Org Members** can view most data in the organization and act on issues", "**Org Admins** can edit global integrations, manage projects, and add/remove teams", "**Org Managers** have full management access to all teams and projects", "**Org Owners** have full access to the organization, its data, and settings" ([docs.sentry.io/organization/membership](https://docs.sentry.io/organization/membership/)).
 - Per-team roles exist on Business/Enterprise: "Users on a Business or Enterprise plan, have access to team-level roles, which enable more granular permissions"; role list UI location is "**Organization Settings > Members**" ([docs.sentry.io/organization/membership](https://docs.sentry.io/organization/membership/)).
-- SSO: "Single sign-on (or SSO) allows you to manage your organization's entire membership via a third-party provider." Sentry "provides SAML2 based authentication", with Auth0, Azure Active Directory, Okta, OneLogin, Rippling and JumpCloud listed ([docs.sentry.io/organization/authentication/sso](https://docs.sentry.io/organization/authentication/sso/)). Pricing lists "SSO: Google Apps" and "SAML + SCIM support" ([sentry.io/pricing](https://sentry.io/pricing/)). OIDC: **not verified from a primary source**.
+- SSO: "Single sign-on (or SSO) allows you to manage your organization's entire membership via a third-party provider." Sentry "provides SAML2 based authentication", with Auth0, Azure Active Directory, Okta, OneLogin, Rippling and JumpCloud listed ([docs.sentry.io/organization/authentication/sso](https://docs.sentry.io/organization/authentication/sso/)). Pricing lists "SSO: Google Apps" and "SAML + SCIM support" ([sentry.io/pricing](https://sentry.io/pricing/)). OIDC: not verified from a primary source.
 - API keys / tokens, and where they live: "**Organization tokens** can be created in sentry.io on the **Auth Tokens** page under **Organization Settings > Developer Settings > Organization Tokens**"; "**Personal tokens** can be created in sentry.io under **Account Settings > Developer Settings > Personal Tokens**" ([docs.sentry.io/account/auth-tokens](https://docs.sentry.io/account/auth-tokens/)).
 - Token formats distinguish them: "Personal auth token" `sntryu_[a-f0-9]{64}`, "Organization auth token" `sntrys_...`, and a "Legacy API key" ([docs.sentry.io/security-legal-pii/security/token-formats](https://docs.sentry.io/security-legal-pii/security/token-formats/)); the Web API uses `Authorization: Bearer` ([docs.sentry.io/api/auth](https://docs.sentry.io/api/auth/)).
 - Non-human identities are first class: "A service account is a non-human account that belongs to your organization. Use one to give CI pipelines, scripts, agents, and other tools their own credentials" ([docs.sentry.io/organization/service-accounts](https://docs.sentry.io/organization/service-accounts/)).
@@ -1416,6 +1410,8 @@ primary source, it is written as "not verified from a primary source".
 
 **API and MCP.**
 - A full Web API exists alongside the UI: documented sections include "Events & Issues", "Releases", "Dashboards", "Monitors & Alerts", "Organizations", "Projects", "Teams", "Seer", "Notebooks", "Explore" ([docs.sentry.io/api](https://docs.sentry.io/api/)).
+- The API is region-aware and token-authenticated: "While many of Sentry's APIs use sentry.io as the host for API endpoints, if you want to indicate a specific data storage location, you can use your region-specific domain", e.g. "if you are hosted in the US region, you would use us.sentry.io" ([docs.sentry.io/api](https://docs.sentry.io/api/)); requests use `curl -H 'Authorization: Bearer {TOKEN}' https://sentry.io/api/0/organizations/` ([docs.sentry.io/api/auth](https://docs.sentry.io/api/auth/)).
+- The Web API is a paid feature, not on the free tier: pricing lists "API" as false for developer and true for team/business/enterprise, alongside "SSO: Google Apps" and "SAML + SCIM support" ([sentry.io/pricing](https://sentry.io/pricing/)).
 - Sentry ships an official MCP server. It is remote/SaaS by default: "The base MCP server address is: https://mcp.sentry.dev/mcp", with org/project scoping `https://mcp.sentry.dev/mcp/{organizationSlug}` ("scoped to one organization") and `https://mcp.sentry.dev/mcp/{organizationSlug}/{projectSlug}` ("scoped to one project"), and "When scoped, tools automatically default to the constrained org/project and unnecessary discovery tools are hidden." ([mcp.sentry.dev](https://mcp.sentry.dev/)).
 - Auth for remote MCP is OAuth: "All connections use OAuth. The first connection will trigger an authentication flow to connect to your Sentry account." ([mcp.sentry.dev](https://mcp.sentry.dev/)).
 - Local stdio mode rides on the CLI login: "The CLI also provides a MCP server as a stdio MCP server. It uses the CLI login, so the MCP config needs no token." ([mcp.sentry.dev](https://mcp.sentry.dev/)); self-hosted users use "the legacy `npx @sentry/mcp-server` package" ([mcp.sentry.dev](https://mcp.sentry.dev/)).
@@ -1440,7 +1436,8 @@ primary source, it is written as "not verified from a primary source".
 
 **Demand evidence.**
 - Vendor statement of why the UI exists and what users wanted: "Seer Agent is in open beta for all Sentry users." with the entry point "If you have access, press Cmd + / anywhere in Sentry to try it" and "Open any page in Sentry, hit Cmd + / or click the "Ask Seer" button" ([github.com/getsentry/sentry#105737](https://github.com/getsentry/sentry/discussions/105737)).
-- Changelog: "Seer Agent is in open beta - ask it anything about your app"; access via "Open any page and hit Cmd + / or click "Ask Seer" in the upper right." ([sentry.io/changelog/seer-agent-is-in-open-beta](https://sentry.io/changelog/seer-agent-is-in-open-beta/)).
+- Changelog: "Seer is Sentry's AI debugger that helps you find the root cause of an issue (errors and performance problems) with over 94% accuracy, and suggests code fixes" ([sentry.io/changelog/seer-beta-is-now-available-to-all-sentry-users](https://sentry.io/changelog/seer-beta-is-now-available-to-all-sentry-users/)); "Seer Agent is in open beta - ask it anything about your app"; access via "Open any page and hit Cmd + / or click "Ask Seer" in the upper right." ([sentry.io/changelog/seer-agent-is-in-open-beta](https://sentry.io/changelog/seer-agent-is-in-open-beta/)).
+- Changelog on the MCP server: "16 different tool calls, including prompts, to support bringing wide context in from Sentry" ([blog.sentry.io/yes-sentry-has-an-mcp-server-and-its-pretty-good](https://blog.sentry.io/yes-sentry-has-an-mcp-server-and-its-pretty-good)), with tool `list_projects` described as "This call finds all the projects that are available to a user's organization in Sentry" ([blog.sentry.io/yes-sentry-has-an-mcp-server-and-its-pretty-good](https://blog.sentry.io/yes-sentry-has-an-mcp-server-and-its-pretty-good)).
 - Feature-request pressure on the approval boundary - users objecting to autonomous PRs: issue title "Seer is automatically opening PR's when "Show Generative AI Features" is enabled, also", body asks for "clicked a button to ask Seer to open a PR" and "Don't open PR's without consent." ([github.com/getsentry/sentry#125858](https://github.com/getsentry/sentry/issues/125858)).
 - Demand for Seer to run against your own infrastructure: "Seer: Support Bring Your Own VMs (BYO Sandbox Environments)" ([github.com/getsentry/sentry#133549](https://github.com/getsentry/sentry/issues/133549)).
 - Demand for wider UI surfaces for Seer: "Seer Agent on Discord" ([github.com/getsentry/sentry#114878](https://github.com/getsentry/sentry/issues/114878)), "Seer Agent on Microsoft Teams" ([github.com/getsentry/sentry#114874](https://github.com/getsentry/sentry/issues/114874)), "Include Seer RCA in Slack and incident.io alerts" ([github.com/getsentry/sentry#120241](https://github.com/getsentry/sentry/issues/120241)), "Let orgs give Seer persistent context for investigations" ([github.com/getsentry/sentry#131111](https://github.com/getsentry/sentry/issues/131111)).
@@ -1904,6 +1901,7 @@ long-term statistics requests; Datadog's flaky-test management issues across its
 - MeshCentral: per-device (per-machine) user accounts (only per-device-group rights are documented).
 - MeshCentral: event log retention period.
 
+---
 
 ## Part E: Is an MCP surface ever the reason a web UI exists?
 
