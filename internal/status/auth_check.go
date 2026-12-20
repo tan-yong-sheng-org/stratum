@@ -81,6 +81,11 @@ func doctorAuthCheck(d *config.Doc) (Check, bool) {
 				name, name, strings.Join(keys, ", ")))
 			continue
 		}
+		// Every value the runner hands to the plugin is redacted, not just
+		// the declared credential: the runner passes the whole auth.json
+		// entry for the instance to the adapter, so a plugin could print
+		// another secret the instance holds.
+		redact := redactionValues(auth.Origins[name], plugin)
 
 		script, env, err := originForInstance(d, name, inst, nil)
 		if err != nil {
@@ -102,14 +107,14 @@ func doctorAuthCheck(d *config.Doc) (Check, bool) {
 			details = append(details, fmt.Sprintf("%s: credential accepted", name))
 		case 1:
 			rejected++
-			msg := fmt.Sprintf("%s: credential rejected%s", name, credentialDetail(out, values))
+			msg := fmt.Sprintf("%s: credential rejected%s", name, credentialDetail(out, redact))
 			if plugin.Auth != nil && plugin.Auth.Login != "" {
 				msg += fmt.Sprintf(" - re-authenticate with %q", plugin.Auth.Login)
 			}
 			details = append(details, msg)
 		default:
 			unverifiable++
-			details = append(details, fmt.Sprintf("%s: could not verify the credential%s", name, credentialDetail(out, values)))
+			details = append(details, fmt.Sprintf("%s: could not verify the credential%s", name, credentialDetail(out, redact)))
 		}
 	}
 	if instances == 0 {
@@ -182,6 +187,32 @@ func credentialValues(values map[string]any, keys []string, plugin *config.Origi
 	return out
 }
 
+// redactionValues returns every value that must never reach the report:
+// all the auth.json values the runner hands to the adapter for this
+// instance (the runner passes the whole entry, declared keys or not),
+// plus the values the environment carries under the plugin's declared
+// env names.
+//
+// Eligibility and redaction are deliberately different sets: a value
+// only makes the instance worth checking when the plugin declares it,
+// but every value the plugin can see is redacted from its output.
+func redactionValues(values map[string]any, plugin *config.OriginPlugin) []string {
+	var out []string
+	for _, v := range values {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	if plugin != nil && plugin.Auth != nil {
+		for _, name := range plugin.Auth.Env {
+			if s := os.Getenv(name); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
 // credentialDetail turns what the plugin printed into a detail line.
 //
 // The plugin may quote an authenticated request, so every credential
@@ -198,17 +229,22 @@ func credentialDetail(out string, values []string) string {
 		if s == "" {
 			continue
 		}
-		sorted = append(sorted, s)
-	}
-	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
-	for _, s := range sorted {
 		if len(s) < 2 {
 			// A single character cannot be replaced without mangling the
 			// whole message, and it cannot be left in either. Drop the
 			// plugin's text; the summary still says what happened.
 			return ""
 		}
-		msg = strings.ReplaceAll(msg, s, "[redacted]")
+		sorted = append(sorted, s)
+	}
+	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
+	// One pass, so a replacement is never rewritten by a later rule.
+	pairs := make([]string, 0, len(sorted)*2)
+	for _, s := range sorted {
+		pairs = append(pairs, s, "[redacted]")
+	}
+	if len(pairs) > 0 {
+		msg = strings.NewReplacer(pairs...).Replace(msg)
 	}
 	if len(msg) > 160 {
 		msg = msg[:160] + "..."

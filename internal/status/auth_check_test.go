@@ -22,6 +22,10 @@ func authCheckFixture(t *testing.T, script string, verbs string) string {
 // auth.json, so a test can leave the credential out.
 func authCheckFixtureWithAuth(t *testing.T, script string, verbs string, authJSON string) string {
 	t.Helper()
+	// The fixture's plugin declares FAKE_API_KEY as an env credential, so
+	// a value inherited from the caller's environment would decide
+	// whether the instance counts as credentialed. Pin it.
+	t.Setenv("FAKE_API_KEY", "")
 	kitDir, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +203,47 @@ func TestDoctorAuthCheckRedactsAShortCredential(t *testing.T) {
 	}
 	if !strings.Contains(joined, "[redacted]") {
 		t.Fatalf("details = %v", check.Details)
+	}
+}
+
+// TestDoctorAuthCheckRedactsAnUndeclaredSecret: the runner hands the
+// whole auth.json entry to the adapter, so a plugin can print a secret
+// the instance holds but does not declare. That secret must not reach
+// the report either.
+func TestDoctorAuthCheckRedactsAnUndeclaredSecret(t *testing.T) {
+	dir := authCheckFixtureWithAuth(t, "#!/usr/bin/env bash\necho \"bad key $FAKE_OTHER_SECRET\" >&2\nexit 1\n", `, "auth-check"`, `{
+  "origins": {"box": {"api_key": "fake-key-value-1234", "other_secret": "fake-secret-value-1"}}
+}`)
+	check, found := doctorAuthCheck(load(t, dir))
+	if !found {
+		t.Fatal("the auth check did not run")
+	}
+	joined := strings.Join(check.Details, "\n")
+	if strings.Contains(joined, "fake-secret-value-1") {
+		t.Fatalf("the secret leaked into the report: %v", check.Details)
+	}
+	if !strings.Contains(joined, "[redacted]") {
+		t.Fatalf("details = %v", check.Details)
+	}
+}
+
+// TestDoctorAuthCheckRedactionIsNotRewritten: a redaction marker must
+// survive redaction - the value "ed" appears inside "[redacted]", and a
+// second pass would turn it into "[r[redacted]acted]".
+func TestDoctorAuthCheckRedactionIsNotRewritten(t *testing.T) {
+	dir := authCheckFixtureWithAuth(t, "#!/usr/bin/env bash\necho \"bad key $FAKE_API_KEY\" >&2\nexit 1\n", `, "auth-check"`, `{
+  "origins": {"box": {"api_key": "ed"}}
+}`)
+	check, found := doctorAuthCheck(load(t, dir))
+	if !found {
+		t.Fatal("the auth check did not run")
+	}
+	joined := strings.Join(check.Details, "\n")
+	if !strings.Contains(joined, "[redacted]") {
+		t.Fatalf("details = %v", check.Details)
+	}
+	if strings.Contains(joined, "[r[redacted]acted]") {
+		t.Fatalf("the redaction marker was rewritten: %v", check.Details)
 	}
 }
 

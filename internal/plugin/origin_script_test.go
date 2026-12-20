@@ -31,6 +31,15 @@ func instaboxScript(t *testing.T) string {
 	return script
 }
 
+// curlVersionProbe is how a curl shim answers the version check the
+// instabox adapter makes before it sends the API key on stdin: the
+// header-from-stdin form of -H needs curl 7.55.0 (2017).
+const curlVersionProbe = `if [ "${1:-}" = "--version" ]; then
+  echo "curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13"
+  exit 0
+fi
+`
+
 // listWithBody runs the instabox script's list verb against a fake curl
 // that answers with body and HTTP code. It returns stdout, stderr and
 // the exit code.
@@ -51,7 +60,7 @@ func listWith(t *testing.T, body string, code int, page2 string) (string, string
 	dir := t.TempDir()
 	shim := filepath.Join(dir, "curl")
 	script := `#!/usr/bin/env bash
-out=""
+` + curlVersionProbe + `out=""
 prev=""
 for a in "$@"; do
   if [ "$prev" = "-o" ]; then out="$a"; fi
@@ -328,7 +337,7 @@ func usageWith(t *testing.T, usageBody string, usageCode int) (string, string, i
 	dir := t.TempDir()
 	shim := filepath.Join(dir, "curl")
 	script := `#!/usr/bin/env bash
-out=""
+` + curlVersionProbe + `out=""
 prev=""
 url=""
 for a in "$@"; do
@@ -435,7 +444,7 @@ func TestInstaboxUsageSurvivesAFailingMe(t *testing.T) {
 	dir := t.TempDir()
 	shim := filepath.Join(dir, "curl")
 	script := `#!/usr/bin/env bash
-out=""
+` + curlVersionProbe + `out=""
 prev=""
 url=""
 for a in "$@"; do

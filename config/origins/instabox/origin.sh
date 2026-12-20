@@ -34,23 +34,38 @@ need_py() { command -v python3 >/dev/null 2>&1 || fail "python3 is required to p
 # Runs an authenticated request, writes the body to BODY_FILE and sets
 # API_CODE (HTTP status) and API_RC (curl's exit code).
 #
-# The Authorization header travels in a private header file, never in the
-# command line: a credential in argv is readable by every other process
-# on the machine and shows up in process listings.
+# The Authorization header travels on curl's standard input, never in
+# the command line: a credential in argv is readable by every other
+# process on the machine and shows up in process listings. It is not
+# written to a file either, so nothing is left behind when the kit
+# stops the script on a timeout.
+#
+# stdin carries the header, so a request body must be a file (--data
+# @file), never piped in.
 api_run() {
   local method="$1" path="$2" body="$3"; shift 3
   case "${INSTABOX_API_KEY:-}" in
     *[$'\n\r']*) fail "INSTABOX_API_KEY must be a single line" ;;
   esac
-  local hdr rc=0
-  hdr="$(mktemp)"
-  chmod 600 "$hdr"
-  printf 'Authorization: Bearer %s\n' "${INSTABOX_API_KEY:-}" >"$hdr"
+  need_curl_header_stdin
+  local rc=0
   API_CODE="$(curl -sS -o "$body" -w '%{http_code}' -X "$method" \
-    -H "@$hdr" "$@" "$API_BASE$path")" || rc=$?
+    -H @- "$@" "$API_BASE$path" \
+    < <(printf 'Authorization: Bearer %s\n' "${INSTABOX_API_KEY:-}"))" || rc=$?
   API_RC="$rc"
-  rm -f "$hdr"
   [ "$rc" -eq 0 ]
+}
+
+# need_curl_header_stdin checks that curl can read headers from stdin
+# (-H @-), which needs curl 7.55.0 (2017). An older curl would take
+# "@-" for a literal header name and answer unauthenticated, so the
+# check has to come before the request, not after it.
+need_curl_header_stdin() {
+  local v oldest
+  v="$(curl --version 2>/dev/null | head -1 | awk '{print $2}')"
+  [ -n "$v" ] || fail "curl --version did not answer; cannot send the API key safely"
+  oldest="$(printf '7.55.0\n%s\n' "$v" | sort -V | head -1)"
+  [ "$oldest" = "7.55.0" ] || fail "curl $v is too old; 7.55.0 or newer is needed to send the API key without putting it on the command line"
 }
 
 # api METHOD PATH [curl args...]

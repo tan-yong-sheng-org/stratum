@@ -407,8 +407,11 @@ local secret, and the point is to find out before an apply needs it.
   every declared origin instance whose plugin declares the verb and whose
   credential exists. It reads the plugin's output as a detail line and
   redacts every credential value out of it first: a doctor output ends up
-  in a terminal, a CI log or a bug report. The counts are kept apart - an
-  inconclusive check is never counted as an accepted credential.
+  in a terminal, a CI log or a bug report. The redaction covers every
+  value the runner handed to the adapter, not only the declared
+  credential, because the runner passes the whole `auth.json` entry for
+  the instance. The counts are kept apart - an inconclusive check is
+  never counted as an accepted credential.
 - `config/schema/origin.schema.json`: `auth-check` joins the canonical
   verb enum.
 - `config/origins/instabox/`: the plugin declares the verb and answers it
@@ -416,8 +419,13 @@ local secret, and the point is to find out before an apply needs it.
   200 that carries no account is not proof the key works, so it counts as
   "could not tell" rather than accepted. The body is parsed and only
   top-level account fields count, so an error envelope with a nested `id`
-  cannot pass for an account. The Authorization header travels in a
-  private curl config file, never in curl's command line.
+  cannot pass for an account. The Authorization header travels on curl's
+  standard input, never in curl's command line and never in a file: a
+  credential in argv is readable by every other process on the machine,
+  and a file would survive a timeout that kills the script. The
+  header-from-stdin form of `-H` needs curl 7.55.0 (2017), so the plugin
+  checks the curl version before it sends anything and reports "could not
+  tell" on an older curl rather than a false rejection.
 
 The check is skipped, not failed, for an origin whose plugin does not
 declare the verb, and for an instance with no credential - there is
