@@ -61,11 +61,18 @@ api_run() {
 # "@-" for a literal header name and answer unauthenticated, so the
 # check has to come before the request, not after it.
 need_curl_header_stdin() {
-  local v oldest
+  local v
   v="$(curl --version 2>/dev/null | head -1 | awk '{print $2}')"
   [ -n "$v" ] || fail "curl --version did not answer; cannot send the API key safely"
-  oldest="$(printf '7.55.0\n%s\n' "$v" | sort -V | head -1)"
-  [ "$oldest" = "7.55.0" ] || fail "curl $v is too old; 7.55.0 or newer is needed to send the API key without putting it on the command line"
+  # Compare the version numerically: `sort -V` is a GNU extension and is
+  # missing on macOS and BSD, where this adapter also runs.
+  awk -v v="$v" 'BEGIN {
+    split(v, a, ".");
+    major = a[1] + 0;
+    minor = (a[2] == "") ? 0 : a[2] + 0;
+    if (major > 7 || (major == 7 && minor >= 55)) exit 0;
+    exit 1;
+  }' || fail "curl $v is too old; 7.55.0 or newer is needed to send the API key without putting it on the command line"
 }
 
 # api METHOD PATH [curl args...]

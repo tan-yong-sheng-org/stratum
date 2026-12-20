@@ -52,6 +52,58 @@ func authCheckRun(t *testing.T, args []string, body string, code int) (string, s
 	return stdout.String(), stderr.String(), exit
 }
 
+// authCheckRunWithCurl runs the instabox script against a fake curl that
+// reports the given version.
+func authCheckRunWithCurl(t *testing.T, curlVersion string, body string, code int) (string, string, int) {
+	t.Helper()
+	dir := t.TempDir()
+	writeCurlShim(t, filepath.Join(dir, "curl"))
+	cmd := exec.Command("bash", instaboxScript(t), "auth-check", "box")
+	cmd.Env = append(os.Environ(),
+		"PATH="+dir+":"+os.Getenv("PATH"),
+		"INSTABOX_API_KEY=fake-key-for-the-auth-check-test",
+		"FAKE_CURL_VERSION="+curlVersion,
+		"FAKE_BODY="+body,
+		"FAKE_CODE="+itoa(code),
+	)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	exit := 0
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("running the auth-check verb: %v", err)
+		}
+		exit = ee.ExitCode()
+	}
+	return stdout.String(), stderr.String(), exit
+}
+
+// TestInstaboxAuthCheckRefusesAnOldCurl: reading headers from stdin
+// needs curl 7.55.0. An older curl would take "@-" for a literal header
+// name and answer unauthenticated, which would look like a rejected
+// credential. The verb must say it could not tell instead.
+func TestInstaboxAuthCheckRefusesAnOldCurl(t *testing.T) {
+	_, stderr, exit := authCheckRunWithCurl(t, "7.54.0", `{"id":"acct_1"}`, 200)
+	if exit != 2 {
+		t.Fatalf("exit = %d, want 2 (stderr %q)", exit, stderr)
+	}
+	if !strings.Contains(stderr, "too old") {
+		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
+// TestInstaboxAuthCheckAcceptsTheOldestSupportedCurl: 7.55.0 is the
+// floor, so it must work.
+func TestInstaboxAuthCheckAcceptsTheOldestSupportedCurl(t *testing.T) {
+	stdout, _, exit := authCheckRunWithCurl(t, "7.55.0", `{"id":"acct_1"}`, 200)
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0 (stdout %q)", exit, stdout)
+	}
+}
+
 // writeCurlShim writes the fake curl. It records the arguments it was
 // called with when FAKE_ARGV_FILE is set, so a test can prove what the
 // credential did not travel in, and it records what arrived on stdin
