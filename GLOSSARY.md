@@ -1,13 +1,13 @@
 # Stratum
 
-Stratum manages fleets of coding-agent hosts: it decides what should be on a machine, applies it, and reports what is actually there. This glossary is the shared vocabulary for that domain.
+Stratum manages fleets of coding-agent machines: it decides what should be on a machine, applies it, and reports what is actually there. This glossary is the shared vocabulary for that domain, including work in flight: **Run record**, **Diff**, **Baseline record**, **Behind** and **No baseline** name capabilities stratum has not shipped yet.
 
 ## Language
 
 ### Fleet state
 
 **Machine**:
-One host in the fleet, identified by its machine identity and reached through an **Origin**.
+One member of the fleet, named in the config and reached through an **Origin**.
 _Avoid_: Host, node, server, instance
 
 **Origin**:
@@ -18,6 +18,14 @@ _Avoid_: Provider, backend, platform
 A piece of software the fleet manages, such as a runtime or an agent.
 _Avoid_: Package, plugin, service
 
+**Probe**:
+The command a **Component** declares to say it is present and healthy: it exits 0 when the component is healthy. A probe reports pass or fail, never a version.
+_Avoid_: Health check, inspection, version check
+
+**Step**:
+One action a **Plan** would take on a **Machine**: reach it, change a **Component** on it, or link a client to it.
+_Avoid_: Task, action, command
+
 **Plan**:
 The set of **Steps** that a config implies, computed without touching any **Machine**.
 _Avoid_: Diff, recipe, manifest
@@ -27,21 +35,21 @@ The act of carrying out a **Plan** on **Machines**, one after another, stopping 
 _Avoid_: Deploy, install, run
 
 **Lockfile**:
-The per-**Machine** record of what was last successfully applied to it.
+The per-**Machine** record of what was last successfully applied to it, with the hash of the merged configuration that was applied.
 _Avoid_: State file, cache, manifest
 
 **Run record**:
-The record of one **Apply**: the **Plan**, the per-**Machine** result, the **Snapshot** taken before the change, and the timestamps.
+The record of one **Apply**: the **Plan** it followed, the state it left on each **Machine**, and when it ran.
 _Avoid_: History, log, journal
 
 **Snapshot**:
-An origin-scoped image of the vendor state taken before a change, used to roll back. It belongs to the account, not to a **Machine**.
-_Avoid_: Backup, restore point, image
+An origin-scoped capture of a prepared machine's state, taken on demand and referenced when a machine is created from it. It belongs to the account, not to a **Machine**.
+_Avoid_: Backup, restore point, rollback point, image
 
 ### Diffing
 
 **Diff**:
-What changed since the last **Run record** that touched a **Machine**: the **Baseline record** against the **Current record**, and under `--live` the **Current record** against reality.
+The fleet-state comparison: what changed on a **Machine** since the last **Run record** that touched it, as the **Baseline record** against the **Current record**, or the **Current record** against reality. Not `stratum plugin diff`, which compares a local plugin against the built-in one.
 _Avoid_: Drift, change log, status
 
 **Baseline record**:
@@ -61,9 +69,9 @@ The state of a **Machine** with no **Baseline record**, because no run has ever 
 _Avoid_: Untracked, unknown, new machine
 
 **Live drift**:
-A **Component** that the **Current record** says is present but that reality no longer agrees with: its probe fails, or its config hash no longer matches.
-_Avoid_: Drift, mismatch, failure
+A **Component** that the **Current record** says is applied but whose **Probe** no longer passes, so the machine no longer matches what was applied.
+_Avoid_: Drift, mismatch, failure, reality drift
 
 **Drift**:
-A **Component** whose configured state differs from the **Current record**, meaning a re-apply would change something. This is what `status` reports.
-_Avoid_: Live drift, change, mismatch
+A **Component** where the config and the **Current record** disagree: the config no longer matches what was applied, the component was never applied, or it is applied but no longer in the config. A re-apply settles the first two and leaves the third unmanaged; this is what `status` reports.
+_Avoid_: Live drift, change, mismatch, config drift
