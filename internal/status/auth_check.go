@@ -192,11 +192,21 @@ func credentialDetail(out string, values []string) string {
 	if msg == "" {
 		return ""
 	}
+	// Longest first, so a short value cannot break up a longer one.
+	sorted := make([]string, 0, len(values))
 	for _, s := range values {
-		if len(s) < 8 {
-			// Too short to be a credential: replacing it would mangle
-			// the message instead of protecting anything.
+		if s == "" {
 			continue
+		}
+		sorted = append(sorted, s)
+	}
+	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
+	for _, s := range sorted {
+		if len(s) < 2 {
+			// A single character cannot be replaced without mangling the
+			// whole message, and it cannot be left in either. Drop the
+			// plugin's text; the summary still says what happened.
+			return ""
 		}
 		msg = strings.ReplaceAll(msg, s, "[redacted]")
 	}

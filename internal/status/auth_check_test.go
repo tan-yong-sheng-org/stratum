@@ -183,6 +183,25 @@ func TestDoctorAuthCheckRedactsTheCredential(t *testing.T) {
 	}
 }
 
+// TestDoctorAuthCheckRedactsAShortCredential: a short credential is
+// still a credential, so it must not survive into the report either.
+func TestDoctorAuthCheckRedactsAShortCredential(t *testing.T) {
+	dir := authCheckFixtureWithAuth(t, "#!/usr/bin/env bash\necho \"rejected key $FAKE_API_KEY\" >&2\nexit 1\n", `, "auth-check"`, `{
+  "origins": {"box": {"api_key": "k9x2"}}
+}`)
+	check, found := doctorAuthCheck(load(t, dir))
+	if !found {
+		t.Fatal("the auth check did not run")
+	}
+	joined := strings.Join(check.Details, "\n")
+	if strings.Contains(joined, "k9x2") {
+		t.Fatalf("the credential leaked into the report: %v", check.Details)
+	}
+	if !strings.Contains(joined, "[redacted]") {
+		t.Fatalf("details = %v", check.Details)
+	}
+}
+
 // TestDoctorAuthCheckSkipsAPluginWithoutTheVerb: a plugin that cannot
 // answer the question must not produce a check.
 func TestDoctorAuthCheckSkipsAPluginWithoutTheVerb(t *testing.T) {
