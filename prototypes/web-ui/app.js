@@ -14,7 +14,9 @@ var SCREENS = [
   { id: "inventory", label: "inventory", verb: "inventory" },
   { id: "doctor", label: "doctor", verb: "doctor" },
   { id: "config", label: "config", verb: "config show" },
-  { id: "diff", label: "diff", verb: "diff", soon: true }
+  { id: "diff", label: "diff", verb: "diff", soon: true },
+  /* the live screen is not a CLI verb. it is fed by the machine-scoped MCP server. */
+  { id: "live", label: "live", verb: "sessions", group: "streams" }
 ];
 
 var VARIANTS = [
@@ -23,7 +25,7 @@ var VARIANTS = [
   { id: "topology", label: "topology", blurb: "relationship first" }
 ];
 
-var S = { variant: "board", screen: "fleet", sel: null, live: true, hi: null, log: [] };
+var S = { variant: "board", screen: "fleet", sel: null, session: null, live: true, hi: null, log: [] };
 
 /* ---------- helpers ---------- */
 
@@ -207,10 +209,16 @@ function consoleRail() {
   var h = [];
   h.push('<nav class="cnav">');
   h.push('<div class="grp">verbs</div>');
-  SCREENS.forEach(function (s) {
+  SCREENS.filter(function (s) { return s.group !== "streams"; }).forEach(function (s) {
     var cur = S.screen === s.id ? ' aria-current="true"' : "";
     h.push('<button type="button" class="' + (s.soon ? "off" : "") + '" data-act="screen" data-id="' + s.id + '"' + cur + ">" + esc(s.verb) + "</button>");
   });
+  h.push('<div class="grp">streams</div>');
+  SCREENS.filter(function (s) { return s.group === "streams"; }).forEach(function (s) {
+    var cur = S.screen === s.id ? ' aria-current="true"' : "";
+    h.push('<button type="button" data-act="screen" data-id="' + s.id + '"' + cur + ">" + esc(s.verb) + "</button>");
+  });
+  h.push('<div class="cnav-note">the streams group is not a CLI verb. it is fed by the machine-scoped MCP server.</div>');
   h.push('<div class="grp">source</div>');
   h.push('<button type="button" class="verb" data-act="live">source: ' + (S.live ? "live" : "cached") + "</button>");
   h.push("</nav>");
@@ -512,6 +520,7 @@ function renderMain() {
   } else if (S.screen === "inventory") body = inventoryBody();
   else if (S.screen === "doctor") body = doctorBody();
   else if (S.screen === "config") body = configBody();
+  else if (S.screen === "live") body = LIVE.body();
   else body = diffBody();
   if (S.variant === "console" && S.screen !== "fleet") body = consoleShell(body);
   document.getElementById("main").innerHTML = '<div class="wrap wrap-' + S.variant + '">' + body + "</div>";
@@ -537,6 +546,18 @@ function renderDrawer() {
 
 function focusJson() {
   if (S.screen === "doctor") return { verb: "doctor", checks: M.checks };
+  if (S.screen === "live") {
+    return {
+      verb: "sessions",
+      source: "the machine-scoped MCP server, over the local listener and token",
+      sessions: (M.sessions || []).map(function (s) {
+        return {
+          id: s.id, kind: s.kind, machine: s.machine, origin: s.origin,
+          started_by: s.started_by, state: s.state, head: s.head
+        };
+      })
+    };
+  }
   if (S.screen === "config") {
     return {
       verb: "config show",
@@ -618,12 +639,16 @@ function updateUrl() {
   q.set("variant", S.variant);
   if (S.screen === "fleet") q.delete("screen");
   else q.set("screen", S.screen);
+  if (S.screen === "live" && S.session) q.set("session", S.session);
+  else q.delete("session");
   history.replaceState(null, "", location.pathname + "?" + q.toString());
 }
 
 function render() {
   document.body.dataset.variant = S.variant;
   document.body.dataset.screen = S.screen;
+  LIVE.setSelected(S.session);
+  LIVE.setScreen(S.screen);
   renderScreens();
   renderSummary();
   renderLiveToggle();
@@ -669,6 +694,9 @@ document.addEventListener("click", function (ev) {
   } else if (act === "close") {
     S.sel = null;
     log("close", "detail closed");
+  } else if (act === "session") {
+    S.session = el.getAttribute("data-id");
+    log("session", S.session);
   } else if (act === "live") {
     S.live = !S.live;
     log("source", S.live ? "live probes" : "cached snapshot");
@@ -704,5 +732,12 @@ document.addEventListener("keydown", function (ev) {
   });
 
   log("opened", "variant " + S.variant + ", screen " + S.screen + ", source " + (S.live ? "live probes" : "cached snapshot"));
+
+  /* the live layer keeps its own clock. it only redraws the stage area. */
+  LIVE.onTick = function () { if (S.screen === "live") renderMain(); };
+  LIVE.start();
+  LIVE.setSelected(q.get("session"));
+  S.session = LIVE.sel;
+
   render();
 })();

@@ -1,9 +1,17 @@
 # stratum surface prototype (throwaway)
 
-A mockup of the read-only local web surface that stratum is expected to grow.
+A mockup of the local web surface that stratum is expected to grow.
 It exists to make the **UI/UX logic** legible and arguable, not to work.
 
-- Nothing here is wired to the Go code. There is no backend, no fetch, no server.
+Two layers, one page:
+
+- the **fleet layer**: the read-only view of the estate (machines, origins,
+  components, checks).
+- the **live layer**: the sessions the machine-scoped MCP server is running
+  right now, rendered as they happen.
+
+- Nothing here is wired to the Go code. There is no backend, no fetch, no
+  socket. The live layer is a scripted mock, not a stream.
 - The data in `data.js` is mocked. Some of it is copied from this repo's real
   `config/`; the rest is invented to make the states visible.
 - This branch is never merged. See "Branch policy" at the bottom.
@@ -17,6 +25,8 @@ Not "does this product work" but:
 - How is state presented, and in what order?
 - How is "the origin did not answer" distinguished from "the machine is gone"?
 - Is the surface a terminal, a dashboard, or a map?
+- When a person drives stratum through the MCP server, what does that look
+  like on screen? (see "The live layer")
 
 The answer is not one design. It is three, so the choice can be made by looking.
 
@@ -41,11 +51,15 @@ what the backend-contract notes assume.
 | variant bar, bottom right | switch the three variants |
 | `1` `2` `3` | switch the three variants |
 | `Esc` | clear the selected machine |
-| top nav | `fleet` `inventory` `doctor` `config` `diff` |
+| top nav | `fleet` `inventory` `doctor` `config` `diff` `live` |
 | `live probes` chip | toggle live vs cached (mocked, see issue 130) |
 | click a machine | open the detail drawer, or select the row (console variant) |
+| click a session (live screen) | select that stream in the stage |
+| `live` screen | the four pillars, live |
 
-State lives in the URL: `?variant=board|console|topology` and `?screen=fleet|inventory|doctor|config|diff`.
+State lives in the URL: `?variant=board|console|topology`,
+`?screen=fleet|inventory|doctor|config|diff|live`, and on the live screen
+`&session=s-3f2a` picks the stream in the stage.
 
 ## The three variants
 
@@ -96,9 +110,70 @@ Origins as containers, machines inside them, a component matrix on the right.
 | doctor | `doctor` | the checks, with their summaries |
 | config | `config show` | origins, components, clients, stacks |
 | diff | `diff` | dimmed. There is no `diff` verb in the CLI yet (issue 132) |
+| live | none | the sessions the MCP server is running. Not a CLI verb - see below |
 
 `diff` is rendered but marked `soon`, so the shape can be argued about before
 the backend can support it.
+
+## The live layer
+
+One screen. Three columns: the **sessions** on the left, the **stage** in the
+middle, the **event log** on the right. Same layout in all three variants -
+the variant changes the fleet, not the streams.
+
+The unit is a **session**, not a machine and not a component. A session is one
+thing happening right now on one machine, and it is owned by whoever started
+it (an operator, or an agent through the MCP server).
+
+### The four pillars
+
+The four things stratum is being asked to offer are four renderers of the
+same session, not four screens.
+
+| Pillar | What produces it | What the UI shows |
+| --- | --- | --- |
+| cloud agent | the agent component on the machine (`pi`), driven through the machine-scoped MCP server | the numbered tool calls: what was read, what was run, what was edited |
+| device | a device attached to a machine (an android device over `adb`) | the device screen with the tap marker on it, and the app in front |
+| browser | the GUI desktop of the origin template (Chromium over VNC), driven over CDP | the browser window, its URL, the page, the cursor |
+| ephemeral terminal | a machine that exists while the session does | the shell scrollback and a countdown on the machine's life |
+
+### The MCP render path
+
+This is the shape borrowed from stitch: **the MCP server is the API, the web
+UI is the viewer.** The agent calls an MCP tool; the server does the work and
+publishes what happened; the surface renders it. The surface never drives the
+agent, and the surface does not need to be open for the work to happen.
+
+The event log makes that path visible. Its first line is always the call that
+started the stream:
+
+```
+mcp: stratum.browser.navigate -> s-3f2a frame 148
+```
+
+Everything below it is what came back.
+
+### The honest parts
+
+- **The GUI desktop is a template fact, not a component fact.** The
+  `agent-browser` component today is headless Chromium over CDP; the GUI
+  (Chromium, VNC, Xfce) comes from the **origin template**. The prototype
+  shows the GUI because the product wants it, but the component config does
+  not promise it yet.
+- **A stopped stream is a state, not an empty pane.** `s-0c22` ended when its
+  MCP client disconnected. It keeps its last frame, greys out, and says why.
+  Losing the connection is a different fact from "nothing is happening".
+- **The ephemeral terminal has a bounded life.** `s-8e17` runs on `scratch-01`,
+  a machine that exists only for that session. When the time runs out the
+  session ends and the machine is destroyed with it - the fleet screen keeps it
+  as an orphan until the next `status` run. That is the point of the pillar.
+
+### Where it stands
+
+The live screen is scripted. `live.js` advances a clock and pushes fake frames
+and fake events; there is no socket and no server. What the prototype is
+really arguing is the shape: one session at a time in the stage, the other
+sessions alive in the rail, and every stream carrying its own event log.
 
 ## The data (mocked, and here is exactly how much)
 
@@ -114,6 +189,12 @@ read from disk.
 | `machines[]` | **invented.** names, runtimes and states are made up to show every state |
 | `orphans[]`, `checks[]` | invented, shaped like the envelopes in `internal/status/report.go` |
 | `diffStates{}` | the diff vocabulary from issue 132, not from code |
+| `sessions[]` | **invented.** machine and origin names are real, the sessions and frames are made up |
+
+The sessions use real names on purpose: `dev-box`, `build-runner` and
+`laptop` sit on real origins, and the components they run (`agent-browser`,
+`pi`) are real components. Only the session ids, the frames and the event
+texts are invented.
 
 Two deliberate additions sit on top of the real data:
 
@@ -138,15 +219,24 @@ updated as the prototype changes.
 - The read half is JSON-ready. `internal/status/report.go` already defines the
   envelope the fleet screen renders: `Report{Verb, Machines, Orphans, Graph,
   Checks, Steps, Summary, Next, Problems}`.
+- The live half is not, and is the bigger of the two gaps. The live screen
+  needs `stratum session list --json`, a live event channel from the
+  machine-scoped MCP server over the local listener and token (issues 126 and
+  131), a typed event envelope that every stream kind shares, frame delivery
+  for the browser and device pillars, and a bounded lifetime for the ephemeral
+  terminal. All of those are listed as `needed` in the contract panel.
 - The mutating half is not, and is not being asked for.
 
 The `ENVELOPE` panel next to it prints the actual JSON the current screen
-rendered, so the contract claim can be checked against what was drawn.
+rendered, so the contract claim can be checked against what was drawn. On the
+live screen it prints the session list instead, with the same shape of claim:
+here is the JSON the surface would need to draw this.
 
 ## Decisions this implements
 
 | Issue | Decision | Where it shows |
 | --- | --- | --- |
+| 119 | the machine-scoped MCP server is the source of the live streams | the live screen, and the `mcp:` line at the head of every event log |
 | 123 | the surface is human-facing, local, single operator | the whole prototype |
 | 124 | the surface does not own fleet-admin operations | no apply, update or delete anywhere |
 | 125 | one operator, a team, or other devices | one local token chip, no login |
@@ -176,6 +266,17 @@ rendered, so the contract claim can be checked against what was drawn.
    one the fleet screen draws from is not settled.
 5. **How many variants.** This prototype offers three because the point is the
    choice. The real surface will be one.
+6. **Sessions-first or fleet-first.** With the live layer in, the surface has
+   two halves that want to be the front door. The pick in this prototype is
+   the **live screen as the home surface** and the fleet as the inventory
+   view: the reason the operator has the surface open is that something is
+   happening. But the fleet is the denser information, and an operator who
+   only ever looks at estate will want it first. This is the question to
+   answer on issue 120.
+7. **How many sessions at once.** The stage shows one session; the rail holds
+   the rest. Whether the stage should split into several frames at once is
+   unanswered, and it is the question that decides how much screen the
+   browser and device pillars need.
 
 ## Keyboard
 

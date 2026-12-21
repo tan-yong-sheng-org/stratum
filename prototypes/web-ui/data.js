@@ -388,6 +388,182 @@ var MOCK = {
     ["not_inspected", "the machine could not be looked at, so nothing is known"]
   ],
 
+  /* Live sessions.
+   *
+   * A session is one stream somebody opened through the machine-scoped MCP
+   * server: a browser, a device, an ephemeral terminal, or an agent. The
+   * machine, origin and component names are real names from config/ and from
+   * the fleet above. The sessions, the frames and the URLs are invented.
+   *
+   * head is the line that opened the session. events are [time, kind, text]
+   * and the first event is always the head line.
+   */
+  sessions: [
+    {
+      id: "s-3f2a",
+      kind: "browser",
+      title: "checkout flow",
+      machine: "dev-box",
+      origin: "work",
+      source: "component agent-browser; the GUI comes from the origin template agent-browser",
+      started_by: "mcp",
+      started_at: "2026-12-21T09:41:12Z",
+      elapsed: "4m 12s",
+      state: "running",
+      frames: 148,
+      head: "mcp: stratum.browser.navigate -> s-3f2a frame 148",
+      events: [
+        ["09:41:12", "mcp", "mcp: stratum.browser.navigate -> s-3f2a frame 148"],
+        ["09:41:13", "frame", "frame 149 delivered from the origin template GUI"],
+        ["09:41:16", "agent", "the agent asked for the pay button to be clicked"],
+        ["09:41:16", "frame", "frame 150 delivered"],
+        ["09:41:19", "mcp", "mcp: stratum.browser.click -> s-3f2a frame 151"]
+      ],
+      view: {
+        url: "https://shop.example.com/checkout",
+        title: "Checkout - shop.example.com",
+        cursor: { x: 62, y: 38 },
+        blocks: [
+          ["title", "Checkout"],
+          ["row", "Basket", "2 items"],
+          ["row", "Delivery", "tomorrow"],
+          ["input", "card number"],
+          ["button", "Pay now"]
+        ]
+      }
+    },
+    {
+      id: "s-5b83",
+      kind: "device",
+      title: "android app, tap and swipe",
+      machine: "laptop",
+      origin: "here",
+      source: "an android device attached to the laptop over adb; the laptop is the operator's own machine",
+      started_by: "operator",
+      started_at: "2026-12-21T09:38:02Z",
+      elapsed: "7m 21s",
+      state: "running",
+      frames: 42,
+      head: "operator: opened the device stream from the surface",
+      events: [
+        ["09:38:02", "operator", "operator: opened the device stream from the surface"],
+        ["09:38:05", "frame", "frame 1 delivered"],
+        ["09:41:57", "input", "tap 412,88"],
+        ["09:41:59", "frame", "frame 42 delivered"],
+        ["09:42:03", "input", "swipe 180,600 -> 180,220"]
+      ],
+      view: {
+        device: "pixel-7",
+        app: "com.example.shop",
+        screen: "360x780",
+        tap: { x: 44, y: 11 },
+        blocks: [
+          ["title", "Example Shop"],
+          ["row", "Basket", "2 items"],
+          ["button", "Checkout"]
+        ]
+      }
+    },
+    {
+      id: "s-8e17",
+      kind: "terminal",
+      title: "ephemeral shell",
+      machine: "scratch-01",
+      origin: "work",
+      source: "an orphan machine on the origin: it exists while the session does, and it is destroyed with it",
+      started_by: "mcp",
+      started_at: "2026-12-21T09:40:30Z",
+      elapsed: "0m 12s",
+      state: "running",
+      ttl_seconds: 30,
+      head: "mcp: stratum.shell.exec -> s-8e17 scratch-01",
+      events: [
+        ["09:40:30", "mcp", "mcp: stratum.shell.exec -> s-8e17 scratch-01"],
+        ["09:40:31", "system", "the machine was created on the origin and is not in config"],
+        ["09:40:33", "output", "Linux scratch-01 6.1.0 #1 SMP x86_64 GNU/Linux"],
+        ["09:41:02", "system", "the machine is destroyed when the session ends"]
+      ],
+      view: {
+        shell: "bash",
+        lines: [
+          "$ stratum shell --machine scratch-01",
+          "scratch-01 is not in config: the machine exists for this session only",
+          "$ uname -a",
+          "Linux scratch-01 6.1.0 #1 SMP x86_64 GNU/Linux",
+          "$ go version",
+          "go version go1.24.0 linux/amd64",
+          "$ go build ./cmd/stratum",
+          "$ ls -1",
+          "README.md",
+          "cmd",
+          "config",
+          "internal"
+        ]
+      }
+    },
+    {
+      id: "s-4e6d",
+      kind: "agent",
+      title: "pi working on the status envelope",
+      machine: "build-runner",
+      origin: "work",
+      source: "component pi, driven through the machine-scoped MCP server",
+      started_by: "mcp",
+      started_at: "2026-12-21T09:36:44Z",
+      elapsed: "8m 39s",
+      state: "running",
+      frames: 0,
+      head: "mcp: stratum.agent.run -> s-4e6d build-runner",
+      events: [
+        ["09:36:44", "mcp", "mcp: stratum.agent.run -> s-4e6d build-runner"],
+        ["09:36:45", "agent", "pi started with the capabilities route, packages, mcp"],
+        ["09:37:20", "agent", "read cmd/stratum/main.go"],
+        ["09:38:01", "agent", "ran go test ./internal/status: ok"]
+      ],
+      view: {
+        agent: "pi",
+        steps: [
+          ["read", "cmd/stratum/main.go", "the CLI verbs live here"],
+          ["read", "internal/status/report.go", "the envelope the fleet screen renders"],
+          ["run", "go test ./internal/status", "ok"],
+          ["edit", "internal/status/report.go", "add a state for an origin that did not answer"]
+        ]
+      }
+    },
+    {
+      id: "s-0c22",
+      kind: "browser",
+      title: "docs search",
+      machine: "dev-box",
+      origin: "work",
+      source: "component agent-browser; the GUI comes from the origin template agent-browser",
+      started_by: "mcp",
+      started_at: "2026-12-21T09:33:04Z",
+      elapsed: "8m 41s",
+      state: "stopped",
+      stop_reason: "the MCP client disconnected at 09:41:44Z",
+      frames: 96,
+      head: "mcp: stratum.browser.navigate -> s-0c22 frame 96",
+      events: [
+        ["09:33:04", "mcp", "mcp: stratum.browser.navigate -> s-0c22 frame 96"],
+        ["09:33:06", "frame", "frame 97 delivered"],
+        ["09:41:44", "system", "the MCP client disconnected"],
+        ["09:41:44", "system", "the stream is closed. the last frame is kept but it is stale"]
+      ],
+      view: {
+        url: "https://docs.example.com/search?q=stratum",
+        title: "Search - docs.example.com",
+        cursor: { x: 18, y: 72 },
+        blocks: [
+          ["title", "Search"],
+          ["input", "stratum"],
+          ["row", "GLOSSARY.md", "12 matches"],
+          ["row", "design/stacks.md", "3 matches"]
+        ]
+      }
+    }
+  ],
+
   /* What the surface needs from the binary, and what exists today. */
   contract: {
     ready: [
@@ -402,12 +578,18 @@ var MOCK = {
       ["a state for an origin that did not answer", "no", "status.State has no such value, so a machine on an unreachable origin renders as missing"],
       ["per-component state inside the status envelope", "no", "the envelope carries a component count only; the list lives in the graph envelope"],
       ["a last-seen time per machine", "no", "issue 130: needed to label a cached row honestly"],
-      ["stratum diff", "no", "issue 132; rendering the diff is out of scope for v1"]
+      ["stratum diff", "no", "issue 132; rendering the diff is out of scope for v1"],
+      ["stratum session list --json", "no", "the live screen needs the open sessions: kind, machine, origin, who started it, and whether it is still running"],
+      ["a live event channel", "no", "the MCP server produces the events; the surface needs them over the local listener and token (issues 126 and 131)"],
+      ["a typed event envelope", "no", "one envelope carries every stream kind, so the surface can add a renderer without a new endpoint"],
+      ["frame delivery", "no", "a browser or device session needs frames: a screenshot over CDP, or a frame of the VNC desktop"],
+      ["a session with a bounded lifetime", "no", "an ephemeral terminal ends on its own, so the surface needs to know when it will be destroyed"]
     ],
     later: [
       ["apply, update, delete", "later", "issue 124: the surface is read-only in v1"],
       ["a fleet-wide apply aggregate", "later", "apply aborts at the first failing machine, so there is no fleet result to render"],
       ["run history and rollback registry", "later", "issue 129: the CLI needs it first, the surface reads it later"],
+      ["the machine-scoped MCP server", "later", "issue 119: the live screen shows what the MCP server reports, so the server has to exist first"],
       ["auth", "later", "issue 123: a local token, not a login"]
     ]
   }

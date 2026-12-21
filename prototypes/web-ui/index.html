@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>stratum - read-only surface prototype</title>
+<title>stratum - surface prototype (throwaway)</title>
 <link rel="stylesheet" href="ui.css">
 </head>
 <body data-variant="board" data-screen="fleet">
 
 <div class="banner">
   <span class="banner-flag">PROTOTYPE</span>
-  <span class="banner-text">Throwaway mockup of stratum's read-only local surface. Mocked data, no backend, nothing here is wired to the Go code.</span>
-  <span class="banner-meta">Implements decisions from issues 123, 124, 126, 132</span>
+  <span class="banner-text">Throwaway mockup of stratum's local surface: the fleet state, and the live sessions the machine-scoped MCP server is running. Mocked data, no backend, no socket, nothing here is wired to the Go code.</span>
+  <span class="banner-meta">Implements decisions from issues 119, 123, 124, 126, 132</span>
 </div>
 
 <header class="topbar">
@@ -42,6 +42,7 @@
 <nav class="variantbar" id="variantbar" aria-label="Prototype variants"></nav>
 
 <script src="data.js"></script>
+<script src="live.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
