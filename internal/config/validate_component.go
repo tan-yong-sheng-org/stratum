@@ -63,6 +63,24 @@ func (d *Doc) componentRefs() []Problem {
 		// asks for it has nothing to run.
 		problems = append(problems, ValidateAgentContract(at, c)...)
 
+		// A component's own capabilities must be nameable and unique:
+		// an empty name says nothing, and two names that differ only in
+		// case are the same capability written twice.
+		seenCaps := map[string]bool{}
+		for _, cap := range c.Capabilities {
+			key := strings.ToLower(strings.TrimSpace(cap))
+			if key == "" {
+				problems = append(problems, Problem{at, "capabilities holds an empty name"})
+				continue
+			}
+			if seenCaps[key] {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("capabilities declares %q twice", cap)})
+				continue
+			}
+			seenCaps[key] = true
+		}
+
 		// A component that names a systemd unit has to name a plain one.
 		// The name becomes a path the kit builds, so a name with a slash
 		// could write outside the unit's drop-in directory.

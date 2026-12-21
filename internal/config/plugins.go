@@ -65,7 +65,7 @@ func (p *OriginPlugin) Key() string {
 
 // Component is components/<name>/component.toml.
 //
-// One manifest shape covers all four kinds. The kind decides which fields are
+// One manifest shape covers all five kinds. The kind decides which fields are
 // meaningful; the schema and the validator reject the rest, so a configure
 // component can never silently carry an install version.
 type Component struct {
@@ -79,6 +79,16 @@ type Component struct {
 	PerMachine    []string `toml:"per_machine"`
 	Daemon        bool     `toml:"daemon"`
 	Probe         string   `toml:"probe"`
+
+	// Capabilities names what this component offers a machine. It is the
+	// component-side counterpart to the agent contract's capabilities
+	// (ADR-009): a component declares what it brings, another component
+	// asks for it by name instead of naming a program.
+	//
+	// The names are free-form. The kit knows the ones its own components
+	// use and carries any other name through unchanged, so a plugin can
+	// add its own without a kit change.
+	Capabilities []string `toml:"capabilities"`
 
 	// ServiceUnit names the systemd user unit this component owns.
 	//
