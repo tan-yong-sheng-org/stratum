@@ -75,7 +75,6 @@ The kit reads `~/.config/stratum/` by default, or the directory you pass.
   expansion built; declarative recipes and `uninstall --stack` not built
 - [docs/design/runtime-secrets.md](docs/design/runtime-secrets.md) - fetching
   secrets at run time, proposed not built
-- [docs/design/implemented.md](docs/design/implemented.md) - what landed, and why
 
 ## Verified
 

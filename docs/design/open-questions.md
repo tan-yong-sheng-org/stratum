@@ -142,8 +142,7 @@ only its own deltas. The profile's lists are added to the machine's
 value replaces. Profiles are a plain list, not a hierarchy, and expand
 at load time, so a plan, a status report and a validation message show
 what the machine resolved to. An unknown profile is a config error that
-names its inheritors. See `docs/design/implemented/fleet.md` for the
-merge rules and examples.
+names its inheritors. The merge rules are in `internal/config/profiles.go`.
 
 ---
 ---
