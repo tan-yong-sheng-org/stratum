@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tan-yong-sheng/stratum/internal/apply"
 )
 
 // parseExecArgs turns `[dir] --host NAME [--cwd DIR] [--timeout SECONDS] --
@@ -103,6 +105,52 @@ func TestParseExecArgsRejects(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("parseExecArgs(%q) error = %q, want it to contain %q", tc.args, err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+// execOutcome maps a finished command to the CLI's error: zero is nil, a
+// timeout is 124 with one line, a remote exit passes its code through
+// silently, and a negative code (no exit status: killed by a signal or a
+// transport error) is exit 1 with a line, never a raw negative code.
+func TestExecOutcome(t *testing.T) {
+	tests := []struct {
+		name       string
+		timeout    time.Duration
+		res        apply.ExecResult
+		wantCode   int
+		wantMsg    string
+		wantNoLine bool
+	}{
+		{"zero exit", 0, apply.ExecResult{}, 0, "", false},
+		{"remote exit", 0, apply.ExecResult{ExitCode: 7}, 7, "", true},
+		{"timeout", 30 * time.Second, apply.ExecResult{TimedOut: true, ExitCode: -1}, 124, "remote command timed out after 30s", false},
+		{"no exit status", 0, apply.ExecResult{ExitCode: -1}, 1, "remote command on box ended without an exit status", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := execOutcome("box", tc.timeout, tc.res)
+			if tc.wantCode == 0 {
+				if err != nil {
+					t.Fatalf("execOutcome = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("execOutcome = nil, want code %d", tc.wantCode)
+			}
+			if got := exitCode(err); got != tc.wantCode {
+				t.Errorf("exitCode = %d, want %d", got, tc.wantCode)
+			}
+			if tc.wantNoLine {
+				if err.Error() != "" {
+					t.Errorf("message = %q, want empty so main prints no stratum line", err.Error())
+				}
+				return
+			}
+			if err.Error() != tc.wantMsg {
+				t.Errorf("message = %q, want %q", err.Error(), tc.wantMsg)
 			}
 		})
 	}

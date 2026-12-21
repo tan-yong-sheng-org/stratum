@@ -397,7 +397,10 @@ What the CLI guarantees:
 - A remote command that fails is silent about it. The exit code is the
   answer and stratum adds no line of its own. A local error (no such
   machine, a missing `--host`, an origin without the verb) exits 1 with
-  the usual `stratum: ...` line.
+  the usual `stratum: ...` line. So does a remote command that ended
+  without an exit status at all (killed by a signal, or the origin lost
+  it): stratum exits 1 with `stratum: remote command on NAME ended
+  without an exit status` rather than passing a negative code on.
 - The command's words are shell-quoted by stratum, so a caller does not
   quote, and a word with a space or a semicolon in it stays one word.
 - No stdin is forwarded. A command that needs input gets it from the
@@ -410,7 +413,8 @@ splits the two streams), `cmd/stratum/main.go` (the verb, the usage line
 and the `exitStatus` type that carries a code out of the CLI).
 
 Verified: unit tests cover the flag parsing, the stream split, the exit
-codes, the timeout, the per-stream caps and the refusals.
+codes (including a command with no exit status), the timeout, the
+per-stream caps and the refusals.
 `.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
 binary against the local origin in the harness fixture and checks the
 whole contract end to end (29 checks).

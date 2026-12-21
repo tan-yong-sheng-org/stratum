@@ -46,8 +46,21 @@ func runExec(args []string) error {
 	// timed out: it is the evidence of what ran before the cut-off.
 	os.Stdout.WriteString(res.Stdout)
 	os.Stderr.WriteString(res.Stderr)
+	return execOutcome(a.Host, a.Timeout, res)
+}
+
+// execOutcome maps a finished command to the CLI's error. A zero exit is
+// nil; a timeout is exit 124 with one line; a remote non-zero exit passes
+// its code through with no message. A negative code means the remote
+// command has no exit status at all (killed by a signal, or a transport
+// error): os.Exit would cut that to a meaningless 255, so it is exit 1
+// with a line of its own.
+func execOutcome(host string, timeout time.Duration, res apply.ExecResult) error {
 	if res.TimedOut {
-		return exitStatus{Code: 124, Msg: "remote command timed out after " + a.Timeout.String()}
+		return exitStatus{Code: 124, Msg: "remote command timed out after " + timeout.String()}
+	}
+	if res.ExitCode < 0 {
+		return fmt.Errorf("remote command on %s ended without an exit status", host)
 	}
 	if res.ExitCode != 0 {
 		// No message: the remote's own stderr already says why it failed.

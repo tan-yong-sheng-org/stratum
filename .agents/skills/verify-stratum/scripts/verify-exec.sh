@@ -10,6 +10,7 @@
 #   stdout -> stdout, stderr -> stderr, exit code -> exit code
 #   timeout -> exit 124, one "stratum: remote command timed out" line
 #   local error (no such machine, bad flags) -> exit 1, "stratum:" line
+#   no exit status at all (killed by a signal) -> exit 1, "stratum:" line
 #   a failed remote command adds no "stratum:" line of its own
 
 set -euo pipefail
@@ -35,6 +36,12 @@ expect_no_stdout "$F" stderr "remote-error"
 # add a line of its own (the output is already the explanation).
 expect_exit "$F" exit-code 7 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- sh -c "exit 7"
 expect_no_stderr "$F" exit-code "stratum:"
+
+# A remote command killed by a signal has no exit status (go reports -1).
+# stratum exits 1 with a line of its own instead of passing a negative code on.
+expect_exit "$F" no-status 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- sh -c 'kill -TERM $$'
+expect_stderr "$F" no-status "remote command on testbox ended without an exit status"
+expect_no_stdout "$F" no-status "stratum:"
 
 # A timeout is its own outcome: 124, a stratum line naming the limit, and
 # the output produced before the cut is kept.
