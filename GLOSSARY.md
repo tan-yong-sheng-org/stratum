@@ -1,6 +1,6 @@
 # Stratum glossary
 
-The shared vocabulary for stratum's fleet state. Work in flight, not yet shipped: **Run record**, **Diff**, **Baseline record**, **Behind**, **No baseline**.
+The shared vocabulary for stratum's fleet state. Work in flight, not yet shipped: **Run record**, **Diff**, **Baseline record**, **Behind**, **No baseline**. **Observed** names the vocabulary stratum does not report yet, though the probes behind it run today.
 
 ## Fleet state
 
@@ -15,6 +15,7 @@ The shared vocabulary for stratum's fleet state. Work in flight, not yet shipped
 | **Apply** | Carrying out a **Plan** on **Machines** in order, stopping at the first failure | Deploy, install, run |
 | **Lockfile** | The per-**Machine** record of the **Components** last successfully applied, with each component record carrying a hash of its merged configuration | State file, cache, manifest |
 | **Snapshot** | An origin-scoped capture of a prepared machine's state, used when a machine is created from it. There is no restore | Backup, restore point, rollback point, image |
+| **Observed** | What stratum knows about a **Machine** from direct contact, as opposed to what the config says or what was last applied. One of four: not probed, observed, unreachable, probe failed | Health, liveness, availability, live state |
 | **Drift** | The config and the **Current record** disagree. A component the config names that was never applied is not drift: `status` reports it as unapplied | Live drift, change, mismatch, config drift |
 | **Live drift** | A **Component** whose **Probe** no longer passes; live checks cover only components with a probe and **Machines** with an **Origin** | Drift, mismatch, failure, reality drift |
 
