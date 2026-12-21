@@ -416,9 +416,11 @@ What the CLI guarantees:
   remote status; stratum does not reinterpret it, so an adapter failure and
   a remote command that exited 1 or 2 look the same to the caller. The
   adapter's line is what tells them apart.
-- Each word is quoted twice, once per shell: the caller quotes for their
-  own shell as usual, and stratum quotes every word again for the remote
-  shell, so a word with a space or a semicolon in it stays one word.
+- Each word is quoted twice, once per shell. The caller's own shell splits
+  the command line first, so an unquoted space or semicolon is already gone
+  by the time stratum sees it: quote for your own shell as usual. Stratum
+  then quotes every word it received again for the remote shell, so a word
+  with a space or a semicolon in it stays one word there.
 - The loader environment (`LD_*`, `GLIBC_TUNABLES`) is stripped before the
   origin adapter is spawned, because the loader acts before any script
   could clear them. A command that needs one sets it itself (`env
