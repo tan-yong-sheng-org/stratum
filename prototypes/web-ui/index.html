@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stratum - read-only surface prototype</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body data-variant="board" data-screen="fleet">
+
+<div class="banner">
+  <span class="banner-flag">PROTOTYPE</span>
+  <span class="banner-text">Throwaway mockup of stratum's read-only local surface. Mocked data, no backend, nothing here is wired to the Go code.</span>
+  <span class="banner-meta">Implements decisions from issues 123, 124, 126, 132</span>
+</div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="wordmark">stratum</span>
+    <span class="brand-sub">surface</span>
+  </div>
+
+  <nav class="screens" id="screens" aria-label="Views"></nav>
+
+  <div class="top-right">
+    <div class="summary" id="summary"></div>
+    <button type="button" class="toggle" id="liveToggle"></button>
+    <div class="token" id="token" title="Local token from the 127.0.0.1 listener"></div>
+  </div>
+</header>
+
+<main class="main" id="main"></main>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Machine detail"></aside>
+
+<div class="dock">
+  <section class="panel panel-inspector" id="inspectorPanel"></section>
+  <section class="panel panel-contract" id="contractPanel"></section>
+</div>
+
+<nav class="variantbar" id="variantbar" aria-label="Prototype variants"></nav>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
