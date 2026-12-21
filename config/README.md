@@ -260,7 +260,7 @@ fails (not installed or unhealthy - run `apply` first).
 - `$1` = verb, remaining args verb-specific
 - `STRATUM_ORIGIN_<KEY>` env = instance settings, with the machine's
   `origin_settings` merged over them
-- Credentials via the vendor CLI's own env vars (e.g. `INSTABOX_API_KEY`)
+- Credentials via the vendor's own env vars (e.g. `INSTABOX_API_KEY`)
 - stdout = result, stderr = diagnostics, exit 0 = ok
 - `exists` returns **2** when the API failed, distinct from 1 (absent) -
   the kit must never create a duplicate because a network blinked.
