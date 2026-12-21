@@ -29,7 +29,7 @@ func TestAuthTemplateMatchesThePluginDeclarations(t *testing.T) {
 		t.Fatalf("parse config/auth.example.json: %v", err)
 	}
 
-	for _, name := range sortedOriginNames(tmpl.Origins) {
+	for _, name := range sortedNames(tmpl.Origins) {
 		creds := tmpl.Origins[name]
 		inst, ok := doc.Config.Origins[name]
 		if !ok {
@@ -46,7 +46,7 @@ func TestAuthTemplateMatchesThePluginDeclarations(t *testing.T) {
 			declared = plugin.Auth.Keys
 		}
 		read := setOf(declared)
-		for _, key := range sortedCredentialNames(creds) {
+		for _, key := range sortedNames(creds) {
 			if !read[key] {
 				t.Errorf("config/auth.example.json: origins.%s.%s is not a credential the %s plugin reads (it reads %v)", name, key, inst.Type, declared)
 			}
@@ -55,6 +55,19 @@ func TestAuthTemplateMatchesThePluginDeclarations(t *testing.T) {
 			if _, ok := creds[key]; !ok {
 				t.Errorf("config/auth.example.json: origins.%s has no %s, which the %s plugin reads", name, key, inst.Type)
 			}
+		}
+	}
+
+	// A credentialed origin the template omits entirely is the same drift
+	// as a missing field inside a block that does exist.
+	for _, name := range sortedNames(doc.Config.Origins) {
+		inst := doc.Config.Origins[name]
+		plugin := doc.Origins[inst.Type]
+		if plugin == nil || plugin.Auth == nil || len(plugin.Auth.Keys) == 0 {
+			continue
+		}
+		if _, ok := tmpl.Origins[name]; !ok {
+			t.Errorf("config/auth.example.json has no origins.%s, but the %s plugin reads %v", name, inst.Type, plugin.Auth.Keys)
 		}
 	}
 }
@@ -70,7 +83,7 @@ func TestAuthTemplateMatchesThePluginDeclarations(t *testing.T) {
 func TestAuthKeysDoNotReuseInstanceFields(t *testing.T) {
 	doc := loadRepoConfig(t, repoRoot(t))
 	reserved := originFieldNames()
-	for _, name := range sortedPluginNames(doc.Origins) {
+	for _, name := range sortedNames(doc.Origins) {
 		plugin := doc.Origins[name]
 		if plugin == nil || plugin.Auth == nil {
 			continue
@@ -115,30 +128,8 @@ func originFieldNames() map[string]bool {
 	return out
 }
 
-// sortedOriginNames returns the origin instance names of the template in a
-// stable order.
-func sortedOriginNames(m map[string]map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// sortedCredentialNames returns the credential names of one template
-// instance in a stable order.
-func sortedCredentialNames(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// sortedPluginNames returns the plugin names in a stable order.
-func sortedPluginNames(m map[string]*config.OriginPlugin) []string {
+// sortedNames returns the map keys in a stable order.
+func sortedNames[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
