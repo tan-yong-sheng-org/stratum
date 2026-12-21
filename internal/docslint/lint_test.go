@@ -351,3 +351,112 @@ func TestResolveKey(t *testing.T) {
 		})
 	}
 }
+
+// TestReadmeNamesEveryVerb checks the README's verb list against the
+// verbs the CLI dispatches.
+//
+// The README is the first thing a reader sees, and a verb it leaves out
+// is a verb nobody tries. The list is read from the dispatch switch
+// rather than a list of its own, so it cannot fall behind the code.
+func TestReadmeNamesEveryVerb(t *testing.T) {
+	readme := readRepoFile(t, "README.md")
+	block := fencedBlock(t, readme, "## Verbs")
+	for _, verb := range dispatchedVerbs(t, "cmd/stratum/main.go") {
+		if !mentionsVerb(block, verb) {
+			t.Errorf("the README's verb list does not name %q, which the CLI dispatches", verb)
+		}
+	}
+}
+
+// dispatchedVerbs returns the command words the CLI dispatches on.
+func dispatchedVerbs(t *testing.T, rel string) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(repoRoot(t), rel), nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", rel, err)
+	}
+	fn := findFunc(f, "run")
+	if fn == nil {
+		t.Fatalf("%s has no function run", rel)
+	}
+	var out []string
+	ast.Inspect(fn, func(n ast.Node) bool {
+		sw, ok := n.(*ast.SwitchStmt)
+		if !ok {
+			return true
+		}
+		for _, stmt := range sw.Body.List {
+			cc, ok := stmt.(*ast.CaseClause)
+			if !ok {
+				continue
+			}
+			for _, expr := range cc.List {
+				lit, ok := expr.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					continue
+				}
+				out = append(out, s)
+			}
+		}
+		return true
+	})
+	if len(out) == 0 {
+		t.Fatal("the dispatch walk found no verb; the check would pass on nothing")
+	}
+	return out
+}
+
+// fencedBlock returns the code block under the given heading.
+func fencedBlock(t *testing.T, text, heading string) string {
+	t.Helper()
+	lines := strings.Split(text, "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == heading {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("the document has no %q heading", heading)
+	}
+	var body []string
+	inside := false
+	for _, line := range lines[start:] {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			if inside {
+				break
+			}
+			inside = true
+			continue
+		}
+		if inside {
+			body = append(body, line)
+		}
+	}
+	if len(body) == 0 {
+		t.Fatalf("the %q heading has no code block", heading)
+	}
+	return strings.Join(body, "\n")
+}
+
+// mentionsVerb reports whether the text names the verb as a word.
+func mentionsVerb(text, verb string) bool {
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool {
+		switch r {
+		case '|', ',', '`', ' ', '\t', '\n':
+			return true
+		}
+		return false
+	}) {
+		if word == verb {
+			return true
+		}
+	}
+	return false
+}

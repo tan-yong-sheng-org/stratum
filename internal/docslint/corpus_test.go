@@ -47,6 +47,25 @@ func TestDocsDoNotStateTestCounts(t *testing.T) {
 	}
 }
 
+// runResultRe matches a claim that the code was run.
+var runResultRe = regexp.MustCompile(`(?i)\b(live[- ]tested|verified end to end|run end to end|ran end to end)\b`)
+
+// TestReadmeStatesNoRunResult checks that the README does not claim that
+// the code was run.
+//
+// The README states the shape of the tool. A claim about one run goes
+// stale the moment the code moves, and a reader cannot check it from
+// the repository. A run result belongs to the design doc that records
+// it, with the day it was measured.
+func TestReadmeStatesNoRunResult(t *testing.T) {
+	readme := readRepoFile(t, "README.md")
+	for _, line := range strings.Split(readme, "\n") {
+		if m := runResultRe.FindString(line); m != "" {
+			t.Errorf("the README states %q; a run result is true only on the day it was run", m)
+		}
+	}
+}
+
 // markdownFiles returns the markdown files under a directory of the
 // repository, as paths relative to the repository root.
 func markdownFiles(t *testing.T, rel string) []string {

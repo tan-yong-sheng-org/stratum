@@ -2,9 +2,7 @@
 
 Manage a fleet of coding-agent hosts from one configuration.
 
-`stratum` describes what should be on each machine and makes it so. It
-replaces a bash kit (`remote-agent-bootstrap`) that did the same thing in
-shell; this is the Go rewrite of it.
+`stratum` describes what should be on each machine and makes it so.
 
 ## The shape
 
@@ -16,12 +14,9 @@ Three plugin axes, named for **where the code runs**:
 | Components | `config/components/` | What is on the target host? |
 | Clients | `config/clients/` | What on my laptop points at a host? |
 
-A fourth, data-only axis sits beside them: **stacks** (`config/stacks/`).
-A stack is a named preset that contributes machines, and the components,
-clients and settings they carry. It is switched on by `[stacks] enabled` in
-`config.toml` and expands into ordinary machine declarations at load time,
-so nothing downstream changes. See
-[docs/design/stacks.md](docs/design/stacks.md).
+A fourth, data-only axis sits beside them: **stacks** (`config/stacks/`), a
+named preset that expands into ordinary machine declarations at load time.
+See [stacks.md](docs/design/stacks.md).
 
 Five component kinds, discriminated by `kind` in `component.toml`:
 
@@ -36,49 +31,40 @@ Five component kinds, discriminated by `kind` in `component.toml`:
 ## Verbs
 
 ```
-stratum config validate [dir]      check the config directory
-stratum config show [dir]          print the resolved fleet
-stratum plan [dir] [--host NAME]   print the ordered deploy steps
-stratum apply [dir] [--host NAME]  execute the deploy steps
-stratum delete [dir] --host NAME   delete a remote machine
-stratum graph [dir] [--host NAME]  print the ordered component graph
-stratum status [dir] [--host NAME] [--live] fleet status and what to run next
-stratum inventory [dir]            declared machines against the provider account
-stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
-stratum start [dir] --host NAME | --all   power on existing machines
-stratum stop [dir] --host NAME | --all    power off machines (asks first)
+stratum config validate|show           check the config, print the fleet
+stratum kit status|sync                compare the kit with its source, copy its plugins
+stratum plugin list|eject|diff|reset   work on the ejected (user-owned) plugins
+stratum plan|apply|update              plan, execute or upgrade the deploy steps
+stratum delete                         delete a remote machine
+stratum graph|status|inventory|doctor  report on the fleet
+stratum start|stop                     power machines on and off
+stratum snapshot save|list             capture and list machine snapshots
+stratum version                        print the version
 ```
 
-Read-only verbs share `--json` (the report as data) and `-q` (summary only).
-`status` adds `--live` to probe each machine over its origin and `--wide`
-for the extra columns of the machine table; `plan` accepts neither;
-`inventory` adds `--orphans` to list only provider machines `config.toml`
-does not declare.
+`stratum help` prints the full syntax.
+
+The reporting verbs - `plan`, `graph`, `status`, `inventory`, `doctor` - take
+`--json` (the report as data) and `-q` (summary only). `status` adds `--live`
+to probe each machine over its origin; `graph`, `status`, `inventory` and
+`doctor` add `--wide`; `inventory` adds `--orphans`.
 
 ## Where the config lives
 
-`config.toml` says which machines exist and what is on them. Secret
-**values** live in `auth.json` (or another source); `config.toml` only
-says where each value comes from.
+`config.toml` says which machines exist and what is on them. Secret **values**
+live in `auth.json` (or another source); `config.toml` only says where each
+value comes from.
 
-The kit reads `~/.config/stratum/` by default, or the directory you pass.
+The config directory is the positional `[dir]`, then `$STRATUM_CONFIG_DIR`,
+then `$XDG_CONFIG_HOME/stratum`, then `~/.config/stratum`.
 
 ## Design record
 
-- [docs/design/open-questions.md](docs/design/open-questions.md) - questions
-  raised and not yet answered
-- [docs/design/cli-surface.md](docs/design/cli-surface.md) - why the CLI looks
-  the way it does
-- [docs/design/accounts-and-origins.md](docs/design/accounts-and-origins.md) -
-  how a machine resolves to its origin
-- [docs/design/stacks.md](docs/design/stacks.md) - stacks: provenance and
-  expansion built; declarative recipes and `uninstall --stack` not built
-- [docs/design/runtime-secrets.md](docs/design/runtime-secrets.md) - fetching
-  secrets at run time, proposed not built
-
-## Verified
-
-The core paths were run end to end against a real host (an Instabox
-sandbox): deploy, verify, uninstall, verify gone, delete, restore. The
-purge path, the MCP bridge tick and the Instabox push retry were each
-live-tested on the same host.
+- [open-questions.md](docs/design/open-questions.md) - questions raised and not
+  yet answered
+- [cli-surface.md](docs/design/cli-surface.md) - why the CLI looks the way it
+  does
+- [accounts-and-origins.md](docs/design/accounts-and-origins.md) - how a
+  machine resolves to its origin
+- [runtime-secrets.md](docs/design/runtime-secrets.md) - fetching secrets at run
+  time, proposed not built
