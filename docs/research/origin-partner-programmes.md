@@ -355,7 +355,7 @@ All checked 2026-12-21.
 | URL | Result |
 | --- | --- |
 | https://instabox.sh/blog/ambassador-program.md | 200, text/markdown, 3111 bytes, the full programme post |
-| https://instabox.sh/blog/ambassador-program | 200, a 6268-byte single-page-app shell with no readable body; the markdown twin above was used instead |
+| https://instabox.sh/blog/ambassador-program | 200, 6268 bytes, the body IS readable (the markdown twin rendered server-side); the markdown twin above was used as the quoted source |
 | https://partners.dub.co/instabox | 200, client-rendered; the programme text was recovered from the embedded payload, including a 25% commission on a sale event with a 12 month maximum duration |
 | https://partners.dub.co/instabox/apply | 200, client-rendered, the form fields and the FAQ answers were not readable |
 | https://partners.dub.co/messages/instabox | The link the blog points at for approval messages |
