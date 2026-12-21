@@ -232,7 +232,7 @@ Every run starts from a fresh fixture. Nothing carries over.
 
 ## What this skill does not cover
 
-Real hosts (`instabox`, `ssh`, `altare`), the components that install
+Real hosts (`instabox`, `ssh`), the components that install
 real software, the client axis (`t3`, `herdr-app`), and `stratum delete`.
 Those need credentials, a provider account or a prompt, so they are not
 part of the local pass. Drive them by hand when a change touches them,

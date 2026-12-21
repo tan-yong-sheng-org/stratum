@@ -175,7 +175,7 @@ Clients shipped in this drop (`clients/<name>/`):
 
    Secrets reach install.sh as staged files under `$STRATUM_SECRETS_DIR`, at
    the path the binding names, mode 0600, never in argv or logs. Where a
-   provider has a `secrets` capability (instabox does, altare does not),
+   provider has a `secrets` capability (instabox does, the others do not),
    the kit prefers provider-side delivery so the value never touches
    the machine's disk.
 
@@ -433,5 +433,3 @@ key lives in.
 - `instabox provider rm` is unverified: it appears in a comment in the
   old kit's `scripts/provider.sh`, but the CLI's own help was not
   confirmed against it.
-- `altare` has no recursive file copy and no provider-side secrets, so
-  the kit falls back to `exec` + `tar` for file transfer there.

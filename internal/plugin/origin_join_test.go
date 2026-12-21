@@ -196,72 +196,42 @@ printf '200'
 	}
 }
 
-// The altare origin reaches machines through `altr ssh <name> <command>`,
-// so it has the same two obligations as the ssh origin: a @program@ argv
-// is sent verbatim as one argument, and any other argv is joined into one
-// POSIX-quoted command instead of being handed to the remote shell word by
-// word.
-func TestAltareExecSendsProgramVerbatimAndJoinsQuoted(t *testing.T) {
+// The ssh origin joins a plain argv into one POSIX-quoted command, so the
+// remote shell re-parses it into the same argv, and it refuses a
+// @program@ marker that carries more than one program argument.
+func TestSshExecJoinsPlainArgvAndRejectsExtraProgramArgs(t *testing.T) {
 	dir := t.TempDir()
-	capture := filepath.Join(dir, "args.txt")
-	// The fake altr records every argument it receives, NUL-separated so
-	// a program containing newlines stays one argument.
+	capture := filepath.Join(dir, "cmd.txt")
+	// The fake ssh records the remote command string it was handed: the
+	// last argument of the ssh invocation.
 	shim := `#!/usr/bin/env bash
-printf '%s\0' "$@" > "$ALTR_CAPTURE"
+printf '%s' "${@: -1}" > "$SSH_CAPTURE"
 `
-	if err := os.WriteFile(filepath.Join(dir, "altr"), []byte(shim), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := originScript(t, "altare", "origin.sh")
+	script := originScript(t, "ssh", "origin.sh")
 
 	run := func(argv ...string) ([]byte, error) {
 		cmd := exec.Command("bash", append([]string{script}, argv...)...)
 		cmd.Env = append(os.Environ(),
 			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"ALTR_CAPTURE="+capture,
-			// Pin the cli and clear a host team so the recorded argv is
-			// exactly ssh <name> <command> regardless of the host shell.
-			"STRATUM_ORIGIN_CLI=altr",
-			"STRATUM_ORIGIN_TEAM=",
+			"STRATUM_MACHINE_ADDRESS=box",
+			"SSH_CAPTURE="+capture,
 		)
 		return cmd.CombinedOutput()
 	}
 
-	t.Run("program verbatim", func(t *testing.T) {
-		argv := append([]string{"exec", "box", "--"}, joinProbeArgv("altare")...)
-		if out, err := run(argv...); err != nil {
-			t.Fatalf("altare origin exec failed: %v\n%s", err, out)
-		}
-		b, err := os.ReadFile(capture)
-		if err != nil {
-			t.Fatalf("fake altr captured nothing: %v", err)
-		}
-		lines := strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
-		if len(lines) != 3 || lines[0] != "ssh" || lines[1] != "box" {
-			t.Fatalf("altr argv = %q, want ssh box <program>", lines)
-		}
-		if got := lines[2]; got != joinProbeArgv("altare")[1] {
-			t.Fatalf("program not sent verbatim:\ngot  %q\nwant %q", got, joinProbeArgv("altare")[1])
-		}
-		if got := runThroughSh(t, lines[2]); got != joinProbeWant {
-			t.Fatalf("program did not survive the join:\ngot  %q\nwant %q", got, joinProbeWant)
-		}
-	})
-
 	t.Run("plain argv joined", func(t *testing.T) {
 		out, err := run("exec", "box", "--", "echo", "a b", "it's")
 		if err != nil {
-			t.Fatalf("altare origin exec failed: %v\n%s", err, out)
+			t.Fatalf("ssh origin exec failed: %v\n%s", err, out)
 		}
 		b, err := os.ReadFile(capture)
 		if err != nil {
-			t.Fatalf("fake altr captured nothing: %v", err)
+			t.Fatalf("fake ssh captured nothing: %v", err)
 		}
-		lines := strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
-		if len(lines) != 3 {
-			t.Fatalf("altr argv = %q, want ssh box <joined command>", lines)
-		}
-		if got := runThroughSh(t, lines[2]); got != "a b it's\n" {
+		if got := runThroughSh(t, string(b)); got != "a b it's\n" {
 			t.Fatalf("plain argv did not survive the join: got %q", got)
 		}
 	})
