@@ -47,7 +47,7 @@ printf '%s\n' "$@" > "$SCP_CAPTURE"
 			script := originScript(t, "ssh", "origin.sh")
 
 			cmd := exec.Command("bash", append([]string{script}, tc.argv...)...)
-			cmd.Env = append(os.Environ(),
+			cmd.Env = append(startupFreeEnv(os.Environ()),
 				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"STRATUM_MACHINE_ADDRESS=user@host",
 				"SCP_CAPTURE="+capture,
@@ -78,4 +78,22 @@ printf '%s\n' "$@" > "$SCP_CAPTURE"
 			}
 		})
 	}
+}
+
+// startupFreeEnv drops the variables that make a shell run a startup file
+// of its own. BASH_ENV is sourced by bash before the first instruction of
+// the script it was asked to run, and ENV by the POSIX shells, so a
+// variable left in the environment of a test would decide what the origin
+// script does and the test would be measuring the caller's shell instead
+// of the origin. The kit strips the same two for the same reason.
+func startupFreeEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		switch {
+		case strings.HasPrefix(kv, "BASH_ENV="), strings.HasPrefix(kv, "ENV="):
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }

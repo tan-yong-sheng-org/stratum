@@ -9,31 +9,75 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/mcp"
 )
 
+// mcpArgs is one parsed `stratum mcp` invocation.
+type mcpArgs struct {
+	Dir  string
+	Host string
+}
+
+// parseMCPArgs reads the config directory and the machine name out of the
+// arguments.
+//
+// A machine name that is empty or that looks like a flag is refused, so
+// "--host --cwd" cannot swallow a flag as a machine name and "--host="
+// cannot quietly mean the whole fleet.
+func parseMCPArgs(args []string) (mcpArgs, error) {
+	var a mcpArgs
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--host":
+			if i+1 >= len(args) {
+				return a, fmt.Errorf("--host needs a machine name")
+			}
+			v := args[i+1]
+			if v == "" || strings.HasPrefix(v, "-") {
+				return a, fmt.Errorf("--host needs a machine name")
+			}
+			a.Host = v
+			i++
+		case strings.HasPrefix(args[i], "--host="):
+			v := strings.TrimPrefix(args[i], "--host=")
+			if v == "" || strings.HasPrefix(v, "-") {
+				return a, fmt.Errorf("--host needs a machine name")
+			}
+			a.Host = v
+		case strings.HasPrefix(args[i], "-"):
+			return a, fmt.Errorf("unexpected argument %q", args[i])
+		default:
+			if a.Dir != "" {
+				return a, fmt.Errorf("unexpected argument %q", args[i])
+			}
+			a.Dir = args[i]
+		}
+	}
+	return a, nil
+}
+
+// checkMCPHost refuses a machine name that the config does not hold.
+//
+// A host that names nothing would serve an empty scope that quietly
+// answers "no machine" to every tool call.
+func checkMCPHost(doc *config.Doc, host string) error {
+	if host == "" {
+		return nil
+	}
+	if _, ok := doc.Config.Machines[host]; !ok {
+		return fmt.Errorf("no machine named %q in %s", host, doc.Dir)
+	}
+	return nil
+}
+
 // runMCP serves the machine tools to an MCP client over stdio.
 //
 // stdout is the JSON-RPC channel and carries nothing else. Every
 // diagnostic, including the problems in a config that cannot be served,
 // goes to stderr.
 func runMCP(args []string) error {
-	dirArg := ""
-	host := ""
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--host" && i+1 < len(args):
-			host = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--host="):
-			host = strings.TrimPrefix(args[i], "--host=")
-		case strings.HasPrefix(args[i], "-"):
-			return fmt.Errorf("unexpected argument %q", args[i])
-		default:
-			if dirArg != "" {
-				return fmt.Errorf("unexpected argument %q", args[i])
-			}
-			dirArg = args[i]
-		}
+	a, err := parseMCPArgs(args)
+	if err != nil {
+		return err
 	}
-	dir := config.Dir(dirArg)
+	dir := config.Dir(a.Dir)
 	if problems := config.Validate(dir); len(problems) > 0 {
 		for _, p := range problems {
 			fmt.Fprintln(os.Stderr, p.String())
@@ -44,5 +88,10 @@ func runMCP(args []string) error {
 	if err != nil {
 		return err
 	}
-	return mcp.Serve(os.Stdin, os.Stdout, doc, mcp.Options{Host: host})
+	// A host that names no machine would otherwise serve an empty scope
+	// that quietly answers "no machine" to every tool call.
+	if err := checkMCPHost(doc, a.Host); err != nil {
+		return err
+	}
+	return mcp.Serve(os.Stdin, os.Stdout, doc, mcp.Options{Host: a.Host})
 }

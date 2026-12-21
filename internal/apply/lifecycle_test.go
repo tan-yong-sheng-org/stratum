@@ -2,6 +2,7 @@ package apply
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,8 +246,28 @@ func TestStopValidatesEveryMachineBeforeStopping(t *testing.T) {
 func TestLifecycleWritesToTheGivenWriter(t *testing.T) {
 	d, _ := lifeFixture(t, true)
 	var buf bytes.Buffer
-	if err := Start(d, LifecycleOptions{All: true, Writer: &buf}); err != nil {
+	// os.Stdout is swapped for a pipe so the test can see what would have
+	// gone to it: the writer the caller chose must be the only place the
+	// progress lines land.
+	r, w, err := os.Pipe()
+	if err != nil {
 		t.Fatal(err)
+	}
+	saved := os.Stdout
+	os.Stdout = w
+	startErr := Start(d, LifecycleOptions{All: true, Writer: &buf})
+	os.Stdout = saved
+	w.Close()
+	leaked, readErr := io.ReadAll(r)
+	r.Close()
+	if startErr != nil {
+		t.Fatal(startErr)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(leaked) != 0 {
+		t.Fatalf("stdout received %q, want it empty", leaked)
 	}
 	out := buf.String()
 	for _, want := range []string{

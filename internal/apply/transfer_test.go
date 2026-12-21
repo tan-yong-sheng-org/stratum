@@ -282,3 +282,100 @@ func TestPortURLRefusesWhatItCannotDo(t *testing.T) {
 		}
 	})
 }
+
+// writeTransferOriginScript replaces the fake origin's script with the given
+// body, so a test can drive an origin that writes to stderr or that fails.
+func writeTransferOriginScript(t *testing.T, d *config.Doc, body string) {
+	t.Helper()
+	script := filepath.Join(d.Dir, "origins", "fake", "origin.sh")
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPortURLReadsTheURLFromStdout proves the URL comes from the origin's
+// stdout alone: a diagnostic on stderr cannot become the URL.
+func TestPortURLReadsTheURLFromStdout(t *testing.T) {
+	d, _ := transferDoc(t, "url")
+	writeTransferOriginScript(t, d, `#!/usr/bin/env bash
+case "$1" in
+  url)
+    printf 'the tunnel is warming up\n' >&2
+    printf 'https://8080.test\n'
+    exit 0
+    ;;
+esac
+exit 0
+`)
+
+	url, err := PortURL(d, "box", "8080")
+	if err != nil {
+		t.Fatalf("port url: %v", err)
+	}
+	if url != "https://8080.test" {
+		t.Fatalf("url: got %q, want %q", url, "https://8080.test")
+	}
+}
+
+// TestPortURLReportsTheOriginFailure proves a failing origin says why: the
+// message on stderr reaches the caller, with the exit code beside it.
+func TestPortURLReportsTheOriginFailure(t *testing.T) {
+	d, _ := transferDoc(t, "url")
+	writeTransferOriginScript(t, d, `#!/usr/bin/env bash
+case "$1" in
+  url)
+    printf 'port 8080 is not published\n' >&2
+    exit 3
+    ;;
+esac
+exit 0
+`)
+
+	url, err := PortURL(d, "box", "8080")
+	if err == nil {
+		t.Fatalf("port url: got %q, want an error", url)
+	}
+	if !strings.Contains(err.Error(), "port 8080 is not published") {
+		t.Fatalf("error %q, want it to carry the origin's message", err)
+	}
+	if !strings.Contains(err.Error(), "exited 3") {
+		t.Fatalf("error %q, want it to carry the exit code", err)
+	}
+}
+
+// TestPullKeepsTheOriginDiagnosticsBounded proves a chatty origin cannot
+// make the failure message grow without limit. The diagnostics are kept,
+// because they are how the operator learns why the transfer failed, but
+// they are capped and the cut is marked.
+func TestPullKeepsTheOriginDiagnosticsBounded(t *testing.T) {
+	d, _ := transferDoc(t, "pull")
+	writeTransferOriginScript(t, d, `#!/usr/bin/env bash
+case "$1" in
+  pull)
+    i=0
+    while [ "$i" -lt 4000 ]; do
+      printf 'a diagnostic line long enough to matter %s\n' "$i" >&2
+      i=$((i + 1))
+    done
+    exit 1
+    ;;
+esac
+exit 0
+`)
+
+	err := Pull(d, TransferOptions{
+		Host:   "box",
+		Remote: "/remote/payload",
+		Local:  filepath.Join(t.TempDir(), "payload"),
+	})
+	if err == nil {
+		t.Fatal("pull: no error, want the origin failure")
+	}
+	msg := err.Error()
+	if len(msg) > 2*execOutputCap {
+		t.Fatalf("the failure message is %d bytes, want it bounded by the origin cap", len(msg))
+	}
+	if !strings.Contains(msg, "output truncated") {
+		t.Fatalf("the failure message has no truncation marker: %q", msg[:min(200, len(msg))])
+	}
+}

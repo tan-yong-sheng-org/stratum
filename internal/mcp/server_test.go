@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
@@ -457,5 +458,86 @@ func TestServeStartsTheMachinesInScope(t *testing.T) {
 	}
 	if text := toolText(t, replies[0]); !strings.Contains(text, "[ok] box: start") {
 		t.Errorf("the answer has no progress line: %q", text)
+	}
+}
+
+func TestServeRefusesAMessageWithoutTheJSONRPCMember(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "exec"}})
+
+	replies := serve(t, doc, Options{},
+		`{"id":1,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	if len(replies) != 2 {
+		t.Fatalf("replies = %d, want 2", len(replies))
+	}
+	if got := rpcErrorCode(t, replies[0]); got != codeInvalidRequest {
+		t.Fatalf("the error code = %d, want %d", got, codeInvalidRequest)
+	}
+	if _, ok := replies[1]["result"]; !ok {
+		t.Fatalf("the server stopped serving after the bad message: %v", replies[1])
+	}
+}
+
+func TestServeRefusesANullMethod(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "exec"}})
+
+	replies := serve(t, doc, Options{},
+		`{"jsonrpc":"2.0","id":1,"method":null}`)
+	if len(replies) != 1 {
+		t.Fatalf("replies = %d, want 1", len(replies))
+	}
+	if got := rpcErrorCode(t, replies[0]); got != codeInvalidRequest {
+		t.Fatalf("the error code = %d, want %d", got, codeInvalidRequest)
+	}
+}
+
+func TestServeStartsOnlyTheScopedMachine(t *testing.T) {
+	doc := fakeDoc(t,
+		fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "start", "stop"}},
+		fakeMachine{name: "tower", typ: "alpha", verbs: []string{"exists", "start", "stop"}})
+
+	replies := serve(t, doc, Options{Host: "box"},
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_machine","arguments":{}}}`)
+	if len(replies) != 1 {
+		t.Fatalf("replies = %d, want 1", len(replies))
+	}
+	if isError(t, replies[0]) {
+		t.Fatalf("the start failed: %s", toolText(t, replies[0]))
+	}
+	text := toolText(t, replies[0])
+	if !strings.Contains(text, "box") {
+		t.Errorf("the answer does not name the scoped machine: %q", text)
+	}
+	if strings.Contains(text, "tower") {
+		t.Errorf("the answer names a machine outside the scope: %q", text)
+	}
+}
+
+func TestArgTimeoutFloorsBelowOneSecond(t *testing.T) {
+	d, note, rerr := argTimeout(map[string]json.RawMessage{
+		"timeout_seconds": json.RawMessage("0.5"),
+	})
+	if rerr != nil {
+		t.Fatalf("argTimeout(0.5): %v", rerr)
+	}
+	if d != time.Second {
+		t.Fatalf("the timeout = %s, want it floored at one second", d)
+	}
+	if note != "" {
+		t.Errorf("the note = %q, want it empty", note)
+	}
+}
+
+func TestArgTimeoutRefusesANonPositiveTimeout(t *testing.T) {
+	for _, raw := range []string{"0", "-1"} {
+		_, _, rerr := argTimeout(map[string]json.RawMessage{
+			"timeout_seconds": json.RawMessage(raw),
+		})
+		if rerr == nil {
+			t.Fatalf("argTimeout(%s) = no error, want a refusal", raw)
+		}
+		if rerr.Code != codeInvalidParams {
+			t.Fatalf("argTimeout(%s) code = %d, want %d", raw, rerr.Code, codeInvalidParams)
+		}
 	}
 }

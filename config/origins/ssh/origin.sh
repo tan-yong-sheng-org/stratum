@@ -8,9 +8,10 @@
 #
 # Contract: identical to origins/instabox/origin.sh.
 #
-# The target comes from STRATUM_MACHINE_ADDRESS (set by the kit from
-# [machines.<name>] address = "user@host[:port]"), falling back to $1
-# for standalone use.
+# The target is the machine name the kit passes as the first argument
+# (origin.sh <verb> <machine> ...), so SSH resolves it the way the
+# operator's ssh config resolves any other host. STRATUM_MACHINE_ADDRESS
+# overrides it, for a run of this script on its own.
 
 set -euo pipefail
 
@@ -34,7 +35,7 @@ sh_quote() {
 
 verb="${1:-}"; shift || true
 target="${STRATUM_MACHINE_ADDRESS:-${1:-}}"
-[ -n "$target" ] || fail "no target: set [machines.<name>] address or pass one"
+[ -n "$target" ] || fail "no target: pass the machine name"
 
 # Split user@host[:port] the way ssh does. Port may also come from
 # STRATUM_ORIGIN_PORT / the provider settings.

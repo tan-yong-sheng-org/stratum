@@ -76,11 +76,12 @@ func writeStartupMarkerFile(t *testing.T, path, body string) {
 	}
 }
 
-// TestOriginEnvCarriesTheMachineAddress proves the machine's address
-// reaches the origin. An origin that reaches the machine directly (the
-// ssh one) has no other way to learn it: the address is in the machine
-// entry, not in the origin settings.
-func TestOriginEnvCarriesTheMachineAddress(t *testing.T) {
+// TestOriginEnvCarriesTheOriginSettings proves the origin's own
+// settings reach the origin script. The machine name is the target the
+// kit passes as the first argument; the machine address is not part of
+// the contract, because a machine that has an origin cannot have an
+// address.
+func TestOriginEnvCarriesTheOriginSettings(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -92,19 +93,7 @@ func TestOriginEnvCarriesTheMachineAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("originEnv: %v", err)
 	}
-	if got := env["STRATUM_MACHINE_ADDRESS"]; got != "user@host" {
-		t.Errorf("STRATUM_MACHINE_ADDRESS = %q, want %q", got, "user@host")
-	}
 	if got := env["STRATUM_ORIGIN_PORT"]; got != "2222" {
 		t.Errorf("STRATUM_ORIGIN_PORT = %q, want %q", got, "2222")
-	}
-
-	// A machine with no address has nothing to hand over.
-	env, err = originEnv(d, "work1", inst, config.Machine{})
-	if err != nil {
-		t.Fatalf("originEnv: %v", err)
-	}
-	if _, ok := env["STRATUM_MACHINE_ADDRESS"]; ok {
-		t.Error("STRATUM_MACHINE_ADDRESS was set for a machine with no address")
 	}
 }

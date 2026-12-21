@@ -500,5 +500,10 @@ in-memory config and a fake origin, and checks the handshake, the
 notification rule, the malformed-message path, the tool filter, the scope
 refusal, the exec round trip and the file round trip. The live check is
 the repo's own config: `stratum mcp config` answers the handshake and
-lists four of the seven tools, because the origins in that config declare
-`exec`, `pull` and `push` but not `url`, `start` or `stop`.
+lists four of the seven tools, `list_machines`, `exec_command`,
+`read_file` and `write_file`. The three that are missing need a verb the
+fleet does not have in common: `dev-box` and `build-runner` run on the
+instabox origin, which declares `url`, `start` and `stop`, but `laptop`
+runs on the local origin, which declares `exec`, `push` and `pull` and
+not those three. A tool is offered only when every machine in scope
+declares the verb, so the laptop is what drops them.

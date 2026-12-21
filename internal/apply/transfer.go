@@ -105,12 +105,25 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, code, err := runCapture(c.script, []string{"url", c.name, port}, c.env)
+	// The URL comes on stdout; a diagnostic on stderr must not be able to
+	// become the URL, so the two streams are kept apart. Each one is
+	// capped, the same cap Exec uses.
+	var stdout, stderr cappedBuffer
+	stdout.cap = execOutputCap
+	stderr.cap = execOutputCap
+	code, err := runCaptureSplitTo(c.script, []string{"url", c.name, port}, c.env, 0, &stdout, &stderr)
 	if err != nil {
 		return "", err
 	}
+	out := stdout.text()
 	if code != 0 {
-		msg := strings.TrimSpace(out)
+		// The reason a url verb failed is what the origin said about it,
+		// and it says it on stderr. Stdout is the fallback for an origin
+		// that reports the failure there instead.
+		msg := strings.TrimSpace(stderr.text())
+		if msg == "" {
+			msg = strings.TrimSpace(out)
+		}
 		if msg == "" {
 			return "", fmt.Errorf("origin url exited %d", code)
 		}

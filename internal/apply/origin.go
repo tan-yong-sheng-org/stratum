@@ -86,12 +86,6 @@ func originEnv(d *config.Doc, instance string, inst config.Origin, m config.Mach
 	for k, v := range config.MergeOriginSettings(inst, m.OriginSettings) {
 		env["STRATUM_ORIGIN_"+envKey(k)] = v
 	}
-	// The address of the machine lives in the machine entry, not in the
-	// origin settings: an origin that reaches the machine directly (the
-	// ssh one) has no other way to learn it.
-	if m.Address != "" {
-		env["STRATUM_MACHINE_ADDRESS"] = m.Address
-	}
 	return env, nil
 }
 

@@ -394,9 +394,14 @@ func (f *fleet) lifecycle(verb, host string) (string, bool, *rpcError) {
 	}
 	var buf bytes.Buffer
 	opts := apply.LifecycleOptions{Yes: true, Writer: &buf}
-	if host != "" {
+	switch {
+	case host != "":
 		opts.Host = host
-	} else {
+	case f.opts.Host != "":
+		// The server was scoped to one machine, so a call that names no
+		// machine acts on that machine, not on the whole fleet.
+		opts.Host = f.opts.Host
+	default:
 		opts.All = true
 	}
 	var err error
@@ -510,7 +515,14 @@ func argTimeout(args map[string]json.RawMessage) (time.Duration, string, *rpcErr
 	if n > maxTimeoutSeconds {
 		return maxTimeoutSeconds * time.Second, fmt.Sprintf("timeout clamped to %d seconds", maxTimeoutSeconds), nil
 	}
-	return time.Duration(n * float64(time.Second)), "", nil
+	d := time.Duration(n * float64(time.Second))
+	if d < time.Second {
+		// A timeout under a second would round down to nothing, and a
+		// zero timeout means no timeout: the command could hang the
+		// server for good.
+		d = time.Second
+	}
+	return d, "", nil
 }
 
 // writeStream writes one captured stream, ending it with a newline so the

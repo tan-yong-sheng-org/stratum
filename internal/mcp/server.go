@@ -190,6 +190,16 @@ func (s *server) handle(line []byte) error {
 	if err := json.Unmarshal(line, &fields); err != nil || fields == nil {
 		return s.writeError(nil, codeInvalidRequest, "the message must be a JSON object")
 	}
+	// JSON-RPC 2.0 requires the "jsonrpc" member with the value "2.0".
+	// A message without it is not a request this server can answer.
+	jsonrpcRaw, ok := fields["jsonrpc"]
+	if !ok {
+		return s.writeError(nil, codeInvalidRequest, `the message must carry "jsonrpc": "2.0"`)
+	}
+	var jsonrpc string
+	if err := json.Unmarshal(jsonrpcRaw, &jsonrpc); err != nil || jsonrpc != "2.0" {
+		return s.writeError(nil, codeInvalidRequest, `the message must carry "jsonrpc": "2.0"`)
+	}
 	id, hasID := fields["id"]
 	if hasID && !validID(id) {
 		return s.writeError(nil, codeInvalidRequest, "the id must be a string, a number or null")
@@ -200,6 +210,12 @@ func (s *server) handle(line []byte) error {
 			return nil
 		}
 		return s.writeError(id, codeInvalidRequest, "the message has no method")
+	}
+	if isJSONNull(methodRaw) {
+		if !hasID {
+			return nil
+		}
+		return s.writeError(id, codeInvalidRequest, "the method must be a string")
 	}
 	var method string
 	if err := json.Unmarshal(methodRaw, &method); err != nil {
@@ -235,6 +251,11 @@ func validID(raw json.RawMessage) bool {
 		return true
 	}
 	return false
+}
+
+// isJSONNull reports whether a raw JSON value is null.
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
 // dispatch runs one method and returns its result or a protocol error.
