@@ -30,6 +30,11 @@ case "$1" in
     cp "$3" "$4"
     exit $?
     ;;
+  url)
+    record "$@"
+    printf 'https://%s.test\n' "$3"
+    exit 0
+    ;;
 esac
 exit 0
 `
@@ -183,7 +188,7 @@ func TestReadFileReturnsTheContent(t *testing.T) {
 func TestReadFileRefusesAnOversizedFile(t *testing.T) {
 	d, _ := transferDoc(t, "push", "pull")
 	remote := filepath.Join(t.TempDir(), "payload")
-	big := make([]byte, maxReadFileBytes+1)
+	big := make([]byte, MaxReadFileBytes+1)
 	if err := os.WriteFile(remote, big, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +235,49 @@ func TestTransferRefusesWhatItCannotDo(t *testing.T) {
 		d, _ := transferDoc(t, "exec")
 		err := Push(d, TransferOptions{Host: "box", Remote: "/r", Local: "/l"})
 		if err == nil || !strings.Contains(err.Error(), `does not support the "push" verb`) {
+			t.Fatalf("error: got %v", err)
+		}
+	})
+}
+
+// TestPortURLAsksTheOrigin proves the URL comes from the origin's url verb
+// in the documented argv shape, and that the answer is the first line.
+func TestPortURLAsksTheOrigin(t *testing.T) {
+	d, log := transferDoc(t, "url")
+
+	url, err := PortURL(d, "box", "8080")
+	if err != nil {
+		t.Fatalf("port url: %v", err)
+	}
+	if url != "https://8080.test" {
+		t.Fatalf("url: got %q, want %q", url, "https://8080.test")
+	}
+
+	calls := readArgvLog(t, log)
+	if len(calls) != 1 {
+		t.Fatalf("want one origin call, got %d: %v", len(calls), calls)
+	}
+	want := []string{"url", "box", "8080"}
+	if strings.Join(calls[0], "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("origin argv: got %v, want %v", calls[0], want)
+	}
+}
+
+// TestPortURLRefusesWhatItCannotDo proves each refusal is its own error,
+// so a caller can say which one happened.
+func TestPortURLRefusesWhatItCannotDo(t *testing.T) {
+	t.Run("unknown machine", func(t *testing.T) {
+		d, _ := transferDoc(t, "url")
+		_, err := PortURL(d, "nope", "8080")
+		if err == nil || !strings.Contains(err.Error(), `no machine named "nope"`) {
+			t.Fatalf("error: got %v", err)
+		}
+	})
+
+	t.Run("origin without the verb", func(t *testing.T) {
+		d, _ := transferDoc(t, "exec")
+		_, err := PortURL(d, "box", "8080")
+		if err == nil || !strings.Contains(err.Error(), `does not support the "url" verb`) {
 			t.Fatalf("error: got %v", err)
 		}
 	})

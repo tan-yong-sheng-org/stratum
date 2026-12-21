@@ -16,10 +16,10 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-// maxReadFileBytes bounds the file ReadFile will bring back. A file past
+// MaxReadFileBytes bounds the file ReadFile will bring back. A file past
 // the limit is refused rather than truncated: half a file handed to a
 // caller as if it were whole is worse than no file.
-const maxReadFileBytes = 1 << 20
+const MaxReadFileBytes = 1 << 20
 
 // TransferOptions is one file transfer.
 type TransferOptions struct {
@@ -30,7 +30,7 @@ type TransferOptions struct {
 
 // Push copies a local file to a machine.
 func Push(d *config.Doc, opts TransferOptions) error {
-	c, err := transferCtx(d, opts.Host, "push")
+	c, err := machineCtx(d, opts.Host, "push")
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func Push(d *config.Doc, opts TransferOptions) error {
 
 // Pull copies a file from a machine to a local path.
 func Pull(d *config.Doc, opts TransferOptions) error {
-	c, err := transferCtx(d, opts.Host, "pull")
+	c, err := machineCtx(d, opts.Host, "pull")
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func WriteFile(d *config.Doc, host, remote string, content []byte) error {
 // ReadFile reads a file from a machine.
 //
 // The file lands in a temporary directory that is removed once the content
-// is in hand. A file over maxReadFileBytes is refused: the caller can ask
+// is in hand. A file over MaxReadFileBytes is refused: the caller can ask
 // for part of it with a command instead.
 func ReadFile(d *config.Doc, host, remote string) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "stratum-read-")
@@ -85,8 +85,8 @@ func ReadFile(d *config.Doc, host, remote string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read pulled file: %w", err)
 	}
-	if info.Size() > maxReadFileBytes {
-		return nil, fmt.Errorf("file %s is %d bytes, over the %d byte read limit", remote, info.Size(), maxReadFileBytes)
+	if info.Size() > MaxReadFileBytes {
+		return nil, fmt.Errorf("file %s is %d bytes, over the %d byte read limit", remote, info.Size(), MaxReadFileBytes)
 	}
 	content, err := os.ReadFile(local)
 	if err != nil {
@@ -95,17 +95,47 @@ func ReadFile(d *config.Doc, host, remote string) ([]byte, error) {
 	return content, nil
 }
 
-// transferCtx builds the remote context for a machine and checks that its
-// origin carries the verb the transfer needs. The checks mirror Exec: a
+// PortURL asks the origin for the public URL of one published port.
+//
+// The url verb belongs to the origins that can publish a port (instabox,
+// sandscale). The answer is the URL a client should reach; the origin
+// publishes the port as a side effect, so asking twice is harmless.
+func PortURL(d *config.Doc, host, port string) (string, error) {
+	c, err := machineCtx(d, host, "url")
+	if err != nil {
+		return "", err
+	}
+	out, code, err := runCapture(c.script, []string{"url", c.name, port}, c.env)
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		msg := strings.TrimSpace(out)
+		if msg == "" {
+			return "", fmt.Errorf("origin url exited %d", code)
+		}
+		return "", fmt.Errorf("origin url exited %d: %s", code, msg)
+	}
+	// The origin prints the URL on the first line; anything after it is
+	// noise the caller does not need.
+	url := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	if url == "" {
+		return "", fmt.Errorf("origin %s (%s) returned no url for port %s", c.name, c.originType, port)
+	}
+	return url, nil
+}
+
+// machineCtx builds the remote context for a machine and checks that its
+// origin carries the verb the caller needs. The checks mirror Exec: a
 // machine with no origin, an origin that is not loaded, and an origin
 // without the verb are each their own error, so the caller can say which.
-func transferCtx(d *config.Doc, host, verb string) (*ctx, error) {
+func machineCtx(d *config.Doc, host, verb string) (*ctx, error) {
 	m, ok := d.Config.Machines[host]
 	if !ok {
 		return nil, fmt.Errorf("no machine named %q", host)
 	}
 	if m.Origin == nil {
-		return nil, fmt.Errorf("machine %q has no origin; stratum cannot transfer files to or from it", host)
+		return nil, fmt.Errorf("machine %q has no origin; stratum cannot reach it", host)
 	}
 	// Config validation rejects a machine whose origin is not declared, so
 	// inst is always present for a validated document.
