@@ -20,12 +20,16 @@ import (
 // HasCapability reports whether the component declares the given capability.
 //
 // The comparison is case-insensitive and ignores surrounding whitespace, so
-// a manifest does not have to be pedantic about casing.
+// a manifest does not have to be pedantic about casing. An empty query
+// matches nothing: a blank name says nothing, so it satisfies nothing.
 func (c *Component) HasCapability(name string) bool {
 	if c == nil {
 		return false
 	}
 	want := strings.ToLower(strings.TrimSpace(name))
+	if want == "" {
+		return false
+	}
 	for _, have := range c.Capabilities {
 		if strings.ToLower(strings.TrimSpace(have)) == want {
 			return true
@@ -71,7 +75,12 @@ func (d *Doc) ComponentCapabilities(m Machine) []ComponentCapabilityReport {
 	sort.Strings(keys)
 	out := make([]ComponentCapabilityReport, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, ComponentCapabilityReport{Capability: k, Providers: seen[k]})
+		providers := seen[k]
+		// The providers are sorted too: the machine's component order is an
+		// implementation detail of the plan, and two machines with the same
+		// components must report the same capability line.
+		sort.Strings(providers)
+		out = append(out, ComponentCapabilityReport{Capability: k, Providers: providers})
 	}
 	return out
 }
