@@ -107,8 +107,10 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	var b strings.Builder
 	if opts.Cwd != "" {
 		// `cd --` ends the builtin's option parsing, so a directory that starts
-		// with a dash is a directory and not a flag.
-		b.WriteString("cd -- " + shellQuote(opts.Cwd) + " && ")
+		// with a dash is a directory and not a flag. A lone "-" is the one
+		// operand bash reads as a word: it means the previous directory, so
+		// it is written as "./-" to name the directory called "-".
+		b.WriteString("cd -- " + shellQuote(remoteCwd(opts.Cwd)) + " && ")
 	}
 	for i, w := range opts.Command {
 		if i > 0 {
@@ -145,6 +147,17 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 		return res, fmt.Errorf("origin %s (%s): %w", instance, inst.Type, splitErr)
 	}
 	return res, nil
+}
+
+// remoteCwd is the directory the remote cd is given. A lone "-" is the one
+// operand bash reads as a word: it means the previous directory, so it is
+// written as "./-" to name the directory called "-". Every other path is
+// left as it is, absolute or relative.
+func remoteCwd(dir string) string {
+	if dir == "-" {
+		return "./-"
+	}
+	return dir
 }
 
 // cappedBuffer keeps at most cap bytes and remembers whether anything was

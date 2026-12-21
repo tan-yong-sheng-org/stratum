@@ -144,6 +144,29 @@ func TestExecCwdStartingWithDashIsADirectory(t *testing.T) {
 	}
 }
 
+func TestExecCwdNamedDashIsADirectory(t *testing.T) {
+	d, _ := fakeExecDoc(t, "exec")
+	// "-" is bash's own word for the previous directory, so a cwd of "-"
+	// has to name the directory called "-" and not move to the previous
+	// one. The remote cwd is relative, so the origin's working directory
+	// is the one holding that directory.
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("-", 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Exec(d, ExecOptions{Host: "box", Cwd: "-", Command: []string{"pwd"}})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, stderr = %q", res.ExitCode, res.Stderr)
+	}
+	if !strings.HasSuffix(res.Stdout, "/-\n") {
+		t.Errorf("Stdout = %q, want the pwd of the directory called -", res.Stdout)
+	}
+}
+
 func TestExecForwardsItsTimeoutToTheOrigin(t *testing.T) {
 	d, _ := fakeExecDoc(t, "exec")
 	// The API-backed origins cut a command off at their own default unless
