@@ -215,7 +215,7 @@ func show(dir string) error {
 		if source == "" {
 			source = "auth.json://secrets." + name
 		}
-		fmt.Printf("  %-20s %-45s\n", name, source)
+		fmt.Printf("  %-20s %s\n", name, source)
 	}
 	return nil
 }

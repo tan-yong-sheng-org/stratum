@@ -144,6 +144,30 @@ func TestUsageFlagsMatchTheParser(t *testing.T) {
 	}
 }
 
+// TestTrimFlagToken checks the tokenizer that turns a word of the usage
+// text into a flag name.
+func TestTrimFlagToken(t *testing.T) {
+	cases := []struct {
+		token string
+		want  string
+	}{
+		{"--host", "--host"},
+		{"-y", "-y"},
+		{"--host=box", "--host"},
+		{"--host=", "--host"},
+		{"[--host=box]", "--host"},
+		{"--host:", "--host"},
+		{"host", ""},
+		{"--", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := trimFlagToken(c.token); got != c.want {
+			t.Errorf("trimFlagToken(%q) = %q, want %q", c.token, got, c.want)
+		}
+	}
+}
+
 // usageText returns the text the binary prints for --help.
 func usageText() string {
 	var buf bytes.Buffer
@@ -238,11 +262,15 @@ func documentedFlags(lines []string) []string {
 
 // trimFlagToken turns a token of the usage text into a flag name, or
 // returns "" when the token is not a flag.
+//
+// A flag written with its value names the flag: --host=box is --host.
 func trimFlagToken(token string) string {
 	t := strings.TrimPrefix(token, "[")
 	t = strings.TrimSuffix(t, "]")
 	t = strings.TrimSuffix(t, ":")
-	t = strings.TrimSuffix(t, "=")
+	if name, _, ok := strings.Cut(t, "="); ok {
+		t = name
+	}
 	if !flagTokenRe.MatchString(t) {
 		return ""
 	}

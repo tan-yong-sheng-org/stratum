@@ -95,7 +95,8 @@ func hasNamedChildren(root jsonObject, node any) bool {
 }
 
 // openObjectProperties returns the names of the properties of a schema
-// that hold free-form keys: objects that name no property of their own.
+// that hold free-form keys: objects that name no property of their own
+// and constrain no value.
 func openObjectProperties(root jsonObject, node jsonObject) []string {
 	obj := deref(node, root)
 	if obj == nil {
@@ -104,7 +105,7 @@ func openObjectProperties(root jsonObject, node jsonObject) []string {
 	props, _ := obj["properties"].(jsonObject)
 	var out []string
 	for name, sub := range props {
-		if isFreeFormObject(root, sub) {
+		if isUnconstrainedObject(root, sub) {
 			out = append(out, name)
 		}
 	}
@@ -112,9 +113,15 @@ func openObjectProperties(root jsonObject, node jsonObject) []string {
 	return out
 }
 
-// isFreeFormObject reports whether a schema accepts any key under it:
-// it is an object that names no property of its own.
-func isFreeFormObject(root jsonObject, node any) bool {
+// isUnconstrainedObject reports whether a schema accepts any key under it
+// with any value: it is an object that names no property of its own and
+// sets no additionalProperties schema.
+//
+// A typed map is not unconstrained. It takes any key, but its values
+// are constrained, so a path may not reach past them. A boolean
+// additionalProperties says the same: false closes the object, true
+// leaves it open.
+func isUnconstrainedObject(root jsonObject, node any) bool {
 	obj := deref(node, root)
 	if obj == nil {
 		return false
@@ -125,16 +132,12 @@ func isFreeFormObject(root jsonObject, node any) bool {
 	if hasNamedChildren(root, obj) {
 		return false
 	}
-	if ap, ok := obj["additionalProperties"]; ok {
-		return !hasNamedChildren(root, ap)
+	ap, ok := obj["additionalProperties"]
+	if !ok {
+		return true
 	}
-	return true
-}
-
-// isOpenObject reports whether a schema accepts any key: it names no
-// property of its own and its values are free-form too.
-func isOpenObject(root jsonObject, node jsonObject) bool {
-	return isFreeFormObject(root, node)
+	open, isBool := ap.(bool)
+	return isBool && open
 }
 
 // isPlaceholder reports whether a path segment names a position rather
@@ -149,11 +152,15 @@ func isPlaceholder(seg string) bool {
 
 // resolveKey reports whether a documented key path exists in a schema.
 //
-// A literal segment must be a named property. A placeholder names a
-// position in a map, so it descends into the values of the map; when
-// the parent names its properties, the placeholder must name the one
-// free-form property the parent has, and a parent with two free-form
-// properties is ambiguous and rejected.
+// A literal segment must be a named property. Failing that, the object
+// decides: a closed object takes no key, an open one takes any, and a
+// typed map takes any key but constrains the value, so a path may not
+// reach past it.
+//
+// A placeholder names a position in a map, so it descends into the
+// values of the map; when the parent names its properties, the
+// placeholder must name the one free-form property the parent has, and
+// a parent with two free-form properties is ambiguous and rejected.
 func resolveKey(root jsonObject, path string) bool {
 	var node any = root
 	for _, seg := range strings.Split(path, ".") {
@@ -164,30 +171,46 @@ func resolveKey(root jsonObject, path string) bool {
 		if isPlaceholder(seg) {
 			if hasNamedChildren(root, obj) {
 				opens := openObjectProperties(root, obj)
-				if len(opens) != 1 {
+				if len(opens) == 1 {
+					props, _ := obj["properties"].(jsonObject)
+					node = props[opens[0]]
+					continue
+				}
+				if len(opens) > 1 {
 					return false
 				}
-				props, _ := obj["properties"].(jsonObject)
-				node = props[opens[0]]
-				continue
-			}
-			if isOpenObject(root, obj) {
-				// A free-form object: any key is allowed.
-				return true
 			}
 			ap, ok := obj["additionalProperties"]
 			if !ok {
-				return false
+				// A free-form object: any key is allowed.
+				return isUnconstrainedObject(root, obj)
+			}
+			if flag, isBool := ap.(bool); isBool {
+				return flag
 			}
 			node = ap
 			continue
 		}
 		props, _ := obj["properties"].(jsonObject)
-		sub, ok := props[seg]
-		if !ok {
-			return false
+		if sub, ok := props[seg]; ok {
+			node = sub
+			continue
 		}
-		node = sub
+		ap, ok := obj["additionalProperties"]
+		if ok {
+			if flag, isBool := ap.(bool); isBool {
+				// A boolean additionalProperties: true admits any key,
+				// false closes the object.
+				return flag
+			}
+			node = ap
+			continue
+		}
+		if isUnconstrainedObject(root, obj) {
+			// A free-form object: any key is allowed.
+			return true
+		}
+		return false
 	}
 	return true
 }

@@ -108,17 +108,38 @@ func leadingVerbs(s string) []string {
 	return out
 }
 
-// stringLiterals returns the string literals in a source file.
-func stringLiterals(t *testing.T, rel string) []string {
+// secretSchemes returns the URI schemes the given function tests a
+// secret source against.
+//
+// Only the prefix checks in that one function count: a scheme the
+// code supports has to be recognised by a strings.HasPrefix call
+// there, and nothing else in the file decides what a source may be.
+func secretSchemes(t *testing.T, rel, funcName string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, filepath.Join(repoRoot(t), rel), nil, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", rel, err)
 	}
+	fn := findFunc(f, funcName)
+	if fn == nil {
+		t.Fatalf("%s has no function %s", rel, funcName)
+	}
 	var out []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		lit, ok := n.(*ast.BasicLit)
+	ast.Inspect(fn, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 2 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "HasPrefix" {
+			return true
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || pkg.Name != "strings" {
+			return true
+		}
+		lit, ok := call.Args[1].(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
 			return true
 		}
@@ -126,10 +147,25 @@ func stringLiterals(t *testing.T, rel string) []string {
 		if err != nil {
 			return true
 		}
-		out = append(out, s)
+		scheme, _, ok := strings.Cut(s, "://")
+		if !ok {
+			return true
+		}
+		out = append(out, scheme)
 		return true
 	})
 	return out
+}
+
+// findFunc returns the function with the given name, or nil.
+func findFunc(f *ast.File, name string) *ast.FuncDecl {
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name.Name == name {
+			return fn
+		}
+	}
+	return nil
 }
 
 // TestComponentKindsMatchTheCode checks the component kinds in the
@@ -220,11 +256,7 @@ func TestSecretSourcesMatchTheCode(t *testing.T) {
 	}
 
 	codeSchemes := map[string]bool{}
-	for _, lit := range stringLiterals(t, "internal/apply/origin.go") {
-		scheme, _, ok := strings.Cut(lit, "://")
-		if !ok {
-			continue
-		}
+	for _, scheme := range secretSchemes(t, "internal/apply/origin.go", "resolveSecret") {
 		codeSchemes[scheme] = true
 	}
 	if len(codeSchemes) == 0 {
@@ -266,6 +298,14 @@ func TestResolveKey(t *testing.T) {
 				"type":                 "object",
 				"additionalProperties": map[string]any{"type": "string"},
 			},
+			"closed": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+			},
+			"open": map[string]any{
+				"type":                 "object",
+				"additionalProperties": true,
+			},
 		},
 	}
 	repo := loadSchema(t, "config/schema/config.schema.json")
@@ -283,10 +323,17 @@ func TestResolveKey(t *testing.T) {
 		{name: "one open property accepts the placeholder", schema: fixture, path: "oneOpen.<k>", want: true},
 		{name: "two open properties are ambiguous", schema: fixture, path: "twoOpen.<k>", want: false},
 		{name: "no open property leaves the placeholder unplaced", schema: fixture, path: "named.<k>", want: false},
+		{name: "a closed object takes no placeholder", schema: fixture, path: "closed.<k>", want: false},
+		{name: "a closed object takes no named key", schema: fixture, path: "closed.k", want: false},
+		{name: "an open object takes any placeholder", schema: fixture, path: "open.<k>", want: true},
+		{name: "a typed map rejects a key past its value", schema: fixture, path: "map.<k>.source", want: false},
+		{name: "a free-form object keeps a literal descendant", schema: fixture, path: "free.<k>.deep", want: true},
 		{name: "a repo key", schema: repo, path: "kit.version", want: true},
 		{name: "a repo key with a placeholder", schema: repo, path: "machines.<m>.secret_env", want: true},
 		{name: "a repo setting under one open property", schema: repo, path: "origins.<i>.<setting>", want: true},
 		{name: "a repo key the schema does not have", schema: repo, path: "kit.redact_env", want: false},
+		{name: "a repo key under a typed map value", schema: repo, path: "machines.<m>.secret_env.<var>", want: true},
+		{name: "a repo key past a typed map value", schema: repo, path: "machines.<m>.secret_env.<var>.source", want: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

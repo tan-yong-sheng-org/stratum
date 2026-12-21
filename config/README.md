@@ -205,9 +205,8 @@ Clients shipped in this drop (`clients/<name>/`):
 
 7. **Plain env is recorded, not applied.**
    `[machines.<name>.env]` holds plain values only (never secrets). The
-   kit records them and shows the names in `stratum status` and
-   `stratum doctor`; it does not pass them to the machine or to the
-   origin adapter.
+   kit records them and shows the names in `stratum status --wide`; it
+   does not pass them to the machine or to the origin adapter.
 
 8. **Provenance is derived, not declared.** A plugin's origin is
    whichever source resolved its name - built-in or a named entry in

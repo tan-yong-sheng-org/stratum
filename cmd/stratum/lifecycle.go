@@ -8,52 +8,96 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-func runStart(args []string) error { return runLifecycle(args, apply.Start, false) }
-
-// runStop owns the --yes flag. start never asks for confirmation, so it
-// does not accept the flag at all.
-func runStop(args []string) error {
-	yes, rest := takeYes(args)
-	return runLifecycle(rest, apply.Stop, yes)
-}
-
-// takeYes strips --yes / -y from args and reports whether it was given.
-func takeYes(args []string) (bool, []string) {
-	yes := false
-	kept := make([]string, 0, len(args))
-	for _, a := range args {
-		if a == "--yes" || a == "-y" {
-			yes = true
-			continue
-		}
-		kept = append(kept, a)
-	}
-	return yes, kept
-}
-
-func runLifecycle(args []string, run func(*config.Doc, apply.LifecycleOptions) error, yes bool) error {
+// runStart starts the fleet. It never asks for confirmation, so it takes
+// no --yes: a flag it ignored would tell the caller it confirmed
+// something nobody asked.
+func runStart(args []string) error {
 	dirArg, rest := splitDir(args)
-	opts := apply.LifecycleOptions{}
-	for i := 0; i < len(rest); i++ {
-		switch {
-		case rest[i] == "--host" && i+1 < len(rest):
-			opts.Host = rest[i+1]
-			i++
-		case strings.HasPrefix(rest[i], "--host="):
-			opts.Host = strings.TrimPrefix(rest[i], "--host=")
-		case rest[i] == "--all":
-			opts.All = true
-		default:
-			return fmt.Errorf("unexpected argument %q", rest[i])
-		}
+	opts, unknown := parseLifecycleArgs(rest)
+	if err := rejectUnknown(unknown); err != nil {
+		return err
 	}
-	opts.Yes = yes
+	return runLifecycle(dirArg, opts, apply.Start)
+}
 
+// stopRunner is the runner a stop calls. A test replaces it to capture
+// the options a stop would run with, so the wiring is checked without
+// touching a machine.
+var stopRunner = apply.Stop
+
+// runStop stops the fleet. It asks for confirmation, so it takes --yes.
+func runStop(args []string) error {
+	dirArg, rest := splitDir(args)
+	opts, unknown := parseLifecycleArgs(rest)
+	opts.Yes, unknown = takeYes(unknown)
+	if err := rejectUnknown(unknown); err != nil {
+		return err
+	}
+	return runLifecycle(dirArg, opts, stopRunner)
+}
+
+// runLifecycle loads the config a lifecycle verb works on and runs it.
+func runLifecycle(dirArg string, opts apply.LifecycleOptions, run func(*config.Doc, apply.LifecycleOptions) error) error {
 	doc, err := loadValidatedDoc(dirArg)
 	if err != nil {
 		return err
 	}
 	return run(doc, opts)
+}
+
+// parseLifecycleArgs reads the options every lifecycle verb accepts.
+//
+// The options are read in one pass, so the value that follows --host is
+// that value even when it reads like a flag: a machine named "-y" stays
+// reachable as "stop --host -y".
+//
+// An argument that is not one of those options is returned, not
+// rejected: which flags a verb takes is the verb's own business, and
+// only stop takes --yes.
+func parseLifecycleArgs(args []string) (apply.LifecycleOptions, []string) {
+	opts := apply.LifecycleOptions{}
+	var unknown []string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--host" && i+1 < len(args):
+			opts.Host = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--host="):
+			opts.Host = strings.TrimPrefix(args[i], "--host=")
+		case args[i] == "--all":
+			opts.All = true
+		default:
+			unknown = append(unknown, args[i])
+		}
+	}
+	return opts, unknown
+}
+
+// takeYes claims the confirmation flag from the arguments the other
+// options did not take.
+//
+// Only stop calls this: start never asks for confirmation, so it has
+// nothing to claim and rejects the flag instead.
+func takeYes(args []string) (bool, []string) {
+	yes := false
+	var rest []string
+	for _, arg := range args {
+		switch {
+		case arg == "--yes" || arg == "-y":
+			yes = true
+		default:
+			rest = append(rest, arg)
+		}
+	}
+	return yes, rest
+}
+
+// rejectUnknown reports the first argument no verb claimed.
+func rejectUnknown(args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	return fmt.Errorf("unexpected argument %q", args[0])
 }
 
 // loadValidatedDoc refuses a config with problems before a verb acts on

@@ -1,9 +1,13 @@
 package docslint
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// delimiterCellRe matches one cell of a table separator row.
+var delimiterCellRe = regexp.MustCompile(`^:?-+:?$`)
 
 // table is a markdown table: a header row and the rows under it.
 type table struct {
@@ -13,28 +17,78 @@ type table struct {
 
 // findTable returns the table whose header row names the given cells.
 // The comparison ignores case and the backticks around a cell.
+//
+// A table inside a fenced code block is not a table, and a header row
+// is only a header when the row under it is a separator row.
 func findTable(t *testing.T, text string, header ...string) table {
 	t.Helper()
 	lines := strings.Split(text, "\n")
+	fence := ""
 	for i := 0; i < len(lines); i++ {
-		if !isTableRow(lines[i]) {
+		if fence != "" {
+			if closesFence(lines[i], fence) {
+				fence = ""
+			}
 			continue
 		}
-		var block [][]string
-		j := i
-		for ; j < len(lines) && isTableRow(lines[j]); j++ {
-			block = append(block, splitRow(lines[j]))
-		}
-		if len(block) < 2 || !sameCells(block[0], header) {
+		if marker := opensFence(lines[i]); marker != "" {
+			fence = marker
 			continue
 		}
-		out := table{header: block[0]}
-		// The row under the header is the separator.
-		out.rows = append(out.rows, block[2:]...)
-		return out
+		if !isTableRow(lines[i]) || i+1 >= len(lines) || !isTableRow(lines[i+1]) {
+			continue
+		}
+		head := splitRow(lines[i])
+		sep := splitRow(lines[i+1])
+		if len(sep) != len(head) || !isDelimiterRow(sep) {
+			continue
+		}
+		if !sameCells(head, header) {
+			continue
+		}
+		var rows [][]string
+		for j := i + 2; j < len(lines) && isTableRow(lines[j]); j++ {
+			rows = append(rows, splitRow(lines[j]))
+		}
+		return table{header: head, rows: rows}
 	}
 	t.Fatalf("no table with the header %q", strings.Join(header, " | "))
 	return table{}
+}
+
+// opensFence returns the code fence a line opens, or "" when the line
+// opens none.
+func opensFence(line string) string {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 {
+		return ""
+	}
+	for _, marker := range []string{"```", "~~~"} {
+		if strings.HasPrefix(trimmed, marker) {
+			return marker
+		}
+	}
+	return ""
+}
+
+// closesFence reports whether a line ends the given code fence.
+func closesFence(line, fence string) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	return strings.HasPrefix(trimmed, fence)
+}
+
+// isDelimiterRow reports whether a row separates the header of a table
+// from its body.
+func isDelimiterRow(row []string) bool {
+	if len(row) == 0 {
+		return false
+	}
+	for _, c := range row {
+		if !delimiterCellRe.MatchString(strings.TrimSpace(c)) {
+			return false
+		}
+	}
+	return true
 }
 
 // isTableRow reports whether a line is a row of a markdown table.
