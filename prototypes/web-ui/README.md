@@ -117,9 +117,16 @@ the backend can support it.
 
 ## The live layer
 
-One screen. Three columns: the **sessions** on the left, the **stage** in the
-middle, the **event log** on the right. Same layout in all three variants -
-the variant changes the fleet, not the streams.
+One screen. One column. The **stage** at full width: the title, one line of
+plain English saying what is happening right now, the machine and origin it is
+on, and the pillar's own view. Above it, a strip of session chips. Below it,
+the event log folded into a one-line ticker that opens on demand. The same
+layout in all three variants - the variant changes the fleet, not the streams.
+
+This is the second shape of this screen. The first was three columns - the
+session list, the stage, the event log - and it was too much to read at once.
+The operator's question is "what is happening right now", and a three-column
+page answers it slowly, with two panels competing with the answer.
 
 The unit is a **session**, not a machine and not a component. A session is one
 thing happening right now on one machine, and it is owned by whoever started
@@ -173,7 +180,12 @@ Everything below it is what came back.
 The live screen is scripted. `live.js` advances a clock and pushes fake frames
 and fake events; there is no socket and no server. What the prototype is
 really arguing is the shape: one session at a time in the stage, the other
-sessions alive in the rail, and every stream carrying its own event log.
+sessions alive in the strip, and the event log folded away until it is asked
+for.
+
+Each session carries a scripted sequence (`seq` in `data.js`), so the browser
+pointer, the device tap and the agent's step list actually move. A mock that
+does not move cannot tell a live stream from a dead one.
 
 ## The data (mocked, and here is exactly how much)
 
@@ -219,12 +231,14 @@ updated as the prototype changes.
 - The read half is JSON-ready. `internal/status/report.go` already defines the
   envelope the fleet screen renders: `Report{Verb, Machines, Orphans, Graph,
   Checks, Steps, Summary, Next, Problems}`.
-- The live half is not, and is the bigger of the two gaps. The live screen
-  needs `stratum session list --json`, a live event channel from the
-  machine-scoped MCP server over the local listener and token (issues 126 and
-  131), a typed event envelope that every stream kind shares, frame delivery
-  for the browser and device pillars, and a bounded lifetime for the ephemeral
-  terminal. All of those are listed as `needed` in the contract panel.
+- The live half is **planned, not built**, and it is the bigger of the two
+  gaps. The live screen needs `stratum session list --json`, a live event
+  channel from the machine-scoped MCP server over the local listener and token
+  (issues 126 and 131), a typed event envelope that every stream kind shares,
+  frame delivery for the browser and device pillars, and a bounded lifetime
+  for the ephemeral terminal. All of those are listed as `needed` in the
+  contract panel. Nothing on the live screen is wired to the Go code: every
+  session, frame and event on it is invented in `data.js`.
 - The mutating half is not, and is not being asked for.
 
 The `ENVELOPE` panel next to it prints the actual JSON the current screen
@@ -273,9 +287,9 @@ here is the JSON the surface would need to draw this.
    happening. But the fleet is the denser information, and an operator who
    only ever looks at estate will want it first. This is the question to
    answer on issue 120.
-7. **How many sessions at once.** The stage shows one session; the rail holds
-   the rest. Whether the stage should split into several frames at once is
-   unanswered, and it is the question that decides how much screen the
+7. **How many sessions at once.** The stage shows one session; the strip
+   holds the rest. Whether the stage should split into several frames at once
+   is unanswered, and it is the question that decides how much screen the
    browser and device pillars need.
 
 ## Keyboard

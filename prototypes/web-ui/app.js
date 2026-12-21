@@ -494,7 +494,12 @@ function renderScreens() {
   document.getElementById("screens").innerHTML = h.join("");
 }
 
-function renderSummary() {
+/* The fleet counters, the probe toggle and the token chip belong to the fleet
+ * screens. On the live screen they are cut, not hidden: the page then holds
+ * the session and nothing else. */
+function renderTopRight() {
+  var el = document.getElementById("topRight");
+  if (S.screen === "live") { el.innerHTML = ""; return; }
   var rs = rows();
   var c = {};
   rs.forEach(function (r) { c[r.state] = (c[r.state] || 0) + 1; });
@@ -502,13 +507,11 @@ function renderSummary() {
   Object.keys(SEV).sort(function (a, b) { return SEV[a] - SEV[b]; }).forEach(function (k) {
     if (c[k]) parts.push("<b>" + c[k] + "</b> " + esc(k));
   });
-  document.getElementById("summary").innerHTML = parts.join(" | ");
-}
-
-function renderLiveToggle() {
-  var el = document.getElementById("liveToggle");
-  el.setAttribute("aria-pressed", S.live ? "true" : "false");
-  el.innerHTML = '<span class="dot"></span>' + (S.live ? "live probes" : "cached snapshot");
+  el.innerHTML =
+    '<div class="summary">' + parts.join(" | ") + "</div>" +
+    '<button type="button" class="toggle" data-act="live" aria-pressed="' + (S.live ? "true" : "false") + '">' +
+      '<span class="dot"></span>' + (S.live ? "live probes" : "cached snapshot") + "</button>" +
+    '<div class="token" title="Local token from the 127.0.0.1 listener">127.0.0.1 + local token</div>';
 }
 
 function renderMain() {
@@ -522,8 +525,10 @@ function renderMain() {
   else if (S.screen === "config") body = configBody();
   else if (S.screen === "live") body = LIVE.body();
   else body = diffBody();
-  if (S.variant === "console" && S.screen !== "fleet") body = consoleShell(body);
-  document.getElementById("main").innerHTML = '<div class="wrap wrap-' + S.variant + '">' + body + "</div>";
+  /* the live screen has one layout. the variant switcher does not apply to it. */
+  var variant = S.screen === "live" ? "board" : S.variant;
+  if (variant === "console" && S.screen !== "fleet") body = consoleShell(body);
+  document.getElementById("main").innerHTML = '<div class="wrap wrap-' + variant + '">' + body + "</div>";
 }
 
 function renderDrawer() {
@@ -599,6 +604,7 @@ function logHtml() {
 }
 
 function renderInspector() {
+  if (S.screen === "live") { document.getElementById("inspectorPanel").innerHTML = ""; return; }
   var j = focusJson();
   var what = j.verb + (S.screen === "fleet" && S.sel ? " / " + S.sel : "");
   document.getElementById("inspectorPanel").innerHTML =
@@ -608,6 +614,7 @@ function renderInspector() {
 }
 
 function renderContract() {
+  if (S.screen === "live") { document.getElementById("contractPanel").innerHTML = ""; return; }
   var c = M.contract;
   var h = ['<header>backend contract<span class="hint">what the binary must give the surface</span></header><div class="body">'];
   h.push('<table class="ctable-mini"><thead><tr><th>need</th><th>today</th><th>note</th></tr></thead><tbody>');
@@ -625,6 +632,7 @@ function renderContract() {
 }
 
 function renderVariantbar() {
+  if (S.screen === "live") { document.getElementById("variantbar").innerHTML = ""; return; }
   var h = ['<span class="lbl">variant</span>'];
   VARIANTS.forEach(function (v, i) {
     var cur = S.variant === v.id ? ' aria-current="true"' : "";
@@ -645,13 +653,16 @@ function updateUrl() {
 }
 
 function render() {
-  document.body.dataset.variant = S.variant;
+  document.body.dataset.variant = S.screen === "live" ? "board" : S.variant;
   document.body.dataset.screen = S.screen;
+  /* the dock and the variant switcher are fleet chrome. on the live screen
+   * they are not rendered at all, not even as an empty band. */
+  document.getElementById("dock").hidden = S.screen === "live";
+  document.getElementById("variantbar").hidden = S.screen === "live";
   LIVE.setSelected(S.session);
   LIVE.setScreen(S.screen);
   renderScreens();
-  renderSummary();
-  renderLiveToggle();
+  renderTopRight();
   renderMain();
   renderDrawer();
   renderInspector();
@@ -700,6 +711,9 @@ document.addEventListener("click", function (ev) {
   } else if (act === "live") {
     S.live = !S.live;
     log("source", S.live ? "live probes" : "cached snapshot");
+  } else if (act === "events") {
+    LIVE.eventsOpen = !LIVE.eventsOpen;
+    log("events", LIVE.eventsOpen ? "event list open" : "event list closed");
   }
   render();
 });
@@ -724,7 +738,6 @@ document.addEventListener("keydown", function (ev) {
   var s = q.get("screen");
   if (s && SCREENS.some(function (x) { return x.id === s; })) S.screen = s;
 
-  document.getElementById("token").textContent = "127.0.0.1 + local token";
   document.getElementById("scrim").addEventListener("click", function () {
     S.sel = null;
     log("close", "detail closed");

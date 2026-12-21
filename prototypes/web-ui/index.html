@@ -10,8 +10,7 @@
 
 <div class="banner">
   <span class="banner-flag">PROTOTYPE</span>
-  <span class="banner-text">Throwaway mockup of stratum's local surface: the fleet state, and the live sessions the machine-scoped MCP server is running. Mocked data, no backend, no socket, nothing here is wired to the Go code.</span>
-  <span class="banner-meta">Implements decisions from issues 119, 123, 124, 126, 132</span>
+  <span class="banner-text">Throwaway mockup. Mocked data, no backend, nothing here is wired to the Go code.</span>
 </div>
 
 <header class="topbar">
@@ -22,11 +21,7 @@
 
   <nav class="screens" id="screens" aria-label="Views"></nav>
 
-  <div class="top-right">
-    <div class="summary" id="summary"></div>
-    <button type="button" class="toggle" id="liveToggle"></button>
-    <div class="token" id="token" title="Local token from the 127.0.0.1 listener"></div>
-  </div>
+  <div class="top-right" id="topRight"></div>
 </header>
 
 <main class="main" id="main"></main>
@@ -34,7 +29,7 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" hidden aria-label="Machine detail"></aside>
 
-<div class="dock">
+<div class="dock" id="dock">
   <section class="panel panel-inspector" id="inspectorPanel"></section>
   <section class="panel panel-contract" id="contractPanel"></section>
 </div>

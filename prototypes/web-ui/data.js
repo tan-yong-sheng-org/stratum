@@ -408,7 +408,6 @@ var MOCK = {
       source: "component agent-browser; the GUI comes from the origin template agent-browser",
       started_by: "mcp",
       started_at: "2026-12-21T09:41:12Z",
-      elapsed: "4m 12s",
       state: "running",
       frames: 148,
       head: "mcp: stratum.browser.navigate -> s-3f2a frame 148",
@@ -430,7 +429,36 @@ var MOCK = {
           ["input", "card number"],
           ["button", "Pay now"]
         ]
-      }
+      },
+      /* the states the stream moves through, in order. the scripted player
+       * advances one every few ticks, so the picture on screen changes the
+       * way a live frame would. */
+      seq: [
+        { act: "the checkout page is open and waiting for the agent", cursor: { x: 62, y: 38 } },
+        { act: "the agent moved the pointer to the pay button", cursor: { x: 78, y: 71 } },
+        {
+          act: "the card field was filled in",
+          cursor: { x: 50, y: 58 },
+          blocks: [
+            ["title", "Checkout"],
+            ["row", "Basket", "2 items"],
+            ["row", "Delivery", "tomorrow"],
+            ["input", "4242 4242 4242 4242"],
+            ["button", "Pay now"]
+          ]
+        },
+        {
+          act: "pay now was clicked and the page is waiting for the receipt",
+          cursor: { x: 78, y: 71 },
+          blocks: [
+            ["title", "Checkout"],
+            ["row", "Basket", "2 items"],
+            ["row", "Delivery", "tomorrow"],
+            ["row", "Receipt", "pending"],
+            ["button", "Pay now"]
+          ]
+        }
+      ]
     },
     {
       id: "s-5b83",
@@ -441,7 +469,6 @@ var MOCK = {
       source: "an android device attached to the laptop over adb; the laptop is the operator's own machine",
       started_by: "operator",
       started_at: "2026-12-21T09:38:02Z",
-      elapsed: "7m 21s",
       state: "running",
       frames: 42,
       head: "operator: opened the device stream from the surface",
@@ -462,7 +489,21 @@ var MOCK = {
           ["row", "Basket", "2 items"],
           ["button", "Checkout"]
         ]
-      }
+      },
+      seq: [
+        { act: "the app is sitting on the basket screen", tap: { x: 44, y: 11 } },
+        { act: "the agent tapped the basket row", tap: { x: 58, y: 32 } },
+        { act: "the app scrolled down to the checkout button", tap: { x: 58, y: 74 } },
+        {
+          act: "the agent tapped checkout and the basket opened",
+          tap: { x: 58, y: 74 },
+          blocks: [
+            ["title", "Checkout"],
+            ["row", "Basket", "2 items"],
+            ["button", "Place order"]
+          ]
+        }
+      ]
     },
     {
       id: "s-8e17",
@@ -473,9 +514,8 @@ var MOCK = {
       source: "an orphan machine on the origin: it exists while the session does, and it is destroyed with it",
       started_by: "mcp",
       started_at: "2026-12-21T09:40:30Z",
-      elapsed: "0m 12s",
       state: "running",
-      ttl_seconds: 30,
+      ttl_seconds: 180,
       head: "mcp: stratum.shell.exec -> s-8e17 scratch-01",
       events: [
         ["09:40:30", "mcp", "mcp: stratum.shell.exec -> s-8e17 scratch-01"],
@@ -510,7 +550,6 @@ var MOCK = {
       source: "component pi, driven through the machine-scoped MCP server",
       started_by: "mcp",
       started_at: "2026-12-21T09:36:44Z",
-      elapsed: "8m 39s",
       state: "running",
       frames: 0,
       head: "mcp: stratum.agent.run -> s-4e6d build-runner",
@@ -539,7 +578,7 @@ var MOCK = {
       source: "component agent-browser; the GUI comes from the origin template agent-browser",
       started_by: "mcp",
       started_at: "2026-12-21T09:33:04Z",
-      elapsed: "8m 41s",
+      stopped_at: "2026-12-21T09:41:44Z",
       state: "stopped",
       stop_reason: "the MCP client disconnected at 09:41:44Z",
       frames: 96,
