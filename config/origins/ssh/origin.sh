@@ -98,12 +98,18 @@ case "$verb" in
     ;;
 
   push)
-    src="${1:?usage: push <local> <remote>}"; dst="${2:?}"
+    # The kit calls: push <name> <local> <remote>
+    name="${1:?usage: push <name> <local> <remote>}"; shift
+    src="${1:?usage: push <name> <local> <remote>}"; shift
+    dst="${1:?usage: push <name> <local> <remote>}"
     scp "${ssh_args[@]}" -r "$src" "$ssh_host:$dst"
     ;;
 
   pull)
-    src="${1:?usage: pull <remote> <local>}"; dst="${2:?}"
+    # The kit calls: pull <name> <remote> <local>
+    name="${1:?usage: pull <name> <remote> <local>}"; shift
+    src="${1:?usage: pull <name> <remote> <local>}"; shift
+    dst="${1:?usage: pull <name> <remote> <local>}"
     scp "${ssh_args[@]}" -r "$ssh_host:$src" "$dst"
     ;;
 
