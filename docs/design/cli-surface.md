@@ -8,8 +8,10 @@ subcommand per file, declarative config, a dry-run on every mutating verb -
 but not magpie's scale. stratum's surface stays small because the fleet
 config is small, and a verb is added only when a real deploy needs it.
 
-`stratum help` prints the shipped surface. It is generated from the
-dispatcher, so it cannot drift from the code.
+`stratum help` prints the shipped surface. The usage text is a separate
+hard-coded string in `cmd/stratum/main.go`, not generated from the
+dispatcher; `cmd/stratum/usage_test.go` checks it against the dispatcher, so
+it cannot drift without the test failing.
 
 ## What v2 should do
 

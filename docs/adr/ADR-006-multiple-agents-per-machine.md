@@ -10,10 +10,10 @@ The config carried a singular global `kit.coding_agent = "pi"`, which read as "o
 
 ## Decision
 
-Agents are components with `kind = "agent"`, so a machine's component list may hold zero, one or many of them, and there is no `agents = [...]` machine key. The global `kit.coding_agent` is retired; a per-profile `default_agent` may be overridden per machine. An agent is resolved from the explicit CLI agent, then the machine's default, then the profile's default, then the single agent installed on the machine - and otherwise the command names the agent, because with several installed there is no safe fallback. Agent-aware components resolve their targets dynamically: `targets = "*"` means every installed agent and skips silently when none is present, and a named target that is not installed is a validation error.
+Agents are components with `kind = "agent"`, so a machine's component list may hold zero, one or many of them, and there is no `agents = [...]` machine key. The global `kit.coding_agent` is retired; a per-profile `default_agent` may be overridden per machine. An agent is resolved from the explicit CLI agent, then the machine's default, then the profile's default, then the single agent installed on the machine - and otherwise the command names the agent, because with several installed there is no safe fallback. Sync and configure components resolve their targets dynamically: `targets = "*"` means every installed agent and skips silently when none is present, and a named target that is not installed is a validation error. A package component names one agent instead: `targets = "*"` hands it to the machine's default agent, and with several agents and no default the install fails rather than guess.
 
 ## Consequences
 
 - One source of truth for what is installed: the component set. No parallel ordering, delta or lockfile machinery for agents.
 - Agent version skew becomes real: pin versions in the per-machine lockfile and treat update as an explicit per-agent operation.
-- The `[agent]` contract grows capability flags over time; leave room for them, but do not implement them yet (ADR-009).
+- The `[agent]` capability contract is implemented (ADR-009): an open vocabulary, validated only for the names the kit knows.

@@ -9,14 +9,14 @@ The shared vocabulary for stratum's fleet state. Work in flight, not yet shipped
 | **Machine** | Fleet member named in the config | Host, node, server, instance |
 | **Origin** | Where a **Machine** lives | Provider, backend, platform |
 | **Component** | Software the fleet manages | plugin, service |
-| **Probe** | A **Component**'s command that says it is healthy | Health check, inspection, version check |
+| **Probe** | A **Component**'s command that exits 0 when it is healthy; only pass/fail matters, never its output | Health check, inspection, version check |
 | **Step** | One action a **Plan** takes on a **Machine** | Task, action, command |
 | **Plan** | The **Steps** a config implies, computed without touching a **Machine** | Diff, recipe, manifest |
-| **Apply** | Carrying out a **Plan** on **Machines** | Deploy, install, run |
-| **Lockfile** | The per-**Machine** record of the **Components** last applied | State file, cache, manifest |
+| **Apply** | Carrying out a **Plan** on **Machines** in order, stopping at the first failure | Deploy, install, run |
+| **Lockfile** | The per-**Machine** record of the **Components** last successfully applied, with each component record carrying a hash of its merged configuration | State file, cache, manifest |
 | **Snapshot** | An origin-scoped capture of a prepared machine's state, used when a machine is created from it. There is no restore | Backup, restore point, rollback point, image |
 | **Drift** | The config and the **Current record** disagree. A component the config names that was never applied is not drift: `status` reports it as unapplied | Live drift, change, mismatch, config drift |
-| **Live drift** | A **Component** whose **Probe** no longer passes | Drift, mismatch, failure, reality drift |
+| **Live drift** | A **Component** whose **Probe** no longer passes; live checks cover only components with a probe and **Machines** with an **Origin** | Drift, mismatch, failure, reality drift |
 
 ## Diffing
 

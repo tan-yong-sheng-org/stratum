@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted - implemented in `internal/apply/client.go` (`clientLinked`, the `applyClient` force parameter) and a fail-closed rewrite of `config/clients/t3/unlink.sh`.
+Accepted - implemented in `internal/apply/clientlink.go` (the `applyClient` force parameter), `internal/apply/clientrecord.go` (`clientLinked`) and a fail-closed rewrite of `config/clients/t3/unlink.sh`.
 
 ## Context
 
@@ -10,7 +10,7 @@ ADR-010 keeps client links outside the component skip - a link is a control-plan
 
 ## Decision
 
-`apply` skips a client whose link record exists and prints `[skip] client <name> already linked`; `--force` re-runs every client link, as it already does for component installs. A missing record means link again, which is one idempotent link run. The record lives at `<state>/client-links/<client>/<machine>.json`, is written only after the link is confirmed, and its directory is passed to the client scripts through the environment so two same-named clients do not collide. `unlink.sh` fails closed: when the client cannot list its environments it exits non-zero and keeps the record. A record is cleared when the machine it describes stops being that machine - on create and on delete.
+`apply` skips a client whose link record exists and prints `[skip] client <name> already linked`; `--force` re-runs every client link, as it already does for component installs. A missing record means link again, which is one idempotent link run. The record lives at `<state>/client-links/<client>/<machine>.json`, is written only after the link is confirmed, and its directory is passed to the client scripts through the environment so two same-named clients do not collide; a legacy bundle that ignores `STRATUM_CLIENT_RECORD_DIR` keeps the bare directory, and the config check reports the collision. `unlink.sh` fails closed: when the client cannot list its environments it exits non-zero and keeps the record. On create the record is kept and only its hash is invalidated; on delete it is swept, except when the unlink could not confirm that the link is gone.
 
 ## Consequences
 

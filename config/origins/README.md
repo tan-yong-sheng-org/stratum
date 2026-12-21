@@ -38,7 +38,8 @@ environment, never argv - a process table is not a secret store.
 A plugin lists the verbs it implements in `origin.toml`. The kit
 refuses a verb that is absent rather than calling a script that fails.
 Four plugins ship (`ssh`, `local`, `instabox`, `altare`); each
-`config/origins/<name>/origin.toml` lists its own verbs and capabilities.
+`config/origins/<name>/origin.toml` lists its own verbs and, when
+applicable, capabilities.
 
 ## Resolution order
 

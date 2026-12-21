@@ -361,50 +361,76 @@ func TestResolveKey(t *testing.T) {
 func TestReadmeNamesEveryVerb(t *testing.T) {
 	readme := readRepoFile(t, "README.md")
 	block := fencedBlock(t, readme, "## Verbs")
-	for _, verb := range dispatchedVerbs(t, "cmd/stratum/main.go") {
+	for _, verb := range dispatchedVerbs(t) {
 		if !mentionsVerb(block, verb) {
 			t.Errorf("the README's verb list does not name %q, which the CLI dispatches", verb)
 		}
 	}
 }
 
+// cliDispatchers are the functions that switch on a command word.
+//
+// The README has to name every verb the CLI dispatches, not just the
+// top-level ones: "stratum config validate" is two verbs, and the
+// sub-verb is the one a reader is most likely to type.
+var cliDispatchers = []struct {
+	file string
+	fn   string
+}{
+	{"cmd/stratum/main.go", "run"},
+	{"cmd/stratum/main.go", "runConfig"},
+	{"cmd/stratum/kit.go", "runKit"},
+	{"cmd/stratum/plugin.go", "runPlugin"},
+	{"cmd/stratum/snapshot.go", "runSnapshot"},
+}
+
 // dispatchedVerbs returns the command words the CLI dispatches on.
-func dispatchedVerbs(t *testing.T, rel string) []string {
+func dispatchedVerbs(t *testing.T) []string {
 	t.Helper()
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filepath.Join(repoRoot(t), rel), nil, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", rel, err)
-	}
-	fn := findFunc(f, "run")
-	if fn == nil {
-		t.Fatalf("%s has no function run", rel)
-	}
+	parsed := map[string]*ast.File{}
+	seen := map[string]bool{}
 	var out []string
-	ast.Inspect(fn, func(n ast.Node) bool {
-		sw, ok := n.(*ast.SwitchStmt)
+	for _, dispatcher := range cliDispatchers {
+		f, ok := parsed[dispatcher.file]
 		if !ok {
-			return true
+			fset := token.NewFileSet()
+			parsedFile, err := parser.ParseFile(fset, filepath.Join(repoRoot(t), dispatcher.file), nil, 0)
+			if err != nil {
+				t.Fatalf("parse %s: %v", dispatcher.file, err)
+			}
+			f = parsedFile
+			parsed[dispatcher.file] = f
 		}
-		for _, stmt := range sw.Body.List {
-			cc, ok := stmt.(*ast.CaseClause)
+		fn := findFunc(f, dispatcher.fn)
+		if fn == nil {
+			t.Fatalf("%s has no function %s", dispatcher.file, dispatcher.fn)
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
 			if !ok {
-				continue
+				return true
 			}
-			for _, expr := range cc.List {
-				lit, ok := expr.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
 					continue
 				}
-				s, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					continue
+				for _, expr := range cc.List {
+					lit, ok := expr.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					s, err := strconv.Unquote(lit.Value)
+					if err != nil || seen[s] {
+						continue
+					}
+					seen[s] = true
+					out = append(out, s)
 				}
-				out = append(out, s)
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
 	if len(out) == 0 {
 		t.Fatal("the dispatch walk found no verb; the check would pass on nothing")
 	}
@@ -445,18 +471,34 @@ func fencedBlock(t *testing.T, text, heading string) string {
 	return strings.Join(body, "\n")
 }
 
-// mentionsVerb reports whether the text names the verb as a word.
+// mentionsVerb reports whether the command column names the verb.
+//
+// The README's verb block is a table: the commands sit in the first
+// column and the description in the second. Only the first column
+// counts. A description that happens to contain a verb name is not a
+// command.
 func mentionsVerb(text, verb string) bool {
-	for _, word := range strings.FieldsFunc(text, func(r rune) bool {
-		switch r {
-		case '|', ',', '`', ' ', '\t', '\n':
-			return true
-		}
-		return false
-	}) {
-		if word == verb {
-			return true
+	for _, line := range strings.Split(text, "\n") {
+		for _, token := range strings.Fields(commandColumn(line)) {
+			if token == "stratum" {
+				continue
+			}
+			for _, command := range strings.Split(token, "|") {
+				if command == verb {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+// commandColumn returns the part of a verb-block line that holds the
+// commands. The columns are aligned, so the description starts at the
+// first run of two or more spaces.
+func commandColumn(line string) string {
+	if i := strings.Index(line, "  "); i >= 0 {
+		return line[:i]
+	}
+	return line
 }

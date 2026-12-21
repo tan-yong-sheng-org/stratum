@@ -25,7 +25,7 @@ Three gaps blocked it:
 3. **Bundles span axes.** A stack means "these hosts + these components";
    origins cannot declare hosts, only instances.
 
-## The four rules
+## The five rules
 
 0. The member list is `members`, not `machines`. TOML cannot give one key
    both an array (`machines = [...]`) and a table (`[machines.<name>]`), so

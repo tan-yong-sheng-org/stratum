@@ -37,8 +37,26 @@ var adrUnimplemented = []string{
 //
 // The optional group is the marker for a record that lives in another
 // project. A bare ADR-NNN is a reference to a record in this repository,
-// and it has to resolve.
-var adrRefRe = regexp.MustCompile(`ADR-\d{3}(\s*\(external\))?`)
+// and it has to resolve. The id is bounded on both sides, so ADR-0012 is
+// not read as a reference to ADR-001.
+var adrRefRe = regexp.MustCompile(`\bADR-\d{3}\b(\s*\(external\))?`)
+
+// adrMalformedRefRe matches a decision-record reference with more than
+// three digits. It points at nothing.
+var adrMalformedRefRe = regexp.MustCompile(`\bADR-\d{4,}\b`)
+
+// adrOpenerRe matches a status opener at the start of a line. The opener
+// has to end at a word boundary or an explicit separator, so a status of
+// "Acceptedly" does not pass as "Accepted".
+func adrOpenerRe(candidate string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(candidate) + `($|[\s:.-])`)
+}
+
+// adrWordRe matches a phrase on word boundaries. A raw substring check
+// would fail a valid record because "pending" sits inside "depending".
+func adrWordRe(word string) *regexp.Regexp {
+	return regexp.MustCompile(`\b` + regexp.QuoteMeta(word) + `\b`)
+}
 
 // TestADRStatusLines checks that every decision record says where it
 // stands.
@@ -58,7 +76,7 @@ func TestADRStatusLines(t *testing.T) {
 		first := firstLine(block)
 		opener := ""
 		for _, candidate := range adrStatusOpeners {
-			if strings.HasPrefix(first, candidate) {
+			if adrOpenerRe(candidate).MatchString(first) {
 				opener = candidate
 				break
 			}
@@ -73,7 +91,7 @@ func TestADRStatusLines(t *testing.T) {
 		}
 		lower := strings.ToLower(block)
 		for _, word := range adrUnimplemented {
-			if strings.Contains(lower, word) {
+			if adrWordRe(word).MatchString(lower) {
 				t.Errorf("%s is Accepted but its Status says %q; a decision that is not fully built is 'Partially implemented'",
 					path, word)
 			}
@@ -100,6 +118,9 @@ func TestADRReferencesResolve(t *testing.T) {
 	}
 	for _, path := range markdownFiles(t, ".") {
 		text := readRepoFile(t, path)
+		if m := adrMalformedRefRe.FindString(text); m != "" {
+			t.Errorf("%s references %s, which is not a decision-record id; a reference is ADR-NNN", path, m)
+		}
 		for _, match := range adrRefRe.FindAllStringSubmatch(text, -1) {
 			if match[1] != "" {
 				continue // a record in another project

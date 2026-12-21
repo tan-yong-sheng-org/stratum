@@ -46,7 +46,7 @@ url = "http://<tailscale-host>:3425"   # tailscale-only bind
 ### The consumption problem (the real design tension)
 
 The staged `machine.env` landing file exists because agents need env
-vars in EVERY shell. (The config field is `machine.secret_env`; the
+vars in EVERY shell. (The config field is `machines.<name>.secret_env`; the
 `machine.env` file is the landing it produces.) A fetch-on-demand
 helper does not give transparent env. Two patterns:
 

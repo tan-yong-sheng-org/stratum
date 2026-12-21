@@ -56,9 +56,9 @@ plugins live under `~/.stratum/plugins/` and are referenced as `user/<key>`
   plugins/               user-authored, namespaced user/<key>
 ```
 
-Each built-in plugin ships a manifest that names it, states its kind and
-describes what it does, so `ls config/{origins,components,clients}/` is the
-inventory.
+Each built-in plugin ships a manifest that names it and describes what it
+does; component manifests also state their kind. So
+`ls config/{origins,components,clients}/` is the inventory.
 
 ## The rules
 
@@ -69,8 +69,8 @@ inventory.
 
 2. **Three plugin axes, one pattern.** `origins/<plugin>/` gets a machine,
    `components/<name>/` fills it, `clients/<name>/` points at it from your
-   laptop. Each resolves bare names to built-ins, then through `[kit].
-   origin_sources` / `component_sources` / `client_sources`, as
+   laptop. Each resolves bare names to built-ins, then through the
+   `[kit].origin_sources` / `component_sources` / `client_sources` keys, as
    `source/name`. A source entry is `name=path:/dir` or
    `name=git:<url>[@ref]` (a bare path also works); the directory holds
    plugin subdirs with the usual manifests.
@@ -121,10 +121,10 @@ inventory.
    | `file:///abs/path` | a file on the kit host |
 
    Secrets reach install.sh as staged files under `$STRATUM_SECRETS_DIR`, at
-   the path the binding names, mode 0600, never in argv or logs. Where a
-   provider has a `secrets` capability (instabox does, altare does not), the
-   kit prefers provider-side delivery so the value never touches the
-   machine's disk.
+   the path the binding names, mode 0600, never in argv or logs. A provider
+   may declare a `secrets` capability (instabox does, altare does not), but
+   provider-side delivery is not wired into `apply`: component secrets are
+   staged on the machine's disk.
 
    **Machine-wide env vars.** `[machines.<name>.secret_env]` maps an env var
    name on the VM to a `[secrets]` registry name - the key is the env var,
@@ -219,6 +219,7 @@ pipes its stdout into `link` on the control plane.
 | `origins/<p>/origin.toml` | `schema/origin.schema.json` |
 | `components/<n>/component.toml` | `schema/component.schema.json` |
 | `clients/<c>/client.toml` | `schema/client.schema.json` |
+| `stacks/<n>/stack.toml` | `schema/stack.schema.json` |
 | both plugin envelopes | `schema/plugin.schema.json` |
 
 A config that parses but violates a schema is a config error, not a runtime

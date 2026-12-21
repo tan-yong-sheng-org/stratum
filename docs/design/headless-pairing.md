@@ -41,6 +41,13 @@ t3 auth pairing create --ttl 15m --label <name> --json
 tunnel runs. Its JSON carries `credential` (the pairing code the control
 plane needs) and, with `--base-url`, a ready `pairUrl`.
 
+The default scope set is broad (16 scopes, including `filesystem:write`,
+`terminal:operate` and `settings:write`). `--scope` replaces the default
+set rather than adding to it, so a caller that passes `--scope` must pass
+the full list it wants. The kit's own mint
+(`config/clients/t3/remote-link.sh`) passes no `--scope`, so a paired
+client carries that broad default set.
+
 Operator side, on the control plane:
 
 ```

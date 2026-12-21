@@ -15,5 +15,5 @@ An agent declares capabilities in its manifest, and components ask for a capabil
 ## Consequences
 
 - Adding an agent is config, not code: `codex` needed no component change.
-- A component that wants "whatever can be routed" says `targets = "*"` and the kit resolves it per machine.
+- A component that wants "whatever can be routed" says `targets = "*"`, or a configure component's own `agents = ["*"]`, and the kit resolves it per machine.
 - The capability list is open, so two plugins can disagree about a name; the kit does not interpret names it does not know. A fixed enum in the kit was rejected - it makes the kit the arbiter of what an agent can do - and so was resolving capabilities in the shell script.
