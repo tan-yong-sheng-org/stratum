@@ -150,8 +150,17 @@ func TestExecCwdNamedDashIsADirectory(t *testing.T) {
 	// has to name the directory called "-" and not move to the previous
 	// one. The remote cwd is relative, so the origin's working directory
 	// is the one holding that directory.
-	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	t.Chdir(dir)
 	if err := os.Mkdir("-", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The origin's shell prints the resolved path, so the expectation is
+	// the resolved parent too. The comparison is exact: a suffix check
+	// would also pass for the previous directory when that one happened
+	// to be named "-", which is the case the test is about.
+	parent, err := filepath.EvalSymlinks(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,8 +171,8 @@ func TestExecCwdNamedDashIsADirectory(t *testing.T) {
 	if res.ExitCode != 0 {
 		t.Fatalf("ExitCode = %d, stderr = %q", res.ExitCode, res.Stderr)
 	}
-	if !strings.HasSuffix(res.Stdout, "/-\n") {
-		t.Errorf("Stdout = %q, want the pwd of the directory called -", res.Stdout)
+	if want := filepath.Join(parent, "-") + "\n"; res.Stdout != want {
+		t.Errorf("Stdout = %q, want %q", res.Stdout, want)
 	}
 }
 
