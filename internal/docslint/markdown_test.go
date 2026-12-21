@@ -58,23 +58,48 @@ func findTable(t *testing.T, text string, header ...string) table {
 
 // opensFence returns the code fence a line opens, or "" when the line
 // opens none.
+//
+// The whole run of fence characters is kept: a fence of four backticks
+// is not closed by a line of three.
 func opensFence(line string) string {
 	trimmed := strings.TrimLeft(line, " ")
 	if len(line)-len(trimmed) > 3 {
 		return ""
 	}
-	for _, marker := range []string{"```", "~~~"} {
-		if strings.HasPrefix(trimmed, marker) {
-			return marker
+	for _, marker := range []byte{'`', '~'} {
+		if run := markerRun(trimmed, marker); len(run) >= 3 {
+			return run
 		}
 	}
 	return ""
 }
 
+// markerRun returns the run of the given marker at the start of a line.
+func markerRun(line string, marker byte) string {
+	n := 0
+	for n < len(line) && line[n] == marker {
+		n++
+	}
+	return line[:n]
+}
+
 // closesFence reports whether a line ends the given code fence.
+//
+// The closing line uses the same character as the fence, has at least
+// as many of them, and carries nothing but trailing whitespace.
 func closesFence(line, fence string) bool {
+	if fence == "" {
+		return false
+	}
 	trimmed := strings.TrimLeft(line, " ")
-	return strings.HasPrefix(trimmed, fence)
+	if len(line)-len(trimmed) > 3 {
+		return false
+	}
+	run := markerRun(trimmed, fence[0])
+	if len(run) < len(fence) {
+		return false
+	}
+	return strings.TrimRight(trimmed[len(run):], " \t") == ""
 }
 
 // isDelimiterRow reports whether a row separates the header of a table
@@ -176,6 +201,45 @@ func docKeys(s string) []string {
 		out = append(out, part)
 	}
 	return out
+}
+
+// TestFindTableSkipsFencedTables checks that a table inside a code
+// fence is not read as a table.
+func TestFindTableSkipsFencedTables(t *testing.T) {
+	doc := "```\n" +
+		"| fenced | table |\n" +
+		"|--------|-------|\n" +
+		"| 1 | 2 |\n" +
+		"| 3 | 4 |\n" +
+		"```\n" +
+		"\n" +
+		"| real | table |\n" +
+		"|------|-------|\n" +
+		"| x | y |\n"
+	got := findTable(t, doc, "real", "table")
+	if len(got.rows) != 1 {
+		t.Fatalf("found %d rows, want 1", len(got.rows))
+	}
+}
+
+// TestFindTableWithLongFence checks that a fence of four backticks is
+// not closed by a line of three: the block holds a table, and only the
+// table after it is a table.
+func TestFindTableWithLongFence(t *testing.T) {
+	doc := "````\n" +
+		"```\n" +
+		"| fenced | table |\n" +
+		"|--------|-------|\n" +
+		"| 1 | 2 |\n" +
+		"````\n" +
+		"\n" +
+		"| real | table |\n" +
+		"|------|-------|\n" +
+		"| x | y |\n"
+	got := findTable(t, doc, "real", "table")
+	if len(got.rows) != 1 {
+		t.Fatalf("found %d rows, want 1", len(got.rows))
+	}
 }
 
 func TestDocKeys(t *testing.T) {

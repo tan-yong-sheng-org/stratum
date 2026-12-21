@@ -306,6 +306,12 @@ func TestResolveKey(t *testing.T) {
 				"type":                 "object",
 				"additionalProperties": true,
 			},
+			"union": map[string]any{
+				"type": "object",
+				"additionalProperties": map[string]any{
+					"type": []any{"string", "object"},
+				},
+			},
 		},
 	}
 	repo := loadSchema(t, "config/schema/config.schema.json")
@@ -334,6 +340,8 @@ func TestResolveKey(t *testing.T) {
 		{name: "a repo key the schema does not have", schema: repo, path: "kit.redact_env", want: false},
 		{name: "a repo key under a typed map value", schema: repo, path: "machines.<m>.secret_env.<var>", want: true},
 		{name: "a repo key past a typed map value", schema: repo, path: "machines.<m>.secret_env.<var>.source", want: false},
+		{name: "a key under a union that allows objects", schema: fixture, path: "union.<k>.deep", want: true},
+		{name: "a repo key past a scalar union value", schema: repo, path: "machines.<m>.origin_settings.region.typo", want: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

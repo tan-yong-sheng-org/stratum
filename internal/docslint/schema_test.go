@@ -113,6 +113,25 @@ func openObjectProperties(root jsonObject, node jsonObject) []string {
 	return out
 }
 
+// allowsObject reports whether a schema can hold an object.
+//
+// A schema names one type or a list of them. A list that names no
+// object holds no object, so nothing can sit under it.
+func allowsObject(obj jsonObject) bool {
+	switch kind := obj["type"].(type) {
+	case string:
+		return kind == "object"
+	case []any:
+		for _, k := range kind {
+			if s, ok := k.(string); ok && s == "object" {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
 // isUnconstrainedObject reports whether a schema accepts any key under it
 // with any value: it is an object that names no property of its own and
 // sets no additionalProperties schema.
@@ -126,7 +145,7 @@ func isUnconstrainedObject(root jsonObject, node any) bool {
 	if obj == nil {
 		return false
 	}
-	if kind, ok := obj["type"].(string); ok && kind != "object" {
+	if !allowsObject(obj) {
 		return false
 	}
 	if hasNamedChildren(root, obj) {
