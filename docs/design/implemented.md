@@ -51,6 +51,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | `secret_env` and apply | [fleet](implemented/fleet.md#9-secret_env-and-stratum-apply---implemented-live-tested-on-build-runner) | secrets reach a host without being written to config |
 | Kit landings | [fleet](implemented/fleet.md#10-kit-landings-receipt-teardown-scratch-cleanup-implemented-2026-12-02) | receipt, teardown, scratch cleanup |
 | Overnight port | [fleet](implemented/fleet.md#12-overnight-port-read-only-verbs-sync-clients-containers-sources-implemented-2026-12-03) | read-only verbs, sync, clients, containers, sources |
+| `stratum exec` | [fleet](implemented/fleet.md#stratum-exec-one-command-on-one-machine-2026-12-22) | run one command on one machine, pass on its output and exit code |
 | Auto-tick MCP bridge | [fleet](implemented/fleet.md#13-auto-tick-mcp-bridge-agents-on-fresh-install-implemented-2026-12-03) | bridge agents tick on a fresh install |
 | kit status / kit sync, plugin verbs, capabilities | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | kit drift, user plugin overrides, per-machine capabilities |
 | Skip unchanged components | [fleet](implemented/fleet.md#skip-unchanged-components-on-apply-2026-12-05) | `apply` stops reinstalling what is already there (ADR-010) |

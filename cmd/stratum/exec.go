@@ -1,0 +1,128 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tan-yong-sheng/stratum/internal/apply"
+)
+
+// execArgs is one parsed `stratum exec` invocation.
+type execArgs struct {
+	Dir     string
+	Host    string
+	Cwd     string
+	Timeout time.Duration
+	Command []string
+}
+
+// runExec runs one command on one machine. The remote's stdout and stderr
+// go to this process's own streams byte for byte, and the remote's exit
+// code becomes this process's exit code. A timeout exits 124 after one
+// line on stderr; a local or origin failure exits 1 with the usual
+// "stratum: ..." line.
+func runExec(args []string) error {
+	a, err := parseExecArgs(args)
+	if err != nil {
+		return err
+	}
+	doc, err := loadValidatedDoc(a.Dir)
+	if err != nil {
+		return err
+	}
+	res, err := apply.Exec(doc, apply.ExecOptions{
+		Host:    a.Host,
+		Cwd:     a.Cwd,
+		Timeout: a.Timeout,
+		Command: a.Command,
+	})
+	if err != nil {
+		return err
+	}
+	// Everything the remote printed is written even when the command
+	// timed out: it is the evidence of what ran before the cut-off.
+	os.Stdout.WriteString(res.Stdout)
+	os.Stderr.WriteString(res.Stderr)
+	if res.TimedOut {
+		return exitStatus{Code: 124, Msg: "remote command timed out after " + a.Timeout.String()}
+	}
+	if res.ExitCode != 0 {
+		// No message: the remote's own stderr already says why it failed.
+		return exitStatus{Code: res.ExitCode}
+	}
+	return nil
+}
+
+// parseExecArgs reads `[dir] --host NAME [--cwd DIR] [--timeout SECONDS] --
+// COMMAND [ARG...]`. The first literal `--` ends the flags, and every word
+// after it is part of the remote command untouched, even when it starts
+// with a dash.
+func parseExecArgs(args []string) (execArgs, error) {
+	var a execArgs
+	var rest []string
+	a.Dir, rest = splitDir(args)
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		if arg == "--" {
+			a.Command = rest[i+1:]
+			break
+		}
+		name, inline, hasInline := strings.Cut(arg, "=")
+		// value returns the flag's value from "--flag=VALUE" or from the
+		// next word. Like allowUnlistedName, a next word that looks like a
+		// flag is refused, so "--host --cwd /x" cannot swallow a flag as a
+		// machine name.
+		value := func() (string, error) {
+			if hasInline {
+				return inline, nil
+			}
+			if i+1 >= len(rest) || strings.HasPrefix(rest[i+1], "-") {
+				return "", fmt.Errorf("%s needs a value", name)
+			}
+			i++
+			return rest[i], nil
+		}
+		switch name {
+		case "--host":
+			v, err := value()
+			if err != nil {
+				return a, err
+			}
+			if v == "" {
+				return a, fmt.Errorf("--host needs a machine name")
+			}
+			a.Host = v
+		case "--cwd":
+			v, err := value()
+			if err != nil {
+				return a, err
+			}
+			if v == "" {
+				return a, fmt.Errorf("--cwd needs a directory")
+			}
+			a.Cwd = v
+		case "--timeout":
+			v, err := value()
+			if err != nil {
+				return a, err
+			}
+			secs, err := strconv.Atoi(v)
+			if err != nil || secs <= 0 {
+				return a, fmt.Errorf("--timeout needs whole seconds greater than 0, got %q", v)
+			}
+			a.Timeout = time.Duration(secs) * time.Second
+		default:
+			return a, fmt.Errorf("unexpected argument %q", arg)
+		}
+	}
+	if a.Host == "" {
+		return a, fmt.Errorf("exec needs --host NAME")
+	}
+	if len(a.Command) == 0 {
+		return a, fmt.Errorf("exec needs a command after --")
+	}
+	return a, nil
+}

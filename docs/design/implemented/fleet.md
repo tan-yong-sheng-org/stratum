@@ -372,3 +372,45 @@ and unknown digests, the `behind` finding with each verb and with both,
 the summary count, the doctor check, the unreadable-lockfile path and
 its interaction with a later drift finding, the update recording, and
 the skipped update. Each new test fails against the pre-change code.
+
+## `stratum exec`: one command on one machine (2026-12-22)
+
+`stratum exec [dir] --host NAME [--cwd DIR] [--timeout SECONDS] -- COMMAND
+[ARG...]` runs one command on one machine through the origin's `exec` verb
+and hands back what the command produced: the remote stdout on stdout, the
+remote stderr on stderr, and the remote exit code as the exit code.
+
+The shape is the origin contract the kit already had. The origin receives
+`exec <machine> -- <argv>` in its own argv shape (see `remoteexec.Argv`),
+so an origin that can run a command needs no new plugin surface. A
+machine whose origin does not declare the `exec` verb is refused with the
+origin's name in the message, rather than failing inside the adapter.
+
+What the CLI guarantees:
+
+- stdout and stderr stay apart, each capped at 64 KiB. A stream over the
+  cap keeps its first 64 KiB and carries one
+  `[stratum: output truncated at 65536 bytes]` marker on that same stream.
+- A timeout is its own outcome: exit 124, one
+  `stratum: remote command timed out after 30s` line on stderr, and the
+  output produced before the cut is kept.
+- A remote command that fails is silent about it. The exit code is the
+  answer and stratum adds no line of its own. A local error (no such
+  machine, a missing `--host`, an origin without the verb) exits 1 with
+  the usual `stratum: ...` line.
+- The command's words are shell-quoted by stratum, so a caller does not
+  quote, and a word with a space or a semicolon in it stays one word.
+- No stdin is forwarded. A command that needs input gets it from the
+  command line, a file, or a here-doc.
+
+Files: `cmd/stratum/exec.go` (the flags and the exit codes),
+`internal/apply/exec.go` (the origin call, the caps and the timeout),
+`internal/apply/origin.go` (`runCaptureSplitTo`, the shared runner that
+splits the two streams), `cmd/stratum/main.go` (the verb, the usage line
+and the `exitStatus` type that carries a code out of the CLI).
+
+Verified: unit tests cover the flag parsing, the stream split, the exit
+codes, the timeout, the per-stream caps and the refusals.
+`.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
+binary against the local origin in the harness fixture and checks the
+whole contract end to end (29 checks).

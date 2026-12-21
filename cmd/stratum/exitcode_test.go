@@ -26,6 +26,11 @@ func TestExitCodeKeepsPreflightOutcomesDistinct(t *testing.T) {
 		{"wrong mode", &clientcheck.Error{Code: 23, Client: "t3"}, 23},
 		{"no link", &clientcheck.Error{Code: 24, Client: "t3"}, 24},
 		{"wrapped", fmt.Errorf("client t3 remote preflight failed: %w", clientcheck.Unreachable("t3", errors.New("down"))), 20},
+		// stratum exec passes the remote's own exit code through (7), uses
+		// 124 for a timeout, and keeps both when wrapped.
+		{"exec remote exit", exitStatus{Code: 7}, 7},
+		{"exec timeout", exitStatus{Code: 124, Msg: "remote command timed out after 30s"}, 124},
+		{"exec wrapped", fmt.Errorf("exec: %w", exitStatus{Code: 124}), 124},
 		{"other", errors.New("boom"), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

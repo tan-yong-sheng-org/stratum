@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -189,6 +190,14 @@ func killProcessGroup(cmd *exec.Cmd) {
 // it; callers that only need stdout+exit code use runCaptureTimeout,
 // which merges the streams as before.
 func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
+	var outBuf, errBuf bytes.Buffer
+	code, err = runCaptureSplitTo(script, args, extraEnv, timeout, &outBuf, &errBuf)
+	return outBuf.String(), errBuf.String(), code, err
+}
+
+// runCaptureSplitTo is runCaptureSplit with the caller's writers, so a
+// caller can bound how much it keeps (Exec caps each stream).
+func runCaptureSplitTo(script string, args []string, extraEnv map[string]string, timeout time.Duration, stdoutW, stderrW io.Writer) (code int, err error) {
 	// The timeout path isolates the plugin in its own process group, so
 	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
 	// so an interrupt still cancels the context and kills the group.
@@ -204,9 +213,8 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	if timeout > 0 {
 		killProcessGroup(cmd)
 		// Killing the plugin is not enough: a grandchild that inherited
@@ -215,17 +223,16 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 		cmd.WaitDelay = 5 * time.Second
 	}
 	err = cmd.Run()
-	stdout, stderr = outBuf.String(), errBuf.String()
 	if err != nil {
 		if ctx.Err() != nil {
-			return stdout, stderr, -1, ctx.Err()
+			return -1, ctx.Err()
 		}
 		if ee, ok := err.(*exec.ExitError); ok {
-			return stdout, stderr, ee.ExitCode(), nil
+			return ee.ExitCode(), nil
 		}
-		return stdout, stderr, -1, err
+		return -1, err
 	}
-	return stdout, stderr, 0, nil
+	return 0, nil
 }
 
 // --- small helpers --------------------------------------------------------

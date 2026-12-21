@@ -51,7 +51,13 @@ stratum inventory [dir]            declared machines against the provider accoun
 stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
 stratum start [dir] --host NAME | --all   power on existing machines
 stratum stop [dir] --host NAME | --all    power off machines (asks first)
+stratum exec [dir] --host NAME -- COMMAND [ARG...]  run a command on one machine
 ```
+
+`exec` also takes `--cwd DIR` (the working directory on the machine) and
+`--timeout SECONDS` (the wall-clock limit; exit 124 means the command was
+cut off). It hands back the remote stdout on stdout, the remote stderr on
+stderr, and the remote exit code as the exit code.
 
 Read-only verbs share `--json` (the report as data) and `-q` (summary only).
 `status` adds `--live` to probe each machine over its origin and `--wide`
