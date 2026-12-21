@@ -150,11 +150,13 @@ func TestRunStopKeepsTheHostOperand(t *testing.T) {
 // its path: the schemas the config is checked against, and a config with
 // no machines in it.
 //
-// The kit directory is pointed at an empty one, so a developer's own kit
+// The kit directory is pointed at an empty one, and the user plugin
+// home at an empty one as well, so a developer's own kit and plugins
 // cannot decide whether this test passes.
 func configFixture(t *testing.T) string {
 	t.Helper()
 	t.Setenv("STRATUM_KIT_DIR", t.TempDir())
+	t.Setenv("STRATUM_USER_HOME", t.TempDir())
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "config.toml"), "[kit]\nversion = 1\n\n[origins]\n\n[machines]\n\n[secrets]\n")
 
