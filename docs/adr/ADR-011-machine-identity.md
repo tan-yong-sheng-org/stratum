@@ -13,7 +13,7 @@ A machine has two names - the key in `config.toml` and the name the origin knows
 1. The config machine key IS the vendor-side name; where an origin can rename, the kit renames, and it never resolves a mismatch by creating a second machine.
 2. Identity changes go through an origin `rename` verb, an optional verb in the same tier as `snapshot` and `secrets`; an absent optional verb must not degrade into `create`.
 3. No `patch` lifecycle verb: change what a machine runs with a component that has `probe` and `install`, change identity with `rename`, make a one-off change with `apply --component NAME --force`.
-4. `create` is guarded on owned origins (ADR-008): before creating, `apply` and `update` list the origin and refuse when it holds a machine the config does not name, naming both machines and taking an explicit flag to proceed; adopted origins are untouched. The guard is a refusal, not a repair - guessing which name the operator meant is the inference that produced the incident.
+4. `create` is guarded on owned origins (ADR-008): before creating, `apply` and `update` list the origin and refuse when it holds a machine the config does not name, naming both machines and taking an explicit flag to proceed; adopted origins are untouched. The guard is a refusal, not a repair - guessing which name the operator meant is the inference that produced the incident. The `list` output is read as either a JSON array of objects with a `name` field or plain lines, one name each; anything else - an empty output, a JSON object, an entry with no name - is an error, not an empty list.
 
 ## Consequences
 

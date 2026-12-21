@@ -15,5 +15,5 @@ Add a `local` origin that runs commands directly on the operator's machine; the 
 ## Consequences
 
 - One profile can be shared between a disposable sandbox and the laptop.
-- The execution abstraction owns tilde expansion, environment isolation, `$HOME`, sudo, architecture and permissions: the most likely source of bugs.
+- The execution abstraction must own tilde expansion, environment isolation, `$HOME`, sudo, architecture and permissions: the most likely source of bugs.
 - Destructive operations against a laptop need stricter gating than against a sandbox. That gating is ADR-008.
