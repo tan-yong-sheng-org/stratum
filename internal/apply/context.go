@@ -103,7 +103,34 @@ func (c *ctx) push(local, remote string) error {
 	if cerr := c.cooldownErr(out, "push "+remote); cerr != nil {
 		return cerr
 	}
+	// The origin's own output says why the push failed ("no such
+	// directory", a permission error). Keeping the exit code as the
+	// prefix leaves the message readable for a caller that only wants to
+	// know the transfer did not happen.
+	if msg := strings.TrimSpace(out); msg != "" {
+		return fmt.Errorf("origin push exited %d: %s", code, msg)
+	}
 	return fmt.Errorf("origin push exited %d", code)
+}
+
+// pull copies a file from the machine to a local path.
+//
+// There is no retry here, unlike push: the push retry exists because the
+// origin's files API is briefly inconsistent with the mkdir that precedes
+// it, and a pull has no such race. A file that is not there fails the same
+// way every time, so the origin's message is what the caller needs.
+func (c *ctx) pull(remote, local string) error {
+	out, code, err := runCapture(c.script, []string{"pull", c.name, remote, local}, c.env)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		if cerr := c.cooldownErr(out, "pull "+remote); cerr != nil {
+			return cerr
+		}
+		return errors.New(pullMessage(code, out))
+	}
+	return nil
 }
 
 // cooldownErr turns an origin's failed output into a cooldown when the

@@ -1,0 +1,236 @@
+package apply
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+)
+
+// transferOriginScript is the fake origin the transfer tests drive. The kit
+// calls the transfer verbs as `push <machine> <local> <remote>` and
+// `pull <machine> <remote> <local>`; the fixture records the argv of every
+// call and moves the file the way an origin does, so a test can check both
+// what the origin was asked to do and where the bytes ended up.
+const transferOriginScript = `#!/usr/bin/env bash
+record() {
+  printf '\037' >> "$ARGV_LOG"
+  for a in "$@"; do printf '%s\036' "$a" >> "$ARGV_LOG"; done
+}
+case "$1" in
+  push)
+    record "$@"
+    cp "$3" "$4"
+    exit $?
+    ;;
+  pull)
+    record "$@"
+    cp "$3" "$4"
+    exit $?
+    ;;
+esac
+exit 0
+`
+
+// writeTransferOrigin installs the transfer fixture over the shared fake
+// origin and returns the argv log path.
+func writeTransferOrigin(t *testing.T, dir string) string {
+	t.Helper()
+	log := writeFakeOrigin(t, dir)
+	script := filepath.Join(dir, "origins", "fake", "origin.sh")
+	if err := os.WriteFile(script, []byte(transferOriginScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return log
+}
+
+// transferDoc builds a config document with one machine on the fake origin
+// and returns the argv log path alongside it.
+func transferDoc(t *testing.T, verbs ...string) (*config.Doc, string) {
+	t.Helper()
+	dir := t.TempDir()
+	log := writeTransferOrigin(t, dir)
+	instance := "work1"
+	d := &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins:  map[string]config.Origin{instance: {Type: "fake"}},
+			Machines: map[string]config.Machine{"box": {Origin: &instance}},
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"fake": {Name: "fake", Verbs: verbs},
+		},
+	}
+	return d, log
+}
+
+// TestPushSendsTheMachineNameFirst proves the push reaches the origin in the
+// documented argv shape: the machine name leads, the local path comes before
+// the remote one.
+func TestPushSendsTheMachineNameFirst(t *testing.T) {
+	d, log := transferDoc(t, "push", "pull")
+	local := filepath.Join(t.TempDir(), "payload")
+	if err := os.WriteFile(local, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(t.TempDir(), "payload")
+
+	if err := Push(d, TransferOptions{Host: "box", Remote: remote, Local: local}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+
+	calls := readArgvLog(t, log)
+	if len(calls) != 1 {
+		t.Fatalf("want one origin call, got %d: %v", len(calls), calls)
+	}
+	want := []string{"push", "box", local, remote}
+	if strings.Join(calls[0], "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("origin argv: got %v, want %v", calls[0], want)
+	}
+	got, err := os.ReadFile(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "hello" {
+		t.Fatalf("remote content: got %q, want %q", got, "hello")
+	}
+}
+
+// TestPullReversesThePaths proves the pull reaches the origin in the
+// documented argv shape: the machine name leads, the remote path comes
+// before the local one.
+func TestPullReversesThePaths(t *testing.T) {
+	d, log := transferDoc(t, "push", "pull")
+	remote := filepath.Join(t.TempDir(), "payload")
+	if err := os.WriteFile(remote, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(t.TempDir(), "payload")
+
+	if err := Pull(d, TransferOptions{Host: "box", Remote: remote, Local: local}); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+
+	calls := readArgvLog(t, log)
+	if len(calls) != 1 {
+		t.Fatalf("want one origin call, got %d: %v", len(calls), calls)
+	}
+	want := []string{"pull", "box", remote, local}
+	if strings.Join(calls[0], "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("origin argv: got %v, want %v", calls[0], want)
+	}
+	got, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "hello" {
+		t.Fatalf("local content: got %q, want %q", got, "hello")
+	}
+}
+
+// TestWriteFileLeavesNoTemporaryFile proves the write lands on the machine
+// and that the temporary file it travelled through is gone afterwards.
+func TestWriteFileLeavesNoTemporaryFile(t *testing.T) {
+	d, _ := transferDoc(t, "push", "pull")
+	remoteDir := t.TempDir()
+	probe := t.TempDir()
+	// The temporary file lands under TMPDIR, so pointing TMPDIR at an empty
+	// directory makes "nothing left behind" observable.
+	t.Setenv("TMPDIR", probe)
+	remote := filepath.Join(remoteDir, "payload")
+
+	if err := WriteFile(d, "box", remote, []byte("hello")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	got, err := os.ReadFile(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "hello" {
+		t.Fatalf("remote content: got %q, want %q", got, "hello")
+	}
+	entries, err := os.ReadDir(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("temporary directory left behind: %v", entries)
+	}
+}
+
+// TestReadFileReturnsTheContent proves a read brings the file back whole.
+func TestReadFileReturnsTheContent(t *testing.T) {
+	d, _ := transferDoc(t, "push", "pull")
+	remote := filepath.Join(t.TempDir(), "payload")
+	if err := os.WriteFile(remote, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	content, err := ReadFile(d, "box", remote)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(content) != "hello" {
+		t.Fatalf("content: got %q, want %q", content, "hello")
+	}
+}
+
+// TestReadFileRefusesAnOversizedFile proves the read limit refuses a file
+// rather than handing back a truncated one.
+func TestReadFileRefusesAnOversizedFile(t *testing.T) {
+	d, _ := transferDoc(t, "push", "pull")
+	remote := filepath.Join(t.TempDir(), "payload")
+	big := make([]byte, maxReadFileBytes+1)
+	if err := os.WriteFile(remote, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ReadFile(d, "box", remote)
+	if err == nil {
+		t.Fatal("want a refusal for an oversized file, got none")
+	}
+	if !strings.Contains(err.Error(), "read limit") {
+		t.Fatalf("error: got %q, want it to mention the read limit", err)
+	}
+}
+
+// TestTransferRefusesWhatItCannotDo proves each refusal is its own error,
+// so a caller can say which one happened.
+func TestTransferRefusesWhatItCannotDo(t *testing.T) {
+	t.Run("unknown machine", func(t *testing.T) {
+		d, _ := transferDoc(t, "push", "pull")
+		err := Push(d, TransferOptions{Host: "nope", Remote: "/r", Local: "/l"})
+		if err == nil || !strings.Contains(err.Error(), `no machine named "nope"`) {
+			t.Fatalf("error: got %v", err)
+		}
+	})
+
+	t.Run("machine without an origin", func(t *testing.T) {
+		d, _ := transferDoc(t, "push", "pull")
+		d.Config.Machines["box"] = config.Machine{}
+		err := Push(d, TransferOptions{Host: "box", Remote: "/r", Local: "/l"})
+		if err == nil || !strings.Contains(err.Error(), "has no origin") {
+			t.Fatalf("error: got %v", err)
+		}
+	})
+
+	t.Run("origin not loaded", func(t *testing.T) {
+		d, _ := transferDoc(t, "push", "pull")
+		d.Origins = map[string]*config.OriginPlugin{}
+		err := Push(d, TransferOptions{Host: "box", Remote: "/r", Local: "/l"})
+		if err == nil || !strings.Contains(err.Error(), `origin plugin "fake" is not loaded`) {
+			t.Fatalf("error: got %v", err)
+		}
+	})
+
+	t.Run("origin without the verb", func(t *testing.T) {
+		d, _ := transferDoc(t, "exec")
+		err := Push(d, TransferOptions{Host: "box", Remote: "/r", Local: "/l"})
+		if err == nil || !strings.Contains(err.Error(), `does not support the "push" verb`) {
+			t.Fatalf("error: got %v", err)
+		}
+	})
+}
