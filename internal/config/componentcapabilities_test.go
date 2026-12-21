@@ -23,6 +23,10 @@ func TestComponentHasCapability(t *testing.T) {
 	if nilComp.HasCapability("device") {
 		t.Error("a nil component must not claim a capability")
 	}
+	blank := &Component{Capabilities: []string{"  "}}
+	if blank.HasCapability("") {
+		t.Error("an empty query must not match a blank capability name")
+	}
 }
 
 // --- ComponentCapabilities -------------------------------------------------
@@ -48,6 +52,15 @@ func TestComponentCapabilitiesListsProviders(t *testing.T) {
 	}
 	if strings.Join(got[1].Providers, ",") != "agent-device,ego-browser" {
 		t.Errorf("device providers = %v, want [agent-device ego-browser]", got[1].Providers)
+	}
+
+	// The machine's component order is an implementation detail of the plan.
+	// Two machines with the same components must report the same line.
+	reversed := Machine{Components: []string{"pi", "ego-browser", "agent-device"}}
+	other := d.ComponentCapabilities(reversed)
+	if strings.Join(other[1].Providers, ",") != "agent-device,ego-browser" {
+		t.Errorf("device providers = %v, want [agent-device ego-browser] regardless of component order",
+			other[1].Providers)
 	}
 }
 
