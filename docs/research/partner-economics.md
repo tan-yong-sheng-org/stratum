@@ -197,4 +197,178 @@ the roster changes frequently.
 
 ---
 
+## 8. What the magpie model means for stratum (working synthesis)
+
+Written from section 1 plus facts verified directly in the stratum repo. Sections 2
+through 7 are still landing and may refine this. This is input to the grilling
+ticket "The commercial mechanism", not a decision.
+
+### 8.1 stratum is not licensed today
+
+Checked on `origin/develop` and on the main checkout on 2026-12-21:
+
+- no `LICENSE`, `LICENSE.md`, `COPYING` or equivalent at the repository root
+- `README.md` mentions no license, sponsor, funding, donation or commercial term
+- there is no `.github/` directory at all, so no `FUNDING.yml`
+
+So the repo is source-available, not open source. Every partner conversation starts
+from that gap: a vendor that sponsors work, or a company that depends on stratum,
+needs a stated license and a trademark policy before anyone signs anything. This is
+a prerequisite, not a detail. It also means "open source" is currently a claim in
+the roadmap rather than a fact in the repo.
+
+### 8.2 Why magpie's exact mechanism does not transplant
+
+magpie's partner sells a model key. The user chooses a key repeatedly, on every
+session, in a picker: the "Add provider" sheet is literally a key picker, and the
+site and README carry "Sponsored by" cards next to that choice. The decision point
+is high frequency and comparison-driven, so impressions there are worth buying.
+
+stratum's commercial counterpart is the host vendor, and the decision point is
+different in kind. An origin is an instance named in `config/config.toml`, pinned
+for months, and every machine created through it inherits that choice. A user who
+has machines running on InstaBox does not re-shop the host vendor; re-shopping
+costs a migration. So a paid listing slot at that decision point has close to
+worthless impressions.
+
+The same shape appears in the repo: the vendor origin plugins are already there
+(`config/origins/instabox/`, `config/origins/altare/`), and the config contract
+calls the axis "origins" precisely because the word "provider" is reserved for
+model vendors.
+
+### 8.3 Where a referral can actually ride, if it is the right mechanism
+
+The kit never calls a vendor API directly. It runs
+`origins/<plugin>/origin.sh <verb> [args...]` and the adapter translates canonical
+verbs into whatever the vendor ships (`config/origins/instabox/origin.toml`, the
+"origin" and not "provider" comment). Two consequences:
+
+- a vendor-tagged referral can live entirely in the origin plugin, where the
+  vendor's own signup URL and tracking parameters already belong. No new plugin
+  axis, no vendor API knowledge in the Go code.
+- if it is ever to be first class in the kit, it is one new optional key on
+  `origin.toml`. Today `config/schema/origin.schema.json` sets
+  `additionalProperties: false` at the top level and `OriginPlugin` in
+  `internal/config/plugins.go` has no such field, so the change is one schema
+  property, one struct field, one plumbing point. Small, but not free.
+
+### 8.4 Greenfield
+
+`git grep -iE "partner|sponsor|marketplace|affiliate|monetiz|revenue"` over the
+tracked files, excluding `docs/research/`, returns zero hits. There is no existing
+commercial vocabulary to reuse or to conflict with, which is good news for
+cleanliness and bad news for discoverability: nothing signals that stratum is a
+project anyone would want to sponsor.
+
+### 8.5 The hosted-control-plane route is closed
+
+From the peer landscape research (`research/web-ui-peers`): Gitpod renamed to Ona
+and Ona Cloud shut down on 2026-10-31. The CLI-only successes are the large ones:
+Terraform, Pulumi, kubectl (Kubernetes Dashboard is deprecated and unmaintained),
+nushell, rclone. A paid hosted stratum would contradict "open source" and would
+walk straight into the failure mode that just took down the closest analogue.
+
+### 8.6 The arithmetic for $1M a year
+
+This is arithmetic, not evidence. It is here to size the mechanisms, and every
+figure in it is a placeholder for a real number the economics sections must supply.
+
+- $1M a year is about $83,000 a month.
+- Via a flat fee to the user: $10 a month needs about 8,300 paying users; $83 a
+  month needs about 1,000.
+- Via a share of host spend: if a paying user spends $50 a month on hosts and
+  stratum takes 20% of that, stratum earns $10 per paying user per month, so again
+  about 8,300 paying users.
+
+Every route to $1M a year needs thousands of paying users, not hundreds. That is
+the single most important number in this document: the business cannot start with
+a handful of partners, and it cannot start with a self-serve tier either. It
+starts with a sidecar that pays for the next 12 months of work while the usage
+base grows.
+
+### 8.7 The candidate mechanisms, and the objection that sinks each
+
+**A. Paid listing slots for host vendors (magpie's mechanism, transplanted).**
+Sinks because of 8.2: the impression is at a low-frequency, sticky, expensive-to-
+reverse decision. Also sinks on neutrality: a tool that ranks hosts by who pays
+them is not a neutral fleet manager, and the CLI-only peers show that operators do
+not buy that.
+
+**B. Sponsorship surface (logo list, README block, FUNDING.yml, GitHub Sponsors,
+Open Collective).**
+Sinks if there is no audience to show a sponsor, which is the current state of
+the repo. Also carries a trust problem: a "sponsored by" block next to a tool
+that recommends hosts implies the recommendation is for sale, and the mitigation
+(correct origin choice is never sold) is a promise with no enforcement.
+
+**C. Usage-linked referral on host vendor spend.**
+Sinks on vendor cooperation: the take rates are low, capped, and the majors
+already run their own affiliate programs. Sinks on neutrality, the same way as A,
+unless the referral is attached to the user's own choice rather than to stratum's
+recommendation. Its virtue is alignment: the money arrives when the user spends
+money the user was already going to spend, so no fee is charged to the user and
+the sponsor earns exactly when stratum creates a machine.
+
+**D. Co-maintained origin plugins (the vendor contributes the adapter, stratum
+hosts it, the vendor gets a maintained integration and a documented link).**
+Sinks if the plugin becomes a thin advertisement for its own vendor. Its virtue is
+that it costs the vendor almost nothing to accept: the value is a working
+integration and a maintained code path, not a slot in a list. This is the
+cheapest of the four to test, and it is closest to what already exists: two
+vendor origin plugins are shipped today.
+
+**E. Hosted paid control plane.**
+Out. See 8.5, and it contradicts the open-source constraint the user set.
+
+**F. Selling model routing (a magpie-shaped product: pick the model key).**
+This is the one place where magpie's exact model would transplant, because the
+decision point and the sponsor class match. It is a different product from
+stratum, though: stratum's job is hosts, not keys. Worth a separate look only if
+stratum decides to own model routing, which no current ticket asks for.
+
+### 8.8 The smallest test
+
+1. Pick a license and write it, plus a short trademark policy. Unblocks every
+   partner conversation. Cost: a day.
+2. Do not write Go yet. Before any code, confirm from a first-party source that
+   one named origin vendor runs a public affiliate or referral program, what the
+   rate is, and how it is attributed. If none does, mechanism C is dead and the
+   answer is B plus D.
+3. Ship the cheapest observable version: a `docs/partners.md` and a README block
+   listing origin plugins and who maintains them, with the sponsor's link. Zero
+   code, zero vendor negotiation beyond a logo and a link.
+4. Measure one number for 90 days: how many origin instances get created per
+   vendor, and how many users arrive at a vendor's signup URL from stratum. That
+   number is the go/no-go for C.
+
+### 8.9 Still pending
+
+Sections 2 through 7 (partner revenue models, sandbox vendor partner terms,
+sponsorship model evidence, marketplace take rates, agent and MCP ecosystem money)
+are still being gathered. The load-bearing open questions for the commercial
+decision are:
+
+- do host vendors actually run affiliate programs, at what rate, and is the
+  attribution workable from a CLI
+- what sponsorship and funding programs already pay OSS maintainers, and on what
+  terms
+- what the comparable marketplaces take, and whether any of them are profitable
+- whether the agent and MCP ecosystem has a funding motion that fits stratum
+
+### 8.10 Vocabulary note for the glossary
+
+Three different things are in play and the repo must not let them collide:
+
+- an **origin** is a plugin that says how a machine comes to exist
+- an **origin vendor** is the company behind an origin plugin (InstaBox, Altare)
+- a **partner** in the commercial sense is a counterparty to stratum, which may
+  or may not be an origin vendor
+
+If a commercial mechanism lands, it needs its own term. "Provider" is not
+available; the config contract already reserves it for model vendors. Candidates
+to put to the user: sponsor, host partner, affiliated origin. This is a
+domain-modelling decision for the grilling ticket, not something to decide here.
+
+---
+
 <!-- sections 2 through 7 land here as the remaining research agents report -->
