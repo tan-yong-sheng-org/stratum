@@ -442,5 +442,5 @@ codes (including a command with no exit status), the timeout, the
 per-stream caps and the refusals.
 `.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
 binary against the local origin in the harness fixture and checks the
-whole contract end to end (37 checks, including a byte-for-byte check of
+whole contract end to end (39 checks, including a byte-for-byte check of
 the truncated stream and a control proving that check can fail).

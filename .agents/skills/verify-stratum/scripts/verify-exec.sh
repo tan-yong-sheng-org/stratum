@@ -55,6 +55,24 @@ expect_exit "$F" timeout-no-newline 124 -- "$STRATUM_BIN" exec "$FIXTURE" --host
 expect_stderr "$F" timeout-no-newline "^partial-stderr$"
 expect_stderr "$F" timeout-no-newline "^stratum: remote command timed out after 1s$"
 
+# The stderr is byte-exact: the remote's own bytes, then the separator
+# newline, then the stratum line, and nothing else. Build the same bytes
+# independently and compare; then prove the comparison can fail by
+# changing one byte of a copy.
+expected="$RUN_DIR/timeout-no-newline-expected"
+printf 'partial-stderr\nstratum: remote command timed out after 1s\n' > "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/timeout-no-newline.stderr"; then
+  ok "$F" timeout-no-newline-exact "the remote bytes then the timeout line, byte for byte"
+else
+  bad "$F" timeout-no-newline-exact "differs from the remote bytes then the timeout line"
+fi
+printf x >> "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/timeout-no-newline.stderr"; then
+  bad "$F" timeout-no-newline-control "a one-byte change still matched"
+else
+  ok "$F" timeout-no-newline-control "a one-byte change is caught"
+fi
+
 # --cwd changes the working directory; a missing one fails on the remote
 # side, with the cd error on stderr and exit code 1 (the shell's).
 expect_exit "$F" cwd 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --cwd /tmp -- pwd
