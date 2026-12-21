@@ -398,10 +398,24 @@ var MOCK = {
    * head is the line that opened the session. events are [time, kind, text]
    * and the first event is always the head line.
    */
+  /* A session is one stream somebody opened through the machine-scoped MCP
+   * server: a browser, a device, an ephemeral terminal, or an agent.
+   *
+   * The screen is the payload. screen is the raw text the agent is looking
+   * at, one line per element, in the order the agent reads it. mark is the
+   * line the agent is acting on right now. A page or a phone screen names
+   * that line; a transcript and a scrollback have no mark, and the newest
+   * line is the mark.
+   *
+   * Nothing here is a secret. Where a real value would sit, the line says
+   * so in words instead of showing the value.
+   */
   sessions: [
     {
       id: "s-3f2a",
       kind: "browser",
+      /* the first pointer handoff fails. it shows the failure state. */
+      flaky: true,
       title: "checkout flow",
       machine: "dev-box",
       origin: "work",
@@ -411,6 +425,7 @@ var MOCK = {
       state: "running",
       frames: 148,
       head: "mcp: stratum.browser.navigate -> s-3f2a frame 148",
+      hero: "Paying for the basket on shop.example.com, in a browser on dev-box.",
       events: [
         ["09:41:12", "mcp", "mcp: stratum.browser.navigate -> s-3f2a frame 148"],
         ["09:41:13", "frame", "frame 149 delivered from the origin template GUI"],
@@ -419,43 +434,41 @@ var MOCK = {
         ["09:41:19", "mcp", "mcp: stratum.browser.click -> s-3f2a frame 151"]
       ],
       view: {
-        url: "https://shop.example.com/checkout",
-        title: "Checkout - shop.example.com",
-        cursor: { x: 62, y: 38 },
-        blocks: [
-          ["title", "Checkout"],
-          ["row", "Basket", "2 items"],
-          ["row", "Delivery", "tomorrow"],
-          ["input", "card number"],
-          ["button", "Pay now"]
-        ]
+        screen: [
+          "https://shop.example.com/checkout",
+          "heading    Checkout",
+          "text       Basket, 2 items",
+          "text       Delivery, tomorrow",
+          "field      card number",
+          "button     Pay now"
+        ],
+        mark: 4
       },
-      /* the states the stream moves through, in order. the scripted player
-       * advances one every few ticks, so the picture on screen changes the
-       * way a live frame would. */
       seq: [
-        { act: "the checkout page is open and waiting for the agent", cursor: { x: 62, y: 38 } },
-        { act: "the agent moved the pointer to the pay button", cursor: { x: 78, y: 71 } },
+        { act: "the checkout page is open and waiting for the agent", mark: 4 },
+        { act: "the agent moved the pointer to the pay button", mark: 5 },
         {
           act: "the card field was filled in",
-          cursor: { x: 50, y: 58 },
-          blocks: [
-            ["title", "Checkout"],
-            ["row", "Basket", "2 items"],
-            ["row", "Delivery", "tomorrow"],
-            ["input", "4242 4242 4242 4242"],
-            ["button", "Pay now"]
+          mark: 4,
+          screen: [
+            "https://shop.example.com/checkout",
+            "heading    Checkout",
+            "text       Basket, 2 items",
+            "text       Delivery, tomorrow",
+            "field      card number, filled in",
+            "button     Pay now"
           ]
         },
         {
           act: "pay now was clicked and the page is waiting for the receipt",
-          cursor: { x: 78, y: 71 },
-          blocks: [
-            ["title", "Checkout"],
-            ["row", "Basket", "2 items"],
-            ["row", "Delivery", "tomorrow"],
-            ["row", "Receipt", "pending"],
-            ["button", "Pay now"]
+          mark: 4,
+          screen: [
+            "https://shop.example.com/checkout",
+            "heading    Checkout",
+            "text       Basket, 2 items",
+            "text       Delivery, tomorrow",
+            "text       Receipt, pending",
+            "button     Pay now, sent"
           ]
         }
       ]
@@ -467,13 +480,14 @@ var MOCK = {
       machine: "laptop",
       origin: "here",
       source: "an android device attached to the laptop over adb; the laptop is the operator's own machine",
-      started_by: "operator",
+      started_by: "mcp",
       started_at: "2026-12-21T09:38:02Z",
       state: "running",
       frames: 42,
-      head: "operator: opened the device stream from the surface",
+      head: "mcp: stratum.device.tap -> s-5b83 frame 42",
+      hero: "Buying from the Example Shop app, on the pixel-7 attached to laptop.",
       events: [
-        ["09:38:02", "operator", "operator: opened the device stream from the surface"],
+        ["09:38:02", "mcp", "mcp: stratum.device.tap -> s-5b83 frame 42"],
         ["09:38:05", "frame", "frame 1 delivered"],
         ["09:41:57", "input", "tap 412,88"],
         ["09:41:59", "frame", "frame 42 delivered"],
@@ -482,25 +496,37 @@ var MOCK = {
       view: {
         device: "pixel-7",
         app: "com.example.shop",
-        screen: "360x780",
-        tap: { x: 44, y: 11 },
-        blocks: [
-          ["title", "Example Shop"],
-          ["row", "Basket", "2 items"],
-          ["button", "Checkout"]
-        ]
+        size: "360x780",
+        screen: [
+          "com.example.shop",
+          "heading    Example Shop",
+          "text       Basket, 2 items",
+          "button     Checkout"
+        ],
+        mark: 2
       },
       seq: [
-        { act: "the app is sitting on the basket screen", tap: { x: 44, y: 11 } },
-        { act: "the agent tapped the basket row", tap: { x: 58, y: 32 } },
-        { act: "the app scrolled down to the checkout button", tap: { x: 58, y: 74 } },
+        { act: "the app is sitting on the basket screen", mark: 2 },
+        { act: "the agent tapped the basket row", mark: 2 },
         {
-          act: "the agent tapped checkout and the basket opened",
-          tap: { x: 58, y: 74 },
-          blocks: [
-            ["title", "Checkout"],
-            ["row", "Basket", "2 items"],
-            ["button", "Place order"]
+          act: "the app scrolled down to the checkout button",
+          mark: 4,
+          screen: [
+            "com.example.shop",
+            "heading    Example Shop",
+            "text       Basket, 2 items",
+            "text       subtotal, 41.80",
+            "button     Checkout"
+          ]
+        },
+        {
+          act: "the agent tapped checkout and the basket opened on the place order button",
+          mark: 3,
+          screen: [
+            "com.example.shop",
+            "heading    Checkout",
+            "text       Basket, 2 items",
+            "button     Place order"
           ]
         }
       ]
@@ -517,6 +543,7 @@ var MOCK = {
       state: "running",
       ttl_seconds: 180,
       head: "mcp: stratum.shell.exec -> s-8e17 scratch-01",
+      hero: "Running a shell on scratch-01, a machine that exists only while this session does.",
       events: [
         ["09:40:30", "mcp", "mcp: stratum.shell.exec -> s-8e17 scratch-01"],
         ["09:40:31", "system", "the machine was created on the origin and is not in config"],
@@ -525,7 +552,7 @@ var MOCK = {
       ],
       view: {
         shell: "bash",
-        lines: [
+        screen: [
           "$ stratum shell --machine scratch-01",
           "scratch-01 is not in config: the machine exists for this session only",
           "$ uname -a",
@@ -544,6 +571,8 @@ var MOCK = {
     {
       id: "s-4e6d",
       kind: "agent",
+      /* the first message fails to send. it shows the failure state. */
+      flaky: true,
       title: "pi working on the status envelope",
       machine: "build-runner",
       origin: "work",
@@ -553,6 +582,7 @@ var MOCK = {
       state: "running",
       frames: 0,
       head: "mcp: stratum.agent.run -> s-4e6d build-runner",
+      hero: "pi is changing the status envelope, on build-runner.",
       events: [
         ["09:36:44", "mcp", "mcp: stratum.agent.run -> s-4e6d build-runner"],
         ["09:36:45", "agent", "pi started with the capabilities route, packages, mcp"],
@@ -561,11 +591,16 @@ var MOCK = {
       ],
       view: {
         agent: "pi",
-        steps: [
-          ["read", "cmd/stratum/main.go", "the CLI verbs live here"],
-          ["read", "internal/status/report.go", "the envelope the fleet screen renders"],
-          ["run", "go test ./internal/status", "ok"],
-          ["edit", "internal/status/report.go", "add a state for an origin that did not answer"]
+        screen: [
+          "pi  capabilities route, packages, mcp",
+          "> read cmd/stratum/main.go",
+          "  the CLI verbs live here",
+          "> read internal/status/report.go",
+          "  the envelope the fleet screen renders",
+          "> run go test ./internal/status",
+          "  ok",
+          "> edit internal/status/report.go",
+          "  add a state for an origin that did not answer"
         ]
       }
     },
@@ -583,6 +618,7 @@ var MOCK = {
       stop_reason: "the MCP client disconnected at 09:41:44Z",
       frames: 96,
       head: "mcp: stratum.browser.navigate -> s-0c22 frame 96",
+      hero: "Searching the docs for stratum, in a browser on dev-box.",
       events: [
         ["09:33:04", "mcp", "mcp: stratum.browser.navigate -> s-0c22 frame 96"],
         ["09:33:06", "frame", "frame 97 delivered"],
@@ -590,15 +626,14 @@ var MOCK = {
         ["09:41:44", "system", "the stream is closed. the last frame is kept but it is stale"]
       ],
       view: {
-        url: "https://docs.example.com/search?q=stratum",
-        title: "Search - docs.example.com",
-        cursor: { x: 18, y: 72 },
-        blocks: [
-          ["title", "Search"],
-          ["input", "stratum"],
-          ["row", "GLOSSARY.md", "12 matches"],
-          ["row", "design/stacks.md", "3 matches"]
-        ]
+        screen: [
+          "https://docs.example.com/search?q=stratum",
+          "heading    Search",
+          "field      stratum",
+          "result     a redacted term, 12 matches",
+          "result     design/stacks.md, 3 matches"
+        ],
+        mark: 4
       }
     }
   ],
@@ -621,7 +656,7 @@ var MOCK = {
       ["stratum session list --json", "no", "the live screen needs the open sessions: kind, machine, origin, who started it, and whether it is still running"],
       ["a live event channel", "no", "the MCP server produces the events; the surface needs them over the local listener and token (issues 126 and 131)"],
       ["a typed event envelope", "no", "one envelope carries every stream kind, so the surface can add a renderer without a new endpoint"],
-      ["frame delivery", "no", "a browser or device session needs frames: a screenshot over CDP, or a frame of the VNC desktop"],
+      ["the screen text of a stream", "no", "a browser or device session needs the page as text: what the agent is looking at, and which line it is acting on"],
       ["a session with a bounded lifetime", "no", "an ephemeral terminal ends on its own, so the surface needs to know when it will be destroyed"]
     ],
     later: [

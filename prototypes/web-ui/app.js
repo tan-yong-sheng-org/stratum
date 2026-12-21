@@ -528,7 +528,11 @@ function renderMain() {
   /* the live screen has one layout. the variant switcher does not apply to it. */
   var variant = S.screen === "live" ? "board" : S.variant;
   if (variant === "console" && S.screen !== "fleet") body = consoleShell(body);
-  document.getElementById("main").innerHTML = '<div class="wrap wrap-' + variant + '">' + body + "</div>";
+  var main = document.getElementById("main");
+  /* The rebuild replaces the slab. The tick itself only repaints the parts
+   * that move, so it never steals the focus or a click. */
+  main.innerHTML = '<div class="wrap wrap-' + variant + '">' + body + "</div>";
+  if (S.screen === "live") LIVE.paint(true);
 }
 
 function renderDrawer() {
@@ -707,18 +711,35 @@ document.addEventListener("click", function (ev) {
     log("close", "detail closed");
   } else if (act === "session") {
     S.session = el.getAttribute("data-id");
+    LIVE.pickerOpen = false;
     log("session", S.session);
+  } else if (act === "picker") {
+    LIVE.pickerOpen = !LIVE.pickerOpen;
+    log("sessions", LIVE.pickerOpen ? "session list open" : "session list closed");
   } else if (act === "live") {
     S.live = !S.live;
     log("source", S.live ? "live probes" : "cached snapshot");
   } else if (act === "events") {
     LIVE.eventsOpen = !LIVE.eventsOpen;
     log("events", LIVE.eventsOpen ? "event list open" : "event list closed");
+  } else if (act === "control") {
+    /* take the pointer from the agent, or give it back. this one repaints
+     * in place: a full render would throw away the message you were
+     * typing to the cloud agent. */
+    LIVE.toggleCtrl();
+    LIVE.paint();
+    return;
   }
   render();
 });
 
 document.addEventListener("keydown", function (ev) {
+  /* a key typed into the agent's input is the agent's business */
+  var t = ev.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) {
+    if (ev.key === "Escape") t.blur();
+    return;
+  }
   if (ev.key === "1") S.variant = "board";
   else if (ev.key === "2") S.variant = "console";
   else if (ev.key === "3") S.variant = "topology";
@@ -747,7 +768,7 @@ document.addEventListener("keydown", function (ev) {
   log("opened", "variant " + S.variant + ", screen " + S.screen + ", source " + (S.live ? "live probes" : "cached snapshot"));
 
   /* the live layer keeps its own clock. it only redraws the stage area. */
-  LIVE.onTick = function () { if (S.screen === "live") renderMain(); };
+  LIVE.onTick = function () { if (S.screen === "live") LIVE.paint(); };
   LIVE.start();
   LIVE.setSelected(q.get("session"));
   S.session = LIVE.sel;

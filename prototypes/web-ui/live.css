@@ -1,0 +1,391 @@
+/* ---------- the live session layer ----------
+   The session is the page. There is no nav, no banner, no session rail and
+   no meta row here: one header line, one sentence, the screen the agent is
+   looking at as plain text, and the event log behind a door. */
+
+body[data-screen="live"] {
+  --live-room: #0a0e13;
+  --live-slab: #111820;
+  --live-markbg: #16202b;
+  --live-rule: #1e2833;
+  --live-rule2: #2c3a49;
+  --live-ink: #e3eaf2;
+  --live-text: #a3b0be;
+  --live-dim: #8e9aa8;
+  --live-faint: #7a8694;
+  --live-live: #63c98a;
+  --live-stop: #e08179;
+  --live-you: #6fb3f0;
+  background: var(--live-room);
+}
+
+/* the live screen carries no fleet chrome at all */
+body[data-screen="live"] .topbar,
+body[data-screen="live"] .banner { display: none; }
+body[data-screen="live"] .dock,
+body[data-screen="live"] .variantbar { display: none; }
+body[data-screen="live"] .main {
+  padding: 0;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+body[data-screen="live"] .wrap { max-width: none; height: 100%; }
+
+.lsurf {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 18px 22px 16px;
+}
+
+/* the one header line: what this is, what state it is in, and the way back */
+.lhead {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--live-rule);
+  font: 400 12.5px/1.4 var(--sans);
+}
+.lpillar { color: var(--live-dim); }
+.lttl { color: var(--live-ink); font-weight: 600; }
+.lstate { color: var(--live-ink); }
+.lstate.sstop { color: var(--live-stop); }
+.lwhen { color: var(--live-faint); font-variant-numeric: tabular-nums; }
+.lspacer { flex: 1 1 auto; }
+
+.lq {
+  font: inherit;
+  color: var(--live-dim);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  padding: 1px 0;
+  cursor: pointer;
+}
+.lq:hover { color: var(--live-ink); border-bottom-color: var(--live-rule2); }
+.lq:focus-visible { outline: 2px solid var(--live-ink); outline-offset: 2px; }
+
+/* the other streams, one click away and out of the way until then */
+.lpick { padding: 6px 0 10px; border-bottom: 1px solid var(--live-rule); }
+.lprow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content 7ch 12ch 6ch;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  font: 400 12.5px/1.5 var(--sans);
+  color: var(--live-text);
+  background: none;
+  border: 0;
+  border-left: 2px solid transparent;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.lprow:hover { background: #131c26; }
+.lprow.on { border-left-color: var(--live-live); color: var(--live-ink); }
+.lprow:focus-visible { outline: 2px solid var(--live-ink); outline-offset: -2px; }
+.lpt { color: var(--live-ink); }
+.lpp { color: var(--live-dim); }
+.lps { color: var(--live-ink); }
+.lps.sstop { color: var(--live-stop); }
+.lpm, .lpe { color: var(--live-faint); font-variant-numeric: tabular-nums; }
+
+/* what is happening */
+.lhero {
+  margin: 20px 0 0;
+  max-width: 62ch;
+  font: 400 17px/1.35 var(--sans);
+  color: var(--live-ink);
+}
+.lnow {
+  margin: 5px 0 14px;
+  font: 400 13.5px/1.4 var(--sans);
+  color: var(--live-dim);
+}
+/* the line says something went wrong, so it is not the quiet grey. */
+.lnow-err { color: var(--live-stop); }
+
+/* the terminal. the renderer lives in the slot and is moved there, so the
+ * buffer and the scrollback survive a redraw. */
+.lterm-slot {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--live-rule);
+  border-radius: 3px;
+  background: var(--live-slab);
+}
+.lterm-slot:focus-within { border-color: var(--live-dim); }
+.lterm {
+  width: 100%;
+  height: 100%;
+  padding: 8px 10px;
+  box-sizing: border-box;
+}
+.lterm .xterm { height: 100%; }
+.lterm .xterm-viewport { background-color: transparent; }
+/* the shell the agent runs in only shows. it takes no input, so no cursor. */
+.lterm-ro .xterm-cursor { visibility: hidden; }
+
+/* the chat of a cloud agent. the thread scrolls above; the composer sits
+ * under it in the normal flow, so a redraw never takes the caret away. */
+.lchat {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--live-rule);
+  border-radius: 3px;
+  background: var(--live-slab);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+}
+.lchat > * { margin: 0 0 10px; }
+/* the thread sits on the floor of the slab, so an early message is not a hole */
+.lchat > *:first-child { margin-top: auto; }
+.lchat > *:last-child { margin-bottom: 0; }
+
+/* the banner the agent opens with: what it is and what it can do */
+.lchat-b {
+  font: 400 12.5px/1.5 var(--mono);
+  color: var(--live-dim);
+  text-wrap: pretty;
+}
+/* what the agent said, with the name it signs it with */
+.lchat-m {
+  display: flex;
+  gap: 10px;
+  max-width: 68ch;
+  font: 400 13.5px/1.55 var(--sans);
+  color: var(--live-ink);
+  text-wrap: pretty;
+}
+.lchat-n {
+  flex: 0 0 auto;
+  width: 5ch;
+  padding-top: 1px;
+  font: 600 12px/1.6 var(--sans);
+  color: var(--live-dim);
+}
+/* one call the agent made. it is an annotation on the thread, not a turn. */
+.lchat-t {
+  padding-left: 12px;
+  border-left: 1px solid var(--live-rule);
+  font: 400 12px/1.5 var(--mono);
+  color: var(--live-dim);
+}
+.lchat-v { color: var(--live-text); }
+.lchat-a { color: var(--live-dim); }
+/* an attempt that did not go through. it says what went wrong and what to
+ * do next. the gutter rule is the same one a tool call uses, so the thread
+ * still reads as one column. */
+.lchat-e {
+  padding-left: 12px;
+  border-left: 1px solid var(--live-rule);
+  font: 400 12.5px/1.5 var(--sans);
+  color: var(--live-stop);
+}
+/* what you said */
+.lchat-y {
+  width: fit-content;
+  max-width: 56ch;
+  margin-left: auto;
+  padding: 5px 10px;
+  border-radius: 3px;
+  background: var(--live-markbg);
+  font: 400 13.5px/1.45 var(--sans);
+  color: var(--live-you);
+}
+/* the label that says which side of the thread you are on */
+.lchat-yn {
+  margin-right: 8px;
+  font: 600 12px/1.4 var(--sans);
+  color: var(--live-dim);
+}
+
+/* the composer. it is a form, so enter sends. */
+.lchat-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.lchat-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--live-rule2);
+  border-radius: 3px;
+  background: var(--live-markbg);
+  color: var(--live-ink);
+  font: 400 13.5px/1.4 var(--sans);
+}
+.lchat-in::placeholder { color: var(--live-dim); }
+.lchat-in:focus-visible { outline: 2px solid var(--live-you); outline-offset: 1px; }
+.lchat-send {
+  flex: 0 0 auto;
+  padding: 8px 15px;
+  border: 1px solid var(--live-rule2);
+  border-radius: 3px;
+  background: none;
+  color: var(--live-ink);
+  font: 400 13px/1.4 var(--sans);
+  cursor: pointer;
+}
+.lchat-send:hover { border-color: var(--live-dim); color: #fff; }
+.lchat-send:focus-visible { outline: 2px solid var(--live-you); outline-offset: 1px; }
+/* nothing to send yet: the button rests, it does not pretend to work */
+.lchat-send:disabled {
+  color: var(--live-dim);
+  border-color: var(--live-rule);
+  cursor: default;
+}
+.lchat-send:disabled:hover { border-color: var(--live-rule); color: var(--live-dim); }
+
+/* the dark scrollbars the slab needs, so the white default does not glare */
+.lchat, .levbox { scrollbar-color: var(--live-rule2) var(--live-slab); }
+.lchat::-webkit-scrollbar { width: 10px; }
+.lchat::-webkit-scrollbar-track { background: var(--live-slab); }
+.lchat::-webkit-scrollbar-thumb {
+  background: var(--live-rule2);
+  border: 2px solid var(--live-slab);
+  border-radius: 5px;
+}
+.lterm .xterm-viewport { scrollbar-color: var(--live-rule2) transparent; }
+.lterm .xterm-viewport::-webkit-scrollbar { width: 10px; }
+.lterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--live-rule2);
+  border-radius:5px;
+}
+
+/* the event log, once it is asked for */
+.levbox {
+  margin-top: 10px;
+  max-height: 26vh;
+  overflow: auto;
+  border: 1px solid var(--live-rule);
+  border-radius: 3px;
+  background: #0d141b;
+}
+.lev {
+  display: grid;
+  grid-template-columns: 58px 46px minmax(0, 1fr);
+  gap: 10px;
+  padding: 4px 12px;
+  border-bottom: 1px solid #131c26;
+  font: 400 12px/1.5 var(--mono);
+}
+.lev-t { color: var(--live-faint); }
+.lev-k { color: var(--live-dim); }
+.lev-x { color: var(--live-text); overflow-wrap: anywhere; }
+
+/* the foot */
+.lfoot {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding-top: 10px;
+  font: 400 12px/1.4 var(--sans);
+}
+.lmeta { color: var(--live-faint); font-variant-numeric: tabular-nums; }
+.lmock { color: var(--live-faint); }
+
+.cnav-note { color: var(--faint); font-size: 10.5px; font-family: var(--sans); line-height: 1.5; padding: 0 8px; }
+
+@media (max-width: 760px) {
+  .lsurf { padding: 14px 14px 12px; }
+  .lhead { flex-wrap: wrap; row-gap: 6px; }
+  .lprow { grid-template-columns: minmax(0, 1fr) max-content 7ch 12ch; }
+  .lpe { display: none; }
+  .lhero { font-size: 16px; }
+}
+
+/* ---------- the two surfaces ---------- */
+
+/* the caption: what this is, where it runs, and who holds the pointer */
+.lcap {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 11px 0 12px;
+  font: 400 12.5px/1.4 var(--sans);
+}
+.lcap-v { color: var(--live-ink); font-weight: 600; }
+.lcap-k { color: var(--live-dim); }
+.lcap-n { color: var(--live-faint); font-variant-numeric: tabular-nums; }
+.lcap-live { font-weight: 600; }
+.lcap-run { color: var(--live-live); }
+.lcap-stop { color: var(--live-stop); }
+.lcap-yours { color: var(--live-you); }
+
+/* the button that takes the pointer away from the agent */
+.lctl {
+  appearance: none;
+  border: 1px solid var(--live-rule2);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--live-dim);
+  padding: 4px 11px;
+  font: 400 12px/1.3 var(--sans);
+  cursor: pointer;
+}
+.lctl:hover { color: var(--live-ink); border-color: var(--live-dim); }
+.lctl:focus-visible { outline: 2px solid var(--live-dim); outline-offset: 2px; }
+.lctl[aria-pressed="true"] { color: var(--live-you); border-color: var(--live-you); }
+.lctl:disabled { color: var(--live-faint); border-color: var(--live-rule); cursor: not-allowed; }
+
+/* the picture: a lit screen in a dark room. the stage holds the space the
+ * picture takes, so the picture keeps its own shape and the border fits it. */
+.lframe {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  --surf-page: #f6f7f8;
+  --surf-chrome: #e3e7ea;
+  --surf-line: #d3d8dc;
+  --surf-strong: #14181c;
+  --surf-text: #3b4249;
+  --surf-muted: #7b848c;
+  --surf-on: #ffffff;
+  --surf-box: #ffffff;
+  --surf-note: #1c7a4c;
+  --surf-ring: #2f6feb;
+  --surf-held: #b4691c;
+}
+.lsvg {
+  display: block;
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  border: 1px solid var(--live-rule);
+  border-radius: 4px;
+}
+
+/* what the agent is acting on, said in words */
+.lpict {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 10px 0 0;
+  font: 400 12.5px/1.4 var(--sans);
+  text-wrap: pretty;
+}
+.lpict-t { color: var(--live-text); }
+.lpict-m { margin-left: auto; color: var(--live-faint); }
+
+/* the ephemeral terminal takes no input. this says so. */
+.llegend {
+  margin: 12px 0 0;
+  color: var(--live-faint);
+  font: 400 12.5px/1.4 var(--sans);
+  text-wrap: pretty;
+}
+
+@media (max-width: 760px) {
+  .lcap { flex-wrap: wrap; row-gap: 6px; }
+}
