@@ -95,6 +95,8 @@ func run(args []string) error {
 		return runStop(args[1:])
 	case "exec":
 		return runExec(args[1:])
+	case "mcp":
+		return runMCP(args[1:])
 	case "snapshot":
 		return runSnapshot(args[1:])
 	default:
@@ -163,6 +165,9 @@ Usage:
                                  exec verb and pass on its
                                  stdout, stderr and exit code; exit 124 means
                                  the command timed out
+  stratum mcp [dir] [--host NAME]
+                                 serve the machine tools to an MCP client over
+                                 stdio; stdout carries the protocol only
   stratum snapshot save|list [dir] --host NAME [snapshot-name]
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;

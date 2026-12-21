@@ -52,6 +52,7 @@ stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
 stratum start [dir] --host NAME | --all   power on existing machines
 stratum stop [dir] --host NAME | --all    power off machines (asks first)
 stratum exec [dir] --host NAME -- COMMAND [ARG...]  run a command on one machine
+stratum mcp [dir] [--host NAME]                      serve the machine tools to an MCP client
 ```
 
 `exec` also takes `--cwd DIR` (the working directory on the machine) and
@@ -63,6 +64,15 @@ stderr; a remote command that exits 124 itself gets no such line. On the
 API-backed origins (instabox, sandscale) output the adapter has not
 returned yet is lost when the cut fires, and `--timeout` is forwarded to
 the adapter so it does not cut the command first.
+
+`mcp` serves the same machine work to an MCP client over stdio. stdout
+carries the JSON-RPC protocol and nothing else; every diagnostic, including
+a config the server refuses to serve, goes to stderr. The tool list is
+filtered by what the origins in scope can do, so a client never sees a tool
+the fleet cannot run: a tool whose origin verb is missing from an origin in
+scope is not offered at all. `--host NAME` narrows the scope to one
+machine. The tools are `list_machines`, `exec_command`, `read_file`,
+`write_file`, `port_url`, `start_machine` and `stop_machine`.
 
 Read-only verbs share `--json` (the report as data) and `-q` (summary only).
 `status` adds `--live` to probe each machine over its origin and `--wide`

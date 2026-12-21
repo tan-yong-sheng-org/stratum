@@ -451,3 +451,54 @@ per-stream caps and the refusals.
 binary against the local origin in the harness fixture and checks the
 whole contract end to end (39 checks, including a byte-for-byte check of
 the truncated stream and a control proving that check can fail).
+
+## `stratum mcp`: the machine tools over stdio (2026-12-22)
+
+`stratum mcp [dir] [--host NAME]` serves stratum's machine work to an MCP
+client over stdio. It speaks newline-delimited JSON-RPC 2.0 on stdin and
+stdout, and it is hand-rolled: the official MCP Go SDK asks for go 1.26.0
+and this repository targets go 1.24.0, so the server carries no new
+dependency.
+
+stdout is the protocol channel and nothing else. Every diagnostic, a
+config the server refuses to serve included, goes to stderr, so a client
+that reads stdout as JSON-RPC never meets a stray line.
+
+The seven tools are the fleet's machine use, and each one is backed by an
+origin verb that already exists: `list_machines` (no verb), `exec_command`
+(`exec`), `read_file` (`pull`), `write_file` (`push`), `port_url` (`url`),
+`start_machine` (`start`) and `stop_machine` (`stop`).
+
+The tool list is filtered by the scope. A tool is offered only when every
+machine in scope that takes part declares the verb it needs, so a client
+never sees a tool the fleet cannot run. A machine with no origin, or one
+whose origin plugin is not loaded, does not take part: stratum cannot
+reach it, so it decides nothing. With `--host NAME` the scope is one
+machine; without it, the scope is every machine in the config document.
+
+What the tools promise:
+
+- stdout, stderr and the remote exit code stay apart, and a command that
+  fails or times out comes back as a tool result with `isError` set, not
+  as a protocol error. A tool the scope cannot run is the same kind of
+  answer: a result that names the missing verb.
+- A timeout is its own outcome: the answer says the command timed out
+  after its limit, and the exit code line reads -1.
+- Output is bounded at 64 KiB per stream, with the same truncation marker
+  the CLI writes.
+- `write_file` and `read_file` carry text only, and refuse content that
+  is not UTF-8 or is over 1 MiB.
+
+Files: `cmd/stratum/mcp.go` (the flags and the config it serves),
+`internal/mcp/server.go` (the JSON-RPC loop, the handshake and the
+errors), `internal/mcp/tools.go` (the seven tools and the scope rules),
+`internal/apply/transfer.go` (the push and pull helpers the file tools
+use).
+
+Verified: `internal/mcp/server_test.go` drives the server over an
+in-memory config and a fake origin, and checks the handshake, the
+notification rule, the malformed-message path, the tool filter, the scope
+refusal, the exec round trip and the file round trip. The live check is
+the repo's own config: `stratum mcp config` answers the handshake and
+lists four of the seven tools, because the origins in that config declare
+`exec`, `pull` and `push` but not `url`, `start` or `stop`.
