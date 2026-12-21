@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -63,7 +64,7 @@ func run(args []string) error {
 	}
 }
 
-func usage(w *os.File) {
+func usage(w io.Writer) {
 	fmt.Fprint(w, `stratum - manage agent hosts from one configuration
 
 Usage:
@@ -102,28 +103,28 @@ Usage:
                                  created (config, providers, borrowed library)
                                  --force: delete a machine on an adopted origin,
                                  which is otherwise refused
-  stratum graph [dir] [--host NAME] [--json]
+  stratum graph [dir] [--host NAME] [--wide] [--json] [-q]
                                  print the ordered component graph
   stratum status [dir] [--host NAME] [--live] [--wide] [--json] [-q]
                                  fleet status: state per machine, why, and
                                  what to run next; --live also probes each
                                  machine's components over its origin
-  stratum inventory [dir] [--host NAME] [--orphans] [--json] [-q]
+  stratum inventory [dir] [--host NAME] [--orphans] [--wide] [--json] [-q]
                                  declared machines against the provider
                                  account: running, stopped, missing, orphan
-  stratum doctor [dir] [--host NAME] [--json] [-q]
+  stratum doctor [dir] [--host NAME] [--wide] [--json] [-q]
                                  check config, tools, secrets and machines
   stratum start [dir] --host NAME | --all
                                  power on existing machines
   stratum stop [dir] --host NAME | --all [--yes]
+                                 power off machines (asks first)
   stratum snapshot save|list [dir] --host NAME [snapshot-name]
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
-                                 power off machines (asks first)
   stratum version
 
-The config directory is --config, then $STRATUM_CONFIG_DIR, then
+The config directory is the positional [dir], then $STRATUM_CONFIG_DIR, then
 $XDG_CONFIG_HOME/stratum, then ~/.config/stratum.
 `)
 }
@@ -210,16 +211,11 @@ func show(dir string) error {
 
 	fmt.Println("\nsecrets")
 	for _, name := range sortedKeys(cfg.Secrets) {
-		s := cfg.Secrets[name]
-		source := s.Source
+		source := cfg.Secrets[name].Source
 		if source == "" {
 			source = "auth.json://secrets." + name
 		}
-		required := "required"
-		if !s.IsRequired() {
-			required = "optional"
-		}
-		fmt.Printf("  %-20s %-45s %s\n", name, source, required)
+		fmt.Printf("  %-20s %-45s\n", name, source)
 	}
 	return nil
 }

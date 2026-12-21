@@ -264,9 +264,6 @@ func mergeMachine(base, over Machine) Machine {
 	if over.Secrets != nil {
 		out.Secrets = over.Secrets
 	}
-	if over.EnvPolicy != nil {
-		out.EnvPolicy = over.EnvPolicy
-	}
 	if over.Overrides != nil {
 		out.Overrides = over.Overrides
 	}

@@ -163,14 +163,6 @@ Clients shipped in this drop (`clients/<name>/`):
    | `auth.json://secrets.<name>` | the kit's own store (default) |
    | `env://VAR` | an environment variable on the kit host |
    | `file:///abs/path` | a file on the kit host |
-   | `op://vault/item/field` | 1Password |
-   | `bw://item-id[/field]` | Bitwarden |
-   | `apple-password://server/account` | macOS Keychain |
-   | `keychain://account` | system keystore |
-
-   `when = "linux"`, `"macos:>=15"`, `"!linux:nixos"` gates a secret to
-   a platform. `required = false` downgrades a missing value to a
-   warning.
 
    Secrets reach install.sh as staged files under `$STRATUM_SECRETS_DIR`, at
    the path the binding names, mode 0600, never in argv or logs. Where a
@@ -211,22 +203,17 @@ Clients shipped in this drop (`clients/<name>/`):
    `[container]` and own pull/run/stop/remove - install.sh is only
    the bare fallback.
 
-7. **Environment is filtered, not inherited blindly.**
-   `[machines.<name>.env]` holds plain values only. `env_policy` has
-   `allow` (when non-empty, ONLY matching vars pass) and `deny` (always
-   stripped). Both use glob patterns. The kit always strips reserved
-   names (`PATH`, `HOME`, `SHELL`, `LD_PRELOAD`, `NONO_*`) regardless.
+7. **Plain env is recorded, not applied.**
+   `[machines.<name>.env]` holds plain values only (never secrets). The
+   kit records them and shows the names in `stratum status` and
+   `stratum doctor`; it does not pass them to the machine or to the
+   origin adapter.
 
-8. **Output is redacted.** `[kit].redact_env` lists env var name
-   patterns whose values are replaced with `[REDACTED]` in kit output.
-   This is output hygiene, not enforcement: it changes what the kit
-   prints, never what the process can read.
-
-9. **Provenance is derived, not declared.** A plugin's origin is
+8. **Provenance is derived, not declared.** A plugin's origin is
    whichever source resolved its name - built-in or a named entry in
    `*_sources`. Nothing in a manifest claims an author it didn't earn.
 
-10. **Plugins declare their own floor.** Every manifest carries
+9. **Plugins declare their own floor.** Every manifest carries
     `version` and `min_kit_version`. The kit refuses a plugin whose
     `min_kit_version` is newer than the kit itself, instead of failing
     halfway through a deploy.
@@ -320,11 +307,8 @@ has to carry secrets safely:
 | Nono | Adopted here |
 |---|---|
 | `env_credentials` maps a secret to an env var | `[secrets.<n>]` registry + `[secret_bindings]` |
-| `source` URIs (`env://`, `file://`, `op://`, `bw://`, `apple-password://`) | `secrets.<n>.source` - the same URI set |
+| `source` URIs (`env://`, `file://`) | `secrets.<n>.source` - the same URI set |
 | `env_var` must be explicit when a URI cannot be uppercased into a name | `secret_bindings.<n>.env` is always explicit |
-| `when` platform predicates (`macos:>=15`, `!linux:nixos`) | `secrets.<n>.when` |
-| `environment.allow_vars` / `deny_vars` glob filtering | `machines.<n>.env_policy.allow` / `.deny` |
-| `redaction.extra_env_vars` glob patterns | `[kit].redact_env` |
 | `min_nono_version` gating | `min_kit_version` on every manifest |
 | JSON Schema as the source of truth, generated from the types | `schema/*.json` + `validate.py` |
 | `packs` at `packages/<namespace>/<name>/` with a lockfile | `origins/` and `components/` dirs (lockfile lands with `*_sources`) |
@@ -350,7 +334,6 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 | `kit.version` | config.toml | Config format version |
 | `kit.default_runtime` | config.toml | Runtime floor: bare/podman/docker |
 | `kit.origin_sources` / `component_sources` / `client_sources` | config.toml | Named plugin sources (`source/name`) |
-| `kit.redact_env` | config.toml | Env patterns redacted in output |
 | `origins.<i>.type` | config.toml | Which plugin this instance uses |
 | `origins.<i>.lifecycle` | config.toml | `owned` (default) or `adopted`. Adopted machines are never deleted without `--force` |
 | `origins.<i>.<setting>` | config.toml | Instance settings -> `STRATUM_ORIGIN_<KEY>` |
@@ -364,11 +347,8 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 | `machines.<m>.secrets` | config.toml | Extra machine-wide secrets |
 | `machines.<m>.secret_env` | config.toml | Env var name -> `[secrets]` name, landed as `~/.config/stratum/machine.env` |
 | `machines.<m>.env` | config.toml | Plain env values (never secrets) |
-| `machines.<m>.env_policy` | config.toml | `allow` / `deny` env filters |
 | `machines.<m>.overrides.<name>` | config.toml | Per-machine component settings |
 | `secrets.<n>.source` | config.toml | Where the value comes from |
-| `secrets.<n>.when` | config.toml | Platform predicate |
-| `secrets.<n>.required` | config.toml | Missing value = error or warning |
 | `name` / `description` | both manifests | Identity |
 | `version` / `min_kit_version` | both manifests | Plugin version + kit compatibility floor |
 | `cli` / `verbs` / `capabilities` | origin.toml | What the adapter can do |
