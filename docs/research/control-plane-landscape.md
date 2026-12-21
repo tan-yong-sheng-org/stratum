@@ -65,8 +65,13 @@ Stated from the repository at `origin/develop` (`de89eac`), not from memory.
   (`config/clients/` - what on the laptop points at a host). A fourth,
   data-only axis, stacks, contributes machines, components, clients and
   settings (README.md).
-- Four component kinds, discriminated by `kind`: `install`, `agent`, `sync`,
-  `configure` (README.md). GLOSSARY.md adds `package`.
+- Five component kinds, discriminated by `kind`: `install`, `agent`, `sync`,
+  `configure`, `package` (README.md at `origin/develop`, `de89eac`, and
+  GLOSSARY.md). The `package` kind is in the code
+  (`internal/config/config.go`: `KindPackage = "package"`) and in the README
+  on `develop`, but the README on `main` still lists only four kinds; the
+  repo's own issue "Align the repo's vocabulary with the new glossary" tracks
+  that README, and it does not change the count.
 - Verbs are all CLI: `config validate`, `config show`, `plan`, `apply`,
   `update`, `delete`, `graph`, `status`, `inventory`, `doctor`, `start`,
   `stop`, `snapshot save|list`, `version` (cmd/stratum/main.go usage text).
