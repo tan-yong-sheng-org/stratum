@@ -129,6 +129,9 @@ func runCaptureImpl(script string, args []string, extraEnv map[string]string, ti
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	// The startup variables go last, so neither the CLI's own environment
+	// nor an extra entry can hand the shell a startup file to source.
+	cmd.Env = stripStartupEnv(cmd.Env)
 	if timeout > 0 {
 		killProcessGroup(cmd)
 		// Killing the plugin is not enough: a grandchild that inherited
@@ -154,13 +157,32 @@ func runCaptureImpl(script string, args []string, extraEnv map[string]string, ti
 // removed rather than emptied because the loader reads the variable and
 // acts on it if it is present at all.
 func stripLoaderEnv(env []string) []string {
+	return stripEnv(env, func(key string) bool {
+		return strings.HasPrefix(key, "LD_") || key == "GLIBC_TUNABLES"
+	})
+}
+
+// stripStartupEnv drops the variables a shell reads before the script's
+// first line: BASH_ENV and ENV name a file the shell sources at startup,
+// so one that reaches the plugin's environment runs code before the
+// plugin decides what to do. They are removed rather than emptied because
+// the shell reads them only if they are present at all.
+func stripStartupEnv(env []string) []string {
+	return stripEnv(env, func(key string) bool {
+		return key == "BASH_ENV" || key == "ENV"
+	})
+}
+
+// stripEnv drops the entries whose key the predicate rejects and keeps
+// the order of the rest.
+func stripEnv(env []string, drop func(key string) bool) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		key := kv
 		if i := strings.IndexByte(key, '='); i >= 0 {
 			key = key[:i]
 		}
-		if strings.HasPrefix(key, "LD_") || key == "GLIBC_TUNABLES" {
+		if drop(key) {
 			continue
 		}
 		out = append(out, kv)
@@ -217,6 +239,9 @@ func runCaptureSplitTo(script string, args []string, extraEnv map[string]string,
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	// The startup variables go last, so neither the CLI's own environment
+	// nor an extra entry can hand the shell a startup file to source.
+	cmd.Env = stripStartupEnv(cmd.Env)
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
 	if timeout > 0 {

@@ -423,6 +423,11 @@ What the CLI guarantees:
   origin adapter is spawned, because the loader acts before any script
   could clear them. A command that needs one sets it itself (`env
   LD_LIBRARY_PATH=... prog`), and it reaches the remote command.
+- The shell startup variables (`BASH_ENV`, `ENV`) are stripped as well, and
+  after the adapter's own settings are added, because a non-interactive
+  bash sources the file they name before the script's first line. A
+  startup file that reached the launch environment would run there, ahead
+  of the adapter.
 - No stdin is forwarded. A command that needs input gets it from the
   command line, a file, or a here-doc.
 
