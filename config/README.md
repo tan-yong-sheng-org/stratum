@@ -79,6 +79,15 @@ inventory.
    machine names an *instance* (`origin = "work"`), never a plugin. You need
    an instance per account, or when the plugin takes settings.
 
+   ```toml
+   [origins.work]
+   type = "instabox"
+   region = "auto"
+
+   [machines.dev-box]
+   origin = "work"        # the instance, not the plugin
+   ```
+
 3a. **An origin instance is an ACCOUNT; a machine is a ROLE.** What differs
    between two machines of one account belongs on the machine, not the
    instance: sandbox template, size, disk, region override. The instance
