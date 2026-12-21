@@ -410,6 +410,12 @@ What the CLI guarantees:
   without an exit status at all (killed by a signal, or the origin lost
   it): stratum exits 1 with `stratum: remote command on NAME ended
   without an exit status` rather than passing a negative code on.
+- An origin adapter that fails itself (an API error, a cooldown, a parser
+  error) exits with its own status (1, 2 or 3) and prints its own
+  `[FAIL] ...` line on stderr. That status arrives as the exit code like a
+  remote status; stratum does not reinterpret it, so an adapter failure and
+  a remote command that exited 1 or 2 look the same to the caller. The
+  adapter's line is what tells them apart.
 - Each word is quoted twice, once per shell: the caller quotes for their
   own shell as usual, and stratum quotes every word again for the remote
   shell, so a word with a space or a semicolon in it stays one word.
