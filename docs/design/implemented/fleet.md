@@ -402,7 +402,12 @@ What the CLI guarantees:
   `--timeout` value is forwarded to the adapter as
   `STRATUM_ORIGIN_EXEC_TIMEOUT` so the adapter's own default (600s) never
   cuts a command the caller allowed to run longer; with no `--timeout`,
-  the adapter's default applies.
+  the adapter's default applies. When the adapter's own cut fires, it
+  prints its own timeout marker on stderr and exits with the status the
+  API returned, so the caller sees an ordinary remote status rather than
+  stratum's timeout outcome. Telling an adapter-side timeout from a
+  remote command that failed needs a status channel the origin contract
+  does not have yet.
 - A remote command that fails is silent about it. The exit code is the
   answer and stratum adds no line of its own. A local error (no such
   machine, a missing `--host`, an origin without the verb) exits 1 with
