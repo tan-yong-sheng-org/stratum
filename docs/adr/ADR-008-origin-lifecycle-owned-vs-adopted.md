@@ -2,11 +2,11 @@
 
 ## Status
 
-Accepted - 2026-12-06. Option A (`lifecycle = "owned" | "adopted"` on the origin instance). The field and its validation are in `internal/config`; the delete gating is in `internal/apply`. The `local` origin (ADR-007) builds on it.
+Partially implemented - 2026-12-06. Option A (`lifecycle = "owned" | "adopted"` on the origin instance) is the accepted decision. The field is in `internal/config`; the delete refusal, the create-guard exemption and the status label are in `internal/apply` and `internal/status`. Two of the three adopted promises below have not been built yet: installs do not yet avoid clobbering what they find, and the lockfile does not yet record observation rather than intent.
 
 ## Context
 
-ADR-007 makes the laptop a first-class machine, which forces a question the design had not asked: not every machine Stratum touches is disposable. Sandboxes are cattle - created by Stratum, safe to destroy. The laptop is a pet: long-lived, hand-modified, holding work that exists nowhere else. The same distinction applies to `ssh` origins, so without a way to express it `stratum delete --purge` treats a disposable sandbox and the operator's own workstation alike.
+ADR-007 makes the laptop a first-class machine, which forces a question the design had not asked: not every machine Stratum touches is disposable. Sandboxes are cattle - created by Stratum, safe to destroy. The laptop is a pet: long-lived, hand-modified, holding work that exists nowhere else. Without a way to express that, `stratum delete --purge` treats a disposable sandbox and the operator's own workstation alike.
 
 ## Decision
 
@@ -15,5 +15,4 @@ Each origin instance declares `lifecycle = "owned"` (the default) or `"adopted"`
 ## Consequences
 
 - The `local` origin is `adopted` by construction: a laptop is never owned by Stratum.
-- Under the lockfile, an adopted machine's record holds observed state, so `status` can tell "the operator changed this" from "Stratum never applied this".
 - The default is `owned`, so no existing config changes behaviour on upgrade.

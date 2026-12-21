@@ -16,4 +16,4 @@ ADR-010 keeps client links outside the component skip - a link is a control-plan
 
 - `apply` is idempotent for clients, and no longer depends on the T3 Code server's database being reachable.
 - This amends ADR-010: client links do participate in skip, on link-record evidence rather than the component lockfile, so refreshing a pairing token takes `--force`.
-- The skip is not existence-only: stratum hashes the merged client settings next to the record, so a changed port, access level, label or public URL re-links. A link removed out of band leaves a stale record until `--force` or the client's `unlink` verb runs; the record is stratum's source of truth and the client's `status` verb shows the real state.
+- The skip is not existence-only: stratum hashes the merged client settings next to the record, so a changed port, access level, label or public URL re-links. A link removed out of band leaves a stale record until `--force` or the client's `unlink` verb runs.
