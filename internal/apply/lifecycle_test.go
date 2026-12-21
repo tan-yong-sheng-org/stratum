@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -235,5 +236,26 @@ func TestStopValidatesEveryMachineBeforeStopping(t *testing.T) {
 	if _, statErr := os.Stat(marker); statErr == nil {
 		b, _ := os.ReadFile(marker)
 		t.Fatalf("stop ran before validating every machine: %q", strings.TrimSpace(string(b)))
+	}
+}
+
+// TestLifecycleWritesToTheGivenWriter proves the progress lines go to the
+// writer the caller chose, so a caller that speaks a protocol on stdout can
+// keep that stream clean.
+func TestLifecycleWritesToTheGivenWriter(t *testing.T) {
+	d, _ := lifeFixture(t, true)
+	var buf bytes.Buffer
+	if err := Start(d, LifecycleOptions{All: true, Writer: &buf}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"[ok] box: start on origin cloud (cloud)",
+		"[skip] tiny: origin here (plain) has no start verb",
+		"1 machine(s) start, 1 skipped.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("writer output %q, want it to contain %q", out, want)
+		}
 	}
 }
