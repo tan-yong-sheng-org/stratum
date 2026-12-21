@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,6 +91,14 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	if err != nil {
 		return ExecResult{}, err
 	}
+	// An API-backed origin (instabox, sandscale) cuts a command off at its
+	// own default unless STRATUM_ORIGIN_EXEC_TIMEOUT says otherwise. Pass the
+	// caller's limit through so the adapter never cuts a command the caller
+	// allowed to run longer; the client-side cut below is still the one that
+	// reports a timeout. With no limit, the adapter's own default applies.
+	if opts.Timeout > 0 {
+		env["STRATUM_ORIGIN_EXEC_TIMEOUT"] = strconv.FormatInt(int64(opts.Timeout/time.Second), 10)
+	}
 
 	// One shell string either way: the origin's exec runs it with bash -c.
 	// Every word is quoted individually so the client shell never splits
@@ -97,7 +106,9 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	// `bash -c '...'` command instead.
 	var b strings.Builder
 	if opts.Cwd != "" {
-		b.WriteString("cd " + shellQuote(opts.Cwd) + " && ")
+		// `cd --` ends the builtin's option parsing, so a directory that starts
+		// with a dash is a directory and not a flag.
+		b.WriteString("cd -- " + shellQuote(opts.Cwd) + " && ")
 	}
 	for i, w := range opts.Command {
 		if i > 0 {

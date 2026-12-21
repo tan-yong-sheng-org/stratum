@@ -96,6 +96,7 @@ func TestParseExecArgsRejects(t *testing.T) {
 		{"timeout negative", []string{"--host", "box", "--timeout", "-1", "--", "echo"}, "--timeout needs a value"},
 		{"timeout not a number", []string{"--host", "box", "--timeout", "abc", "--", "echo"}, `--timeout needs whole seconds greater than 0, got "abc"`},
 		{"timeout fractional", []string{"--host", "box", "--timeout", "1.5", "--", "echo"}, `--timeout needs whole seconds greater than 0, got "1.5"`},
+		{"timeout overflows a duration", []string{"--host", "box", "--timeout", "9223372037", "--", "echo"}, `--timeout is too large: "9223372037" seconds overflows the limit`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

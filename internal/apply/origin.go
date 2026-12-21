@@ -196,7 +196,11 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 }
 
 // runCaptureSplitTo is runCaptureSplit with the caller's writers, so a
-// caller can bound how much it keeps (Exec caps each stream).
+// caller can bound how much it keeps (Exec caps each stream). The loader
+// variables are stripped from the environment the plugin inherits, for
+// the reason runCaptureCleanEnv strips them: the loader acts before the
+// script's first instruction, so clearing them from inside the shell the
+// plugin runs would be too late.
 func runCaptureSplitTo(script string, args []string, extraEnv map[string]string, timeout time.Duration, stdoutW, stderrW io.Writer) (code int, err error) {
 	// The timeout path isolates the plugin in its own process group, so
 	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
@@ -209,7 +213,7 @@ func runCaptureSplitTo(script string, args []string, extraEnv map[string]string,
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
-	cmd.Env = os.Environ()
+	cmd.Env = stripLoaderEnv(os.Environ())
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

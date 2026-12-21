@@ -115,6 +115,55 @@ func TestExecCwdAndQuoting(t *testing.T) {
 	}
 }
 
+func TestExecCwdStartingWithDashIsADirectory(t *testing.T) {
+	d, log := fakeExecDoc(t, "exec")
+	// The remote cwd is relative, so it only starts with a dash when the
+	// origin's own working directory is the one holding the "-p" directory.
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("-p", 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Exec(d, ExecOptions{Host: "box", Cwd: "-p", Command: []string{"pwd"}})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, stderr = %q; the cwd was parsed as a cd option", res.ExitCode, res.Stderr)
+	}
+	if !strings.HasSuffix(res.Stdout, "/-p\n") {
+		t.Errorf("Stdout = %q, want the pwd of the -p directory", res.Stdout)
+	}
+
+	// The recorded program is quoted for the outer shell, so pin only the
+	// part that does not depend on that quoting: the cd must end its
+	// option parsing before the directory.
+	calls := readArgvLog(t, log)
+	if len(calls) != 1 || len(calls[0]) != 2 || !strings.Contains(calls[0][1], "cd -- ") {
+		t.Errorf("script = %q, want a cd that ends options before the directory", calls)
+	}
+}
+
+func TestExecForwardsItsTimeoutToTheOrigin(t *testing.T) {
+	d, _ := fakeExecDoc(t, "exec")
+	// The API-backed origins cut a command off at their own default unless
+	// this variable moves it; the caller's limit must win over an inherited
+	// value, so start from a different one.
+	t.Setenv("STRATUM_ORIGIN_EXEC_TIMEOUT", "600")
+
+	res, err := Exec(d, ExecOptions{
+		Host:    "box",
+		Timeout: 90 * time.Second,
+		Command: []string{"sh", "-c", `printf %s "$STRATUM_ORIGIN_EXEC_TIMEOUT"`},
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.Stdout != "90" {
+		t.Errorf("STRATUM_ORIGIN_EXEC_TIMEOUT = %q, want the caller's 90", res.Stdout)
+	}
+}
+
 func TestExecTimeout(t *testing.T) {
 	d, _ := fakeExecDoc(t, "exec")
 	start := time.Now()

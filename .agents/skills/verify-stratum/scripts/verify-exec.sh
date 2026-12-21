@@ -49,6 +49,12 @@ expect_exit "$F" timeout 124 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --
 expect_stdout "$F" timeout "^before-timeout$"
 expect_stderr "$F" timeout "remote command timed out after 1s"
 
+# A timeout line starts on a line of its own even when the remote's last
+# stderr byte was not a newline; the remote's own bytes stay unchanged.
+expect_exit "$F" timeout-no-newline 124 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --timeout 1 -- sh -c "printf partial-stderr >&2; sleep 5"
+expect_stderr "$F" timeout-no-newline "^partial-stderr$"
+expect_stderr "$F" timeout-no-newline "^stratum: remote command timed out after 1s$"
+
 # --cwd changes the working directory; a missing one fails on the remote
 # side, with the cd error on stderr and exit code 1 (the shell's).
 expect_exit "$F" cwd 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --cwd /tmp -- pwd
@@ -79,5 +85,29 @@ expect_stderr "$F" bad-timeout "timeout needs whole seconds greater than 0"
 # stream. Pure bash so the case depends on nothing but the shell.
 expect_exit "$F" truncated 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- bash -c 'i=0; while [ "$i" -lt 2000 ]; do echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; i=$((i+1)); done'
 expect_stdout "$F" truncated "output truncated at 65536 bytes"
+
+# The cut is exact: the first 65536 bytes and nothing else, then the marker.
+# Build the same bytes independently and compare; then prove the comparison
+# can fail by changing one byte of a copy.
+payload="$RUN_DIR/truncated-payload"
+expected="$RUN_DIR/truncated-expected"
+i=0
+while [ "$i" -lt 2000 ]; do
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  i=$((i + 1))
+done > "$payload"
+head -c 65536 "$payload" > "$expected"
+printf '\n[stratum: output truncated at 65536 bytes]\n' >> "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/truncated.stdout"; then
+  ok "$F" truncated-exact "the first 65536 bytes plus the marker, byte for byte"
+else
+  bad "$F" truncated-exact "differs from the first 65536 bytes plus the marker"
+fi
+printf x >> "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/truncated.stdout"; then
+  bad "$F" truncated-control "a one-byte change still matched"
+else
+  ok "$F" truncated-control "a one-byte change is caught"
+fi
 
 summary "$F"

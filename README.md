@@ -57,7 +57,12 @@ stratum exec [dir] --host NAME -- COMMAND [ARG...]  run a command on one machine
 `exec` also takes `--cwd DIR` (the working directory on the machine) and
 `--timeout SECONDS` (the wall-clock limit; exit 124 means the command was
 cut off). It hands back the remote stdout on stdout, the remote stderr on
-stderr, and the remote exit code as the exit code.
+stderr, and the remote exit code as the exit code. A 124 from stratum
+comes with a `stratum: remote command timed out after <limit>` line on
+stderr; a remote command that exits 124 itself gets no such line. On the
+API-backed origins (instabox, sandscale) output the adapter has not
+returned yet is lost when the cut fires, and `--timeout` is forwarded to
+the adapter so it does not cut the command first.
 
 Read-only verbs share `--json` (the report as data) and `-q` (summary only).
 `status` adds `--live` to probe each machine over its origin and `--wide`

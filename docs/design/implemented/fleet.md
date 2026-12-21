@@ -392,8 +392,17 @@ What the CLI guarantees:
   cap keeps its first 64 KiB and carries one
   `[stratum: output truncated at 65536 bytes]` marker on that same stream.
 - A timeout is its own outcome: exit 124, one
-  `stratum: remote command timed out after 30s` line on stderr, and the
-  output produced before the cut is kept.
+  `stratum: remote command timed out after <limit>` line on stderr, where
+  `<limit>` is the `--timeout` value, and the output produced before the
+  cut is kept. Exit 124 is unambiguous: a remote command that exits 124
+  itself passes 124 on and gets no such line.
+- On the API-backed origins (instabox, sandscale) the cut is still made by
+  stratum, and those adapters print only once their request returns, so
+  output they had not returned yet is lost when the cut fires. The
+  `--timeout` value is forwarded to the adapter as
+  `STRATUM_ORIGIN_EXEC_TIMEOUT` so the adapter's own default (600s) never
+  cuts a command the caller allowed to run longer; with no `--timeout`,
+  the adapter's default applies.
 - A remote command that fails is silent about it. The exit code is the
   answer and stratum adds no line of its own. A local error (no such
   machine, a missing `--host`, an origin without the verb) exits 1 with
@@ -401,8 +410,13 @@ What the CLI guarantees:
   without an exit status at all (killed by a signal, or the origin lost
   it): stratum exits 1 with `stratum: remote command on NAME ended
   without an exit status` rather than passing a negative code on.
-- The command's words are shell-quoted by stratum, so a caller does not
-  quote, and a word with a space or a semicolon in it stays one word.
+- Each word is quoted twice, once per shell: the caller quotes for their
+  own shell as usual, and stratum quotes every word again for the remote
+  shell, so a word with a space or a semicolon in it stays one word.
+- The loader environment (`LD_*`, `GLIBC_TUNABLES`) is stripped before the
+  origin adapter is spawned, because the loader acts before any script
+  could clear them. A command that needs one sets it itself (`env
+  LD_LIBRARY_PATH=... prog`), and it reaches the remote command.
 - No stdin is forwarded. A command that needs input gets it from the
   command line, a file, or a here-doc.
 
@@ -417,4 +431,5 @@ codes (including a command with no exit status), the timeout, the
 per-stream caps and the refusals.
 `.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
 binary against the local origin in the harness fixture and checks the
-whole contract end to end (29 checks).
+whole contract end to end (37 checks, including a byte-for-byte check of
+the truncated stream and a control proving that check can fail).

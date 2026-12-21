@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -44,8 +45,23 @@ func runExec(args []string) error {
 	}
 	// Everything the remote printed is written even when the command
 	// timed out: it is the evidence of what ran before the cut-off.
-	os.Stdout.WriteString(res.Stdout)
-	os.Stderr.WriteString(res.Stderr)
+	// A failed write is reported rather than dropped: from here on the
+	// output is the only evidence, and a short copy would read as a
+	// successful run of a command that printed less.
+	if _, err := os.Stdout.WriteString(res.Stdout); err != nil {
+		return fmt.Errorf("write the remote stdout: %w", err)
+	}
+	if _, err := os.Stderr.WriteString(res.Stderr); err != nil {
+		return fmt.Errorf("write the remote stderr: %w", err)
+	}
+	// The timeout line is printed by main on stderr. Start it on a line of
+	// its own when the remote's last stderr byte was not a newline; the
+	// remote's own bytes stay unchanged.
+	if res.TimedOut && res.Stderr != "" && !strings.HasSuffix(res.Stderr, "\n") {
+		if _, err := os.Stderr.WriteString("\n"); err != nil {
+			return fmt.Errorf("write the remote stderr: %w", err)
+		}
+	}
 	return execOutcome(a.Host, a.Timeout, res)
 }
 
@@ -125,6 +141,11 @@ func parseExecArgs(args []string) (execArgs, error) {
 			secs, err := strconv.Atoi(v)
 			if err != nil || secs <= 0 {
 				return a, fmt.Errorf("--timeout needs whole seconds greater than 0, got %q", v)
+			}
+			// time.Duration counts nanoseconds in an int64, so anything past
+			// 9223372036 seconds would wrap into a negative (no) limit.
+			if int64(secs) > math.MaxInt64/int64(time.Second) {
+				return a, fmt.Errorf("--timeout is too large: %q seconds overflows the limit", v)
 			}
 			a.Timeout = time.Duration(secs) * time.Second
 		default:
