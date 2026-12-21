@@ -1,53 +1,18 @@
-# ADR-002: Separate fleet config from user plugin home
+# ADR-002: Plugin code lives in the plugin home, fleet state in the config dir
 
 ## Status
 
-Accepted - both halves implemented.
-
-- **User plugin home:** `~/.stratum` user plugin home, namespaced `user/<key>`
-  resolution, namespaced shadowing of built-ins, in `4b8d725`. See
-  `internal/config/config.go` (`loadUserPlugins`).
-- **Built-in relocation:** built-ins load from the kit home
-  (`~/.stratum/kit/{origins,components,clients,schema}`), resolved by
-  `KitDir`/`SchemaDir` in `internal/config/kit.go`. Fleet config directories
-  that still carry plugin directories are treated as self-contained, so the
-  repo checkout and unmigrated fleet configs keep working.
-- **Pending:** plugin maintenance verbs (`eject|new|diff|reset|source`) are
-  ADR-004/005 and not yet implemented.
-
-### Directory layout
-
-```
-~/.config/stratum/     fleet state only
-  config.toml          machines, origins, secrets refs
-  auth.json            credentials
-  locks/<machine>.toml recorded component versions
-  client-ssh/          per-client SSH config
-  machine.env          generated per-machine env
-
-~/.stratum/kit/        built-in plugin code (installed kit)
-  origins/ components/ clients/ schema/
-
-~/.stratum/plugins/    user plugin code
-  origins/ components/ clients/
-```
+Accepted - implemented in `internal/config` (`loadUserPlugins`, `KitDir`, `SchemaDir`).
 
 ## Context
 
-Stratum needs a place for fleet-authored config and credentials, but also a place for user-authored plugin bundles and local overrides. Mixing them makes precedence, backups, and repair workflows ambiguous.
+A plugin is two different things: code the kit loads, and state describing the fleet. Keeping both in one directory let a user edit a file that silently changed what stratum did to a machine.
 
 ## Decision
 
-Split the on-disk layout:
-
-- `~/.config/stratum/` - fleet config, auth, lockfile, history.
-- `~/.stratum/kit/` - the built-in plugin code that ships with the kit.
-- `~/.stratum/plugins/` - user plugin code, overrides, backups.
-
-Built-in plugins stay with the kit installation. User plugins shadow built-ins only by explicit namespaced resolution.
+Two homes. Fleet state lives in `~/.config/stratum/` (its layout is in `config/README.md`); plugin code lives in `~/.stratum/`, where a user copy is registered as `user/<key>` and the built-in kit sits in `~/.stratum/kit/{origins,components,clients,schema}`. A `user/` copy shadows the built-in of the same name.
 
 ## Consequences
 
-- Fleet config remains credential-bearing and machine-managed.
-- User plugin work is isolated and easy to eject/reset.
-- AI-assisted repair can be bounded to local overrides without touching fleet config.
+- A user edit cannot silently change a machine: plugin code is loaded as declared, and overrides are decided in ADR-004.
+- The legacy single-home config still loads: stratum converts it into a self-contained layout.

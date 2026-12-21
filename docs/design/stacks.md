@@ -24,7 +24,7 @@ baseline; the gap is a composition axis plus ownership, not config syntax.
    blocks. No artifact to turn on or off.
 2. **No enable/disable and no provenance.** Nothing records why a
    component is on a machine, so "remove bundle X" is a memory task. The
-   baseline already solved the switch: ADR-018 `[packs] enabled = [...]`,
+   baseline already solved the switch: ADR-018 (external) `[packs] enabled = [...]`,
    where presence alone installs nothing. v1's component rewrite dropped
    it.
 3. **Bundles span axes.** A stack means "these hosts + these components";
@@ -51,7 +51,7 @@ components = ["pi", "agent-browser"]
 enabled = ["vm-fleet-browser"]      # the only switch; absent means off
 ```
 
-Four rules (all proven by the baseline's lib/packs.sh / ADR-018):
+Four rules (all proven by the baseline's lib/packs.sh / ADR-018 (external)):
 
 0. The member list is `members`, not `machines`. TOML cannot give one key
    both an array (`machines = [...]`) and a table (`[machines.<name>]`), so
