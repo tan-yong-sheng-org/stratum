@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://stratum.local/schema/component.schema.json",
   "title": "stratum component plugin manifest",
-  "description": "Schema for components/<name>/component.toml. One axis, four kinds, discriminated by `kind`. The kind selects which algorithm the kit uses to reach the desired state: install a program, install an agent, sync a tree, or mutate another program's settings.",
+  "description": "Schema for components/<name>/component.toml. One axis, five kinds, discriminated by `kind`. The kind selects which algorithm the kit uses to reach the desired state: install a program, install an agent, sync a tree, mutate another program's settings, or declare an artifact an agent installs into itself.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -67,6 +67,14 @@
     "probe": {
       "type": "string",
       "description": "Alive check run on the machine by the kit."
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "What this component offers a machine, so another component can ask for it by name instead of naming a program. Free-form names; the kit carries an unknown name through unchanged (ADR-009)."
     },
     "service_unit": {
       "type": "string",

@@ -92,6 +92,10 @@ type MachineRow struct {
 	Env                []string `json:"env,omitempty"`
 	SecretEnv          []string `json:"secret_env,omitempty"`
 	Capabilities       []string `json:"capabilities,omitempty"`
+	// ComponentCapabilities are the capabilities the machine's components
+	// declare (e.g. "device:agent-device"). They are kept apart from
+	// Capabilities, which stays the agent contract's capabilities.
+	ComponentCapabilities []string `json:"component_capabilities,omitempty"`
 }
 
 // Orphan is a machine the provider account has but the config does not

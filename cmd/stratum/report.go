@@ -398,6 +398,9 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		if len(m.Capabilities) > 0 {
 			out = append(out, fact{"capabilities", strings.Join(m.Capabilities, " ")})
 		}
+		if len(m.ComponentCapabilities) > 0 {
+			out = append(out, fact{"component_caps", strings.Join(m.ComponentCapabilities, " ")})
+		}
 		if len(m.Env) > 0 {
 			out = append(out, fact{"env", strings.Join(m.Env, ", ")})
 		}
