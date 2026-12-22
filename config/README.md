@@ -382,7 +382,7 @@ key lives in.
 | `runtime` / `per_machine` | component.toml | Runtime default, overridable keys |
 | `install` / `uninstall` / `install_version` / `update` | component.toml | Bare-runtime scripts + upstream version + optional upgrade path |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |
-| `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, receipt+backup |
+| `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, per-target receipt+backup |
 | `targets` / `source` | component.toml | Package components: the agent that installs it, and the spec it installs |
 | `program` / `agent` | component.toml | Configure program and agent contract |
 | `capabilities` | component.toml | What the component offers a machine; free-form names (ADR-013) |
