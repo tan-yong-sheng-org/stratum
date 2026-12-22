@@ -124,6 +124,26 @@ expect_no_stdout() {
   return 0
 }
 
+# expect_no_stderr <feature-id> <step> <pattern> - the last run's stderr must
+# NOT match. The mirror of expect_no_stdout: only status 1 counts as a
+# non-match, so a malformed pattern fails instead of passing.
+expect_no_stderr() {
+  local feature="$1" step="$2" pattern="$3"
+  local dir; dir="$(step_dir "$feature")"
+  local status=0
+  if [ ! -f "$dir/$step.stderr" ]; then
+    bad "$feature" "$step" "$step.stderr was never written"
+    return 0
+  fi
+  grep -Eq -- "$pattern" "$dir/$step.stderr" || status=$?
+  case "$status" in
+    0) bad "$feature" "$step" "stderr matches /$pattern/, and it should not" ;;
+    1) ok "$feature" "$step" "stderr does not match /$pattern/" ;;
+    *) bad "$feature" "$step" "grep failed (status $status) while checking stderr" ;;
+  esac
+  return 0
+}
+
 # expect_stderr <feature-id> <step> <pattern>
 expect_stderr() {
   local feature="$1" step="$2" pattern="$3"

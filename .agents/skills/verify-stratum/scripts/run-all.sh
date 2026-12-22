@@ -13,6 +13,7 @@ FEATURES=(
   plan-apply
   status-doctor
   plugins-kit
+  exec
   origin-verbs
   probe
   probe-portability

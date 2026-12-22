@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -128,6 +129,9 @@ func runCaptureImpl(script string, args []string, extraEnv map[string]string, ti
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	// The startup variables go last, so neither the CLI's own environment
+	// nor an extra entry can hand the shell a startup file to source.
+	cmd.Env = stripStartupEnv(cmd.Env)
 	if timeout > 0 {
 		killProcessGroup(cmd)
 		// Killing the plugin is not enough: a grandchild that inherited
@@ -153,13 +157,32 @@ func runCaptureImpl(script string, args []string, extraEnv map[string]string, ti
 // removed rather than emptied because the loader reads the variable and
 // acts on it if it is present at all.
 func stripLoaderEnv(env []string) []string {
+	return stripEnv(env, func(key string) bool {
+		return strings.HasPrefix(key, "LD_") || key == "GLIBC_TUNABLES"
+	})
+}
+
+// stripStartupEnv drops the variables a shell reads before the script's
+// first line: BASH_ENV and ENV name a file the shell sources at startup,
+// so one that reaches the plugin's environment runs code before the
+// plugin decides what to do. They are removed rather than emptied because
+// the shell reads them only if they are present at all.
+func stripStartupEnv(env []string) []string {
+	return stripEnv(env, func(key string) bool {
+		return key == "BASH_ENV" || key == "ENV"
+	})
+}
+
+// stripEnv drops the entries whose key the predicate rejects and keeps
+// the order of the rest.
+func stripEnv(env []string, drop func(key string) bool) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		key := kv
 		if i := strings.IndexByte(key, '='); i >= 0 {
 			key = key[:i]
 		}
-		if strings.HasPrefix(key, "LD_") || key == "GLIBC_TUNABLES" {
+		if drop(key) {
 			continue
 		}
 		out = append(out, kv)
@@ -189,6 +212,18 @@ func killProcessGroup(cmd *exec.Cmd) {
 // it; callers that only need stdout+exit code use runCaptureTimeout,
 // which merges the streams as before.
 func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
+	var outBuf, errBuf bytes.Buffer
+	code, err = runCaptureSplitTo(script, args, extraEnv, timeout, &outBuf, &errBuf)
+	return outBuf.String(), errBuf.String(), code, err
+}
+
+// runCaptureSplitTo is runCaptureSplit with the caller's writers, so a
+// caller can bound how much it keeps (Exec caps each stream). The loader
+// variables are stripped from the environment the plugin inherits, for
+// the reason runCaptureCleanEnv strips them: the loader acts before the
+// script's first instruction, so clearing them from inside the shell the
+// plugin runs would be too late.
+func runCaptureSplitTo(script string, args []string, extraEnv map[string]string, timeout time.Duration, stdoutW, stderrW io.Writer) (code int, err error) {
 	// The timeout path isolates the plugin in its own process group, so
 	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
 	// so an interrupt still cancels the context and kills the group.
@@ -200,13 +235,15 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
-	cmd.Env = os.Environ()
+	cmd.Env = stripLoaderEnv(os.Environ())
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
+	// The startup variables go last, so neither the CLI's own environment
+	// nor an extra entry can hand the shell a startup file to source.
+	cmd.Env = stripStartupEnv(cmd.Env)
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	if timeout > 0 {
 		killProcessGroup(cmd)
 		// Killing the plugin is not enough: a grandchild that inherited
@@ -215,17 +252,16 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 		cmd.WaitDelay = 5 * time.Second
 	}
 	err = cmd.Run()
-	stdout, stderr = outBuf.String(), errBuf.String()
 	if err != nil {
 		if ctx.Err() != nil {
-			return stdout, stderr, -1, ctx.Err()
+			return -1, ctx.Err()
 		}
 		if ee, ok := err.(*exec.ExitError); ok {
-			return stdout, stderr, ee.ExitCode(), nil
+			return ee.ExitCode(), nil
 		}
-		return stdout, stderr, -1, err
+		return -1, err
 	}
-	return stdout, stderr, 0, nil
+	return 0, nil
 }
 
 // --- small helpers --------------------------------------------------------
