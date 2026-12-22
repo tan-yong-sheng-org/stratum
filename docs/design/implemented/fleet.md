@@ -452,6 +452,62 @@ binary against the local origin in the harness fixture and checks the
 whole contract end to end (39 checks, including a byte-for-byte check of
 the truncated stream and a control proving that check can fail).
 
+## `stratum ssh`: an interactive terminal (2026-12-23)
+
+`stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]` opens a session
+on one machine with the operator's own ssh client. The kit asks the
+machine's origin for the ssh_config block it already hands out to a client
+link, writes that block to a file of its own, and runs the system `ssh`
+against it with the operator's own stdin, stdout and stderr.
+
+The shape is the origin contract the kit already had. `ssh-config` is a
+verb four origins already declare (`altare`, `instabox`, `sandscale`,
+`ssh`), so no origin gains a verb, no plugin axis appears and no config
+format changes. A machine whose origin does not declare `ssh-config` is
+refused with the origin's name in the message, the same way `stratum exec`
+refuses an origin without `exec`; the `local` origin is one of those, and
+the refusal names it.
+
+What the CLI guarantees:
+
+- The terminal is the operator's ssh process. Stratum owns no pty, no
+  termios, no session record and no attach or detach: the session ends
+  when ssh ends, and stratum keeps nothing about it.
+- `--print` writes the block to stdout instead of connecting. It is the
+  escape hatch for an operator who wants the block in their own
+  `~/.ssh/config`: that block is what `-F` would have fed ssh.
+- ssh's exit code is stratum's exit code. A session that ends with ssh
+  exiting 255 exits 255 here too.
+- ssh's own stderr is the operator's stderr, so ssh says why it ended.
+  Stratum adds no line of its own to a session that failed.
+- The options after `--` go to ssh unchanged, and they are placed BEFORE
+  the destination, because that is where ssh reads its own options from.
+  The same word after the destination would be a remote command, and a
+  remote command is `stratum exec`'s job.
+- The block is written 0600 into a temporary directory, and that
+  directory is removed when ssh exits.
+- The alias inside the block is not always the machine name - an origin
+  may prefix it - so the session connects to the `Host` the block names,
+  not to the name that was asked for.
+- The kit does not check that the machine is reachable. ssh does that,
+  and ssh's exit code is what stratum reports.
+- One-shot commands stay one-shot: `stratum exec` is unchanged, and this
+  verb runs no remote command of its own.
+
+Files: `cmd/stratum/ssh.go` (the flags, the ssh session and the exit
+code), `internal/apply/ssh.go` (the origin call and the block),
+`internal/apply/transfer.go` (`machineCtx`, the resolution that refuses an
+origin without the verb), `cmd/stratum/main.go` (the verb, the usage line
+and the `exitStatus` type that carries a code out of the CLI). Design:
+`docs/design/proposals/interactive-access.md`.
+
+Verified: unit tests cover the flag parsing, the option order, the block
+and its alias, the refusals and the failure messages.
+`.agents/skills/verify-stratum/scripts/verify-ssh.sh` drives the built
+binary against the ssh origin in the harness fixture and checks the whole
+contract end to end (14 checks, including a session whose exit code comes
+from ssh itself).
+
 ## `stratum mcp`: the machine tools over stdio (2026-12-22)
 
 `stratum mcp [dir] [--host NAME]` serves stratum's machine work to an MCP

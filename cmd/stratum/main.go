@@ -95,6 +95,8 @@ func run(args []string) error {
 		return runStop(args[1:])
 	case "exec":
 		return runExec(args[1:])
+	case "ssh":
+		return runSSH(args[1:])
 	case "mcp":
 		return runMCP(args[1:])
 	case "snapshot":
@@ -165,6 +167,11 @@ Usage:
                                  exec verb and pass on its
                                  stdout, stderr and exit code; exit 124 means
                                  the command timed out
+  stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]
+                                 open an interactive session on one machine with
+                                 the operator's own ssh client, using the
+                                 origin's ssh-config block; --print writes the
+                                 block instead of connecting
   stratum mcp [dir] [--host NAME]
                                  serve the machine tools to an MCP client over
                                  stdio; stdout carries the protocol only
