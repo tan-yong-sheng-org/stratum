@@ -141,7 +141,7 @@ the prototype or in whatever the surface becomes.
 | A6 | Add the emphasis hierarchy on home | `app.js:475-531` | half a day |
 | A7 | Give every list an empty state that names the action that fills it | `app.js:660` is the pattern | half a day |
 | A8 | Turn the machine drawer into a page with five tabs, built from the same envelope | `app.js:536-590`, `app.js:1664` | two days |
-| A9 | Rewrite the Apps screen as a marketplace: source URL on the card, what the app does, one primary action | `app.js:625-638`, `app.js:668-698` | two days |
+| A9 | Rewrite the Apps screen as a marketplace: an icon tile, a category, the source URL, what the app does, one primary action | `app.js:625-638`, `app.js:668-698` | two days |
 | A10 | Add a session list and a session detail, drawn from the live layer | `live.js`, `data.js:429-657` | two days |
 | A11 | The settings screen: hosting provider keys, the advanced table, the catalogue | `app.js:993-1029`, `app.js:751-817` | two days |
 | A12 | Publish the per-origin capability matrix and the `ssh-config` output | `config/origins/README.md:80`, `config/origins/README.md:35` | two hours |
@@ -171,6 +171,7 @@ read-only surface needs to become the redesign.
 | B16 | Show what an action cost | a cost model | **Stratum has none at all**. Section 6.2 | 3, 5 |
 | B17 | Restore a snapshot | a restore verb | the origins README advertises `snapshot save\|restore\|list` (`config/origins/README.md:36`), but only `SnapshotSave` (`internal/apply/snapshot.go:28`) and `SnapshotList` (`internal/apply/snapshot.go:34`) exist. There is no restore anywhere in the tree | 16 |
 | B18 | Stop an ephemeral session without discarding it | a session pause that keeps its files | E2B ships Pause beside a destructive Kill, so "stop it and keep the state" is a different verb from "throw it away" (`research/ephemeral-sandbox.md:137-154`). A Stratum session has one `ttl_seconds` and no manual stop, so the two are the same action today | 8 |
+| B19 | A catalogue the UI can render: a category, a project link and the fact flags per app | the catalogue in the JSON form of `stratum config show`, carrying `category` and `homepage` | `Component` already parses `homepage` (`internal/config/plugins.go:74`) and no component sets it; `category` is a new key, one line per component. `stratum config show` has no `--json` flag today (`cmd/stratum/main.go:144`), so the catalogue needs one first | 6, 7 |
 
 ## 5. Architecture, if the surface graduates
 
@@ -296,7 +297,7 @@ Proposed issue:
 | 4 | A2, the kind badge off the app cards | nothing | half a day |
 | 5 | A12, the capability matrix and the ssh-config output | A1 | two hours |
 | 6 | A6, A7, the emphasis hierarchy and the empty states | A1 | one day |
-| 7 | A9, the Apps screen as a marketplace | A2 | two days |
+| 7 | A9, the Apps screen as a marketplace | A2, and B19 for the category and the source link | two days |
 | 8 | A8, the machine details page | A3 | two days |
 | 9 | A10, the session list and detail | nothing | two days |
 | 10 | A11, the settings screen | A2 | two days |
@@ -305,16 +306,17 @@ Proposed issue:
 
 | Order | Work | Gated on |
 |---|---|---|
-| 1 | B5, B6, the session list and the live stream | #126, #131, and a `session list` verb |
-| 2 | B11, the "did not answer" state | a new `State` constant |
-| 3 | B10, B12, per-component state and last-seen | #130 |
-| 4 | B2, adopting an existing machine | the new issue in section 7 |
-| 5 | B13, `stratum diff` | #132 |
-| 6 | B17, snapshot restore | a new verb |
-| 7 | B3, B4, install and configure | #124, if and when it is reopened |
-| 8 | B1, create a machine | #124 |
-| 9 | B14, B15, the run history and the MCP server | #129, #119 |
-| 10 | B18, pausing an ephemeral session | a session pause that keeps its files |
+| 1 | B19, the catalogue the Apps screen renders | a `--json` form of `stratum config show` |
+| 2 | B5, B6, the session list and the live stream | #126, #131, and a `session list` verb |
+| 3 | B11, the "did not answer" state | a new `State` constant |
+| 4 | B10, B12, per-component state and last-seen | #130 |
+| 5 | B2, adopting an existing machine | the new issue in section 7 |
+| 6 | B13, `stratum diff` | #132 |
+| 7 | B17, snapshot restore | a new verb |
+| 8 | B3, B4, install and configure | #124, if and when it is reopened |
+| 9 | B1, create a machine | #124 |
+| 10 | B14, B15, the run history and the MCP server | #129, #119 |
+| 11 | B18, pausing an ephemeral session | a session pause that keeps its files |
 
 ## 9. The 8-hour allocation
 

@@ -425,7 +425,10 @@ wrong. Then the three most relevant apps. No charts, no gauges.
 
 **Tab: Apps.** The apps installed on this machine, one row each, with the
 version and the state. "Add an app" goes to the install flow with this
-machine pre-selected.
+machine pre-selected. A row whose version is behind the app version says
+so, "1.3.0, 1.4.0 available". One line under the list says that updating
+and removing an app are not in the web UI yet, because the human surface
+is read-only (issue #124); there is no button that does nothing.
 
 **Tab: Access.** How to reach this machine: a terminal, a browser, a copyable
 SSH command, and a copyable install command. Each shows whether it works
@@ -487,25 +490,84 @@ words a person would use.
 
 ```
 +--------------------------------------------------------------------------+
-| Apps                                                                 [ + ]|
-| Things you can put on a machine.                                        |
+| Apps                                                                [ + ]|
+| Things you can put on a machine.                                         |
 +--------------------------------------------------------------------------+
-| [ Search apps...        ]  [ All ] [ Coding agents ] [ Networking ] ...  |
+| [ Search apps...        ]  [ All ] [ Coding agents ] [ Browsers ] ...    |
 |                                                                          |
-| 12 apps                                                                  |
-| +----------------+ +----------------+ +----------------+                |
-| | magpie         | | pi             | | tailscale      |                |
-| | Runs your AI   | | A coding agent | | Private network |                |
-| | agent gateway  | | you drive from | | for your       |                |
-| |                | | the terminal   | | machines       |                |
-| | github.com/   | |                | |                |                |
-| | yetone/magpie  | | + Add          | | + Add          |                |
-| | + Add          | |                | |                |                |
-| +----------------+ +----------------+ +----------------+                |
+| 11 apps                                                                  |
+| [M] magpie             | [P] pi                 | [T] tailscale          |
+| AI gateway             | Coding agents          | Networking             |
+|                        |                        |                        |
+| One endpoint for every | The pi coding agent    | Puts the machine on    |
+| provider, with keys,   | CLI.                   | the tailnet.           |
+| routing and quota.     |                        |                        |
+|                        |                        |                        |
+| github.com/            | pi.dev                 | tailscale.com          |
+| yetone/magpie          |                        |                        |
+|                        |                        |                        |
+| on 5 machines          | on 8 machines          | on 5 machines          |
+| needs a secret         | you run it in a        | needs a secret         |
+| needs tailscale first  | terminal               | runs in the background |
+| runs in the background |                        |                        |
+|                        |                        |                        |
+| + Add                  | + Add                  | + Add                  |
 |                                                                          |
-| v Sets (2)                    named bundles of apps and machines         |
+| v Sets (1)                    named bundles of apps and machines         |
 +--------------------------------------------------------------------------+
 ```
+
+**What is on a card.** Seven fields, and every one of them has a source a
+reader can check:
+
+| Field | What the user sees | Where it comes from |
+| --- | --- | --- |
+| Icon | a monogram tile | drawn from `name`; nothing is fetched |
+| Name | the app's name | `name` in `config/components/<app>/component.toml` |
+| Category | one label, or two | a new `category` key in `component.toml` |
+| Description | the description, minus the product's own name | `description` in `component.toml` |
+| Source | the link to the project | `homepage` in `component.toml`, which no component sets yet; today the link comes from the mock's `source` (`data.js:366-386`) |
+| Facts | up to three chips | `daemon`, `runtime`, `after`, `[secret_bindings]`, the agent contract |
+| Where it is | "on 5 machines" | the status report; the mock puts magpie on five of its eight machines (`data.js:68-311`) |
+
+There is no kind badge. `install`, `agent`, `configure` and `package` are
+Stratum's words for how a component is delivered, not what it gives the
+user, and the current card shows them as a badge (`app.js:672`). What
+replaces the badge is the fact chips, which say what the app does for you
+and nothing about how it is wired.
+
+**The icon.** No manifest field carries an image today, so the tile is
+drawn from the name: one monogram in one tinted square, the same shape
+for every app. Nothing is fetched from the network, so no third party can
+put a picture on the page. A component that ships `icon.svg` later
+replaces the tile, and that needs the kit to publish the path.
+
+**The category.** A short list owned by the kit: coding agents, browsers,
+networking, AI gateway, code servers, tools. An app can carry more than
+one, so `magpie-agent-routing` is both an AI gateway and a coding agent
+tool. This is deliberately not a taxonomy the user is asked to invent. The
+CapRover catalogue tried that and the issue is still open four years
+later, because the hard part is not the tags, it is who gets to design
+the nomenclature (`research/self-hosted-paas.md:627-646`). Stratum ships
+eleven first-party components, so the kit can own the list, and an app
+that fits none of it carries no category rather than a wrong one.
+
+**The chips.** At most three, and they are the things that change what the
+user has to do next, not background colour:
+
+1. "needs a secret", when the app has a `[secret_bindings]` entry.
+2. "needs tailscale first", when the app has an `after` entry, naming the
+   first dependency.
+3. "you run it in a terminal", when the app is one you drive yourself:
+   `daemon` is false and the app declares an agent contract.
+4. "runs in the background", when `daemon` is true.
+5. "runs in a container", when `runtime` is not `bare`.
+
+A secret changes what they must do before installing. A dependency changes
+which machine they can pick. The rest is context, and context comes last.
+The chip says how you drive the app. What the app can be asked to do is on
+its own page, in the words the kit already uses
+(`internal/config/agentcontract.go:29-54`), not in a chip on a card.
 
 **Primary action.** "Add" on a card, which opens the install flow with that
 app chosen.
@@ -559,6 +621,7 @@ install it.
 +--------------------------------------------------------------------------+
 | magpie                                                     [ Add to ... ]|
 | Runs your AI agent gateway on the machine, so agents can reach you.      |
+| [ needs a secret ] [ runs in the background ]                            |
 +--------------------------------------------------------------------------+
 | WHAT IT DOES                                                             |
 | Magpie installs a small gateway on the machine. Your coding agent talks  |
@@ -566,15 +629,16 @@ install it.
 | while you are away from the keyboard.                                   |
 |                                                                          |
 | SOURCE   github.com/yetone/magpie        LICENSE  Apache-2.0             |
-| VERSION  1.4.0        UPDATES  yes                                     |
+| VERSION  1.4.0                                                          |
 |                                                                          |
 | WHAT IT NEEDS                                                            |
+|  tailscale       required   must already be on the machine               |
 |  gateway key    required   a secret, set on the machine   [How to set]   |
 |  log level      optional   how much it writes             [Advanced]     |
 |                                                                          |
 | WHERE IT RUNS                                                            |
 |  4 machines can run this. 2 already have it.                            |
-|  web-1  1.3.0   build-1  1.4.0   db-1  -    laptop  -                  |
+|  web-1  1.3.0, 1.4.0 available    build-1  1.4.0    db-1  -  laptop  -  |
 |                                                                          |
 | [ Add to a machine ]                                                    |
 +--------------------------------------------------------------------------+
@@ -585,6 +649,24 @@ this app chosen.
 
 **Secondary actions.** Open the source. Expand "Advanced" to see every
 setting. Open a machine that already has it.
+
+**What it can do.** An app that declares an agent contract says what it
+can be asked to do, in the words the kit already uses
+(`internal/config/agentcontract.go:29-54`): pi can be pointed at a gateway
+group, install packages itself, load extensions, keep a tracked dotfiles
+tree, read skills, read MCP servers from a config file, and run hooks from
+its config. An app with no agent contract has no such list, and the page
+says nothing rather than inventing one. The capability names are open, so
+one the kit does not know is shown as it was written, in lowercase.
+
+**Inspection, update and removal.** Inspection is this screen. Update and
+removal are not in the first version: the human surface is read-only
+(issue #124), so there is no button that does nothing. The screen states
+the facts instead. A machine running an older version says so in its row,
+"1.3.0, 1.4.0 available", and one line under "where it runs" says that
+updating and removing an app are not in the web UI yet. The components are
+ready for it: all eleven ship an `uninstall.sh`, and seven ship an
+`update.sh`, so this is a surface question, not a backend one.
 
 **Navigation behaviour.** Breadcrumb "Apps / magpie". Back returns to Apps
 with the search text preserved.
@@ -600,7 +682,7 @@ and the machine list.
 
 **Error state.** If the app's details cannot be read: the name still shows,
 with "details unavailable" and Retry. If the machine list cannot be read:
-"Installed on 2 machines" is still true, and the list is replaced by a
+"Installed on 5 machines" is still true, and the list is replaced by a
 retryable line.
 
 **Responsive.** Single column, 800px max. "What it needs" and "Where it
