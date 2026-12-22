@@ -5,10 +5,11 @@
  * terminal or a cloud agent, driven through the machine-scoped MCP server
  * and rendered as it runs.
  *
- * The session is the page. There is no nav, no banner, no session rail and
- * no meta row here. What is left is the session's own header line, one
- * sentence saying what is happening, the surface the agent is looking at, and
- * the event log one click away.
+ * The session is the page. The sidebar stays, because it is how you get back
+ * to the other views, but there is no session rail and no meta row here. What
+ * is left is the session's own header line, one sentence saying what is
+ * happening, the surface the agent is looking at, and the event log one click
+ * away.
  *
  * A session is one of two surfaces, and the kind decides which:
  *
@@ -338,7 +339,8 @@ function liveTick() {
 
 /* ---------- the surface ---------- */
 
-/* the one header line: what this is, what state it is in, and the way back */
+/* the one header line: what this is, what state it is in, and the way to the
+ * other sessions. the sidebar is the way back to the other views. */
 function liveHead(s, count) {
   var st = liveState(s);
   return '<header class="lhead">' +
@@ -351,7 +353,6 @@ function liveHead(s, count) {
     '<button type="button" class="lq" data-act="picker" aria-controls="lpicker"' +
       ' aria-expanded="' + (LIVE.pickerOpen ? "true" : "false") + '">' +
       count + " sessions</button>" +
-    '<button type="button" class="lq" data-act="screen" data-id="fleet">fleet</button>' +
     "</header>";
 }
 

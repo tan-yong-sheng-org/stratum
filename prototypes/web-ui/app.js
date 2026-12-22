@@ -1,7 +1,7 @@
 /* PROTOTYPE - throwaway behaviour for the stratum surface mockup.
  *
  * No framework, no build step, no persistence. State lives in memory only.
- * One light layout, one screen at a time, switched from the tab strip or
+ * One light layout, one screen at a time, switched from the sidebar or
  * ?screen=.
  */
 
@@ -11,14 +11,14 @@ var M = MOCK;
 var SEV = { missing: 1, blocked: 2, fail: 3, unreachable: 4, drift: 5, skipped: 6, ok: 7 };
 
 var SCREENS = [
-  { id: "fleet", label: "fleet", verb: "status" },
-  { id: "machines", label: "machines", verb: "machines" },
-  { id: "inventory", label: "inventory", verb: "inventory" },
-  { id: "doctor", label: "doctor", verb: "doctor" },
-  { id: "config", label: "config", verb: "config show" },
-  { id: "diff", label: "diff", verb: "diff", soon: true },
+  { id: "fleet", label: "fleet", icon: "fleet", verb: "status" },
+  { id: "machines", label: "machines", icon: "machines", verb: "machines" },
+  { id: "inventory", label: "inventory", icon: "inventory", verb: "inventory" },
+  { id: "doctor", label: "doctor", icon: "doctor", verb: "doctor" },
+  { id: "config", label: "config", icon: "config", verb: "config show" },
+  { id: "diff", label: "diff", icon: "diff", verb: "diff", soon: true },
   /* the live screen is not a CLI verb. it is fed by the machine-scoped MCP server. */
-  { id: "live", label: "live", verb: "sessions", group: "streams" }
+  { id: "live", label: "live", icon: "live", verb: "sessions", group: "streams" }
 ];
 
 var S = { screen: "fleet", sel: null, session: null, live: true, hi: null, log: [], pendingDelete: null, mnew: null };
@@ -43,6 +43,11 @@ function stChip(state) {
 
 function chip(text, cls) {
   return '<span class="chip ' + (cls || "") + '">' + esc(text) + "</span>";
+}
+
+/* One icon per view, drawn from the sprite in index.html. */
+function icon(name) {
+  return '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-' + esc(name) + '"></use></svg>';
 }
 
 /* Diff states are not status.State values, so they get their own mapping. */
@@ -117,26 +122,26 @@ function rowByName(name) {
 
 function why(r) {
   if (!S.live) {
-    if (r.state === "ok") return "last known state, the origin was not re-checked";
-    return r.notes[0] || "last recorded state";
+    if (r.state === "ok") return "not re-checked";
+    return r.notes[0] || "last recorded";
   }
   switch (r.state) {
     case "unreachable":
-      return "the origin did not answer, so nothing is known about this machine";
+      return "origin did not answer";
     case "missing":
-      return "the origin reports the remote does not exist";
+      return "remote does not exist";
     case "blocked":
       return r.missing_secrets.length
-        ? "missing secret: " + r.missing_secrets.join(", ")
-        : "blocked by an unmet condition";
+        ? "needs secret: " + r.missing_secrets.join(", ")
+        : "unmet condition";
     case "fail":
       return r.probes.length ? r.probes[0].summary : "a probe failed";
     case "drift":
-      return r.drift.length ? "drift on " + r.drift.join(", ") : "config changed since the last apply";
+      return r.drift.length ? "drift on " + r.drift.join(", ") : "changed since the last apply";
     case "skipped":
-      return "declared in config, never applied";
+      return "in config, never applied";
     default:
-      return "everything matches";
+      return "matches the lockfile";
   }
 }
 
@@ -188,22 +193,22 @@ function fleetRow(r) {
   return h.join("");
 }
 
-function attentionList() {
-  var attn = rows().filter(function (r) { return r.state !== "ok"; });
-  if (!attn.length) return '<div class="note">nothing. every machine matches its lockfile.</div>';
-  var h = [];
-  attn.forEach(function (r) {
-    h.push('<div class="attn-row"><button type="button" class="nm" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button>" +
-      stChip(r.state) + '<span class="why">' + esc(why(r)) + "</span></div>");
+/* The fleet counts, in one line: how many machines, and how many in each
+ * state that is not "ok". */
+function fleetCounts() {
+  var rs = rows();
+  var c = {};
+  rs.forEach(function (r) { if (r.state !== "ok") c[r.state] = (c[r.state] || 0) + 1; });
+  var parts = ["<b>" + rs.length + "</b> machines"];
+  Object.keys(SEV).forEach(function (k) {
+    if (c[k]) parts.push("<b>" + c[k] + "</b> " + esc(k));
   });
-  return h.join("");
+  return '<span class="summary">' + parts.join(" | ") + "</span>";
 }
 
 function boardFleet() {
   var h = [];
-  h.push('<h1 class="h1">fleet</h1>');
-  h.push('<p class="sub">Every machine stratum knows about, worst first. The job of this screen is to answer "what needs me" in one glance, then to let one machine be opened without losing the rest of the fleet.</p>');
-  h.push('<div class="attention"><h3>needs attention</h3>' + attentionList() + "</div>");
+  h.push('<div class="shead"><h1 class="h1">fleet</h1>' + fleetCounts() + "</div>");
   h.push('<div class="fleet-list">');
   rows().forEach(function (r) { h.push(fleetRow(r)); });
   h.push("</div>");
@@ -279,7 +284,7 @@ function inventoryBody() {
   var rs = rows();
   var h = [];
   h.push('<h1 class="h1">inventory</h1>');
-  h.push('<p class="sub">What stratum declares against what the origins report. The gap between the two is the whole job of this screen.</p>');
+  h.push('<p class="sub">What stratum declares, against what the origins report.</p>');
   h.push("<h2 class='h2'>declared (" + rs.length + ")</h2>");
   h.push('<table class="ptable"><thead><tr><th class="mono">machine</th><th class="mono">origin</th><th class="mono">state</th><th>where it comes from</th></tr></thead><tbody>');
   rs.forEach(function (r) {
@@ -301,7 +306,7 @@ function inventoryBody() {
 function doctorBody() {
   var h = [];
   h.push('<h1 class="h1">doctor</h1>');
-  h.push('<p class="sub">The checks stratum runs about itself. A check is about the config, not about a machine.</p>');
+  h.push('<p class="sub">Checks about the config, not about a machine.</p>');
   h.push('<table class="ptable"><thead><tr><th class="mono">check</th><th class="mono">state</th><th>summary</th><th>details</th></tr></thead><tbody>');
   M.checks.forEach(function (c) {
     h.push('<tr><td class="mono">' + esc(c.subject) + "</td><td>" + stChip(c.state) + "</td><td>" + esc(c.summary) + "</td><td class='note'>");
@@ -316,8 +321,8 @@ function configBody() {
   var rs = rows();
   var h = [];
   h.push('<h1 class="h1">config</h1>');
-  h.push('<p class="sub">The three plugin axes and the data-only stack axis. ADR-005 says a UI navigation should mirror the config nouns, so they are worth seeing side by side.</p>');
-  h.push('<div class="gapbox">stratum config show is a text dump today. A surface cannot render a text dump, so this screen needs the config as data. That gap is in the contract panel on the right.</div>');
+  h.push('<p class="sub">The four config axes: origins, components, clients, stacks.</p>');
+  h.push('<div class="gapbox">config show is a text dump today. A surface needs it as data.</div>');
 
   h.push("<h2 class='h2'>origins</h2>");
   h.push('<table class="ptable"><thead><tr><th class="mono">origin</th><th class="mono">type</th><th class="mono">lifecycle</th><th>capabilities</th><th>reachable</th></tr></thead><tbody>');
@@ -380,7 +385,7 @@ function diffBody() {
     h.push("<tr><td class='mono'>" + diffChip(g[0]) + "</td><td class='note'>" + esc(g[1]) + "</td></tr>");
   });
   h.push("</tbody></table>");
-  h.push('<div class="infobox">work3 is shown as not_inspected, but its remote is gone, which is a different fact from "not inspected". The issue does not settle a state for "the remote is gone and there is nothing to compare against". The screen shows the gap rather than hiding it.</div>');
+  h.push('<div class="infobox">work3 reads as not_inspected, but its remote is gone: a different fact. The diff feature settles no state for that yet, so the screen shows the gap.</div>');
   return h.join("");
 }
 
@@ -414,9 +419,9 @@ function powerCtl(r) {
     return '<button type="button" class="pbtn" disabled title="the origin did not answer; a power request cannot be delivered">power</button>';
   }
   if (r.power === "on") {
-    return '<button type="button" class="pbtn" data-act="power" data-name="' + esc(r.name) + '" data-to="off">power off</button>';
+    return '<button type="button" class="pbtn" data-act="power" data-name="' + esc(r.name) + '" data-to="off">' + icon("power") + "power off</button>";
   }
-  return '<button type="button" class="pbtn" data-act="power" data-name="' + esc(r.name) + '" data-to="on">power on</button>';
+  return '<button type="button" class="pbtn" data-act="power" data-name="' + esc(r.name) + '" data-to="on">' + icon("power") + "power on</button>";
 }
 
 /* Delete is two-step: the first click asks, the second removes. */
@@ -425,7 +430,7 @@ function deleteCtl(r) {
     return '<button type="button" class="pbtn danger" data-act="delete-machine" data-name="' + esc(r.name) + '">sure?</button>' +
       '<button type="button" class="pbtn" data-act="delete-cancel">cancel</button>';
   }
-  return '<button type="button" class="pbtn" data-act="delete-machine" data-name="' + esc(r.name) + '">delete</button>';
+  return '<button type="button" class="pbtn" data-act="delete-machine" data-name="' + esc(r.name) + '">' + icon("trash") + "delete</button>";
 }
 
 function machinesBody() {
@@ -438,7 +443,7 @@ function machinesBody() {
 
   var h = [];
   h.push('<h1 class="h1">machines</h1>');
-  h.push('<p class="sub">What each origin reports about the machine itself, and the buttons to change it. Power is a different axis from probe state: a machine can be on and failing, or off and perfectly in sync.</p>');
+  h.push('<p class="sub">Power is a separate axis from probe state: a machine can be on and failing, or off and in sync.</p>');
 
   h.push('<div class="psum">' + ["on", "off", "gone", "unknown"].map(function (k) {
     return '<span class="psum-item">' + powerChip(k) + "<b>" + (counts[k] || 0) + "</b></span>";
@@ -456,7 +461,7 @@ function machinesBody() {
   h.push('<select name="runtime" aria-label="runtime">' + ["podman", "bare"].map(function (rt) {
     return '<option value="' + rt + '"' + (nv.runtime === rt ? " selected" : "") + ">" + rt + "</option>";
   }).join("") + "</select>");
-  h.push('<button type="submit" class="pbtn">create</button>');
+  h.push('<button type="submit" class="pbtn">' + icon("plus") + "create</button>");
   h.push('<span class="note">declares the machine and asks the origin for it; components stay unapplied until the next apply</span>');
   h.push("</form>");
 
@@ -590,29 +595,25 @@ function renderScreens() {
   var h = [];
   SCREENS.forEach(function (s) {
     var cur = S.screen === s.id ? ' aria-current="true"' : "";
-    h.push('<button type="button" data-act="screen" data-id="' + s.id + '"' + cur + ">" + esc(s.label) +
+    h.push('<button type="button" data-act="screen" data-id="' + s.id + '"' + cur +
+      ' aria-label="' + esc(s.label) + '">' + icon(s.icon) +
+      '<span class="lbl">' + esc(s.label) + "</span>" +
       (s.soon ? '<span class="soon">soon</span>' : "") + "</button>");
   });
   document.getElementById("screens").innerHTML = h.join("");
 }
 
-/* The fleet counters, the probe toggle and the token chip belong to the fleet
- * screens. On the live screen they are cut, not hidden: the page then holds
- * the session and nothing else. */
+/* The sidebar footer carries the two chrome controls that are not about the
+ * fleet itself: whether the probes are live, and where the local token is.
+ * The fleet counts live in the fleet screen header, next to the rows they
+ * count. */
 function renderTopRight() {
   var el = document.getElementById("topRight");
-  if (S.screen === "live") { el.innerHTML = ""; return; }
-  var rs = rows();
-  var c = {};
-  rs.forEach(function (r) { c[r.state] = (c[r.state] || 0) + 1; });
-  var parts = ["<b>" + rs.length + "</b> machines"];
-  Object.keys(SEV).sort(function (a, b) { return SEV[a] - SEV[b]; }).forEach(function (k) {
-    if (c[k]) parts.push("<b>" + c[k] + "</b> " + esc(k));
-  });
+  var mode = S.live ? "live probes" : "cached snapshot";
   el.innerHTML =
-    '<div class="summary">' + parts.join(" | ") + "</div>" +
-    '<button type="button" class="toggle" data-act="live" aria-pressed="' + (S.live ? "true" : "false") + '">' +
-      '<span class="dot"></span>' + (S.live ? "live probes" : "cached snapshot") + "</button>" +
+    '<button type="button" class="toggle" data-act="live" aria-pressed="' + (S.live ? "true" : "false") +
+      '" aria-label="' + mode + '">' +
+      '<span class="dot"></span><span class="tgl-lbl">' + mode + "</span></button>" +
     '<div class="token" title="Local token from the 127.0.0.1 listener">127.0.0.1 + local token</div>';
 }
 
@@ -646,7 +647,7 @@ function renderDrawer() {
   }
   d.hidden = false;
   scrim.hidden = false;
-  d.innerHTML = '<button type="button" class="dclose" data-act="close">close</button>' +
+  d.innerHTML = '<button type="button" class="dclose" data-act="close" aria-label="close">' + icon("x") + "</button>" +
     "<h2>" + esc(r.name) + "</h2>" +
     '<div class="drawer-state">' + stChip(r.state) + "<span>" + esc(why(r)) + "</span></div>" +
     detailInner(r);

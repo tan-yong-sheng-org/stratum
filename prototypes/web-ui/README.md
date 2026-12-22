@@ -29,8 +29,8 @@ Not "does this product work" but:
   like on screen? (see "The live layer")
 
 The answer is one layout: a light, single-panel surface in the spirit of
-magpie - one screen at a time, a horizontal tab strip, and rows inside a
-white panel rather than a dashboard of cards.
+magpie - one screen at a time, a left sidebar, and rows inside a white panel
+rather than a dashboard of cards.
 
 This prototype used to ship three variants (board, console, topology) so the
 choice could be made by looking. They were removed: the comparison did its job,
@@ -56,7 +56,7 @@ what the backend-contract notes assume.
 | Control | Effect |
 | --- | --- |
 | `Esc` | clear the selected machine |
-| top nav | `fleet` `machines` `inventory` `doctor` `config` `diff` `live`. Not on the live screen; that page has its own way back |
+| sidebar | `fleet` `machines` `inventory` `doctor` `config` `diff` `live`. It stays on the live screen too, because it is the way back |
 | `live probes` chip | toggle live vs cached (mocked, see issue 130) |
 | click a machine | open the detail drawer |
 | click a session (live screen) | select that session on the page |
@@ -67,13 +67,14 @@ and on the live screen `&session=s-3f2a` picks the session on the page.
 
 ## The layout
 
-One light theme, one panel per screen. The tab strip across the top is the
-only navigation; there is no variant switcher, no rail, and no second chrome
-layer.
+One light theme, one panel per screen. The left sidebar is the only
+navigation: an icon and a label per view, the chosen one a tinted pill. There
+is no variant switcher and no second chrome layer. Below 900px the sidebar
+collapses to the icons alone.
 
-- **fleet** is a list, not a grid of cards: one "needs attention" list on top,
-  then one row per machine with its state, origin, power, and a strip of its
-  components. Clicking a row opens the detail drawer over the page.
+- **fleet** is a list, not a grid of cards: the counts sit in the screen
+  header, then one row per machine with its state, origin, power, and a strip
+  of its components. Clicking a row opens the detail drawer over the page.
 - **machines** is where the fleet's power lives: power on/off, create, delete.
   Power is a separate axis from probe state, and the two are never merged into
   one chip.
@@ -97,14 +98,15 @@ the backend can support it.
 
 ## The live layer
 
-One screen. One work surface. **The session is the page.** There is no nav, no
-prototype banner, no row of session chips and no meta row around it. The page
-opens on the thing that is happening right now.
+One screen. One work surface. **The session is the page.** The sidebar stays,
+because it is the way back to the other views, but there is no prototype
+banner, no row of session chips and no meta row around it. The page opens on
+the thing that is happening right now.
 
 From the top down, one column:
 
 ```
-<header>  pillar | title | state | elapsed      [N sessions] [fleet]
+<header>  pillar | title | state | elapsed      [N sessions]
 <p>       the one line of plain English saying what is happening
 <p>       the caption: the machine, the origin, the state
 <surface> the pillar's own view: chat, terminal, or the remote picture
@@ -115,10 +117,11 @@ That is the whole page.
 
 This is the third shape of this screen. The first was three columns - session
 list, stage, event log - and it was too much to read at once. The second was
-one column but still carried the nav, a banner, a chip strip and a meta row
+one column but still carried a nav, a banner, a chip strip and a meta row
 around the stage. Chrome around the answer is still chrome. The operator's
 question is "what is happening right now", and the page should be that answer
-and nothing else.
+and nothing else. The one exception is the sidebar, which stays on every
+screen because it is how you get back to the other views.
 
 The session picker (the `N sessions` button) is a disclosure, not a panel. The
 other sessions are one click away and out of the way until you ask.

@@ -1,7 +1,8 @@
 /* ---------- the live session layer ----------
-   The session is the page. There is no nav, no banner, no session rail and
-   no meta row here: one header line, one sentence, the screen the agent is
-   looking at as plain text, and the event log behind a door. */
+   The session is the page. The sidebar stays, because it is how you get back
+   to the other views, but the fleet chrome is gone: one header line, one
+   sentence, the screen the agent is looking at as plain text, and the event
+   log behind a door. */
 
 body[data-screen="live"] {
   --live-room: #ffffff;
@@ -19,9 +20,7 @@ body[data-screen="live"] {
   background: var(--live-room);
 }
 
-/* the live screen carries no fleet chrome at all */
-body[data-screen="live"] .topbar,
-body[data-screen="live"] .banner { display: none; }
+/* the live screen carries no fleet chrome: no dock, no meta row. */
 body[data-screen="live"] .dock { display: none; }
 body[data-screen="live"] .main {
   padding: 0;
@@ -38,7 +37,7 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
   padding: 18px 22px 16px;
 }
 
-/* the one header line: what this is, what state it is in, and the way back */
+/* the one header line: what this is, what state it is in, and the sessions */
 .lhead {
   display: flex;
   align-items: baseline;
