@@ -331,7 +331,7 @@ here is the JSON the surface would need to draw this.
 | --- | --- | --- |
 | 119 | the machine-scoped MCP server is the source of the live streams | the live screen, and the `mcp:` line at the head of every event log |
 | 123 | the surface is human-facing, local, single operator | the whole prototype |
-| 124 | the surface does not own fleet-admin operations | no apply, update or delete anywhere |
+| 124 | the surface does not own fleet-admin operations | no component apply or config edit anywhere; the machines screen only declares, powers and deletes the machine record |
 | 125 | one operator, a team, or other devices | one local token chip, no login |
 | 126 | how the surface is served | served from the binary on 127.0.0.1 |
 | 132 | what the fleet-wide diff compares against | the diff screen's state vocabulary |

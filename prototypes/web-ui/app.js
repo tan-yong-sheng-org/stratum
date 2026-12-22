@@ -450,10 +450,10 @@ function machinesBody() {
   var nv = S.mnew || {};
   h.push('<form class="mnew" data-form="create-machine">');
   h.push('<input class="mono" name="name" placeholder="new machine name" autocomplete="off" value="' + esc(nv.name || "") + '" required>');
-  h.push('<select name="origin">' + owned.map(function (o) {
+  h.push('<select name="origin" aria-label="origin">' + owned.map(function (o) {
     return '<option value="' + esc(o.name) + '"' + (nv.origin === o.name ? " selected" : "") + ">" + esc(o.name) + "</option>";
   }).join("") + "</select>");
-  h.push('<select name="runtime">' + ["podman", "bare"].map(function (rt) {
+  h.push('<select name="runtime" aria-label="runtime">' + ["podman", "bare"].map(function (rt) {
     return '<option value="' + rt + '"' + (nv.runtime === rt ? " selected" : "") + ">" + rt + "</option>";
   }).join("") + "</select>");
   h.push('<button type="submit" class="pbtn">create</button>');
@@ -496,7 +496,11 @@ function powerMachine(name, to) {
     return;
   }
   m.power = to;
-  var src = S.live ? m.live : m.cached;
+  /* Always the live record: m.cached is the last snapshot the origin
+   * reported, a historical record a button press must not rewrite. In
+   * cached mode the row keeps showing that snapshot; only the power chip
+   * moves, which is the truth either way. */
+  var src = m.live;
   if (to === "on" && src.state === "missing") {
     /* the origin reports the remote again; nothing has been applied yet */
     src.state = "skipped";
@@ -622,14 +626,10 @@ function renderMain() {
   else if (S.screen === "live") body = LIVE.body();
   else body = diffBody();
   var main = document.getElementById("main");
-  /* keep the create form draft across re-renders: the rebuild below replaces
-   * the input before the submit handler can read it. */
-  var cf = main.querySelector("[data-form='create-machine']");
-  if (cf) {
-    S.mnew = { name: cf.elements.name.value, origin: cf.elements.origin.value, runtime: cf.elements.runtime.value };
-  }
   /* The rebuild replaces the slab. The tick itself only repaints the parts
-   * that move, so it never steals the focus or a click. */
+   * that move, so it never steals the focus or a click. The create form's
+   * draft lives in S.mnew, kept current by the input listener below, so a
+   * re-render never shows a stale copy of what you typed. */
   main.innerHTML = '<div class="wrap">' + body + "</div>";
   if (S.screen === "live") LIVE.paint(true);
 }
@@ -842,6 +842,19 @@ document.addEventListener("submit", function (ev) {
   if (!f) return;
   ev.preventDefault();
   if (f.getAttribute("data-form") === "create-machine") createMachine(f);
+});
+
+/* The create form's draft is captured as you type, not at render time:
+ * a render-time read would lag one rebuild behind, and it would also
+ * recapture the submitted values after a successful create cleared them. */
+document.addEventListener("input", function (ev) {
+  var f = ev.target && ev.target.closest ? ev.target.closest("[data-form='create-machine']") : null;
+  if (!f) return;
+  S.mnew = {
+    name: f.elements.name.value,
+    origin: f.elements.origin.value,
+    runtime: f.elements.runtime.value
+  };
 });
 
 document.addEventListener("keydown", function (ev) {

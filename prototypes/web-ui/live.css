@@ -12,9 +12,9 @@ body[data-screen="live"] {
   --live-ink: #18181b;
   --live-text: #3f3f46;
   --live-dim: #52525b;
-  --live-faint: #a1a1aa;
-  --live-live: #16a34a;
-  --live-stop: #e11d48;
+  --live-faint: #71717a;
+  --live-live: #15803d;
+  --live-stop: #be123c;
   --live-you: #2563eb;
   background: var(--live-room);
 }
@@ -145,6 +145,21 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
   display: flex;
   flex-direction: column;
 }
+/* the polite live region for new replies. it is for screen readers only,
+ * so it takes no room on the page. */
+.lchat-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* the reading column. it is centred and it has a width a person can read,
  * and the thread starts at the top of it, so a short thread leaves the room
  * under it rather than a hole above it. */

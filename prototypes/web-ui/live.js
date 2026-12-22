@@ -456,6 +456,10 @@ function liveChat(s) {
       'aria-label="the conversation with the cloud agent">' +
       SURF.chat(liveLines(s), who) +
     "</div>" +
+    /* the transcript swaps whole blocks, which a live region would read as
+     * spam. this node carries only the newest line, so a screen reader hears
+     * one short announcement per reply. */
+    '<p class="lchat-status" data-live="chatstatus" role="status"></p>' +
     '<form class="lchat-form">' +
       '<div class="lchat-box">' +
         '<input class="lchat-in" id="lchat-in" name="msg" type="text" ' +
@@ -562,6 +566,7 @@ function livePaint(force) {
     if (LIVE.chatSession !== s.id) {
       LIVE.chatSession = s.id;
       LIVE.chatHtml = null;
+      LIVE.chatN = 0;
     }
     var chatBox = document.querySelector('.lsurf [data-live="chat"]');
     if (chatBox) {
@@ -576,6 +581,30 @@ function livePaint(force) {
         fresh = true;
       }
       if (fresh) chatBox.scrollTop = chatBox.scrollHeight;
+      /* announce only lines that arrived since the last paint: the first
+       * spoken line of the new tail, with call output and your own echoes
+       * skipped, so sending a message does not repeat the last reply. */
+      var chatFrom = LIVE.chatN || 0;
+      if (lines.length > chatFrom) {
+        LIVE.chatN = lines.length;
+        var stEl = document.querySelector('.lsurf [data-live="chatstatus"]');
+        if (stEl) {
+          var said = "", err = false;
+          for (var i = chatFrom; i < lines.length; i++) {
+            var t = String(lines[i]);
+            if (/^\s/.test(t)) continue;
+            t = t.trim();
+            if (!t || t.indexOf("you> ") === 0) continue;
+            if (t.indexOf("!! ") === 0) { said = t.slice(3); err = true; }
+            else if (t.indexOf("> ") === 0) said = t.slice(2);
+            else said = t;
+            break;
+          }
+          stEl.textContent = said
+            ? (err ? "" : liveAgentName(s) + ": ") + said.slice(0, 90)
+            : "";
+        }
+      }
       /* a redraw swapped the composer in fresh; put the draft for this
        * session back so opening the event log or the picker does not eat
        * what you typed. */

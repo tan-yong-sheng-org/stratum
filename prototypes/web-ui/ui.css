@@ -152,7 +152,7 @@ code, .mono { font-family: var(--mono); }
 
 /* ---------- layout ---------- */
 
-.main { padding: 28px 24px 60px; }
+.main { padding: 28px 24px 200px; }
 .wrap { max-width: 1080px; margin: 0 auto; }
 
 .h1 { font-size: 22px; font-weight: 650; margin: 0 0 4px; }
