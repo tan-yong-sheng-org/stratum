@@ -101,6 +101,7 @@ Components shipped in this drop:
 | `t3-transport` | install | Host-preserving reverse proxy that publishes a loopback-bound `t3 serve` |
 | `herdr-core` | install | Installs the herdr-core CLI (`hc`) and its headless server |
 | `agent-browser` | install | Headless Chromium + browser MCP (container recipe) |
+| `agent-device` | install | Installs the agent-device CLI for driving a phone, tablet or TV |
 
 Clients shipped in this drop (`clients/<name>/`):
 
