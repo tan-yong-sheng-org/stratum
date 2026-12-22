@@ -80,7 +80,11 @@ process, so stratum keeps no session of its own and ssh's exit code is the
 exit code. `--print` writes the block to stdout instead of connecting.
 Options after `--` go to ssh unchanged (`-- -L 8080:localhost:3000`); they
 are placed before the destination, because that is where ssh reads them
-from.
+from. The block is rebuilt from the directives a plain terminal needs: a
+block that carries a command of its own (a `ProxyCommand`, an `Include`) is
+refused rather than run, so the altare and sandscale origins, whose blocks
+depend on a `ProxyCommand`, are not reachable this way. Use the origin's own
+client for those, or pass your own `-o ProxyCommand=...` after `--`.
 
 `mcp` serves the same machine work to an MCP client over stdio. stdout
 carries the JSON-RPC protocol and nothing else; every diagnostic, including

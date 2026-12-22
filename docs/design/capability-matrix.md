@@ -62,7 +62,7 @@ The four domains are the ones the product keeps apart:
 | A timeout is its own outcome, not a failure | implemented | `internal/apply/exec.go` (`ExecResult.TimedOut`) |
 | Bounded output per stream | implemented | `execOutputCap` in `internal/apply/exec.go` |
 | A command that reads input | unsupported | `internal/apply/exec.go`: no stdin is forwarded; input must come from the command line, a file or a here-doc |
-| An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); stratum owns no pty and no session - the terminal is the operator's ssh process |
+| An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); stratum owns no pty and no session - the terminal is the operator's ssh process; a block that carries a command is refused, so the `altare` and `sandscale` origins are not reachable through it |
 | A session that outlives the command that started it | unsupported | no session record, no attach, no detach |
 | A session an agent can open and keep | unsupported | the MCP server offers `exec_command` only (`internal/mcp/tools.go`) |
 | An isolated, temporary environment | partial | the sandscale origin is a sandbox with a lifetime (`config/origins/README.md`), but the sandbox lifecycle lives in the provider, not in stratum |
@@ -78,12 +78,12 @@ The four domains are the ones the product keeps apart:
 |---|---|---|
 | An agent drives the fleet over MCP | implemented | `stratum mcp serve`, `internal/mcp/server.go` |
 | Fleet operations an agent can call | implemented | list_machines, exec_command, read_file, write_file, port_url, start_machine, stop_machine (`internal/mcp/tools.go`) |
-| SSH reachability, with a host block to paste | implemented | `config/origins/ssh`, verb `ssh-config`; `stratum ssh --print` hands the block over, `stratum ssh` connects with it |
+| SSH reachability, with a host block to paste | implemented | `config/origins/ssh`, verb `ssh-config`; `stratum ssh --print` hands the block over, `stratum ssh` connects with it; the block is rebuilt from an allow-list and a block that carries a command is refused |
 | File transfer both ways | implemented | origin verbs `push` and `pull` |
 | A local tool linked to a machine | implemented | `internal/apply/clientlink.go`, `docs/design/implemented/client-links.md` |
 | A browser an agent drives | implemented | `config/components/agent-browser` (headless Chromium over CDP plus the browser MCP server) |
 | A remote browser a human can watch | partial | the t3 components publish one (`config/components/t3`, `config/components/t3-mcp-endpoint`, `docs/design/implemented/t3-browser-host-setup.md`); it is one provider's feature, not a stratum capability |
-| An interactive terminal a human can type into | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`); the terminal is the operator's ssh process, so stratum keeps no session of its own |
+| An interactive terminal a human can type into | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`); the terminal is the operator's ssh process, so stratum keeps no session of its own; the `altare` and `sandscale` origins are not reachable through it, because their block carries the `ProxyCommand` that reaches the machine |
 | Authentication for a remote MCP endpoint | partial | the t3 endpoint authenticates through the vendor's own OAuth (`docs/design/t3-mcp-endpoint.md`); the local `stratum mcp` server is a stdio process with no authentication of its own |
 | Access control beyond the vendor's | unsupported | no role, group or capability model over who may reach a machine |
 
@@ -98,7 +98,9 @@ The three product outcomes, read off the matrix:
    browser work are implemented. Interactive human access is now a
    session the operator's own ssh client runs (`stratum ssh`), but
    stratum still owns no session: no pty, no session record, no attach
-   or detach.
+   or detach. Two origins stay outside it: their block carries the
+   `ProxyCommand` that reaches the machine, and stratum refuses a block
+   that carries a command.
 3. **Ephemeral execution** - the weakest area. The provider's own sandbox
    is usable and snapshots save, but stratum has no sandbox session, no
    sandbox lifecycle, no template and no restore verb of its own.

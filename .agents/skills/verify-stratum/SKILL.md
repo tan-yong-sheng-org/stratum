@@ -48,8 +48,9 @@ GNU/Linux cannot pass unnoticed:
 ```
 
 The `ssh` feature drives the interactive terminal with the operator's own
-ssh client, against a machine that is not there: the point is the
-contract, not a real session.
+ssh client, against a fake ssh client on `PATH`: the point is the
+contract - the command line, the config file, the exit code - not a
+real session.
 
 ```
 .agents/skills/verify-stratum/scripts/verify-ssh.sh

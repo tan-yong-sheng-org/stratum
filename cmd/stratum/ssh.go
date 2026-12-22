@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/tan-yong-sheng/stratum/internal/apply"
 )
@@ -52,7 +54,8 @@ func runSSH(args []string) error {
 // sshSession runs the system ssh against the block.
 //
 // The block lives in a file of its own for the length of the session and
-// is removed with it.
+// is removed with it. A signal that reaches stratum is passed on to ssh
+// and then waited for, so the file is removed however the session ends.
 func sshSession(block apply.SSHBlock, options []string) error {
 	dir, err := os.MkdirTemp("", "stratum-ssh-")
 	if err != nil {
@@ -67,16 +70,38 @@ func sshSession(block apply.SSHBlock, options []string) error {
 	if err != nil {
 		return fmt.Errorf("no ssh client on PATH: %w", err)
 	}
-	argv := sshArgv(path, block.Host, options)
-	cmd := exec.Command(ssh, argv...)
+	cmd := exec.Command(ssh, sshArgv(path, block.Host, options)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	// A terminal sends a signal to the whole foreground group, so ssh
+	// sees it as well. stratum catches it, passes it on and waits, so
+	// the config file is removed and the exit status is ssh's.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case sig := <-sigs:
+			if cmd.Process != nil {
+				_ = cmd.Process.Signal(sig)
+			}
+		case <-done:
+		}
+	}()
+	err = cmd.Run()
+	close(done)
+	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			code := ee.ExitCode()
 			if code < 0 {
+				// ssh was killed by a signal. A shell reports that as
+				// 128 plus the signal number.
+				if sig, ok := sshExitSignal(ee); ok {
+					return exitStatus{Code: 128 + int(sig)}
+				}
 				return fmt.Errorf("the ssh session ended without an exit status")
 			}
 			// No message: ssh's own stderr already says why it ended.
@@ -87,6 +112,15 @@ func sshSession(block apply.SSHBlock, options []string) error {
 	return nil
 }
 
+// sshExitSignal reports the signal that killed the ssh process.
+func sshExitSignal(ee *exec.ExitError) (syscall.Signal, bool) {
+	ws, ok := ee.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() {
+		return 0, false
+	}
+	return ws.Signal(), true
+}
+
 // sshArgv builds the ssh command line: the config file, then the
 // operator's own options, then the destination. The options come before
 // the destination because that is where ssh reads its own options from -
@@ -94,6 +128,35 @@ func sshSession(block apply.SSHBlock, options []string) error {
 func sshArgv(configPath, host string, options []string) []string {
 	argv := append([]string{"-F", configPath}, options...)
 	return append(argv, host)
+}
+
+// sshValueOptions are the ssh options that take a value of their own, so
+// the word after one of them is a value and not a destination. An option
+// ssh has and this table does not know is refused with its value, which
+// is the safe way to be wrong.
+var sshValueOptions = map[string]bool{
+	"-b": true, "-c": true, "-e": true, "-E": true, "-F": true, "-I": true,
+	"-i": true, "-J": true, "-L": true, "-l": true, "-m": true, "-o": true,
+	"-p": true, "-Q": true, "-R": true, "-S": true, "-w": true, "-W": true,
+}
+
+// sshOptionsOnly refuses a word that ssh would read as its destination.
+//
+// ssh takes the first word that is not an option as the destination, so a
+// bare word after "--" would take the machine's place and the machine
+// would become a remote command. Only ssh options are passed on.
+func sshOptionsOnly(options []string) error {
+	for i := 0; i < len(options); i++ {
+		arg := options[i]
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if i > 0 && sshValueOptions[options[i-1]] {
+			continue
+		}
+		return fmt.Errorf("the argument %q after -- would be the ssh destination; stratum passes only ssh options after --", arg)
+	}
+	return nil
 }
 
 // parseSSHArgs reads `[dir] --host NAME [--print] [-- SSH OPTION...]`.
@@ -134,6 +197,9 @@ func parseSSHArgs(args []string) (sshArgs, error) {
 			}
 			a.Host = v
 		case "--print":
+			if hasInline {
+				return a, fmt.Errorf("--print takes no value")
+			}
 			a.Print = true
 		default:
 			return a, fmt.Errorf("unexpected argument %q", arg)
@@ -141,6 +207,9 @@ func parseSSHArgs(args []string) (sshArgs, error) {
 	}
 	if a.Host == "" {
 		return a, fmt.Errorf("ssh needs --host NAME")
+	}
+	if err := sshOptionsOnly(a.Args); err != nil {
+		return a, err
 	}
 	return a, nil
 }

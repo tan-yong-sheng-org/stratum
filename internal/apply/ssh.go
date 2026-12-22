@@ -11,6 +11,7 @@ package apply
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,7 +35,10 @@ type SSHBlock struct {
 //
 // An origin that does not declare the ssh-config verb is refused by
 // name: the local origin is one, and a machine reached without ssh has
-// no endpoint to hand out.
+// no endpoint to hand out. A block that carries a command of its own is
+// refused too, and so is a Host alias that ssh would read as an option:
+// the block is written into a file ssh reads, so what it holds is what
+// the operator's machine would run.
 func SSH(d *config.Doc, host string) (SSHBlock, error) {
 	mc, err := machineCtx(d, host, "ssh-config")
 	if err != nil {
@@ -52,12 +56,81 @@ func SSH(d *config.Doc, host string) (SSHBlock, error) {
 		return SSHBlock{}, fmt.Errorf("origin %s ssh-config exited %d: %s", mc.name, code, msg)
 	}
 	block := sshConfigBlock(stdout)
-	alias := sshConfigHost(block)
+	// The block is handed to an ssh client, and ssh runs the command in a
+	// ProxyCommand through the shell. The text in it comes from the
+	// origin's control plane, so the kit keeps only the directives a
+	// plain terminal needs and refuses a block that carries a command.
+	safe, err := sshSafeBlock(block)
+	if err != nil {
+		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
+	}
+	alias := sshConfigHost(safe)
 	if alias == "" {
 		return SSHBlock{}, fmt.Errorf("origin %s ssh-config printed no Host block", mc.name)
 	}
-	return SSHBlock{Block: block, Host: alias}, nil
+	if !sshHostAlias.MatchString(alias) {
+		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s named a Host alias %q that stratum will not connect to", mc.originType, host, alias)
+	}
+	return SSHBlock{Block: safe, Host: alias}, nil
 }
+
+// sshSafeDirectives are the ssh_config directives the kit is willing to
+// write into the config it hands to ssh: what a plain terminal needs,
+// and nothing that runs a command, loads another config, opens a tunnel
+// or hands the environment to the far side.
+var sshSafeDirectives = map[string]bool{
+	"host": true, "hostname": true, "user": true, "port": true,
+	"identityfile": true, "certificatefile": true, "identitiesonly": true,
+	"userknownhostsfile": true, "globalknownhostsfile": true,
+	"stricthostkeychecking": true, "updatehostkeys": true,
+	"pubkeyauthentication": true, "passwordauthentication": true,
+	"preferredauthentications": true, "batchmode": true,
+	"connecttimeout": true, "serveraliveinterval": true,
+	"serveralivecountmax": true, "compression": true, "loglevel": true,
+}
+
+// sshCommandDirectives are the directives the kit refuses. ssh runs a
+// ProxyCommand or a LocalCommand through the shell, an Include or a
+// Match block loads another config, a forward opens a tunnel, and
+// SetEnv hands the environment over. The text in them comes from the
+// origin, so the kit will not pass it to a shell on the operator's
+// machine: a vendor's control plane answer is not a command the
+// operator asked for.
+var sshCommandDirectives = map[string]bool{
+	"proxycommand": true, "proxyjump": true, "remotecommand": true,
+	"localcommand": true, "permitlocalcommand": true, "match": true,
+	"include": true, "setenv": true, "sendenv": true,
+	"localforward": true, "remoteforward": true, "dynamicforward": true,
+	"identityagent": true, "forwardagent": true,
+}
+
+// sshSafeBlock rebuilds an origin's block from the directives the kit is
+// willing to hand to ssh, and refuses a block that carries one it will
+// not. A directive the kit does not know is dropped, the way the client
+// link path drops it.
+func sshSafeBlock(block string) (string, error) {
+	var kept []string
+	for _, line := range strings.Split(block, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		key := strings.ToLower(strings.Fields(trimmed)[0])
+		if sshCommandDirectives[key] {
+			return "", fmt.Errorf("carries %q, which stratum does not pass to the ssh client", key)
+		}
+		if !sshSafeDirectives[key] {
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	return strings.Join(kept, "\n"), nil
+}
+
+// sshHostAlias is what an origin may name a host in an ssh_config block.
+// ssh reads the alias as an option when it starts with a dash, and a
+// pattern is not a host, so the alias is a plain name and nothing else.
+var sshHostAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // sshConfigHost returns the Host alias inside an ssh_config block. The
 // alias is the name to connect to, and it is not always the machine

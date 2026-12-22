@@ -42,10 +42,19 @@ stratum ssh [dir] --host NAME [--print] [-- SSH ARG...]
 - `--print` writes the block to stdout instead of connecting.
 - Arguments after `--` go to `ssh` unchanged, so a port forward
   (`-L 8080:localhost:3000`) reaches a service on the remote machine.
-- ssh's exit code is stratum's exit code.
+  They are placed before the destination, and a bare word after `--` is
+  refused: ssh would read it as the destination and the machine would
+  become a remote command.
+- ssh's exit code is stratum's exit code. A session killed by a signal
+  exits 128 plus the signal number.
 - An origin without the `ssh-config` verb is refused by name. The `local`
   origin is one of them: it has no ssh entry point, and stratum does not
   invent one.
+- The block is rebuilt from an allow-list of the directives a plain
+  terminal needs, and a block that carries a directive which runs a
+  command or loads another config is refused rather than trimmed. The
+  `Host` alias is validated as a plain name. The reasoning and the list
+  are in `docs/design/implemented/fleet.md`.
 
 ## What it is not
 
@@ -82,7 +91,15 @@ stratum ssh [dir] --host NAME [--print] [-- SSH ARG...]
   escape hatch: the operator merges the block into their own config.
 - The block is written to disk while ssh runs. It names the identity file
   and can carry whatever the vendor's own CLI put in it, so it is written
-  0600 into the temp directory and removed when ssh exits.
+  0600 into the temp directory and removed when ssh exits. A signal that
+  reaches stratum is passed on to ssh and waited for, so the file is
+  removed however the session ends.
+- The block is the origin's control-plane answer, and ssh runs a
+  `ProxyCommand` through the shell, so the kit rebuilds the block from an
+  allow-list and refuses a block that carries a command. The cost is that
+  `altare` and `sandscale`, whose blocks depend on a `ProxyCommand`, are
+  not reachable through this verb: the operator uses the origin's own
+  client, or passes their own `-o ProxyCommand=...` after `--`.
 - The kit does not check that the machine is reachable. ssh does that, and
   its message is the useful one.
 - Nothing here makes a session survive the command that opened it. That is
