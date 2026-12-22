@@ -212,7 +212,7 @@ func printReport(w io.Writer, r *status.Report, opts renderOptions) error {
 		printChecks(w, r.Checks, opts)
 	}
 	if len(r.OriginUsage) > 0 {
-		printOriginUsage(w, r.OriginUsage, opts)
+		printOriginUsage(w, r.OriginUsage)
 	}
 	if len(r.Problems) > 0 {
 		fmt.Fprintln(w, "problems")
@@ -500,7 +500,7 @@ func printChecks(w io.Writer, checks []status.Check, opts renderOptions) {
 }
 
 // printOriginUsage prints the origin verb counts, one line per instance.
-func printOriginUsage(w io.Writer, tallies []usagetally.Tally, opts renderOptions) {
+func printOriginUsage(w io.Writer, tallies []usagetally.Tally) {
 	fmt.Fprintln(w, "origin usage (verb invocations per origin instance)")
 	for _, t := range tallies {
 		verbs := make([]string, 0, len(t.Verbs))
