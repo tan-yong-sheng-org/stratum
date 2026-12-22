@@ -8,6 +8,12 @@
 # The host needs adb (Android platform-tools) or xcrun (the Xcode command
 # line tools) already on PATH. This component does not install them: they
 # belong to the platform, not to the agent.
+#
+# Live test (ADR-015): install.sh 0.22.8 ran on a Linux host (Linux
+# 7.0.0-44, node v24.18.1, npm 11.16.0) and installed the pinned npm
+# package; "agent-device --version" then reported 0.22.8 and adb was on
+# PATH. No device was attached, so the test covers the install and the
+# CLI, not a round trip with a real device.
 
 name = "agent-device"
 description = "Drive a real phone, tablet or TV from an agent over adb and xcrun."

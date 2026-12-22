@@ -36,10 +36,18 @@ else
   echo "    [..] installing agent-device@$version"
   npm install -g "agent-device@${version}"
   # npm can report success while the binary lands where the shell does not
-  # look, so ask the CLI itself rather than trust the exit.
-  if ! agent-device --version; then
+  # look, so ask the CLI itself rather than trust the exit. And a
+  # different agent-device already on PATH can answer that command while
+  # the pinned version never arrived, so compare the version the CLI
+  # reports with the version that was asked for.
+  installed="$(agent-device --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+  if [ -z "$installed" ]; then
     fail "agent-device was installed but the command is not on PATH"
   fi
+  if [ "$version" != "latest" ] && [ "$installed" != "$version" ]; then
+    fail "agent-device on PATH reports $installed, wanted $version"
+  fi
+  echo "    [OK] agent-device $installed on PATH"
 fi
 
 # The device tools belong to the platform, not to the agent: adb on
