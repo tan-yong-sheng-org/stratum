@@ -1,6 +1,8 @@
 package apply
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -162,5 +164,39 @@ func TestThePreflightExecIsTallied(t *testing.T) {
 	}
 	if got := tallyFor(t, d, "acct").Verbs["exec"]; got != 1 {
 		t.Fatalf("exec count = %d, want 1", got)
+	}
+}
+
+// An origin call that was cut short after its script started still reached the
+// provider, so the tally has to carry it. A call that never started did not.
+func TestOriginRanReportsWhetherTheScriptReachedTheOrigin(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"no error", nil, true},
+		{"a plain error", errors.New("boom"), false},
+		{"a bare cancel", context.Canceled, false},
+		{"a started call cut short", &originStartedError{err: context.Canceled}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := originRan(tc.err); got != tc.want {
+				t.Fatalf("originRan(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// The wrapper marks a started call without hiding why the call ended: the
+// reason stays findable with errors.Is, and the message stays the same.
+func TestTheStartedCallErrorKeepsItsReason(t *testing.T) {
+	err := &originStartedError{err: context.DeadlineExceeded}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("the deadline is no longer findable with errors.Is")
+	}
+	if err.Error() != context.DeadlineExceeded.Error() {
+		t.Fatalf("message = %q, want %q", err.Error(), context.DeadlineExceeded.Error())
 	}
 }

@@ -176,4 +176,8 @@ orphan scan is about stray machines, and the tally is fleet-wide.
 adapter, and names these counters as the basis an upkeep arrangement is
 priced on.
 
-1591 tests pass in 15 packages; gofmt, go vet and go test -race clean.
+A call that was cut short after its script had started still counts: the
+provider metered that invocation. A call that failed before its script
+started does not count, because nothing reached the provider.
+
+1597 tests pass in 15 packages; gofmt, go vet and go test -race clean.

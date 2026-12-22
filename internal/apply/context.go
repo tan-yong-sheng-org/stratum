@@ -145,13 +145,14 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	stdout.cap = execOutputCap
 	stderr.cap = execOutputCap
 	code, err := runCaptureSplitTo(c.script, args, c.env, 0, &stdout, &stderr)
+	// The script ran, so the origin saw the call. Count it whatever the exit
+	// code was: the provider metered the invocation either way. A call that
+	// was cut short after the script started still counts.
+	if len(args) > 0 && originRan(err) {
+		c.countVerb(args[0])
+	}
 	if err != nil {
 		return "", code, err
-	}
-	// The script ran, so the origin saw the call. Count it whatever the exit
-	// code was: the provider metered the invocation either way.
-	if len(args) > 0 {
-		c.countVerb(args[0])
 	}
 	return stdout.text() + stderr.text(), code, nil
 }

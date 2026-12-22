@@ -217,6 +217,18 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 	return outBuf.String(), errBuf.String(), code, err
 }
 
+// originStartedError marks an origin call that was cut short after its
+// script had already started. The provider metered that invocation, so the
+// tally has to count it; the wrapped error keeps the reason the call ended
+// and stays findable with errors.Is.
+type originStartedError struct {
+	err error
+}
+
+func (e *originStartedError) Error() string { return e.err.Error() }
+
+func (e *originStartedError) Unwrap() error { return e.err }
+
 // runCaptureSplitTo is runCaptureSplit with the caller's writers, so a
 // caller can bound how much it keeps (Exec caps each stream). The loader
 // variables are stripped from the environment the plugin inherits, for
@@ -254,6 +266,13 @@ func runCaptureSplitTo(script string, args []string, extraEnv map[string]string,
 	err = cmd.Run()
 	if err != nil {
 		if ctx.Err() != nil {
+			// The context fired. A process state means the script had
+			// already started, so the origin saw the call before it was cut
+			// short; the tally counts it. No process state means the script
+			// never ran, so there is nothing to count.
+			if cmd.ProcessState != nil {
+				return -1, &originStartedError{err: ctx.Err()}
+			}
 			return -1, ctx.Err()
 		}
 		if ee, ok := err.(*exec.ExitError); ok {
