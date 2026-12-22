@@ -1,6 +1,6 @@
 /* ---------- the live session layer ----------
    The session is the page. The sidebar stays, because it is how you get back
-   to the other views, but the fleet chrome is gone: one header line, one
+   to the other views, but the home chrome is gone: one header line, one
    sentence, the screen the agent is looking at as plain text, and the event
    log behind a door. */
 
@@ -20,7 +20,7 @@ body[data-screen="live"] {
   background: var(--live-room);
 }
 
-/* the live screen carries no fleet chrome: no dock, no meta row. */
+/* the live screen carries no home chrome: no dock, no meta row. */
 body[data-screen="live"] .dock { display: none; }
 body[data-screen="live"] .main {
   padding: 0;

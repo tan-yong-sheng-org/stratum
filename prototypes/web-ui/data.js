@@ -11,7 +11,7 @@
  * Provenance:
  *   - dev-box, build-runner, laptop: read from config/config.toml.
  *   - work1, work2, work3, work4, playground: synthetic. Added only to
- *     exercise states the live fleet does not currently have.
+ *     exercise states the live home screen does not currently have.
  *   - component kinds: read from config/components/<name>/component.toml.
  *   - the stack: read from config/stacks/example/stack.toml.
  *   - no secret VALUE appears in this file. Secret names only.
@@ -32,7 +32,12 @@ var MOCK = {
       region: "auto",
       capabilities: ["snapshots", "exec", "ssh-config", "url"],
       reachable: true,
-      detail: "region auto, snapshots enabled"
+      detail: "region auto, snapshots enabled",
+      /* The hosting provider behind this origin. Homepage and the auth block
+       * are read from config/origins/instabox/origin.toml. The key NAME is
+       * here; no key VALUE ever is. */
+      homepage: "https://instabox.sh",
+      auth: { key: "api_key", env: ["INSTABOX_API_KEY", "IB_API_KEY"], login: "instabox login" }
     },
     {
       name: "personal",
@@ -42,7 +47,10 @@ var MOCK = {
       location: "us-iad",
       capabilities: ["exec", "url"],
       reachable: false,
-      detail: "did not answer on the last probe"
+      detail: "did not answer on the last probe",
+      /* read from config/origins/altare/origin.toml */
+      homepage: "https://altare.gg",
+      auth: { key: "token", env: ["ALTARE_TOKEN"], login: "altr login" }
     },
     {
       name: "here",
@@ -50,7 +58,10 @@ var MOCK = {
       lifecycle: "adopted",
       capabilities: ["exec"],
       reachable: true,
-      detail: "adopted: stratum does not delete it"
+      detail: "adopted: stratum does not delete it",
+      /* config/origins/local/origin.toml has no [auth] block: the local
+       * origin is the operator's own machine and needs no key. */
+      homepage: ""
     }
   ],
 
@@ -347,19 +358,33 @@ var MOCK = {
     }
   ],
 
-  /* The component axis, as read from config/components/. */
+  /* The component axis, as read from config/components/. The description is
+   * the component.toml description line. The source is where the thing
+   * itself comes from: the upstream the install script fetches, or the
+   * stratum repo when the component is shipped by stratum. */
   componentAxis: [
-    { name: "agent-browser", kind: "install" },
-    { name: "codex", kind: "agent" },
-    { name: "herdr-core", kind: "install" },
-    { name: "magpie", kind: "install" },
-    { name: "magpie-agent-routing", kind: "configure" },
-    { name: "magpie-hub-provider", kind: "configure" },
-    { name: "pi", kind: "agent" },
-    { name: "pi-packages", kind: "package" },
-    { name: "t3", kind: "install" },
-    { name: "t3-transport", kind: "install" },
-    { name: "tailscale", kind: "install" }
+    { name: "agent-browser", kind: "install", source: "https://www.npmjs.com/package/agent-browser",
+      description: "Headless Chromium over CDP for agents, plus the browser MCP server." },
+    { name: "codex", kind: "agent", source: "https://github.com/openai/codex",
+      description: "The codex coding agent CLI." },
+    { name: "herdr-core", kind: "install", source: "https://releases.herdr.dev",
+      description: "The herdr-core CLI (hc) and headless server." },
+    { name: "magpie", kind: "install", source: "https://github.com/yetone/magpie",
+      description: "Magpie AI gateway: one endpoint for every provider, with keys, routing and quota." },
+    { name: "magpie-agent-routing", kind: "configure", source: "https://github.com/tan-yong-sheng/stratum/tree/main/config/components/magpie-agent-routing",
+      description: "Points the coding agents at the gateway's routing group." },
+    { name: "magpie-hub-provider", kind: "configure", source: "https://github.com/tan-yong-sheng/stratum/tree/main/config/components/magpie-hub-provider",
+      description: "Registers the hub gateway as a provider inside magpie." },
+    { name: "pi", kind: "agent", source: "https://pi.dev",
+      description: "The pi coding agent CLI." },
+    { name: "pi-packages", kind: "package", source: "https://github.com/tan-yong-sheng/pi-extensions",
+      description: "Pi packages installed by Pi itself (git sources with their own postinstall)." },
+    { name: "t3", kind: "install", source: "https://t3.codes",
+      description: "T3 Code server, running as a systemd user service." },
+    { name: "t3-transport", kind: "install", source: "https://github.com/tan-yong-sheng/stratum/tree/main/config/components/t3-transport",
+      description: "Host-preserving reverse proxy that makes a loopback-bound t3 serve reachable through a sandbox's published port." },
+    { name: "tailscale", kind: "install", source: "https://tailscale.com",
+      description: "Tailscale mesh VPN: puts the machine on the tailnet." }
   ],
 
   /* The client axis, as read from config/clients/. */
@@ -384,7 +409,7 @@ var MOCK = {
    * A session is one stream somebody opened through the machine-scoped MCP
    * server: a browser, a device, an ephemeral terminal, or an agent. The
    * machine, origin and component names are real names from config/ and from
-   * the fleet above. The sessions, the frames and the URLs are invented.
+   * the home screen above. The sessions, the frames and the URLs are invented.
    *
    * head is the line that opened the session. events are [time, kind, text]
    * and the first event is always the head line.
@@ -586,9 +611,9 @@ var MOCK = {
           "pi  capabilities route, packages, mcp",
           "> read cmd/stratum/main.go",
           "  the CLI verbs live here",
-          "i am changing the status envelope, so the fleet screen can show a machine that did not answer.",
+          "i am changing the status envelope, so the home screen can show a machine that did not answer.",
           "> read internal/status/report.go",
-          "  the envelope the fleet screen renders",
+          "  the envelope the home screen renders",
           "one report per machine, one state per origin.",
           "> run go test ./internal/status",
           "  ok",
@@ -634,9 +659,9 @@ var MOCK = {
   /* What the surface needs from the binary, and what exists today. */
   contract: {
     ready: [
-      ["stratum status --json", "yes", "the envelope the fleet screen renders"],
+      ["stratum status --json", "yes", "the envelope the home screen renders"],
       ["stratum inventory --json", "yes", "machines, orphans and the next step"],
-      ["stratum doctor --json", "yes", "the failing checks behind the fleet issue list"],
+      ["stratum doctor --json", "yes", "the failing checks behind the home issue list"],
       ["stratum graph --json", "yes", "per-machine component order and edges"],
       ["stratum plan --json", "yes", "the planned steps per machine"]
     ],
@@ -653,8 +678,8 @@ var MOCK = {
       ["a session with a bounded lifetime", "no", "an ephemeral terminal ends on its own, so the surface needs to know when it will be destroyed"]
     ],
     later: [
-      ["apply, update, delete", "later", "issue 124: the CLI verbs the config screen's edit buttons stand in for"],
-      ["a fleet-wide apply aggregate", "later", "apply aborts at the first failing machine, so there is no fleet result to render"],
+      ["apply, update, delete", "later", "issue 124: the CLI verbs the apps screen's edit buttons stand in for"],
+      ["an apply across every machine", "later", "apply aborts at the first failing machine, so there is no combined result to render"],
       ["run history and rollback registry", "later", "issue 129: the CLI needs it first, the surface reads it later"],
       ["the machine-scoped MCP server", "later", "issue 119: the live screen shows what the MCP server reports, so the server has to exist first"],
       ["auth", "later", "issue 123: a local token, not a login"]

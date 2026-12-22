@@ -206,7 +206,7 @@ SURF.answer = function (text) {
     return [
       "one report per machine, one state per origin. i can walk you through it.",
       "> read internal/status/report.go",
-      "  the envelope the fleet screen renders"
+      "  the envelope the home screen renders"
     ];
   }
   if (/plan|apply|component/.test(t)) {

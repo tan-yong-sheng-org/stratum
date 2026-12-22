@@ -5,8 +5,8 @@ It exists to make the **UI/UX logic** legible and arguable, not to work.
 
 Two layers, one page:
 
-- the **fleet layer**: the view of the estate (machines, origins, components,
-  checks) and the surface where the config is edited.
+- the **home layer**: the view of the estate (machines, origins, components,
+  checks) and the surface where apps are installed.
 - the **live layer**: the sessions the machine-scoped MCP server is running
   right now, rendered as they happen.
 
@@ -21,7 +21,7 @@ Two layers, one page:
 Not "does this product work" but:
 
 - What is the information architecture of a stratum surface?
-- How does an operator drill from "the fleet" to "this one machine"?
+- How does an operator drill from "home" to "this one machine"?
 - How is state presented, and in what order?
 - How is "the origin did not answer" distinguished from "the machine is gone"?
 - Is the surface a terminal, a dashboard, or a map?
@@ -56,14 +56,15 @@ what the backend-contract notes assume.
 | Control | Effect |
 | --- | --- |
 | `Esc` | clear the selected machine |
-| sidebar | `fleet` `machines` `config` `live`. It stays on the live screen too, because it is the way back |
+| sidebar | `home` `machines` `apps` `live`. It stays on the live screen too, because it is the way back |
 | `live probes` chip | toggle live vs cached (mocked, see issue 130) |
 | click a machine | open the detail drawer |
 | click a session (live screen) | select that session on the page |
 | `live` screen | the four pillars, live |
 
-State lives in the URL: `?screen=fleet|machines|config|live`,
+State lives in the URL: `?screen=home|machines|apps|live`,
 and on the live screen `&session=s-3f2a` picks the session on the page.
+`?screen=fleet` still works and lands on home.
 
 ## The layout
 
@@ -72,34 +73,79 @@ navigation: an icon and a label per view, the chosen one a tinted pill. There
 is no variant switcher and no second chrome layer. Below 900px the sidebar
 collapses to the icons alone.
 
-- **fleet** is a list, not a grid of cards: the summary and the next step sit
-  at the top, then the failing checks, then one row per machine with its state,
-  origin, power, and a strip of its components. Clicking a row opens the detail
-  drawer over the page. The orphans an origin reports sit at the bottom.
-- **machines** is where the fleet's power lives: power on/off, create, delete.
-  Power is a separate axis from probe state, and the two are never merged into
-  one chip.
-- **config** is the editing surface: the component catalog and the stacks are
-  editable here. Origins and clients stay as reference tables.
+- **home** is a list, not a grid of cards: a plain-language summary and the next
+  step at the top, then one row per machine split into "needs attention" and
+  "in sync", then the orphans an origin reports. Clicking a row opens the detail
+  drawer over the page.
+- **machines** is where the estate's power lives: the hosting providers and the
+  keys they need, then power on/off, create, delete. Power is a separate axis
+  from probe state, and the two are never merged into one chip.
+- **apps** is the install surface: a searchable grid of the component catalog
+  where each card carries its kind, what it does, and where the code comes from.
+  Adding an app picks a machine or a set. The sets stay in an advanced section.
 
 ## The screens
 
 | Screen | CLI verb | Shows |
 | --- | --- | --- |
-| fleet | `status` | the summary, the next step, the failing checks, the machine list, the orphans |
-| machines | none | power on/off, create, delete. Power is a separate axis from probe state |
-| config | `config show` | origins, components, clients, stacks. The catalog and the stacks can be edited |
+| home | `status` | the summary in plain words, the next step, one row per machine, the orphans |
+| machines | none | the hosting providers and their keys, power on/off, create, delete. Power is a separate axis from probe state |
+| apps | `config show` | the component catalog as an install grid, with descriptions and source links, plus the sets |
 | live | none | the sessions the MCP server is running. Not a CLI verb - see below |
 
 There were three more screens once: `inventory`, `doctor` and `diff`. They
-went because they were read-only reports that repeated what the fleet screen
+went because they were read-only reports that repeated what the home screen
 already said, and a screen you cannot change is a screen you do not use. Their
-useful parts moved: the orphans and the checks are on `fleet`, the catalog and
-the stacks are on `config`. `diff` has no CLI verb yet (issue 132), so it was
-dropped rather than shipped dimmed.
+useful parts moved: the orphans are on `home`, and the failing checks are
+folded into `what to look at` there. The catalog and the sets are on `apps`.
+`diff` has no CLI verb yet (issue 132), so it was dropped rather than shipped
+dimmed.
 
-Edits on `config` and `machines` change the local mock state only. Nothing is
+Edits on `apps` and `machines` change the local mock state only. Nothing is
 written back to a config file, and nothing survives a reload.
+
+## The words the surface uses
+
+The surface is for a person, not for the CLI. The vocabulary is plain:
+
+| On screen | Means | Not called |
+| --- | --- | --- |
+| home | the estate, and what needs attention on it | overview, dashboard |
+| apps | the catalog you install from | plugins, marketplace |
+| hosting provider | the company that runs your machines | vendor, platform |
+| machine | one computer you can reach | host, node, server, instance |
+| set | a named bundle of apps and machines | stack, group |
+
+The screen says "hosting provider" where the operator picks the company that
+runs a machine. `origin` stays in the code, in the config files and in the
+advanced reference tables, because that is what this repo calls it.
+
+### The apps screen
+
+The catalog is a grid of cards, the way a plugin page reads. Each card says
+what the app is (kind), what it does (description), and where the code comes
+from (a link to the source, the way a GitHub URL does). The search box filters
+the grid without losing the keystroke.
+
+`+ Add` is the whole install flow: pick the machine to install on, or pick a
+set of machines, and the app is declared there. It stays separate from
+applying it, because declaring and applying are two different acts and the
+surface says so.
+
+The sets (what the config calls stacks) sit in a collapsed advanced section,
+with one line saying how they relate to the rest.
+
+### The hosting providers on the machines screen
+
+Before a remote machine can exist, the company that runs it has to be
+reachable, and that takes a key. So the machines screen opens with the
+providers: the name, a link to their site, whether a key is saved, and a box to
+type it in.
+
+The value is never shown again and never kept: the prototype remembers only
+that a key was saved, and the screen says so. A provider with no key cannot be
+chosen for a new machine, and the create button says why instead of failing
+quietly.
 
 ## The live layer
 
@@ -197,7 +243,7 @@ Everything below it is what came back.
   Losing the connection is a different fact from "nothing is happening".
 - **The ephemeral terminal has a bounded life.** `s-8e17` runs on `scratch-01`,
   a machine that exists only for that session. When the time runs out the
-  session ends and the machine is destroyed with it - the fleet screen keeps it
+  session ends and the machine is destroyed with it - the home screen keeps it
   as an orphan until the next `status` run. That is the point of the pillar.
 
 ### Where it stands
@@ -226,7 +272,7 @@ reachable without a debugger.
 
 ### The live screen's own files
 
-The live layer was split out of `app.js` so the fleet screens and the live
+The live layer was split out of `app.js` so the home layer screens and the live
 screen could be argued about separately.
 
 | File | What it holds |
@@ -281,8 +327,8 @@ read from disk.
 
 | Part | Source |
 | --- | --- |
-| `origins[]` | real names and capabilities from `config/origins/` |
-| `componentAxis[]` | the real component list and kinds from `config/components/` |
+| `origins[]` | real names and capabilities from `config/origins/`, plus the key each one needs and where to get it |
+| `componentAxis[]` | the real component list and kinds from `config/components/`, plus the description and the source URL shown on the app card |
 | `clientAxis` | the real client list from `config/clients/` |
 | `stacks[]` | a stack example, shaped like `config/stacks/` |
 | `machines[]` | **invented.** names, runtimes and states are made up to show every state |
@@ -315,7 +361,7 @@ It is split into `ready`, `needed` and `later`, and it is updated as the
 prototype changes.
 
 - The read half is JSON-ready. `internal/status/report.go` already defines the
-  envelope the fleet screen renders: `Report{Verb, Machines, Orphans, Graph,
+  envelope the home screen renders: `Report{Verb, Machines, Orphans, Graph,
   Checks, Steps, Summary, Next, Problems}`.
 - The live half is **planned, not built**, and it is the bigger of the two
   gaps. The live screen needs `stratum session list --json`, a live event
@@ -338,7 +384,7 @@ here is the JSON the surface would need to draw this.
 | --- | --- | --- |
 | 119 | the machine-scoped MCP server is the source of the live streams | the live screen, and the `mcp:` line at the head of every event log |
 | 123 | the surface is human-facing, local, single operator | the whole prototype |
-| 124 | the surface does not own fleet-admin operations | no apply, update or delete. The config screen edits the local mock state only, and says so on the page |
+| 124 | the surface does not own fleet-admin operations | no apply, update or delete. The apps screen edits the local mock state only, and says so on the page |
 | 125 | one operator, a team, or other devices | one local token chip, no login |
 | 126 | how the surface is served | served from the binary on 127.0.0.1 |
 | 132 | what the fleet-wide diff compares against | not built yet. There is no diff screen until the verb exists |
@@ -350,7 +396,7 @@ here is the JSON the surface would need to draw this.
 - **Run history and rollback** (issue 129). The CLI needs it first.
 - **A fleet-wide apply aggregate.** `apply` aborts at the first failing
   machine, so there is no fleet result to render yet.
-- **Any write path to the estate.** The config and machines screens change the
+- **Any write path to the estate.** The apps and machines screens change the
   local mock state only. Nothing is written to a config file and nothing is
   sent to a machine.
 
@@ -365,14 +411,14 @@ here is the JSON the surface would need to draw this.
    are defensible; the prototype picks the first and says so.
 4. **Component detail inside the status envelope.** The envelope carries a
    component count; the per-component list lives in the graph envelope. Which
-   one the fleet screen draws from is not settled.
-5. **Sessions-first or fleet-first.** With the live layer in, the surface has
+   one the home screen draws from is not settled.
+5. **Sessions-first or estate-first.** With the live layer in, the surface has
    two halves that want to be the front door. The pick in this prototype is
-   the **fleet screen as the home surface** and the live layer as the
-   running view: the operator starts at the fleet because it says what the
-   estate looks like, and the fleet's next step points at the machine or
-   setting that has to change first. A fleet that only reports and never
-   acts is a dead end, so the fleet summary carries the next step as a
+   the **home screen as the front door** and the live layer as the
+   running view: the operator starts at home because it says what the
+   estate looks like, and the next step points at the machine or
+   setting that has to change first. A surface that only reports and never
+   acts is a dead end, so the home summary carries the next step as a
    click, not as CLI wording.
 6. **How many sessions at once.** The page shows one session; the picker
    holds the rest. Whether the page should split into several frames at once

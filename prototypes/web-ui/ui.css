@@ -187,6 +187,13 @@ code, .mono { font-family: var(--mono); }
 .shead .h1 { margin: 0; }
 .sub { font-size: 13.5px; color: var(--dim); margin: 0 0 22px; max-width: 68ch; }
 .h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+.h2.group {
+  margin: 22px 0 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
 .h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.6px; }
 .h4, .sec { font-size: 13px; font-weight: 600; margin: 18px 0 8px; }
 .note { font-size: 12px; color: var(--faint); }
@@ -244,6 +251,7 @@ code, .mono { font-family: var(--mono); }
 .chip.adopted { color: var(--dim);   border-color: var(--line); background: var(--panel2); }
 
 /* power chips: a separate axis from probe state */
+.chip.pv { color: var(--dim); border-color: var(--line); background: var(--panel2); }
 .chip.pw-on      { color: var(--ok);        border-color: #bbf7d0; background: #f0fdf4; }
 .chip.pw-off     { color: var(--dim);       border-color: var(--line); background: var(--panel2); }
 .chip.pw-gone    { color: var(--missing);   border-color: #fecaca; background: #fef2f2; }
@@ -281,6 +289,70 @@ code, .mono { font-family: var(--mono); }
 .mnew input { min-width: 200px; }
 .mnew input:focus, .mnew select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .mnew .note { flex-basis: 100%; }
+
+/* ---------- hosting providers ---------- */
+
+.providers {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+.providers .h2 { margin-bottom: 4px; }
+.providers .sub { margin: 0 0 14px; }
+.prow {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.prow:last-child { padding-bottom: 0; }
+.prov-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.prov-name { font-size: 14px; font-weight: 600; }
+.prov-link {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--dim);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--line2);
+}
+.prov-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.prov-state {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--dim);
+}
+.prov-state.ok { color: var(--ok); border-color: #bbf7d0; background: #f0fdf4; }
+.prov-state.warn { color: var(--drift); border-color: #fed7aa; background: #fffbeb; }
+.prov-meta { font-size: 12px; color: var(--dim); margin-top: 4px; }
+.prov-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.prov-form input {
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: #fff;
+  color: var(--fg);
+  min-width: 220px;
+}
+.prov-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.prov-form .note { flex-basis: 100%; }
 
 /* ---------- tables ---------- */
 
@@ -352,9 +424,9 @@ code, .mono { font-family: var(--mono); }
 .pbtn.danger { color: var(--missing); border-color: #fecaca; }
 .pbtn.danger:hover:not(:disabled) { background: #fef2f2; border-color: var(--missing); }
 
-/* ---------- fleet list rows ---------- */
+/* ---------- home list rows ---------- */
 
-.fleet-list {
+.home-list {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -529,9 +601,9 @@ button.card, .ctable td.nm button, .mnode .mn, .cchip, .dlist .clink {
   appearance: none;
 }
 
-/* ---------- fleet summary, next step and issues ---------- */
+/* ---------- home summary, next step and issues ---------- */
 
-/* the report card: what the fleet looks like, and what to do about it */
+/* the report card: what the home screen shows, and what to do about it */
 .card.report { padding: 16px 18px; margin-bottom: 16px; }
 .rep-sum { margin: 0; font-size: 14px; line-height: 1.55; }
 .next {
@@ -573,7 +645,7 @@ button.card, .ctable td.nm button, .mnode .mn, .cchip, .dlist .clink {
   background: #eff6ff;
 }
 
-/* ---------- config: catalog, stacks ---------- */
+/* ---------- apps: the sets, the catalog, the install grid ---------- */
 
 .sel {
   font: inherit;
@@ -629,6 +701,150 @@ button.card, .ctable td.nm button, .mnode .mn, .cchip, .dlist .clink {
   color: var(--faint);
   min-width: 92px;
 }
+
+/* ---------- apps: the install grid ---------- */
+
+.appbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+}
+.appq {
+  flex: 1 1 320px;
+  max-width: 420px;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  padding: 7px 11px;
+  background: #fff;
+  color: var(--fg);
+}
+.appq:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  gap: 12px;
+}
+.app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 15px;
+}
+.app-top { display: flex; align-items: center; gap: 8px; }
+.app-name { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.kind {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--dim);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.app-lives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-height: 22px;
+}
+.app-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+.app-src { font-size: 11.5px; }
+.app-src .src,
+.src {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--dim);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--line2);
+  overflow-wrap: anywhere;
+}
+.app-src .src:hover,
+.src:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.app-acts { margin-top: auto; }
+.app-acts > .pbtn { width: 100%; justify-content: center; }
+
+.empty {
+  border: 1px dashed var(--line2);
+  border-radius: 12px;
+  padding: 28px 18px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+/* the target picker, opened from an app card */
+.targets { display: flex; flex-direction: column; gap: 8px; }
+.targets-head {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--faint);
+}
+.targets-list { display: flex; flex-direction: column; gap: 5px; }
+.tbtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  border-radius: 8px;
+  padding: 5px 9px;
+  color: var(--fg);
+}
+.tbtn:hover:not(:disabled) { background: #fff; border-color: var(--line2); }
+.tbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tbtn:disabled { opacity: 0.5; cursor: not-allowed; }
+.tname { overflow-wrap: anywhere; }
+.tstate {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+/* the advanced block: origins, catalog, clients and sets */
+.adv {
+  margin-top: 26px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 0 16px;
+}
+.adv > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+  list-style: none;
+}
+.adv > summary::-webkit-details-marker { display: none; }
+.adv > summary::before { content: "+ "; color: var(--faint); font-weight: 400; }
+.adv[open] > summary::before { content: "- "; }
+.adv > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.adv-body { padding-bottom: 16px; }
+.adv-body .h2 { margin-top: 20px; }
 
 /* ---------- body hooks ---------- */
 
