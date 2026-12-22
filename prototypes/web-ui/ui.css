@@ -529,6 +529,107 @@ button.card, .ctable td.nm button, .mnode .mn, .cchip, .dlist .clink {
   appearance: none;
 }
 
+/* ---------- fleet summary, next step and issues ---------- */
+
+/* the report card: what the fleet looks like, and what to do about it */
+.card.report { padding: 16px 18px; margin-bottom: 16px; }
+.rep-sum { margin: 0; font-size: 14px; line-height: 1.55; }
+.next {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.next-k {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--faint);
+}
+.next-t { font-size: 13px; color: var(--dim); }
+
+.card.issues { padding: 16px 18px; margin-bottom: 16px; }
+.issuelist { list-style: none; margin: 0; padding: 0; }
+.issue {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.issue:first-child { border-top: 0; padding-top: 2px; }
+.issue-sum { font-size: 13px; font-weight: 600; }
+.issue-detail { font-size: 12.5px; color: var(--dim); flex-basis: 100%; }
+
+/* the row a jump points at */
+.focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: #eff6ff;
+}
+
+/* ---------- config: catalog, stacks ---------- */
+
+.sel {
+  font: inherit;
+  font-size: 12.5px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: #fff;
+  color: var(--fg);
+}
+.sel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip .x {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0 0 0 4px;
+  margin-left: 2px;
+  cursor: pointer;
+  color: var(--faint);
+  line-height: 0;
+}
+.chip .x:hover { color: var(--missing); }
+.chip .x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+.chip .x .ic { width: 12px; height: 12px; }
+
+.card.stack { padding: 16px 18px; margin-bottom: 14px; }
+.stack-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.stack-name { font-size: 14px; font-weight: 600; }
+.stack-acts { margin-left: auto; display: flex; gap: 6px; }
+.stack-acts .pbtn + .pbtn { margin-left: 0; }
+.stack-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+.stack-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--faint);
+  min-width: 92px;
+}
+
 /* ---------- body hooks ---------- */
 
 body[data-screen="live"] .dock { display: none; }

@@ -379,26 +379,6 @@ var MOCK = {
     }
   ],
 
-  /* Diff states, per issue 132. The diff verb does not exist yet. */
-  diffStates: {
-    laptop: "in_sync",
-    "dev-box": "live_drift",
-    "build-runner": "in_sync",
-    work1: "behind",
-    work2: "live_drift",
-    work3: "not_inspected",
-    playground: "no_baseline",
-    work4: "not_inspected"
-  },
-
-  diffStateGlossary: [
-    ["in_sync", "the lockfile and the machine agree"],
-    ["live_drift", "the machine was applied, then reality changed"],
-    ["behind", "config declares more than was ever applied"],
-    ["no_baseline", "there is no run record, so there is nothing to compare against"],
-    ["not_inspected", "the machine could not be looked at, so nothing is known"]
-  ],
-
   /* Live sessions.
    *
    * A session is one stream somebody opened through the machine-scoped MCP
@@ -655,8 +635,8 @@ var MOCK = {
   contract: {
     ready: [
       ["stratum status --json", "yes", "the envelope the fleet screen renders"],
-      ["stratum inventory --json", "yes", "machines, orphans and the next hint"],
-      ["stratum doctor --json", "yes", "the checks screen"],
+      ["stratum inventory --json", "yes", "machines, orphans and the next step"],
+      ["stratum doctor --json", "yes", "the failing checks behind the fleet issue list"],
       ["stratum graph --json", "yes", "per-machine component order and edges"],
       ["stratum plan --json", "yes", "the planned steps per machine"]
     ],
@@ -673,7 +653,7 @@ var MOCK = {
       ["a session with a bounded lifetime", "no", "an ephemeral terminal ends on its own, so the surface needs to know when it will be destroyed"]
     ],
     later: [
-      ["apply, update, delete", "later", "issue 124: the surface is read-only in v1"],
+      ["apply, update, delete", "later", "issue 124: the CLI verbs the config screen's edit buttons stand in for"],
       ["a fleet-wide apply aggregate", "later", "apply aborts at the first failing machine, so there is no fleet result to render"],
       ["run history and rollback registry", "later", "issue 129: the CLI needs it first, the surface reads it later"],
       ["the machine-scoped MCP server", "later", "issue 119: the live screen shows what the MCP server reports, so the server has to exist first"],

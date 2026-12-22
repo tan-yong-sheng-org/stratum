@@ -5,8 +5,8 @@ It exists to make the **UI/UX logic** legible and arguable, not to work.
 
 Two layers, one page:
 
-- the **fleet layer**: the read-only view of the estate (machines, origins,
-  components, checks).
+- the **fleet layer**: the view of the estate (machines, origins, components,
+  checks) and the surface where the config is edited.
 - the **live layer**: the sessions the machine-scoped MCP server is running
   right now, rendered as they happen.
 
@@ -56,13 +56,13 @@ what the backend-contract notes assume.
 | Control | Effect |
 | --- | --- |
 | `Esc` | clear the selected machine |
-| sidebar | `fleet` `machines` `inventory` `doctor` `config` `diff` `live`. It stays on the live screen too, because it is the way back |
+| sidebar | `fleet` `machines` `config` `live`. It stays on the live screen too, because it is the way back |
 | `live probes` chip | toggle live vs cached (mocked, see issue 130) |
 | click a machine | open the detail drawer |
 | click a session (live screen) | select that session on the page |
 | `live` screen | the four pillars, live |
 
-State lives in the URL: `?screen=fleet|machines|inventory|doctor|config|diff|live`,
+State lives in the URL: `?screen=fleet|machines|config|live`,
 and on the live screen `&session=s-3f2a` picks the session on the page.
 
 ## The layout
@@ -72,29 +72,34 @@ navigation: an icon and a label per view, the chosen one a tinted pill. There
 is no variant switcher and no second chrome layer. Below 900px the sidebar
 collapses to the icons alone.
 
-- **fleet** is a list, not a grid of cards: the counts sit in the screen
-  header, then one row per machine with its state, origin, power, and a strip
-  of its components. Clicking a row opens the detail drawer over the page.
+- **fleet** is a list, not a grid of cards: the summary and the next step sit
+  at the top, then the failing checks, then one row per machine with its state,
+  origin, power, and a strip of its components. Clicking a row opens the detail
+  drawer over the page. The orphans an origin reports sit at the bottom.
 - **machines** is where the fleet's power lives: power on/off, create, delete.
   Power is a separate axis from probe state, and the two are never merged into
   one chip.
-- The other screens (inventory, doctor, config, diff) are plain panels with
-  rows and tables.
+- **config** is the editing surface: the component catalog and the stacks are
+  editable here. Origins and clients stay as reference tables.
 
 ## The screens
 
 | Screen | CLI verb | Shows |
 | --- | --- | --- |
-| fleet | `status` | the machine list |
+| fleet | `status` | the summary, the next step, the failing checks, the machine list, the orphans |
 | machines | none | power on/off, create, delete. Power is a separate axis from probe state |
-| inventory | `inventory` | machines, orphans, and the next hint |
-| doctor | `doctor` | the checks, with their summaries |
-| config | `config show` | origins, components, clients, stacks |
-| diff | `diff` | dimmed. There is no `diff` verb in the CLI yet (issue 132) |
+| config | `config show` | origins, components, clients, stacks. The catalog and the stacks can be edited |
 | live | none | the sessions the MCP server is running. Not a CLI verb - see below |
 
-`diff` is rendered but marked `soon`, so the shape can be argued about before
-the backend can support it.
+There were three more screens once: `inventory`, `doctor` and `diff`. They
+went because they were read-only reports that repeated what the fleet screen
+already said, and a screen you cannot change is a screen you do not use. Their
+useful parts moved: the orphans and the checks are on `fleet`, the catalog and
+the stacks are on `config`. `diff` has no CLI verb yet (issue 132), so it was
+dropped rather than shipped dimmed.
+
+Edits on `config` and `machines` change the local mock state only. Nothing is
+written back to a config file, and nothing survives a reload.
 
 ## The live layer
 
@@ -282,7 +287,6 @@ read from disk.
 | `stacks[]` | a stack example, shaped like `config/stacks/` |
 | `machines[]` | **invented.** names, runtimes and states are made up to show every state |
 | `orphans[]`, `checks[]` | invented, shaped like the envelopes in `internal/status/report.go` |
-| `diffStates{}` | the diff vocabulary from issue 132, not from code |
 | `sessions[]` | **invented.** machine and origin names are real, the sessions and frames are made up |
 
 The sessions use real names on purpose: `dev-box`, `build-runner` and
@@ -334,10 +338,10 @@ here is the JSON the surface would need to draw this.
 | --- | --- | --- |
 | 119 | the machine-scoped MCP server is the source of the live streams | the live screen, and the `mcp:` line at the head of every event log |
 | 123 | the surface is human-facing, local, single operator | the whole prototype |
-| 124 | the surface does not own fleet-admin operations | no component apply or config edit anywhere; the machines screen only declares, powers and deletes the machine record |
+| 124 | the surface does not own fleet-admin operations | no apply, update or delete. The config screen edits the local mock state only, and says so on the page |
 | 125 | one operator, a team, or other devices | one local token chip, no login |
 | 126 | how the surface is served | served from the binary on 127.0.0.1 |
-| 132 | what the fleet-wide diff compares against | the diff screen's state vocabulary |
+| 132 | what the fleet-wide diff compares against | not built yet. There is no diff screen until the verb exists |
 
 ## Deliberately out of scope
 
@@ -346,7 +350,9 @@ here is the JSON the surface would need to draw this.
 - **Run history and rollback** (issue 129). The CLI needs it first.
 - **A fleet-wide apply aggregate.** `apply` aborts at the first failing
   machine, so there is no fleet result to render yet.
-- **Any write path.** There is no button here that changes anything.
+- **Any write path to the estate.** The config and machines screens change the
+  local mock state only. Nothing is written to a config file and nothing is
+  sent to a machine.
 
 ## Open questions this surfaces
 
@@ -362,11 +368,12 @@ here is the JSON the surface would need to draw this.
    one the fleet screen draws from is not settled.
 5. **Sessions-first or fleet-first.** With the live layer in, the surface has
    two halves that want to be the front door. The pick in this prototype is
-   the **live screen as the home surface** and the fleet as the inventory
-   view: the reason the operator has the surface open is that something is
-   happening. But the fleet is the denser information, and an operator who
-   only ever looks at estate will want it first. This is the question to
-   answer on issue 120.
+   the **fleet screen as the home surface** and the live layer as the
+   running view: the operator starts at the fleet because it says what the
+   estate looks like, and the fleet's next step points at the machine or
+   setting that has to change first. A fleet that only reports and never
+   acts is a dead end, so the fleet summary carries the next step as a
+   click, not as CLI wording.
 6. **How many sessions at once.** The page shows one session; the picker
    holds the rest. Whether the page should split into several frames at once
    is unanswered, and it is the question that decides how much screen the

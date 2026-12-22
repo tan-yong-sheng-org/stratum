@@ -10,18 +10,19 @@ var M = MOCK;
 /* Severity order, worst first. Used to sort the fleet. */
 var SEV = { missing: 1, blocked: 2, fail: 3, unreachable: 4, drift: 5, skipped: 6, ok: 7 };
 
+/* Four destinations. The old inventory, doctor and diff reports are not
+ * screens of their own any more: their useful half lives in the fleet
+ * screen (orphans, issues) and the other half (the component catalog, the
+ * stacks) lives in config, where it can be edited. */
 var SCREENS = [
   { id: "fleet", label: "fleet", icon: "fleet", verb: "status" },
   { id: "machines", label: "machines", icon: "machines", verb: "machines" },
-  { id: "inventory", label: "inventory", icon: "inventory", verb: "inventory" },
-  { id: "doctor", label: "doctor", icon: "doctor", verb: "doctor" },
   { id: "config", label: "config", icon: "config", verb: "config show" },
-  { id: "diff", label: "diff", icon: "diff", verb: "diff", soon: true },
   /* the live screen is not a CLI verb. it is fed by the machine-scoped MCP server. */
   { id: "live", label: "live", icon: "live", verb: "sessions", group: "streams" }
 ];
 
-var S = { screen: "fleet", sel: null, session: null, live: true, hi: null, log: [], pendingDelete: null, mnew: null };
+var S = { screen: "fleet", sel: null, session: null, live: true, hi: null, log: [], pendingDelete: null, mnew: null, focus: null, cnew: null, snew: null };
 
 /* what you typed in the chat box, per session, so a redraw that swaps the
  * composer back in (opening the event log, switching sessions, changing the
@@ -48,12 +49,6 @@ function chip(text, cls) {
 /* One icon per view, drawn from the sprite in index.html. */
 function icon(name) {
   return '<svg class="ic" aria-hidden="true" focusable="false"><use href="#i-' + esc(name) + '"></use></svg>';
-}
-
-/* Diff states are not status.State values, so they get their own mapping. */
-function diffChip(st) {
-  var map = { in_sync: "ok", live_drift: "drift", behind: "blocked", no_baseline: "skipped", not_inspected: "unreachable" };
-  return '<span class="st ' + (map[st] || "skipped") + '">' + esc(st) + "</span>";
 }
 
 function originOf(name) {
@@ -193,25 +188,212 @@ function fleetRow(r) {
   return h.join("");
 }
 
-/* The fleet counts, in one line: how many machines, and how many in each
- * state that is not "ok". */
-function fleetCounts() {
+/* The report envelope carries a summary and a next step. Both are computed
+ * from the fleet as it stands, so neither can drift away from what the screen
+ * shows, and neither is a CLI string the user has to translate. */
+function fleetSummary() {
   var rs = rows();
-  var c = {};
-  rs.forEach(function (r) { if (r.state !== "ok") c[r.state] = (c[r.state] || 0) + 1; });
-  var parts = ["<b>" + rs.length + "</b> machines"];
-  Object.keys(SEV).forEach(function (k) {
-    if (c[k]) parts.push("<b>" + c[k] + "</b> " + esc(k));
+  var origins = {};
+  rs.forEach(function (r) { origins[r.origin] = true; });
+  var nOrigins = Object.keys(origins).length;
+  var bad = 0;
+  var unknown = 0;
+  rs.forEach(function (r) {
+    if (r.state === "unreachable") unknown++;
+    else if (r.state !== "ok") bad++;
   });
-  return '<span class="summary">' + parts.join(" | ") + "</span>";
+  var parts = [rs.length + (rs.length === 1 ? " machine" : " machines") +
+    " on " + nOrigins + (nOrigins === 1 ? " origin" : " origins") + "."];
+  if (bad) parts.push(bad + (bad === 1 ? " is" : " are") + " not in the state the config asks for.");
+  if (unknown) parts.push(unknown + " could not be checked: the origin did not answer.");
+  if (!bad && !unknown) parts.push("All of them match the config.");
+  if (M.orphans.length) {
+    parts.push(M.orphans.length + (M.orphans.length === 1 ? " is" : " are") +
+      " reported by an origin but not declared.");
+  }
+  return parts.join(" ");
+}
+
+/* A button that opens a machine. */
+function machineBtn(name, label) {
+  return '<button type="button" class="pbtn" data-act="machine" data-name="' + esc(name) + '">' + esc(label) + "</button>";
+}
+
+/* A button that goes to another screen and points at the thing there. */
+function gotoBtn(screen, focus, label) {
+  return '<button type="button" class="pbtn" data-act="goto" data-screen="' + esc(screen) +
+    '" data-focus="' + esc(focus) + '">' + esc(label) + "</button>";
+}
+
+/* The next step is the worst thing in the fleet, said in the user's words,
+ * with the control that moves it along. A machine that is not there is fixed
+ * from the machines screen; a machine that is wrong is opened; an origin that
+ * did not answer is a config problem. */
+function fleetNext() {
+  var rs = rows();
+  for (var i = 0; i < rs.length; i++) {
+    var r = rs[i];
+    if (r.state === "missing") {
+      return {
+        text: r.name + " is declared, but the remote does not exist.",
+        action: gotoBtn("machines", "machine-" + r.name, "open machines")
+      };
+    }
+    if (r.state === "blocked") {
+      return { text: r.name + " is blocked: " + why(r) + ".", action: machineBtn(r.name, "open " + r.name) };
+    }
+    if (r.state === "fail") {
+      return { text: r.name + " failed: " + why(r) + ".", action: machineBtn(r.name, "open " + r.name) };
+    }
+    if (r.state === "unreachable") {
+      return {
+        text: r.name + " could not be checked: the " + r.origin + " origin did not answer.",
+        action: gotoBtn("config", "origin-" + r.origin, "open config")
+      };
+    }
+    if (r.state === "drift") {
+      return { text: r.name + " changed since the last apply: " + why(r) + ".", action: machineBtn(r.name, "open " + r.name) };
+    }
+    if (r.state === "skipped") {
+      return { text: r.name + " is in the config, but it was never applied.", action: machineBtn(r.name, "open " + r.name) };
+    }
+  }
+  if (M.orphans.length) {
+    return {
+      text: M.orphans.length + (M.orphans.length === 1 ? " machine is" : " machines are") +
+        " reported by an origin but not declared.",
+      action: gotoBtn("fleet", "orphans", "see the orphans")
+    };
+  }
+  return { text: "Nothing to do. Every machine matches the config.", action: "" };
+}
+
+/* The checks that failed, worked out from the fleet now rather than read off
+ * a fixed list, so the list cannot go stale after an edit. Each one says what
+ * is wrong and where to go about it. */
+function fleetIssues() {
+  var rs = rows();
+  var out = [];
+
+  /* The word for the state comes from the check, the words for the problem
+   * come from the fleet. */
+  function state(subject, fallback) {
+    var s = fallback;
+    M.checks.forEach(function (c) { if (c.subject === subject && c.state !== "ok") s = c.state; });
+    return s;
+  }
+
+  var short = rs.filter(function (r) { return r.missing_secrets.length; });
+  if (short.length) {
+    out.push({
+      state: state("secrets", "drift"),
+      summary: short.length + (short.length === 1 ? " secret value is" : " secret values are") + " not set.",
+      detail: short.map(function (r) {
+        return r.name + ": " + r.missing_secrets.join(", ") + " is not set";
+      }).join("; "),
+      action: machineBtn(short[0].name, "open " + short[0].name)
+    });
+  }
+
+  var failed = rs.filter(function (r) { return r.state === "fail"; });
+  if (failed.length) {
+    out.push({
+      state: state("probes", "fail"),
+      summary: failed.length + (failed.length === 1 ? " probe failed" : " probes failed") + ".",
+      detail: failed.map(function (r) {
+        return r.name + ": " + (r.probes.length ? r.probes[0].summary : "a probe failed");
+      }).join("; "),
+      action: machineBtn(failed[0].name, "open " + failed[0].name)
+    });
+  }
+
+  /* A link that is unknown is not a broken link, so it is not counted here. */
+  var LINK_WORDS = { missing: "is missing", not_linked: "is declared but not linked" };
+  var links = [];
+  rs.forEach(function (r) {
+    Object.keys(r.client_links).forEach(function (c) {
+      if (LINK_WORDS[r.client_links[c]]) links.push(r.name + ": " + c + " " + LINK_WORDS[r.client_links[c]]);
+    });
+  });
+  if (links.length) {
+    out.push({
+      state: state("clients", "drift"),
+      summary: links.length + (links.length === 1 ? " client link is" : " client links are") + " not linked.",
+      detail: links.join("; "),
+      action: machineBtn(links[0].split(":")[0], "open " + links[0].split(":")[0])
+    });
+  }
+
+  var dead = M.origins.filter(function (o) { return !o.reachable; });
+  if (dead.length) {
+    out.push({
+      state: state("origins", "fail"),
+      summary: dead.length + (dead.length === 1 ? " origin did" : " origins did") + " not answer.",
+      detail: dead.map(function (o) {
+        return o.name + ": " + (o.note || "did not answer on the last probe");
+      }).join("; "),
+      action: gotoBtn("config", "origin-" + dead[0].name, "open config")
+    });
+  }
+
+  if (M.orphans.length) {
+    out.push({
+      state: state("inventory", "drift"),
+      summary: M.orphans.length + (M.orphans.length === 1 ? " machine is" : " machines are") +
+        " reported by an origin but not declared.",
+      detail: M.orphans.map(function (o) { return o.origin + ": " + o.name; }).join("; "),
+      action: gotoBtn("fleet", "orphans", "see the orphans")
+    });
+  }
+
+  out.sort(function (a, b) { return SEV[a.state] - SEV[b.state]; });
+  return out;
 }
 
 function boardFleet() {
   var h = [];
-  h.push('<div class="shead"><h1 class="h1">fleet</h1>' + fleetCounts() + "</div>");
+  h.push('<div class="shead"><h1 class="h1">fleet</h1></div>');
+
+  var nx = fleetNext();
+  h.push('<div class="card report">');
+  h.push('<p class="rep-sum">' + esc(fleetSummary()) + "</p>");
+  h.push('<div class="next"><span class="next-k">next</span><span class="next-t">' + esc(nx.text) + "</span>" +
+    (nx.action ? nx.action : "") + "</div>");
+  h.push("</div>");
+
+  var issues = fleetIssues();
+  if (issues.length) {
+    h.push('<div class="card issues"><h2 class="h2">issues</h2><ul class="issuelist">');
+    issues.forEach(function (i) {
+      h.push('<li class="issue">' + stChip(i.state) + '<span class="issue-sum">' + esc(i.summary) + "</span>" +
+        '<span class="issue-detail">' + esc(i.detail) + "</span>" + (i.action || "") + "</li>");
+    });
+    h.push("</ul></div>");
+  }
+
   h.push('<div class="fleet-list">');
   rows().forEach(function (r) { h.push(fleetRow(r)); });
   h.push("</div>");
+
+  if (M.orphans.length) {
+    h.push('<div id="orphans">');
+    h.push("<h2 class='h2'>orphans (" + M.orphans.length + ")</h2>");
+    h.push('<div class="warnbox">An orphan is a machine an origin reports that stratum does not declare. stratum will not touch it. It is here so it is not a surprise later.</div>');
+    h.push('<table class="ptable"><thead><tr><th class="mono">machine</th><th class="mono">origin</th><th class="mono">state</th><th>what the origin says</th></tr></thead><tbody>');
+    M.orphans.forEach(function (o) {
+      h.push('<tr><td class="mono">' + esc(o.name) + "</td><td class='mono'>" + esc(o.origin) + "</td><td>" + stChip(o.state) + "</td><td class='note'>" + esc(o.note) + "</td></tr>");
+    });
+    h.push("</tbody></table></div>");
+  }
+
+  var dead = M.origins.filter(function (o) { return !o.reachable; });
+  if (dead.length) {
+    h.push('<div id="unknown">');
+    h.push("<h2 class='h2'>unknown</h2>");
+    h.push('<div class="infobox">The ' + dead.map(function (o) { return esc(o.name); }).join(", ") +
+      " origin did not answer, so what it holds is unknown. That is not the same as empty: an empty list would say \"the origin has nothing\", an unknown list says \"stratum could not look\". status.State has no value for this today, so the surface would have to render a machine on an unreachable origin as \"missing\", which is the wrong answer. See the contract panel.</div>");
+    h.push("</div>");
+  }
   return h.join("");
 }
 
@@ -224,9 +406,9 @@ function detailInner(r) {
   h.push("<dt>origin</dt><dd>" + esc(r.origin) + "</dd>");
   h.push("<dt>runtime</dt><dd>" + esc(r.runtime) + "</dd>");
   h.push("<dt>components</dt><dd>" + r.components.length + "</dd>");
-  h.push("<dt>clients</dt><dd>" + (r.clients.length ? r.clients.join(", ") : "none") + "</dd>");
-  h.push("<dt>default agent</dt><dd>" + (r.default_agent || "none") + "</dd>");
-  h.push("<dt>secrets</dt><dd>" + (r.secret_env.length ? r.secret_env.join(", ") : "none") + "</dd>");
+  h.push("<dt>clients</dt><dd>" + (r.clients.length ? esc(r.clients.join(", ")) : "none") + "</dd>");
+  h.push("<dt>default agent</dt><dd>" + esc(r.default_agent || "none") + "</dd>");
+  h.push("<dt>secrets</dt><dd>" + (r.secret_env.length ? esc(r.secret_env.join(", ")) : "none") + "</dd>");
   h.push("<dt>last seen</dt><dd>" + esc(r.last_seen || "never") + "</dd>");
   h.push("<dt>source</dt><dd>" + (S.live ? "live probe" : "cached snapshot") + "</dd>");
   h.push("</dl>");
@@ -263,8 +445,8 @@ function detailInner(r) {
     h.push("</ul>");
   }
 
-  h.push('<h4 class="sec">drift</h4><div class="note">' + (r.drift.length ? r.drift.join(", ") : "none") + "</div>");
-  h.push('<h4 class="sec">unapplied</h4><div class="note">' + (r.unapplied.length ? r.unapplied.join(", ") : "none") + "</div>");
+  h.push('<h4 class="sec">drift</h4><div class="note">' + (r.drift.length ? esc(r.drift.join(", ")) : "none") + "</div>");
+  h.push('<h4 class="sec">unapplied</h4><div class="note">' + (r.unapplied.length ? esc(r.unapplied.join(", ")) : "none") + "</div>");
 
   if (r.notes.length) {
     h.push('<h4 class="sec">notes</h4><ul class="dlist">');
@@ -274,60 +456,47 @@ function detailInner(r) {
   return h.join("");
 }
 
-function detailBlock(r) {
-  return '<div class="detail-block">' + detailInner(r) + "</div>";
+/* ---------- config: the axes, and the ones you can edit ---------- */
+
+var COMPONENT_KINDS = ["install", "agent", "sync", "configure", "package"];
+
+/* Where a component is used: by a machine, or named by a stack. */
+function componentUsers(name) {
+  var users = [];
+  M.machines.forEach(function (m) {
+    if (m.components.indexOf(name) >= 0) users.push(m.name);
+  });
+  M.stacks.forEach(function (s) {
+    if (s.components.indexOf(name) >= 0) users.push("stack " + s.name);
+  });
+  return users;
 }
 
-/* ---------- the other screens ---------- */
-
-function inventoryBody() {
-  var rs = rows();
+function kindOptions(kind) {
   var h = [];
-  h.push('<h1 class="h1">inventory</h1>');
-  h.push('<p class="sub">What stratum declares, against what the origins report.</p>');
-  h.push("<h2 class='h2'>declared (" + rs.length + ")</h2>");
-  h.push('<table class="ptable"><thead><tr><th class="mono">machine</th><th class="mono">origin</th><th class="mono">state</th><th>where it comes from</th></tr></thead><tbody>');
-  rs.forEach(function (r) {
-    h.push('<tr><td class="mono">' + esc(r.name) + "</td><td class='mono'>" + esc(r.origin) + "</td><td>" + stChip(r.state) + "</td><td class='note'>config/config.toml</td></tr>");
+  COMPONENT_KINDS.forEach(function (k) {
+    h.push('<option value="' + k + '"' + (k === kind ? " selected" : "") + ">" + k + "</option>");
   });
-  h.push("</tbody></table>");
-  h.push("<h2 class='h2'>orphans (" + M.orphans.length + ")</h2>");
-  h.push('<div class="warnbox">An orphan is a machine an origin reports that stratum does not declare. stratum will not touch it. It shows up here so it is not a surprise later.</div>');
-  h.push('<table class="ptable"><thead><tr><th class="mono">machine</th><th class="mono">origin</th><th class="mono">state</th><th>what the origin says</th></tr></thead><tbody>');
-  M.orphans.forEach(function (o) {
-    h.push('<tr><td class="mono">' + esc(o.name) + "</td><td class='mono'>" + esc(o.origin) + "</td><td>" + stChip(o.state) + "</td><td class='note'>" + esc(o.note) + "</td></tr>");
-  });
-  h.push("</tbody></table>");
-  h.push("<h2 class='h2'>unknown</h2>");
-  h.push('<div class="infobox">The personal origin did not answer, so its inventory is unknown. That is not the same as empty: an empty list would say "the origin has nothing", an unknown list says "stratum could not look". status.State has no value for this today, so the surface would have to render a machine on an unreachable origin as "missing", which is the wrong answer. See the contract panel.</div>');
   return h.join("");
 }
 
-function doctorBody() {
-  var h = [];
-  h.push('<h1 class="h1">doctor</h1>');
-  h.push('<p class="sub">Checks about the config, not about a machine.</p>');
-  h.push('<table class="ptable"><thead><tr><th class="mono">check</th><th class="mono">state</th><th>summary</th><th>details</th></tr></thead><tbody>');
-  M.checks.forEach(function (c) {
-    h.push('<tr><td class="mono">' + esc(c.subject) + "</td><td>" + stChip(c.state) + "</td><td>" + esc(c.summary) + "</td><td class='note'>");
-    c.details.forEach(function (d) { h.push(esc(d) + "<br>"); });
-    h.push("</td></tr>");
-  });
-  h.push("</tbody></table>");
-  return h.join("");
+/* A chip with a remove button in it. */
+function chipX(label, attrs, title) {
+  return '<span class="chip">' + esc(label) +
+    '<button type="button" class="x" ' + attrs + ' title="' + esc(title) + '">' + icon("x") + "</button></span>";
 }
 
 function configBody() {
   var rs = rows();
   var h = [];
   h.push('<h1 class="h1">config</h1>');
-  h.push('<p class="sub">The four config axes: origins, components, clients, stacks.</p>');
-  h.push('<div class="gapbox">config show is a text dump today. A surface needs it as data.</div>');
+  h.push('<p class="sub">Origins, components, clients and stacks. Components and stacks are editable here.</p>');
+  h.push('<div class="infobox">Edits on this screen change the local mock state only. Nothing is written back to a config file.</div>');
 
   h.push("<h2 class='h2'>origins</h2>");
   h.push('<table class="ptable"><thead><tr><th class="mono">origin</th><th class="mono">type</th><th class="mono">lifecycle</th><th>capabilities</th><th>reachable</th></tr></thead><tbody>');
   M.origins.forEach(function (o) {
-    h.push('<tr><td class="mono">' + esc(o.name) + "</td><td class='mono'>" + esc(o.type) + "</td><td>" +
+    h.push('<tr id="origin-' + esc(o.name) + '"><td class="mono">' + esc(o.name) + "</td><td class='mono'>" + esc(o.type) + "</td><td>" +
       chip(o.lifecycle, o.lifecycle === "owned" ? "owned" : "adopted") + "</td><td class='note'>" +
       o.capabilities.map(function (c) { return esc(c); }).join(", ") + "</td><td>" +
       (o.reachable ? chip("yes", "owned") : stChip("unreachable")) + "</td></tr>");
@@ -335,57 +504,114 @@ function configBody() {
   h.push("</tbody></table>");
 
   h.push("<h2 class='h2'>components</h2>");
-  h.push('<table class="ptable"><thead><tr><th class="mono">component</th><th class="mono">kind</th><th>machines</th></tr></thead><tbody>');
+  h.push('<table class="ptable"><thead><tr><th class="mono">component</th><th class="mono">kind</th><th>used by</th><th class="mono">remove</th></tr></thead><tbody>');
   M.componentAxis.forEach(function (c) {
-    var users = rs.filter(function (r) { return r.components.indexOf(c.name) >= 0; });
-    h.push('<tr><td class="mono">' + esc(c.name) + "</td><td class='mono'>" + esc(c.kind) + "</td><td class='note'>" +
-      (users.length ? users.map(function (r) { return esc(r.short); }).join(", ") : "unused") + "</td></tr>");
+    var users = componentUsers(c.name);
+    h.push('<tr id="component-' + esc(c.name) + '"><td class="mono">' + esc(c.name) + "</td><td>");
+    h.push('<select class="sel" data-change="component-kind" data-component="' + esc(c.name) +
+      '" aria-label="kind of ' + esc(c.name) + '">' + kindOptions(c.kind) + "</select>");
+    h.push("</td><td class='note'>" + (users.length ? users.map(function (u) { return esc(u); }).join(", ") : "unused") + "</td><td>");
+    if (users.length) {
+      h.push('<button type="button" class="pbtn" disabled title="in use by ' + esc(users.join(", ")) + '">remove</button>');
+    } else {
+      h.push('<button type="button" class="pbtn danger" data-act="component-remove" data-component="' + esc(c.name) + '">remove</button>');
+    }
+    h.push("</td></tr>");
   });
   h.push("</tbody></table>");
+  h.push('<form class="mnew" data-form="add-component">');
+  h.push('<input name="name" aria-label="component name" placeholder="component name" value="' + esc((S.cnew && S.cnew.name) || "") + '">');
+  h.push('<select name="kind" aria-label="kind of the component">' + kindOptions((S.cnew && S.cnew.kind) || "install") + "</select>");
+  h.push('<button type="submit" class="pbtn">add component</button>');
+  h.push("</form>");
 
   h.push("<h2 class='h2'>clients</h2>");
   h.push('<table class="ptable"><thead><tr><th class="mono">client</th><th>declared by</th><th>link state</th></tr></thead><tbody>');
   M.clientAxis.forEach(function (c) {
     var decl = rs.filter(function (r) { return r.clients.indexOf(c) >= 0; });
-    var links = decl.map(function (r) { return esc(r.short) + ": " + esc(r.client_links[c] || "unknown"); }).join(", ");
+    var links = decl.map(function (r) { return esc(r.name) + ": " + esc(r.client_links[c] || "unknown"); }).join(", ");
     h.push('<tr><td class="mono">' + esc(c) + "</td><td class='note'>" +
-      (decl.length ? decl.map(function (r) { return esc(r.short); }).join(", ") : "unused") + "</td><td class='note'>" +
+      (decl.length ? decl.map(function (r) { return esc(r.name); }).join(", ") : "unused") + "</td><td class='note'>" +
       (links || "-") + "</td></tr>");
   });
   h.push("</tbody></table>");
 
   h.push("<h2 class='h2'>stacks</h2>");
-  h.push('<div class="note">The fourth axis is data only. A stack names its members explicitly, so deleting a machine does not silently renumber the fleet.</div>');
-  h.push('<table class="ptable"><thead><tr><th class="mono">stack</th><th class="mono">version</th><th class="mono">enabled</th><th>members</th></tr></thead><tbody>');
-  M.stacks.forEach(function (s) {
-    h.push('<tr><td class="mono">' + esc(s.name) + "</td><td class='mono'>" + esc(s.version) + "</td><td>" +
-      (s.enabled ? chip("yes", "owned") : chip("no")) + "</td><td class='note'>" +
-      s.members.map(function (m) { return esc(m); }).join(", ") + "</td></tr>");
+  h.push('<div class="note">A stack names its members. Turning a stack on creates the machines it names. Turning it off removes the ones it created.</div>');
+  M.stacks.forEach(function (s) { h.push(stackCard(s)); });
+  h.push('<form class="mnew" data-form="add-stack">');
+  h.push('<input name="name" aria-label="stack name" placeholder="stack name" value="' + esc((S.snew && S.snew.name) || "") + '">');
+  h.push('<input name="version" aria-label="version of the stack" placeholder="version" value="' + esc((S.snew && S.snew.version) || "") + '">');
+  h.push('<select name="origin" aria-label="origin of the stack">');
+  M.origins.forEach(function (o) {
+    h.push('<option value="' + esc(o.name) + '"' + ((S.snew && S.snew.origin) === o.name ? " selected" : "") + ">" + esc(o.name) + "</option>");
   });
-  h.push("</tbody></table>");
+  h.push("</select>");
+  h.push('<button type="submit" class="pbtn">add stack</button>');
+  h.push("</form>");
   return h.join("");
 }
 
-function diffBody() {
-  var rs = rows();
+function stackCard(s) {
   var h = [];
-  h.push('<h1 class="h1">diff</h1>');
-  h.push('<div class="warnbox">diff does not exist yet. This screen is here so the scope boundary is visible: issue 132 settles the states and the records and says the rendering is out of scope for v1. The states below are the ones the issue names.</div>');
-  h.push('<table class="ptable"><thead><tr><th class="mono">machine</th><th class="mono">diff state</th><th>what it means</th></tr></thead><tbody>');
-  rs.forEach(function (r) {
-    var st = M.diffStates[r.name] || "not_inspected";
-    var mean = "";
-    M.diffStateGlossary.forEach(function (g) { if (g[0] === st) mean = g[1]; });
-    h.push('<tr><td class="mono">' + esc(r.name) + "</td><td>" + diffChip(st) + "</td><td class='note'>" + esc(mean) + "</td></tr>");
+  var agents = M.componentAxis.filter(function (c) { return c.kind === "agent"; });
+  h.push('<div class="card stack" id="stack-' + esc(s.name) + '">');
+  h.push('<div class="stack-head"><span class="mono stack-name">' + esc(s.name) + "</span>");
+  h.push('<span class="note">version ' + esc(s.version) + " on " + esc(s.origin) + "</span>");
+  h.push(s.enabled ? chip("on", "owned") : chip("off"));
+  h.push('<span class="stack-acts">');
+  h.push('<button type="button" class="pbtn" data-act="stack-toggle" data-stack="' + esc(s.name) + '">' + (s.enabled ? "turn off" : "turn on") + "</button>");
+  if (s.enabled) {
+    h.push('<button type="button" class="pbtn danger" disabled title="turn it off first">remove</button>');
+  } else {
+    h.push('<button type="button" class="pbtn danger" data-act="stack-remove" data-stack="' + esc(s.name) + '">remove</button>');
+  }
+  h.push("</span></div>");
+
+  h.push('<div class="stack-row"><span class="stack-label">components</span><div class="chips">');
+  s.components.forEach(function (c) {
+    h.push(chipX(c, 'data-act="stack-component-remove" data-stack="' + esc(s.name) + '" data-component="' + esc(c) + '"', "remove " + c));
   });
-  h.push("</tbody></table>");
-  h.push("<h2 class='h2'>the states, and what decides them</h2>");
-  h.push('<table class="ptable"><thead><tr><th class="mono">state</th><th>meaning</th></tr></thead><tbody>');
-  M.diffStateGlossary.forEach(function (g) {
-    h.push("<tr><td class='mono'>" + diffChip(g[0]) + "</td><td class='note'>" + esc(g[1]) + "</td></tr>");
+  var spare = M.componentAxis.filter(function (c) { return s.components.indexOf(c.name) < 0; });
+  h.push('<select class="sel" data-change="stack-add-component" data-stack="' + esc(s.name) +
+    '" aria-label="add a component to ' + esc(s.name) + '"><option value="">add a component</option>');
+  spare.forEach(function (c) { h.push('<option value="' + esc(c.name) + '">' + esc(c.name) + "</option>"); });
+  h.push("</select></div></div>");
+
+  h.push('<div class="stack-row"><span class="stack-label">clients</span><div class="chips">');
+  s.clients.forEach(function (c) {
+    h.push(chipX(c, 'data-act="stack-client-remove" data-stack="' + esc(s.name) + '" data-client="' + esc(c) + '"', "remove " + c));
   });
-  h.push("</tbody></table>");
-  h.push('<div class="infobox">work3 reads as not_inspected, but its remote is gone: a different fact. The diff feature settles no state for that yet, so the screen shows the gap.</div>');
+  var spareClients = M.clientAxis.filter(function (c) { return s.clients.indexOf(c) < 0; });
+  h.push('<select class="sel" data-change="stack-add-client" data-stack="' + esc(s.name) +
+    '" aria-label="add a client to ' + esc(s.name) + '"><option value="">add a client</option>');
+  spareClients.forEach(function (c) { h.push('<option value="' + esc(c) + '">' + esc(c) + "</option>"); });
+  h.push("</select></div></div>");
+
+  h.push('<div class="stack-row"><span class="stack-label">default agent</span><div class="chips">');
+  h.push('<select class="sel" data-change="stack-agent" data-stack="' + esc(s.name) +
+    '" aria-label="default agent of ' + esc(s.name) + '"><option value="">none</option>');
+  agents.forEach(function (c) {
+    var inStack = s.components.indexOf(c.name) >= 0;
+    h.push('<option value="' + esc(c.name) + '"' + (s.default_agent === c.name ? " selected" : "") +
+      (inStack ? "" : " disabled") + ">" + esc(c.name) + "</option>");
+  });
+  h.push("</select></div></div>");
+
+  h.push('<div class="stack-row"><span class="stack-label">members</span><div class="chips">');
+  s.members.forEach(function (m) {
+    h.push(chipX(m, 'data-act="stack-member-remove" data-stack="' + esc(s.name) + '" data-member="' + esc(m) + '"', "remove " + m));
+  });
+  h.push("</div>");
+  h.push('<form class="mnew" data-form="add-stack-member" data-stack="' + esc(s.name) + '">');
+  h.push('<input name="member" list="names-' + esc(s.name) + '" aria-label="machine to add to ' + esc(s.name) + '" placeholder="machine name">');
+  h.push('<datalist id="names-' + esc(s.name) + '">');
+  M.machines.forEach(function (m) { h.push('<option value="' + esc(m.name) + '">'); });
+  h.push("</datalist>");
+  h.push('<button type="submit" class="pbtn">add member</button>');
+  h.push("</form></div>");
+
+  h.push("</div>");
   return h.join("");
 }
 
@@ -467,7 +693,7 @@ function machinesBody() {
 
   h.push('<table class="ptable"><thead><tr><th class="mono">machine</th><th class="mono">origin</th><th>power</th><th class="mono">probe state</th><th class="mono">last seen</th><th></th></tr></thead><tbody>');
   rs.forEach(function (r) {
-    h.push('<tr><td class="mono"><button type="button" class="mname" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button></td>");
+    h.push('<tr id="machine-' + esc(r.name) + '"><td class="mono"><button type="button" class="mname" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button></td>");
     h.push('<td class="mono">' + esc(r.origin) + "</td>");
     h.push("<td>" + powerChip(r.power) + "</td>");
     h.push("<td>" + stChip(r.state) + "</td>");
@@ -536,6 +762,58 @@ function deleteMachine(name) {
   render();
 }
 
+/* A machine record as the fleet holds it. The create form and a stack that
+ * turns on both make one, so they share the same shape. */
+function newMachine(name, origin, runtime, opts) {
+  var o = opts || {};
+  var org = originOf(origin);
+  var reachable = org && org.reachable;
+  var components = o.components || [];
+  var clients = o.clients || [];
+  var states = {};
+  var links = {};
+  components.forEach(function (c) { states[c] = "skipped"; });
+  clients.forEach(function (c) { links[c] = "not_linked"; });
+  var m = {
+    name: name,
+    short: name.slice(0, 4),
+    power: reachable ? "on" : "unknown",
+    origin: origin,
+    runtime: runtime || "podman",
+    components: components.slice(),
+    clients: clients.slice(),
+    client_links: links,
+    default_agent: o.default_agent || null,
+    secret_env: [],
+    last_seen: null,
+    component_states: states,
+    drift: [],
+    unapplied: components.slice(),
+    missing_secrets: [],
+    live: {
+      state: reachable ? "skipped" : "unreachable",
+      probes: [],
+      notes: [o.note || (reachable ? "created just now; declared, never applied" : "created just now; the origin did not answer")]
+    },
+    cached: {
+      state: reachable ? "skipped" : "unreachable",
+      probes: [],
+      notes: ["never seen"]
+    }
+  };
+  /* only a stack says this. a machine made by hand has no such owner. */
+  if (o.from_stack) m.from_stack = o.from_stack;
+  return m;
+}
+
+/* Take a machine out of the fleet without touching the stacks that name it.
+ * Turning a stack off has to keep the declaration. */
+function dropMachine(name) {
+  M.machines = M.machines.filter(function (m) { return m.name !== name; });
+  if (S.sel === name) S.sel = null;
+  if (S.pendingDelete === name) S.pendingDelete = null;
+}
+
 function createMachine(form) {
   var fd = new FormData(form);
   var name = String(fd.get("name") || "").trim();
@@ -554,38 +832,269 @@ function createMachine(form) {
     render();
     return;
   }
-  var o = originOf(origin);
-  var reachable = o && o.reachable;
-  M.machines.push({
-    name: name,
-    short: name.slice(0, 4),
-    power: reachable ? "on" : "unknown",
-    origin: origin,
-    runtime: runtime,
-    components: [],
-    clients: [],
-    client_links: {},
-    default_agent: null,
-    secret_env: [],
-    last_seen: null,
-    component_states: {},
-    drift: [],
-    unapplied: [],
-    missing_secrets: [],
-    live: {
-      state: reachable ? "skipped" : "unreachable",
-      probes: [],
-      notes: [reachable ? "created just now; declared, never applied" : "created just now; the origin did not answer"]
-    },
-    cached: {
-      state: reachable ? "skipped" : "unreachable",
-      probes: [],
-      notes: ["never seen"]
-    }
-  });
+  M.machines.push(newMachine(name, origin, runtime));
   S.mnew = null;
   S.pendingDelete = null;
   log("create", name + " on " + origin + " (" + runtime + ")");
+  render();
+}
+
+/* ---------- config: the component catalog and the stacks ---------- */
+
+function stackByName(name) {
+  var found = null;
+  M.stacks.forEach(function (s) { if (s.name === name) found = s; });
+  return found;
+}
+
+/* A stack names machines. Turning it on makes the ones that are not there
+ * yet; turning it off removes the ones it made. A machine that was already
+ * there is claimed by the stack, not owned by it, so it stays. */
+function stackToggle(s) {
+  if (s.enabled) {
+    s.enabled = false;
+    M.machines.slice().forEach(function (m) {
+      if (m.from_stack !== s.name) return;
+      /* Another stack that is still on also names this machine, so the
+       * machine moves to that stack instead of going away. */
+      var owner = stackClaiming(m.name, s.name);
+      if (!owner) {
+        dropMachine(m.name);
+        return;
+      }
+      stackRehome(m, owner);
+    });
+    log("stack", s.name + " turned off");
+  } else {
+    s.enabled = true;
+    s.members.forEach(function (name) {
+      if (machineByName(name)) return;
+      M.machines.push(newMachine(name, s.origin, "podman", {
+        components: s.components,
+        clients: s.clients,
+        default_agent: s.default_agent,
+        from_stack: s.name,
+        note: "declared by stack " + s.name + "; never applied"
+      }));
+    });
+    log("stack", s.name + " turned on");
+  }
+}
+
+/* The stack, other than the one named, that is on and names this machine. */
+function stackClaiming(machine, except) {
+  var owner = null;
+  M.stacks.forEach(function (s) {
+    if (owner) return;
+    if (!s.enabled || s.name === except) return;
+    if (s.members.indexOf(machine) >= 0) owner = s;
+  });
+  return owner;
+}
+
+/* Hand a machine to the stack that now names it. What that stack asks for
+ * becomes what the machine is declared to have, and none of it is applied. */
+function stackRehome(m, s) {
+  m.from_stack = s.name;
+  m.origin = s.origin;
+  m.components = s.components.slice();
+  m.clients = s.clients.slice();
+  m.client_links = declaredLinks(m.client_links || {}, s.clients);
+  m.default_agent = s.default_agent;
+  m.component_states = {};
+  m.unapplied = [];
+  s.components.forEach(function (c) {
+    m.component_states[c] = "skipped";
+    m.unapplied.push(c);
+  });
+  restateStack(m, s);
+}
+
+/* The links of the clients the new stack declares. A client the machine
+ * already had keeps its link; a new one is declared but not linked. The
+ * clients the old stack declared are no longer part of the declaration. */
+function declaredLinks(old, clients) {
+  var links = {};
+  clients.forEach(function (c) { links[c] = old[c] || "not_linked"; });
+  return links;
+}
+
+/* The live note names the stack that declares the machine, so it has to name
+ * the new one. */
+function restateStack(m, s) {
+  var decl = "declared by stack " + s.name;
+  var notes = (m.live && m.live.notes) || [];
+  var named = notes.some(function (n) { return n.indexOf("declared by stack") >= 0; });
+  if (named) {
+    m.live.notes = notes.map(function (n) {
+      return n.replace(/declared by stack [^;]*/, decl);
+    });
+  } else {
+    m.live.notes = notes.concat([decl + "; never applied"]);
+  }
+}
+
+/* A component added to a stack that is already on reaches the machines the
+ * stack made, as something declared and not applied. */
+function stackAddComponent(s, c) {
+  if (s.components.indexOf(c) < 0) s.components.push(c);
+  if (!s.enabled) return;
+  M.machines.forEach(function (m) {
+    if (m.from_stack !== s.name) return;
+    if (m.components.indexOf(c) < 0) {
+      m.components.push(c);
+      m.component_states[c] = "skipped";
+      if (m.unapplied.indexOf(c) < 0) m.unapplied.push(c);
+    }
+  });
+}
+
+function stackRemoveComponent(s, c) {
+  s.components = s.components.filter(function (x) { return x !== c; });
+  if (s.default_agent === c) s.default_agent = null;
+  M.machines.forEach(function (m) {
+    if (m.from_stack !== s.name) return;
+    m.components = m.components.filter(function (x) { return x !== c; });
+    delete m.component_states[c];
+    m.unapplied = m.unapplied.filter(function (x) { return x !== c; });
+    if (m.default_agent === c) m.default_agent = null;
+  });
+}
+
+function stackAddClient(s, c) {
+  if (s.clients.indexOf(c) < 0) s.clients.push(c);
+  M.machines.forEach(function (m) {
+    if (m.from_stack !== s.name) return;
+    if (m.clients.indexOf(c) < 0) m.clients.push(c);
+    if (!m.client_links[c]) m.client_links[c] = "not_linked";
+  });
+}
+
+function stackRemoveClient(s, c) {
+  s.clients = s.clients.filter(function (x) { return x !== c; });
+  M.machines.forEach(function (m) {
+    if (m.from_stack !== s.name) return;
+    m.clients = m.clients.filter(function (x) { return x !== c; });
+    delete m.client_links[c];
+  });
+}
+
+/* The stack's default agent reaches the machines the stack made, the same
+ * way its components and clients do. */
+function stackSetAgent(s, agent) {
+  s.default_agent = agent || null;
+  M.machines.forEach(function (m) {
+    if (m.from_stack !== s.name) return;
+    m.default_agent = s.default_agent;
+  });
+}
+
+/* Naming a machine in a stack that is on makes it, the same way the stack
+ * makes the members it already named. */
+function stackAddMember(s, name) {
+  if (s.members.indexOf(name) < 0) s.members.push(name);
+  if (s.enabled && !machineByName(name)) {
+    M.machines.push(newMachine(name, s.origin, "podman", {
+      components: s.components,
+      clients: s.clients,
+      default_agent: s.default_agent,
+      from_stack: s.name,
+      note: "declared by stack " + s.name + "; never applied"
+    }));
+  }
+}
+
+/* Dropping a member drops the machine too, if the stack is the one that
+ * made it and no other stack that is on still names it. A machine that was
+ * there before is only un-declared. */
+function stackRemoveMember(s, name) {
+  s.members = s.members.filter(function (x) { return x !== name; });
+  var m = machineByName(name);
+  if (!m || m.from_stack !== s.name) return;
+  var owner = stackClaiming(name, s.name);
+  if (owner) stackRehome(m, owner);
+  else dropMachine(name);
+}
+
+/* A component that is in the catalog and in use cannot be taken out. The
+ * button is disabled when it is in use, and the guard is repeated here so
+ * the rule holds however the click arrives. */
+function removeComponent(name) {
+  var users = componentUsers(name);
+  if (users.length) {
+    log("config", name + " kept: it is used by " + users.join(", "));
+    return;
+  }
+  M.componentAxis = M.componentAxis.filter(function (c) { return c.name !== name; });
+  M.stacks.forEach(function (s) { stackRemoveComponent(s, name); });
+  log("config", name + " removed from the catalog");
+}
+
+/* A stack that is on holds machines, so it cannot be taken away until it is
+ * turned off. The button is disabled while it is on; the guard is repeated
+ * here too. */
+function removeStack(s) {
+  if (s.enabled) {
+    log("stack", s.name + " kept: turn it off first");
+    return;
+  }
+  M.stacks = M.stacks.filter(function (x) { return x.name !== s.name; });
+  log("stack", s.name + " removed");
+}
+
+function addComponent(form) {
+  var name = String(form.elements.name.value || "").trim();
+  var kind = String(form.elements.kind.value || "install");
+  if (!name) {
+    log("config", "refused: the component has no name");
+    render();
+    return;
+  }
+  if (M.componentAxis.some(function (c) { return c.name === name; })) {
+    log("config", name + " kept: it is already in the catalog");
+    render();
+    return;
+  }
+  M.componentAxis.push({ name: name, kind: kind });
+  S.cnew = null;
+  log("config", name + " added as a " + kind + " component");
+  render();
+}
+
+function addStack(form) {
+  var name = String(form.elements.name.value || "").trim();
+  var version = String(form.elements.version.value || "").trim();
+  var origin = String(form.elements.origin.value || "");
+  if (!name) {
+    log("config", "refused: the stack has no name");
+    render();
+    return;
+  }
+  if (stackByName(name)) {
+    log("config", name + " kept: a stack with that name already exists");
+    render();
+    return;
+  }
+  M.stacks.push({
+    name: name, version: version || "0.0.0", enabled: false, origin: origin,
+    components: [], clients: [], default_agent: null, members: []
+  });
+  S.snew = null;
+  log("config", "stack " + name + " added");
+  render();
+}
+
+function addStackMember(form) {
+  var s = stackByName(form.getAttribute("data-stack"));
+  if (!s) return;
+  var name = String(form.elements.member.value || "").trim();
+  if (!name) {
+    log("stack", s.name + " kept: the member has no name");
+    render();
+    return;
+  }
+  stackAddMember(s, name);
+  log("stack", s.name + " now names " + name);
   render();
 }
 
@@ -619,13 +1128,10 @@ function renderTopRight() {
 
 function renderMain() {
   var body;
-  if (S.screen === "fleet") body = boardFleet();
-  else if (S.screen === "inventory") body = inventoryBody();
-  else if (S.screen === "machines") body = machinesBody();
-  else if (S.screen === "doctor") body = doctorBody();
+  if (S.screen === "machines") body = machinesBody();
   else if (S.screen === "config") body = configBody();
   else if (S.screen === "live") body = LIVE.body();
-  else body = diffBody();
+  else body = boardFleet();
   var main = document.getElementById("main");
   /* The rebuild replaces the slab. The tick itself only repaints the parts
    * that move, so it never steals the focus or a click. The create form's
@@ -633,6 +1139,16 @@ function renderMain() {
    * re-render never shows a stale copy of what you typed. */
   main.innerHTML = '<div class="wrap">' + body + "</div>";
   if (S.screen === "live") LIVE.paint(true);
+  /* A jump names the thing it points at. The target is marked and brought
+   * into view once, so the eye lands on it and the mark does not linger. */
+  if (S.focus) {
+    var t = document.getElementById(S.focus);
+    if (t) {
+      t.classList.add("focus");
+      t.scrollIntoView({ block: "center" });
+    }
+    S.focus = null;
+  }
 }
 
 function renderDrawer() {
@@ -654,7 +1170,6 @@ function renderDrawer() {
 }
 
 function focusJson() {
-  if (S.screen === "doctor") return { verb: "doctor", checks: M.checks };
   if (S.screen === "live") {
     return {
       verb: "sessions",
@@ -693,23 +1208,13 @@ function focusJson() {
       })
     };
   }
-  if (S.screen === "inventory") {
-    return {
-      verb: "inventory",
-      machines: rows().map(machineRow),
-      orphans: M.orphans,
-      next: "run stratum status for the per-machine state"
-    };
-  }
-  if (S.screen === "diff") {
-    return {
-      verb: "diff",
-      machines: rows().map(function (r) { return { name: r.name, state: M.diffStates[r.name] || "not_inspected" }; })
-    };
-  }
   if (S.sel) return { verb: "status", machine: machineRow(rowByName(S.sel)) };
   return {
     verb: "status",
+    /* the same two sentences the fleet screen shows, so the envelope and
+     * the screen cannot tell the user different stories */
+    summary: fleetSummary(),
+    next: fleetNext().text,
     machines: rows().map(machineRow),
     orphans: M.orphans,
     checks: M.checks.map(function (c) { return { subject: c.subject, state: c.state, summary: c.summary }; })
@@ -804,9 +1309,17 @@ document.addEventListener("click", function (ev) {
     onMachine(el.getAttribute("data-name"));
     return;
   }
-  if (act === "screen") {
+  if (act === "goto") {
+    /* A jump names the thing it points at. The target is marked once, so
+     * the eye lands on it and the mark does not linger. */
+    S.screen = el.getAttribute("data-screen");
+    S.sel = null;
+    S.focus = el.getAttribute("data-focus");
+    log("go", S.screen + (S.focus ? " / " + S.focus : ""));
+  } else if (act === "screen") {
     S.screen = el.getAttribute("data-id");
     S.sel = null;
+    S.focus = null;
     log("screen", S.screen);
   } else if (act === "component") {
     S.hi = { machine: el.getAttribute("data-machine"), component: el.getAttribute("data-component") };
@@ -841,6 +1354,23 @@ document.addEventListener("click", function (ev) {
   } else if (act === "delete-cancel") {
     S.pendingDelete = null;
     log("delete", "cancelled");
+  } else if (act === "component-remove") {
+    removeComponent(el.getAttribute("data-component"));
+  } else if (act === "stack-toggle") {
+    var st = stackByName(el.getAttribute("data-stack"));
+    if (st) stackToggle(st);
+  } else if (act === "stack-remove") {
+    var sr = stackByName(el.getAttribute("data-stack"));
+    if (sr) removeStack(sr);
+  } else if (act === "stack-component-remove") {
+    var sc = stackByName(el.getAttribute("data-stack"));
+    if (sc) stackRemoveComponent(sc, el.getAttribute("data-component"));
+  } else if (act === "stack-client-remove") {
+    var scl = stackByName(el.getAttribute("data-stack"));
+    if (scl) stackRemoveClient(scl, el.getAttribute("data-client"));
+  } else if (act === "stack-member-remove") {
+    var sm = stackByName(el.getAttribute("data-stack"));
+    if (sm) stackRemoveMember(sm, el.getAttribute("data-member"));
   }
   render();
 });
@@ -849,21 +1379,103 @@ document.addEventListener("submit", function (ev) {
   var f = ev.target && ev.target.closest ? ev.target.closest("[data-form]") : null;
   if (!f) return;
   ev.preventDefault();
-  if (f.getAttribute("data-form") === "create-machine") createMachine(f);
+  var kind = f.getAttribute("data-form");
+  if (kind === "create-machine") createMachine(f);
+  else if (kind === "add-component") addComponent(f);
+  else if (kind === "add-stack") addStack(f);
+  else if (kind === "add-stack-member") addStackMember(f);
 });
 
-/* The create form's draft is captured as you type, not at render time:
- * a render-time read would lag one rebuild behind, and it would also
- * recapture the submitted values after a successful create cleared them. */
+/* A form's draft is captured as you type, not at render time: a render-time
+ * read would lag one rebuild behind, and it would also recapture the
+ * submitted values after a successful submit cleared them. */
+function syncDraft(f) {
+  var kind = f.getAttribute("data-form");
+  if (kind === "create-machine") {
+    S.mnew = {
+      name: f.elements.name.value,
+      origin: f.elements.origin.value,
+      runtime: f.elements.runtime.value
+    };
+  } else if (kind === "add-component") {
+    S.cnew = { name: f.elements.name.value, kind: f.elements.kind.value };
+  } else if (kind === "add-stack") {
+    S.snew = {
+      name: f.elements.name.value,
+      version: f.elements.version.value,
+      origin: f.elements.origin.value
+    };
+  }
+}
+
 document.addEventListener("input", function (ev) {
-  var f = ev.target && ev.target.closest ? ev.target.closest("[data-form='create-machine']") : null;
+  var f = ev.target && ev.target.closest ? ev.target.closest("[data-form]") : null;
   if (!f) return;
-  S.mnew = {
-    name: f.elements.name.value,
-    origin: f.elements.origin.value,
-    runtime: f.elements.runtime.value
-  };
+  syncDraft(f);
 });
+
+/* A dropdown that changes the config. The change event is the one that
+ * carries a select, so the draft is read from here too. */
+document.addEventListener("change", function (ev) {
+  var form = ev.target && ev.target.closest ? ev.target.closest("[data-form]") : null;
+  if (form) syncDraft(form);
+  var el = ev.target && ev.target.closest ? ev.target.closest("[data-change]") : null;
+  if (!el) return;
+  var what = el.getAttribute("data-change");
+  if (what === "component-kind") {
+    var name = el.getAttribute("data-component");
+    M.componentAxis.forEach(function (c) { if (c.name === name) c.kind = el.value; });
+    /* A stack can only name an agent as its default agent, so a component
+     * that stops being one leaves the stacks that used it with no agent. */
+    if (el.value !== "agent") {
+      M.stacks.forEach(function (s) {
+        if (s.default_agent === name) stackSetAgent(s, null);
+      });
+    }
+    log("config", name + " is now a " + el.value + " component");
+  } else if (what === "stack-add-component") {
+    var sa = stackByName(el.getAttribute("data-stack"));
+    if (sa && el.value) {
+      stackAddComponent(sa, el.value);
+      log("stack", sa.name + " now asks for " + el.value);
+    }
+  } else if (what === "stack-add-client") {
+    var sb = stackByName(el.getAttribute("data-stack"));
+    if (sb && el.value) {
+      stackAddClient(sb, el.value);
+      log("stack", sb.name + " now names the client " + el.value);
+    }
+  } else if (what === "stack-agent") {
+    var sg = stackByName(el.getAttribute("data-stack"));
+    if (sg) {
+      stackSetAgent(sg, el.value);
+      log("stack", sg.name + " default agent is " + (el.value || "none"));
+    }
+  } else {
+    return;
+  }
+  var back = focusSelector(el);
+  render();
+  /* The render replaces the whole surface, so the control that was just
+   * changed loses the keyboard focus. Put it back where it was. */
+  if (back) {
+    var again = document.querySelector(back);
+    if (again) again.focus();
+  }
+});
+
+/* A selector that finds the same control again after a render. */
+function focusSelector(el) {
+  if (!el) return null;
+  var attrs = ["data-change", "data-act", "data-component", "data-stack", "data-client",
+    "data-member", "data-name", "data-machine", "data-to", "data-id"];
+  var sel = attrs.filter(function (a) { return el.getAttribute(a) !== null; })
+    .map(function (a) {
+      var v = el.getAttribute(a).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      return "[" + a + '="' + v + '"]';
+    });
+  return sel.length ? sel.join("") : null;
+}
 
 document.addEventListener("keydown", function (ev) {
   /* a key typed into the agent's input is the agent's business */
