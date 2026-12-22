@@ -43,7 +43,20 @@ func uninstallSync(mc *ctx, c *config.Component) error {
 	}
 
 	for _, target := range targets {
-		if err := uninstallSyncTo(mc, c, target); err != nil {
+		paths, err := resolveSyncPaths(mc.d, c, target)
+		if err != nil {
+			if field, ok := cannotHost(err); ok && c.Targets == config.TargetAllAgents {
+				// The agent was never synced into, so it has nothing to
+				// remove either.
+				fmt.Printf("[ok] component %s skipped for %s: the agent has no %s\n", c.Name, target, field)
+				continue
+			}
+			if target == "" {
+				return err
+			}
+			return fmt.Errorf("target %s: %w", target, err)
+		}
+		if err := uninstallSyncTo(mc, c, target, paths); err != nil {
 			if target == "" {
 				return err
 			}
@@ -54,15 +67,8 @@ func uninstallSync(mc *ctx, c *config.Component) error {
 }
 
 // uninstallSyncTo removes one target's files for a copy-mode sync component.
-func uninstallSyncTo(mc *ctx, c *config.Component, target string) error {
-	dest, err := syncDestination(mc.d, c, target)
-	if err != nil {
-		return err
-	}
-	receipt := expandHome(c.Receipt)
-	backup := expandHome(c.Backup)
-
-	script := syncUninstallScript(dest, receipt, backup)
+func uninstallSyncTo(mc *ctx, c *config.Component, target string, paths syncPaths) error {
+	script := syncUninstallScript(paths.dest, paths.receipt, paths.backup)
 	if err := mc.exec(script, nil); err != nil {
 		return fmt.Errorf("uninstall sync %s: %w", c.Name, err)
 	}
@@ -80,12 +86,18 @@ func uninstallSyncTo(mc *ctx, c *config.Component, target string) error {
 // kit's copies: a backed-up path must come back before its kit version is
 // removed, or the path is briefly absent. A receipt path with no backup was
 // created by the kit, so it is simply deleted.
+//
+// A leading ~ in a path is expanded by the script, the same way the apply
+// script expands it, so the uninstall looks where the apply wrote.
 func syncUninstallScript(dest, receipt, backup string) string {
 	return strings.Join([]string{
 		"set -e",
 		"receipt=" + shellQuote(receipt),
 		"backup=" + shellQuote(backup),
 		"dest=" + shellQuote(dest),
+		`receipt="${receipt/#\~/$HOME}"`,
+		`backup="${backup/#\~/$HOME}"`,
+		`dest="${dest/#\~/$HOME}"`,
 		`if [ ! -f "$receipt" ]; then echo "[ok] no receipt at $receipt; nothing to remove"; exit 0; fi`,
 		`while IFS= read -r rel; do`,
 		`  [ -n "$rel" ] || continue`,
@@ -109,12 +121,4 @@ func syncUninstallScript(dest, receipt, backup string) string {
 		`rm -f "$receipt"`,
 		`echo "[ok] sync component removed: $receipt"`,
 	}, "\n")
-}
-
-// expandHome turns a leading ~ into $HOME for paths the manifest declares.
-func expandHome(p string) string {
-	if strings.HasPrefix(p, "~/") {
-		return "$HOME/" + p[2:]
-	}
-	return p
 }
