@@ -48,7 +48,7 @@ func uninstallSync(mc *ctx, c *config.Component) error {
 			if field, ok := cannotHost(err); ok && c.Targets == config.TargetAllAgents {
 				// The agent was never synced into, so it has nothing to
 				// remove either.
-				fmt.Printf("[ok] component %s skipped for %s: the agent has no %s\n", c.Name, target, field)
+				fmt.Printf("[skip] component %s: the agent %s has no %s\n", c.Name, target, field)
 				continue
 			}
 			if target == "" {

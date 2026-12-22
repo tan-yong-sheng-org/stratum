@@ -74,6 +74,56 @@ func TestSyncDestinationRejectsConfigPath(t *testing.T) {
 	}
 }
 
+// The receipt is a file the kit owns: the copy writes the list of files
+// it wrote into it, and the uninstall deletes it. Pointing it at the
+// agent's own configuration file would overwrite that file with a list of
+// paths, and then delete it on uninstall.
+func TestSyncReceiptRejectsConfigPath(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigPath: "~/.pi/agent/hooks.json"}},
+	}}
+	c := &config.Component{Name: "pi-hooks", Targets: "pi", Receipt: "{target.config_path}"}
+	if _, err := resolveSyncPaths(d, c, "pi"); err == nil {
+		t.Fatal("a config_path receipt was accepted, but the receipt must be a file of its own")
+	} else if !strings.Contains(err.Error(), "the agent's own configuration file") {
+		t.Errorf("error = %v, want it to say the receipt is the agent's own configuration file", err)
+	}
+}
+
+// The backup is a directory: the copy puts the operator's displaced files
+// into it. config_path is a file, so the copy could not create the backup
+// and would abort.
+func TestSyncBackupRejectsConfigPath(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigPath: "~/.pi/agent/hooks.json"}},
+	}}
+	c := &config.Component{Name: "pi-hooks", Targets: "pi", Backup: "{target.config_path}"}
+	if _, err := resolveSyncPaths(d, c, "pi"); err == nil {
+		t.Fatal("a config_path backup was accepted, but the backup must be a directory")
+	} else if !strings.Contains(err.Error(), "must be a directory") {
+		t.Errorf("error = %v, want it to say the backup must be a directory", err)
+	}
+}
+
+// A sync with no target agent uses its paths literally, so a path that
+// happens to be named "{target.config_path}" is a perfectly good path
+// name. The refusal applies only where the placeholder would actually be
+// substituted.
+func TestSyncPathsAcceptConfigPathWithoutATarget(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigPath: "~/.pi/agent/hooks.json"}},
+	}}
+	c := &config.Component{
+		Name:        "shared",
+		Destination: "/srv/{target.config_path}",
+		Receipt:     "/srv/{target.config_path}/receipt",
+		Backup:      "/srv/{target.config_path}/backup",
+	}
+	if _, err := resolveSyncPaths(d, c, ""); err != nil {
+		t.Errorf("a targetless sync was refused: %v", err)
+	}
+}
+
 // A config_dir destination is the directory an agent's files live in, so
 // it is a valid sync destination, and so is a path under it.
 //

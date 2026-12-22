@@ -406,9 +406,23 @@ apply script does. It used to expand it in Go and then quote the result,
 which turned `~/.pi/agent` into a literal `$HOME/...` string that could
 never match the receipt the apply script had written.
 
+None of the three paths may name `{target.config_path}`, the agent's own
+configuration file. The destination is a directory, so naming the file
+would have the sync treat it as a directory. The receipt is a file the
+kit owns: the copy overwrites it with the list of files it wrote, and
+the uninstall deletes it, so a receipt on the agent's configuration file
+would take that file with it. The backup is a directory the copy fills
+with the operator's displaced files, and it could not be created on a
+file. The refusal happens at validation time as well as at apply time,
+because the advice has to be followable: the operator is pointed at
+`config_dir` instead. A sync with no target agent uses its paths
+literally, so a path that happens to be named `{target.config_path}` is
+accepted there.
+
 Files: `internal/apply/sync.go` (path resolution, the skip rule, the
 environment), `internal/apply/sync_uninstall.go` (the per-target
-uninstall and the `~` expansion).
+uninstall and the `~` expansion), `internal/config/validate_component.go`
+(the validation-time refusal).
 
 Verified: `internal/apply/sync_test.go` and `internal/apply/sync_uninstall_test.go`
 drive the kit against a fake origin with two agents on one machine - one

@@ -99,29 +99,43 @@ func (d *Doc) componentRefs() []Problem {
 				problems = append(problems, Problem{at,
 					`kind = "sync" cannot declare update; re-running install.sh IS the update`})
 			}
-			// A sync destination is a directory: the kit unpacks a tree
-			// into it. config_path is the agent's own configuration FILE,
-			// so a destination that names it would have the sync treat
-			// that file as a directory.
+			// A sync path must not name the agent's own configuration
+			// file. config_path is the agent's configuration FILE, and
+			// the kit writes to all three of a sync component's paths:
+			// the destination is made into a directory, the receipt is
+			// overwritten with the list of files the kit wrote, and the
+			// backup is filled with the files the kit displaced. The
+			// uninstall deletes the receipt, so a receipt on the
+			// agent's configuration file would take that file with it.
 			//
 			// This is checked at validation time, not at apply time,
 			// because the advice has to be followable: an agent that
 			// declares only config_path has no config_dir to fall back
 			// on, and the operator is told to use config_dir.
 			//
-			// A sync with no target agent uses its destination
-			// literally, so a directory that happens to be named
-			// "{target.config_path}" is a perfectly good directory
-			// name. The check applies only where the placeholder would
-			// actually be substituted - which includes the "*"
-			// wildcard, because a wildcard resolves to the agents
-			// installed on the machine at apply time.
+			// A sync with no target agent uses its paths literally, so a
+			// directory that happens to be named "{target.config_path}"
+			// is a perfectly good directory name. The check applies only
+			// where the placeholder would actually be substituted - which
+			// includes the "*" wildcard, because a wildcard resolves to
+			// the agents installed on the machine at apply time.
+			//
+			// Every agent declares a config_dir (the schema requires
+			// it), so the advice is always followable.
 			if c.Targets != "" &&
 				strings.Contains(c.Destination, "{target.config_path}") {
-				// Every agent declares a config_dir (the schema
-				// requires it), so the advice is always followable.
 				problems = append(problems, Problem{at,
 					`sync destination names {target.config_path}, which is a file; the destination must be a directory (use {target.config_dir}, or a path under it)`})
+			}
+			if c.Targets != "" &&
+				strings.Contains(c.Receipt, "{target.config_path}") {
+				problems = append(problems, Problem{at,
+					`sync receipt names {target.config_path}, which is the agent's own configuration file; the receipt must be a file of its own (use a path under {target.config_dir})`})
+			}
+			if c.Targets != "" &&
+				strings.Contains(c.Backup, "{target.config_path}") {
+				problems = append(problems, Problem{at,
+					`sync backup names {target.config_path}, which is a file; the backup must be a directory (use {target.config_dir}, or a path under it)`})
 			}
 			if c.Targets != "" && c.Targets != TargetAllAgents {
 				t, ok := d.Components[c.Targets]

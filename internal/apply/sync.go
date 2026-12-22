@@ -35,7 +35,7 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 	}
 	if c.Targets == config.TargetAllAgents && len(targets) == 0 {
 		// Nothing to sync into: no agent is installed on this machine.
-		fmt.Printf("[ok] component %s skipped: no agent installed\n", c.Name)
+		fmt.Printf("[skip] component %s: no agent installed\n", c.Name)
 		return nil
 	}
 	if len(targets) == 0 {
@@ -51,7 +51,7 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 				// component. A wildcard target skips it; a named target
 				// is an error, because naming an agent asks for the
 				// component to land there.
-				fmt.Printf("[ok] component %s skipped for %s: the agent has no %s\n", c.Name, target, field)
+				fmt.Printf("[skip] component %s: the agent %s has no %s\n", c.Name, target, field)
 				skipped++
 				continue
 			}
@@ -68,7 +68,7 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 		}
 	}
 	if skipped > 0 && skipped == len(targets) {
-		fmt.Printf("[ok] component %s skipped: no installed agent can host it\n", c.Name)
+		fmt.Printf("[skip] component %s: no installed agent can host it\n", c.Name)
 	}
 	return nil
 }
@@ -211,6 +211,23 @@ func expandTargetPath(label string, d *config.Doc, targetName, path string) (str
 	return out, nil
 }
 
+// configPathRefusal builds the error for a sync path that names the
+// agent's own configuration file.
+//
+// The kit writes to all three of a sync component's paths, so none of
+// them may be the file an agent keeps its own configuration in: the
+// destination is made into a directory, the receipt is overwritten with
+// the list of files the kit wrote, and the backup is filled with the
+// files the kit displaced. The uninstall deletes the receipt, so a
+// receipt on the agent's configuration file would take that file with it.
+//
+// The check is on the raw manifest value: once the placeholder has been
+// expanded there is no way to tell that the path was the agent's
+// configuration file.
+func configPathRefusal(role, path, reason, advice string) error {
+	return fmt.Errorf("sync %s %q uses %q, %s; %s", role, path, "config_path", reason, advice)
+}
+
 // syncDestination resolves {target.<field>} placeholders against the agent
 // component named in target. An empty target means the component has no
 // target agent, and the destination is used as written.
@@ -221,7 +238,8 @@ func syncDestination(d *config.Doc, c *config.Component, targetName string) (str
 		// configuration FILE, so naming it here would have the sync
 		// treat that file as a directory - and in mirror mode delete
 		// what it finds inside it.
-		return "", fmt.Errorf("sync destination %q uses %q, which is a file; the destination must be a directory (use config_dir, or a path under it)", c.Destination, "config_path")
+		return "", configPathRefusal("destination", c.Destination, "which is a file",
+			"the destination must be a directory (use config_dir, or a path under it)")
 	}
 	return expandTargetPath("sync destination", d, targetName, c.Destination)
 }
@@ -231,6 +249,14 @@ func syncDestination(d *config.Doc, c *config.Component, targetName string) (str
 // needs its own path per agent: a receipt shared by several agents is
 // deleted by the first uninstall and leaves the rest behind.
 func syncReceiptPath(d *config.Doc, c *config.Component, targetName string) (string, error) {
+	if targetName != "" && strings.Contains(c.Receipt, "{target.config_path}") {
+		// The receipt is a file the kit owns: the copy writes the list of
+		// files it wrote into it, and the uninstall deletes it. Pointing
+		// it at the agent's own configuration file would overwrite that
+		// file with a list of paths, and then delete it on uninstall.
+		return "", configPathRefusal("receipt", c.Receipt, "which is the agent's own configuration file",
+			"the receipt must be a file of its own (use a path under config_dir)")
+	}
 	return expandTargetPath("sync receipt", d, targetName, c.Receipt)
 }
 
@@ -238,6 +264,13 @@ func syncReceiptPath(d *config.Doc, c *config.Component, targetName string) (str
 // component for one target agent. The backup holds the operator's own
 // files that the kit displaced, so it needs its own path per agent.
 func syncBackupPath(d *config.Doc, c *config.Component, targetName string) (string, error) {
+	if targetName != "" && strings.Contains(c.Backup, "{target.config_path}") {
+		// The backup is a directory: the copy puts the operator's
+		// displaced files into it. config_path is a file, so the copy
+		// could not create the backup and would abort.
+		return "", configPathRefusal("backup", c.Backup, "which is a file",
+			"the backup must be a directory (use config_dir, or a path under it)")
+	}
 	return expandTargetPath("sync backup", d, targetName, c.Backup)
 }
 

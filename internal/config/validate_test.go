@@ -407,6 +407,40 @@ mode = "mirror"
 			wantSub: `{target.config_path}, which is a file; the destination must be a directory`,
 		},
 		{
+			name: "sync receipt names a config file",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.extensions_dir}"
+receipt = "{target.config_path}"
+mode = "copy"
+`)
+			},
+			wantSub: `sync receipt names {target.config_path}, which is the agent's own configuration file; the receipt must be a file of its own`,
+		},
+		{
+			name: "sync backup names a config file",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.extensions_dir}"
+backup = "{target.config_path}"
+mode = "copy"
+`)
+			},
+			wantSub: `sync backup names {target.config_path}, which is a file; the backup must be a directory`,
+		},
+		{
 			name: "configure lists an unknown agent",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "routing", "component.toml"), `
