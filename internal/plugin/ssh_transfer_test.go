@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,28 +13,60 @@ import (
 // ("push <name> <local> <remote>"), so the origin must consume it.
 // An origin that reads $1 as the source path sends the machine name to
 // the far side instead of the file.
+//
+// The whole argv is asserted, not only the two path operands: scp spells
+// the port option -P, while ssh spells it -p, and in scp a lowercase -p
+// means "preserve times and modes". Handing scp the ssh flag list turns
+// the port into an extra source operand, so the paths still look right
+// in the tail of the command line and the transfer is broken.
 func TestSshPushAndPullConsumeTheMachineName(t *testing.T) {
 	cases := []struct {
-		verb    string
-		argv    []string
-		wantIn  string
-		wantOut string
+		verb     string
+		argv     []string
+		address  string
+		wantArgs []string
 	}{
 		{
 			verb:    "push",
 			argv:    []string{"push", "box", "/tmp/local.txt", "/remote/target.txt"},
-			wantIn:  "/tmp/local.txt",
-			wantOut: "user@host:/remote/target.txt",
+			address: "user@host",
+			wantArgs: []string{
+				"-P", "22",
+				"-o", "BatchMode=yes",
+				"-o", "ConnectTimeout=10",
+				"-o", "StrictHostKeyChecking=accept-new",
+				"-r", "/tmp/local.txt", "user@host:/remote/target.txt",
+			},
 		},
 		{
 			verb:    "pull",
 			argv:    []string{"pull", "box", "/remote/source.txt", "/tmp/local.txt"},
-			wantIn:  "user@host:/remote/source.txt",
-			wantOut: "/tmp/local.txt",
+			address: "user@host",
+			wantArgs: []string{
+				"-P", "22",
+				"-o", "BatchMode=yes",
+				"-o", "ConnectTimeout=10",
+				"-o", "StrictHostKeyChecking=accept-new",
+				"-r", "user@host:/remote/source.txt", "/tmp/local.txt",
+			},
+		},
+		{
+			// A non-default port has to reach scp as well, or the
+			// transfer lands on port 22 and fails there.
+			verb:    "push",
+			argv:    []string{"push", "box", "/tmp/local.txt", "/remote/target.txt"},
+			address: "user@host:2222",
+			wantArgs: []string{
+				"-P", "2222",
+				"-o", "BatchMode=yes",
+				"-o", "ConnectTimeout=10",
+				"-o", "StrictHostKeyChecking=accept-new",
+				"-r", "/tmp/local.txt", "user@host:/remote/target.txt",
+			},
 		},
 	}
 	for _, tc := range cases {
-		t.Run(tc.verb, func(t *testing.T) {
+		t.Run(tc.verb+"/"+tc.address, func(t *testing.T) {
 			dir := t.TempDir()
 			capture := filepath.Join(dir, "scp.txt")
 			// The fake scp records the arguments it was handed, one per
@@ -49,7 +82,7 @@ printf '%s\n' "$@" > "$SCP_CAPTURE"
 			cmd := exec.Command("bash", append([]string{script}, tc.argv...)...)
 			cmd.Env = append(startupFreeEnv(os.Environ()),
 				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"STRATUM_MACHINE_ADDRESS=user@host",
+				"STRATUM_MACHINE_ADDRESS="+tc.address,
 				"SCP_CAPTURE="+capture,
 			)
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -64,12 +97,8 @@ printf '%s\n' "$@" > "$SCP_CAPTURE"
 			if len(args) < 2 {
 				t.Fatalf("fake scp got too few arguments: %v", args)
 			}
-			gotIn, gotOut := args[len(args)-2], args[len(args)-1]
-			if gotIn != tc.wantIn {
-				t.Fatalf("ssh origin %s sent the wrong source: got %q, want %q", tc.verb, gotIn, tc.wantIn)
-			}
-			if gotOut != tc.wantOut {
-				t.Fatalf("ssh origin %s sent the wrong destination: got %q, want %q", tc.verb, gotOut, tc.wantOut)
+			if !slices.Equal(args, tc.wantArgs) {
+				t.Fatalf("ssh origin %s built the wrong scp command:\n got %v\nwant %v", tc.verb, args, tc.wantArgs)
 			}
 			for _, a := range args {
 				if a == "box" {

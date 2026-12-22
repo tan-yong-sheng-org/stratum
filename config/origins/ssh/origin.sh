@@ -56,9 +56,19 @@ case "$ssh_host" in
     ;;
 esac
 
-ssh_args=(-p "$ssh_port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
-[ -n "$ssh_user" ] && ssh_host="$ssh_user@$ssh_host"
-[ -n "${STRATUM_ORIGIN_IDENTITY_FILE:-}" ] && ssh_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+# ssh and scp spell the port differently: ssh takes -p, scp takes -P.
+# In scp, lowercase -p means "preserve times and modes", so handing scp
+# an ssh flag list turns the port into an extra source operand and the
+# transfer breaks on the default port while a custom port is silently
+# dropped. Keep the two lists apart.
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+ssh_args=(-p "$ssh_port" "${ssh_opts[@]}")
+scp_args=(-P "$ssh_port" "${ssh_opts[@]}")
+if [ -n "$ssh_user" ]; then ssh_host="$ssh_user@$ssh_host"; fi
+if [ -n "${STRATUM_ORIGIN_IDENTITY_FILE:-}" ]; then
+  ssh_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+  scp_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+fi
 
 case "$verb" in
 
@@ -103,7 +113,7 @@ case "$verb" in
     name="${1:?usage: push <name> <local> <remote>}"; shift
     src="${1:?usage: push <name> <local> <remote>}"; shift
     dst="${1:?usage: push <name> <local> <remote>}"
-    scp "${ssh_args[@]}" -r "$src" "$ssh_host:$dst"
+    scp "${scp_args[@]}" -r "$src" "$ssh_host:$dst"
     ;;
 
   pull)
@@ -111,7 +121,7 @@ case "$verb" in
     name="${1:?usage: pull <name> <remote> <local>}"; shift
     src="${1:?usage: pull <name> <remote> <local>}"; shift
     dst="${1:?usage: pull <name> <remote> <local>}"
-    scp "${ssh_args[@]}" -r "$ssh_host:$src" "$dst"
+    scp "${scp_args[@]}" -r "$ssh_host:$src" "$dst"
     ;;
 
   ssh-config)
