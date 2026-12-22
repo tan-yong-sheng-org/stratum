@@ -526,8 +526,11 @@ name: `StrictHostKeyChecking` set to `no` (or `off`), or a known hosts
 file of `/dev/null` (or `none`), leaves ssh with nothing to compare the
 host key against, so the session belongs to whoever answers. The values
 that keep the check - `yes`, `ask`, `accept-new` - and a real known
-hosts path are kept, and no shipped origin sends anything else. The check
-runs on the block as the origin printed it, so a value written as
+hosts path are kept, and no shipped origin sends anything else. Of those,
+`accept-new` is the trust-on-first-use one: it takes the host key the
+first time it meets a host and refuses a changed one after that, so the
+first connection to a host is the one nothing is checked against yet. The
+check runs on the block as the origin printed it, so a value written as
 `Keyword=value` is caught too. The client link path hands the same block
 to ssh, so it refuses the same block.
 
