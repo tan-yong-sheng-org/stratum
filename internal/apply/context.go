@@ -133,6 +133,12 @@ func (c *ctx) pull(remote, local string) error {
 	return nil
 }
 
+// originCallTimeout bounds one origin call. A push or a pull can
+// legitimately run for a long time, but an origin script that never
+// returns must not wedge the caller: the MCP server's tool loop is
+// synchronous, so a hung origin would stall every later call too.
+var originCallTimeout = 10 * time.Minute
+
 // captureOrigin runs one origin verb and keeps what the origin said.
 //
 // The origin's own words are how the operator learns why a transfer
@@ -144,7 +150,7 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	var stdout, stderr cappedBuffer
 	stdout.cap = execOutputCap
 	stderr.cap = execOutputCap
-	code, err := runCaptureSplitTo(c.script, args, c.env, 0, &stdout, &stderr)
+	code, err := runCaptureSplitTo(c.script, args, c.env, originCallTimeout, &stdout, &stderr)
 	// The script ran, so the origin saw the call. Count it whatever the exit
 	// code was: the provider metered the invocation either way. A call that
 	// was cut short after the script started still counts.
