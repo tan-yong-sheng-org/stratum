@@ -43,16 +43,20 @@ apply flow merges it into the origin's create call as `--snapshot <id>`
 (`internal/apply/machine.go`), and the machine's own setting wins over
 the origin instance's, as it does for every other origin setting.
 
-What the shipped origins do with the flag differs:
+What the shipped origins do with the flag differs, and so does whether
+`stratum apply` can reach that origin's create at all: apply needs the
+origin to declare `exists`, `exec` and `push` before it creates anything
+(`internal/apply/machine.go`).
 
-| Origin | The create takes the snapshot |
-|---|---|
-| `instabox` | yes - it becomes the provider's `snapshotId` (`config/origins/instabox/verbs/lifecycle.sh`) |
-| `sandscale` | yes - it becomes the provider's `snapshot_id` (`config/origins/sandscale/verbs/lifecycle.sh`) |
-| `altare` | no - its create accepts only `--template`, `--location`, `--cpu`, `--memory` and `--disk`, and refuses the rest (`config/origins/altare/origin.sh`) |
+| Origin | apply can reach its create | The create takes the snapshot |
+|---|---|---|
+| `instabox` | yes | yes - it becomes the provider's `snapshotId` (`config/origins/instabox/verbs/lifecycle.sh`) |
+| `sandscale` | yes | yes - it becomes the provider's `snapshot_id` (`config/origins/sandscale/verbs/lifecycle.sh`) |
+| `altare` | no - it declares no `push` verb | no - its create accepts only `--template`, `--location`, `--cpu`, `--memory` and `--disk`, and refuses the rest (`config/origins/altare/origin.sh`) |
+| `local`, `ssh` | no - they declare no `create` verb | n/a - no create |
 
-So "create a machine from a snapshot" is true for two of the three
-shipped origins, and the kit says so rather than pretending otherwise.
+So "create a machine from a snapshot" is true for both origins apply can
+create through, and the kit says so rather than pretending otherwise.
 
 Verified by `internal/apply/origin_create_settings_test.go` (the kit hands
 the snapshot to the origin's create, and hands over nothing when no
