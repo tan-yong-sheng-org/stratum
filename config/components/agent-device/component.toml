@@ -1,13 +1,17 @@
 # component.toml - manifest for the agent-device component.
 #
 # kind = "install". Bare-metal install: install.sh puts the npm package
-# on PATH. agent-device drives a real phone, tablet or TV over adb
-# (Android) or xcrun (iOS); the device stays where it is, this component
-# only installs the driver that talks to it.
+# on PATH. agent-device drives a real Android phone or tablet over adb;
+# the device stays where it is, this component only installs the driver
+# that talks to it.
 #
-# The host needs adb (Android platform-tools) or xcrun (the Xcode command
-# line tools) already on PATH. This component does not install them: they
-# belong to the platform, not to the agent.
+# The host needs adb (Android platform-tools) already on PATH. This
+# component does not install it: it belongs to the platform, not to the
+# agent.
+#
+# iOS is out of scope. Reaching an iOS device needs xcrun from the Xcode
+# command line tools, and stratum runs on Linux only, so xcrun is never
+# on PATH here. The kit ships what runs on the supported host.
 #
 # Live test (ADR-015): install.sh 0.22.8 ran on a Linux host (Linux
 # 7.0.0-44, node v24.18.1, npm 11.16.0) and installed the pinned npm
@@ -16,7 +20,7 @@
 # CLI, not a round trip with a real device.
 
 name = "agent-device"
-description = "Drive a real phone, tablet or TV from an agent over adb and xcrun."
+description = "Drive a real Android phone or tablet from an agent over adb."
 
 # version = this manifest's own version (the plugin, not the upstream).
 # min_kit_version = the oldest kit that can run it. The kit refuses a
@@ -52,5 +56,5 @@ install_version = "0.22.8"
 
 # What this component offers a machine (ADR-013): the ability to drive a
 # real device. Another component asks for "device" by name instead of
-# naming adb or xcrun.
+# naming adb.
 capabilities = ["device"]
