@@ -164,13 +164,16 @@ is zero.
 The tally is best-effort. A write error is dropped on purpose, because a
 counter must never fail an apply.
 
+A remote client preflight runs on the target through the origin script, so
+it is one exec invocation the provider metered and the tally carries it too.
+
 `stratum status` carries the counters as `origin_usage` in its JSON and
 prints them as an "origin usage" section, one line per origin instance.
-The orphan report drops them: an orphan scan is about stray machines, and
-the tally is fleet-wide.
+`stratum live` carries them the same way. The orphan report drops them: an
+orphan scan is about stray machines, and the tally is fleet-wide.
 
 `docs/process/partners.md` now also records how a vendor submits an
 adapter, and names these counters as the basis an upkeep arrangement is
 priced on.
 
-1588 tests pass in 15 packages; gofmt, go vet and go test -race clean.
+1591 tests pass in 15 packages; gofmt, go vet and go test -race clean.

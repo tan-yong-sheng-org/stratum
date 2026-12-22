@@ -1,6 +1,7 @@
 package status
 
 import (
+	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 	"github.com/tan-yong-sheng/stratum/internal/usage"
 )
@@ -154,6 +155,20 @@ type Report struct {
 	Summary  string      `json:"summary"`
 	Next     string      `json:"next,omitempty"`
 	Problems []string    `json:"problems,omitempty"`
+}
+
+// attachOriginUsage puts the origin verb tallies on the report. The field
+// stays nil when nothing has been tallied, so the section stays out of the
+// JSON until there is something to show.
+func attachOriginUsage(r *Report, d *config.Doc) {
+	if r == nil || d == nil {
+		return
+	}
+	tallies, err := usage.Read(d.Dir)
+	if err != nil || len(tallies) == 0 {
+		return
+	}
+	r.OriginUsage = tallies
 }
 
 // Failed reports whether the verb found a problem. A machine-scoped failure
