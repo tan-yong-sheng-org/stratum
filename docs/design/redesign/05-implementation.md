@@ -107,9 +107,15 @@ patterns worth copying.
 4. A state for "the provider did not answer". Nothing in the surface can say
    this, because no such state exists in the vocabulary. This one needs the
    backend (section 6.1).
-5. A countdown on an ephemeral session. AWS Device Farm is the only product
-   in the reference set that ships one
-   (`research/device-farms.md`); every other product hides the expiry.
+5. A countdown on an ephemeral session. Among the remote-access products,
+   AWS Device Farm is the only one that shows remaining time on screen, and
+   the corpus calls it the most-scorned-for, least-shipped element:
+   "every other product hides the expiry and users discover it by being
+   disconnected" (`research/remote-browser-device.md:23-25`). It is not a
+   fringe idea outside that family either: E2B shows a live countdown in the
+   sandbox detail header (`research/ephemeral-sandbox.md:108-111`), and
+   Codespaces renders a deadline inline, "Expiring in 4 days", with a Keep
+   action beside it (`research/codespaces.md:384-388`).
 6. A "not in your list" row that says Stratum will not touch it. The
    prototype already has this block (`app.js:512-518`); the redesign keeps it
    and gives it a name a person can find.
@@ -164,6 +170,7 @@ read-only surface needs to become the redesign.
 | B15 | Talk to the agent | the machine-scoped MCP server | issue #119 | 12, 13 |
 | B16 | Show what an action cost | a cost model | **Stratum has none at all**. Section 6.2 | 3, 5 |
 | B17 | Restore a snapshot | a restore verb | the origins README advertises `snapshot save\|restore\|list` (`config/origins/README.md:36`), but only `SnapshotSave` (`internal/apply/snapshot.go:28`) and `SnapshotList` (`internal/apply/snapshot.go:34`) exist. There is no restore anywhere in the tree | 16 |
+| B18 | Stop an ephemeral session without discarding it | a session pause that keeps its files | E2B ships Pause beside a destructive Kill, so "stop it and keep the state" is a different verb from "throw it away" (`research/ephemeral-sandbox.md:137-154`). A Stratum session has one `ttl_seconds` and no manual stop, so the two are the same action today | 8 |
 
 ## 5. Architecture, if the surface graduates
 
@@ -307,6 +314,7 @@ Proposed issue:
 | 7 | B3, B4, install and configure | #124, if and when it is reopened |
 | 8 | B1, create a machine | #124 |
 | 9 | B14, B15, the run history and the MCP server | #129, #119 |
+| 10 | B18, pausing an ephemeral session | a session pause that keeps its files |
 
 ## 9. The 8-hour allocation
 

@@ -203,11 +203,12 @@ confuse with.
 | 13 | Kubernetes Dashboard | Container management | Resource naming, all-namespaces pattern, verbosity failure |
 | 14 | Dokploy / CapRover | Self-hosted PaaS | Simple stack deploy, compose-file model |
 | 15 | Modal / Morph / Shipyard | Serverless and ephemeral compute | Ephemeral sandbox lifecycle and expiry |
-| 16 | CodeSandbox / StackBlitz / Replit | Browser IDEs | Instant, zero-install environment creation |
-| 17 | GitHub Copilot coding agent | Cloud agent | Agent runs somewhere else, results returned as a diff |
-| 18 | Devin / Jules | Cloud agent | Task in, result out, session as the unit |
-| 19 | Killercoda / Latitude | Interactive tutorials | Guided, disposable environments |
-| 20 | LambdaTest / Genymotion / Apify | Device farms and remote browsers | Device and browser access surfaces |
+| 16 | E2B | Ephemeral sandboxes | Pause versus kill, and a live expiry countdown |
+| 17 | CodeSandbox / StackBlitz / Replit | Browser IDEs | Instant, zero-install environment creation |
+| 18 | GitHub Copilot coding agent | Cloud agent | Agent runs somewhere else, results returned as a diff |
+| 19 | Devin / Jules | Cloud agent | Task in, result out, session as the unit |
+| 20 | Killercoda / Latitude | Interactive tutorials | Guided, disposable environments |
+| 21 | LambdaTest / Genymotion / Apify | Device farms and remote browsers | Device and browser access surfaces |
 
 Sections 4 to 6 are assembled from the research files in `research/`. Each
 product gets the five fields the brief asks for: what works well, what does
@@ -223,7 +224,7 @@ pattern to adopt; translation to Stratum; architecture compatibility._
 
 ### 4.0 How to read this section
 
-Twenty products, five fields each. The fifth field is the one that decides what
+Twenty-one products, five fields each. The fifth field is the one that decides what
 can ship: **PURE UI** is a change to the prototype and the frontend only;
 **NEW BACKEND** is a change to `internal/`, to the CLI, or to the report
 envelope, and it is named against the issue that blocks it.
@@ -669,6 +670,38 @@ product's evidence is weaker, the block says so rather than smoothing it over.
   over a session record that already carries a TTL.
   `research/daytona-modal-morph-shipyard.md:105-165`
 
+#### E2B - the session reference
+
+- **Works.** E2B separates two things a short-lived machine needs. The
+  detail header carries a live countdown, formatted `HHh MMm SSs` and
+  refreshed every second, replaced by a "Stopped" badge when the sandbox is
+  not running. And a Pause button sits next to a destructive Kill, so
+  "stop it and keep the state" is a different verb from "throw it away".
+  The Kill opens a confirm dialog that states the loss in a sentence:
+  "The sandbox state will be lost and cannot be recovered." Liveness is a
+  status badge with a pulsing dot, and the detail tabs are "Network",
+  "Terminal", "Filesystem" and "Events".
+  `research/ephemeral-sandbox.md:106-123`,
+  `research/ephemeral-sandbox.md:137-154`
+- **Does not.** The console has no create form at all. Its sidebar has
+  exactly two items, "Sandboxes" and "Templates", and the only way to make
+  a sandbox is a link out to the docs. The empty state says "No Sandboxes
+  Yet" and hands over to a copy-paste snippet rather than offering a form,
+  so a reader who arrived without a snippet has nothing to do. An "Inspect
+  a Sandbox" dialog can open a sandbox the list does not show by ID, which
+  turns the identifier into something a user has to type.
+  `research/ephemeral-sandbox.md:52-85`
+- **Adopt.** The pause-versus-kill distinction, and a confirmation that
+  states the loss in a sentence instead of in a dialog title.
+- **Stratum.** A Stratum ephemeral session carries one `ttl_seconds` and no
+  manual stop, so ending a session early and discarding a session are the
+  same action today. Separating them is the difference between a session
+  that ends and a session that is thrown away, which is the promise the
+  whole surface makes.
+- **Cost.** PURE UI for the countdown, the two verbs and the copy. NEW
+  BACKEND for a pause that preserves state, because a paused sandbox is a
+  machine that outlives its session.
+
 #### CodeSandbox, StackBlitz and Replit - the instant reference
 
 - **Works.** All three avoid a create form and use template-first or
@@ -795,6 +828,7 @@ product's evidence is weaker, the block says so rather than smoothing it over.
 | Render | Failure reason as a state plus a sentence | Everywhere a state is shown | PURE UI if the report carries it |
 | Supabase | Price at the point of choice; runnable example instead of an empty page | Machine create, home | NEW BACKEND for the price |
 | Modal / Morph / Shipyard | Closed termination reasons; two timers | Session detail | NEW BACKEND |
+| E2B | Pause versus kill; a live expiry countdown | Session detail | Mixed |
 | CodeSandbox / StackBlitz / Replit | Template-first creation, no submit button | Apps catalogue | PURE UI |
 | Killercoda / Cloud Shell | A one-line promise of disposability | Session header | PURE UI |
 | Copilot cloud agent | A default environment, so nothing is asked | Home first-run | NEW BACKEND |
@@ -1341,9 +1375,9 @@ Coder, DevPod, Gitpod/Ona, GitHub Codespaces, Coolify, Dokploy, CapRover,
 Portainer, Kubernetes Dashboard, Daytona, Railway, Vercel, Fly.io Machines,
 Render, Supabase.
 
-The five further products named in the brief as comparables (CodeSandbox,
+The further products named in the brief as comparables (CodeSandbox,
 StackBlitz, Replit, Killercoda, Latitude, Copilot coding agent, Devin, Jules,
-Modal, Morph, Shipyard, LambdaTest, Genymotion, Apify, AWS Device Farm,
+Modal, Morph, Shipyard, E2B, LambdaTest, Genymotion, Apify, AWS Device Farm,
 Firebase Test Lab, Samsung RTL) are covered in their own files and appear in
 section 4 where they carry a pattern.
 
@@ -1406,7 +1440,7 @@ the weakest-evidenced product in the study.
 
 ### 8.5 The honest limit of this report
 
-This report compares twenty products and derives patterns from what their users
+This report compares twenty-one products and derives patterns from what their users
 complained about. It does not establish that those complaints are the ones
 Stratum's users will have. Stratum is a one-operator tool with a read-only
 surface, and the peer set is mostly multi-tenant, multi-user platforms with
@@ -1426,12 +1460,12 @@ cannot close at all - no cost model and no "the provider did not answer" state
 
 ## 9. What this report does not claim
 
-It does not claim that any of these twenty products is well designed. It does
+It does not claim that any of these twenty-one products is well designed. It does
 not claim that the reference set is exhaustive. It does not claim that the
 peers' complaints transfer to a one-operator tool.
 
-It claims one thing, and the whole redesign rests on it: across twenty
-products, the failures that recur are the same failures, and they are
+It claims one thing, and the whole redesign rests on it: across
+twenty-one products, the failures that recur are the same failures, and they are
 comprehension failures, not capability failures. A user does not struggle to
 provision a machine. A user struggles to know whether the machine is there, why
 it did not answer, what the app's state actually is, what the bill will be, and

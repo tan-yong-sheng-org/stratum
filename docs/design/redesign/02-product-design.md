@@ -552,3 +552,78 @@ The distinction that has to survive the journey: an agent session takes a
 message and an ephemeral terminal does not, and a media session is a
 picture while a terminal session is text. A user should learn that from
 the screen, not from a manual.
+
+---
+
+## 7. Ten design principles
+
+These are the rules the rest of the proposal is answerable against. Every
+screen in `03-wireframes.md` should be checkable against them, and the
+scorecard in `04-evaluation.md` is built out of the same concerns. Each one
+names the thing it prevents, so a reviewer can disagree with a principle
+rather than with a taste.
+
+1. **The user's word, not ours.** A word appears on screen only if a user
+   would use it in conversation. "Home", "apps", "machine", "set",
+   "session" qualify. "Component", "origin", "stack" and "instance" do not:
+   they stay in the code and in the config, and the config is a legitimate
+   place for them. The prototype already leaks this, on the machine drawer
+   (`prototypes/web-ui/app.js:540`) and on the app card
+   (`prototypes/web-ui/app.js:672`).
+
+2. **One question per screen.** A screen that needs two headings to
+   describe itself is two screens. Machine details is the one place with
+   tabs, because a machine genuinely has five kinds of question about it
+   (what is it, what is on it, how do I reach it, what happened, how is it
+   configured).
+
+3. **Every state is a sentence, not a colour.** A machine that has drifted
+   says "the config changed and the machine has not" in words. A badge
+   alone fails the persona in `01-research.md` section 5 who is checking
+   their estate between two meetings.
+
+4. **Say who owns what.** Stratum does not touch a machine or an app it was
+   not told about. The surface has to say so, in the place where the user
+   is deciding whether to act. The prototype has the block but no name for
+   it (`prototypes/web-ui/app.js:512-518`).
+
+5. **Nothing destructive without a preview.** Create, delete and install
+   each show what will happen, on what, before the button is live. Dokploy
+   gates destructive actions behind a shared confirm dialog
+   (`research/comparable-platforms.md:560`), and the corpus lists a typed
+   confirm as a pure-UI change Stratum can copy
+   (`research/comparable-platforms.md:620`).
+
+6. **Read-only until it is not.** The first version of the surface shows
+   and only shows. Issue #124 decided that, so every control that would
+   change state is labelled with the thing it needs rather than drawn as
+   if it worked. A control that does nothing yet is worse than a missing
+   control.
+
+7. **The empty state teaches.** An empty machine list explains what a
+   machine is, why there is none, and how to make one, with the button
+   next to the sentence. The audit found the current empty state is a
+   single line (`prototypes/web-ui/app.js:660`).
+
+8. **Failure is a first-class screen.** When the hosting provider does not
+   answer, that is a state with a next action, not a spinner, a red dot or
+   a stale value. This needs the backend, and `05-implementation.md`
+   section 6.1 says so and names the issue.
+
+9. **Ephemeral means ephemeral.** Anything that will be destroyed says so,
+   says when it will go, and says what is lost, before it starts. The
+   prototype's terminal session carries a 180-second lifetime
+   (`prototypes/web-ui/data.js:429-657`) and the redesign keeps the
+   countdown visible. That is the exception in the reference set, not the
+   rule: among remote-access products only AWS Device Farm shows remaining
+   time, and the corpus calls it the most-scorned-for, least-shipped
+   element (`research/remote-browser-device.md:23-25`). E2B shows a live
+   countdown in its sandbox header
+   (`research/ephemeral-sandbox.md:108-111`).
+
+10. **Advanced is not a cupboard.** Anything moved behind "advanced" stays
+    reachable, stays named, and stays documented. The ordinary surface may
+    be simpler; it may not be incomplete. This is the price of the
+    install-versus-configure decision recorded in `01-research.md`
+    section 7.3, and it is the constraint that keeps that decision honest.
+
