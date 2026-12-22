@@ -378,7 +378,7 @@ key lives in.
 | `name` / `description` | both manifests | Identity |
 | `version` / `min_kit_version` | both manifests | Plugin version + kit compatibility floor |
 | `cli` / `verbs` / `capabilities` | origin.toml | What the adapter can do |
-| `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings |
+| `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings, signup URL |
 | `runtime` / `per_machine` | component.toml | Runtime default, overridable keys |
 | `install` / `uninstall` / `install_version` / `update` | component.toml | Bare-runtime scripts + upstream version + optional upgrade path |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |

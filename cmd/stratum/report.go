@@ -389,6 +389,9 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		out = append(out, fact{"note", n})
 	}
 	if wide {
+		if m.OriginVersion != "" {
+			out = append(out, fact{"origin_version", m.OriginVersion})
+		}
 		if len(m.OriginCapabilities) > 0 {
 			out = append(out, fact{"origin_caps", strings.Join(m.OriginCapabilities, ", ")})
 		}

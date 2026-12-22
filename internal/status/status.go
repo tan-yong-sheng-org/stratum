@@ -157,6 +157,7 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	// snapshot-capable and plain origins is visible in one report.
 	if plugin := d.MachineOriginPlugin(m); plugin != nil {
 		row.OriginCapabilities = append(row.OriginCapabilities, plugin.Capabilities...)
+		row.OriginVersion = plugin.Version
 	}
 
 	row.Clients = append(row.Clients, m.Clients...)

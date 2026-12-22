@@ -280,6 +280,10 @@ type Auth struct {
 	Env   []string `toml:"env"`
 	Login string   `toml:"login"`
 	Keys  []string `toml:"keys"`
+	// SignupURL is where an operator creates the account these keys belong
+	// to. The origin manifest carries it so a missing credential can point
+	// at the page that fixes it.
+	SignupURL string `toml:"signup_url"`
 }
 
 type Binding struct {

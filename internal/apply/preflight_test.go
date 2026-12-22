@@ -75,6 +75,22 @@ func TestPreflightCatchesMissingOriginCredential(t *testing.T) {
 	}
 }
 
+// TestPreflightPointsAtTheSignupURL covers the case where the origin
+// declares where to get credentials: the error must name that page, so the
+// operator does not have to guess.
+func TestPreflightPointsAtTheSignupURL(t *testing.T) {
+	d := preflightDoc(t, `{"secrets":{"gh":"x"},"origins":{"work":{}}}`)
+	d.Origins["fake"].Auth.SignupURL = "https://example.invalid/signup"
+	m := config.Machine{Origin: strPtr("work")}
+	err := preflight(d, "box", m, nil)
+	if err == nil {
+		t.Fatal("preflight = nil, want an error for the missing origin key")
+	}
+	if !strings.Contains(err.Error(), "https://example.invalid/signup") {
+		t.Errorf("error does not name the signup URL: %v", err)
+	}
+}
+
 func TestPreflightIgnoresSshMachine(t *testing.T) {
 	// An ssh/address machine has no origin plugin credentials to check.
 	d := preflightDoc(t, `{}`)
