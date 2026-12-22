@@ -38,7 +38,7 @@ var LIVE = {
   ended: {},          /* id -> true once the session ended during the mock */
   endedAt: {},        /* id -> the second it stopped, so the clock stops too */
   ctrl: {},           /* id -> true while you hold the pointer */
-  wait: {},           /* id -> true while the agent reads your message */
+  wait: {},           /* id -> how many replies are still coming back */
   fail: {},           /* id -> the sentence that says what went wrong */
   failed: {},         /* id -> true once that session showed its failure */
   busy: {},           /* id -> true while the pointer is on its way to you */
@@ -125,7 +125,10 @@ function liveEvents(s) {
   var out = (s.events || []).slice();
   var extra = LIVE.extra[s.id] || [];
   for (var i = 0; i < extra.length; i++) out.push(extra[i]);
-  return out.slice(-LIVE_MAX_EVENTS);
+  /* the first line of the log is the call that started the stream, so the
+   * cap trims the tail, never the head. */
+  if (out.length > LIVE_MAX_EVENTS) out = [out[0]].concat(out.slice(out.length - LIVE_MAX_EVENTS + 1));
+  return out;
 }
 
 function livePush(s, time, kind, text) {
@@ -449,7 +452,7 @@ function liveTermRow(s) {
 function liveChat(s) {
   var off = liveState(s) === "stopped";
   var who = liveAgentName(s);
-  return '<div class="lchat" data-live="chat" role="log" aria-live="polite" ' +
+  return '<div class="lchat" data-live="chat" role="log" aria-live="off" ' +
       'aria-label="the conversation with the cloud agent">' +
       SURF.chat(liveLines(s), who) +
     "</div>" +
@@ -573,6 +576,14 @@ function livePaint(force) {
         fresh = true;
       }
       if (fresh) chatBox.scrollTop = chatBox.scrollHeight;
+      /* a redraw swapped the composer in fresh; put the draft for this
+       * session back so opening the event log or the picker does not eat
+       * what you typed. */
+      var inEl = document.querySelector('.lsurf .lchat-in');
+      if (inEl) {
+        var draft = DRAFTS[s.id] || "";
+        if (inEl.value !== draft) inEl.value = draft;
+      }
     }
     /* a stopped session reads no more messages. the reason is in .lnow.
      * the send button only lights up when there is something to send. */
@@ -666,7 +677,7 @@ LIVE.start = function () {
     LIVE.seq[s.id] = 0;
     LIVE.ended[s.id] = false;
     LIVE.ctrl[s.id] = false;
-    LIVE.wait[s.id] = false;
+    LIVE.wait[s.id] = 0;
     LIVE.fail[s.id] = null;
     LIVE.failed[s.id] = false;
     LIVE.busy[s.id] = false;
@@ -711,7 +722,7 @@ LIVE.send = function (text) {
   }
   LIVE.fail[s.id] = null;
   out.push("you> " + text);
-  LIVE.wait[s.id] = true;
+  LIVE.wait[s.id] = (LIVE.wait[s.id] || 0) + 1;
   livePush(s, liveClock(LIVE.clock), "you", text);
   /* show the line straight away. the answer comes a beat later. */
   if (LIVE.onTick) LIVE.onTick();
@@ -719,7 +730,9 @@ LIVE.send = function (text) {
   setTimeout(function () {
     /* the answer can be prose, a call and its output, so every line goes in */
     for (var i = 0; i < reply.length; i++) out.push(reply[i]);
-    LIVE.wait[s.id] = false;
+    /* one reply finished. the line keeps waiting while another is in the
+     * air, so two sends do not clear the state early. */
+    LIVE.wait[s.id] = Math.max(0, (LIVE.wait[s.id] || 0) - 1);
     if (LIVE.onTick) LIVE.onTick();
   }, 900);
   return true;
@@ -741,6 +754,7 @@ document.addEventListener("submit", function (ev) {
     return;
   }
   input.value = "";
+  if (LIVE.sel) DRAFTS[LIVE.sel] = "";
   var sendEl = form.querySelector(".lchat-send");
   if (sendEl) sendEl.disabled = true;
   input.focus();
@@ -753,6 +767,7 @@ document.addEventListener("input", function (ev) {
   if (!el || !el.classList || !el.classList.contains("lchat-in")) return;
   var sendEl = document.querySelector('.lsurf .lchat-send');
   if (sendEl) sendEl.disabled = !el.value.trim();
+  if (LIVE.sel) DRAFTS[LIVE.sel] = el.value;
 });
 
 /* take the pointer from the agent, or hand it back */

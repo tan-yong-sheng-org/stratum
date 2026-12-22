@@ -212,6 +212,7 @@ code, .mono { font-family: var(--mono); }
 }
 .card:hover { border-color: var(--line2); }
 .card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 .card.s-ok::before { background: var(--ok); }
 .card.s-drift::before { background: var(--drift); }
@@ -262,8 +263,48 @@ code, .mono { font-family: var(--mono); }
 .ctable tr.mrow { cursor: pointer; }
 .ctable tr.mrow:hover td { background: #121a23; }
 .ctable tr.mrow.sel td { background: #14202e; }
+/* cards and chip rows are buttons now; keep their look */
+button.card {
+  display: block; width: 100%; text-align: left;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 9px;
+  padding: 13px 14px 13px 17px;
+}
+button.card .card-top, button.card .card-meta, button.card .strip, button.card .card-why {
+  display: flex;
+}
+button.card .card-top { align-items: center; justify-content: space-between; gap: 8px; }
+button.card .card-meta { gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+button.card .card-why { margin-top: 9px; }
+button.card .strip { gap: 3px; margin-top: 10px; flex-wrap: wrap; }
+button.card .strip i { display: block; }
+
+.attn-row .nm, .ctable td.nm button, .mnode .mn, .cchip, .dlist .clink {
+  background: none; border: 0; padding: 0; font: inherit; color: inherit;
+}
+.attn-row .nm, .ctable td.nm button {
+  font-family: var(--mono); color: var(--fg); cursor: pointer;
+  text-decoration: underline dotted;
+}
+.ctable td.nm button { text-align: left; }
+.mnode .mn {
+  font-family: var(--mono); font-weight: 600; font-size: 12.5px;
+  cursor: pointer; background: none; border: 0; padding: 0;
+}
+.cchip { cursor: pointer; }
+.dlist .clink {
+  display: inline-flex; align-items: center; gap: 8px;
+  cursor: pointer; background: none; border: 0; padding: 0;
+  font: inherit; color: inherit;
+}
+.dlist .clink .cn { font-family: var(--mono); }
+
+.attn-row .nm:focus-visible, .mnode .mn:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+
 .ctable td.nm { color: var(--fg); }
 .ctable td.dim { color: var(--dim); }
+.ctable td.nm button:hover { color: var(--accent); }
 
 .detail-block {
   background: var(--panel2); border: 1px solid var(--line2);
@@ -310,6 +351,7 @@ code, .mono { font-family: var(--mono); }
 .cchip.skipped { border-color: #3a424c; color: var(--skipped); }
 .cchip.unreachable { border-color: #1e4763; color: var(--unreachable); border-style: dashed; }
 .cchip.hi { outline: 1px solid var(--accent); outline-offset: 1px; }
+.cchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .matrix { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11px; }
 .matrix th { color: var(--faint); font-weight: 600; padding: 3px 5px; border-bottom: 1px solid var(--line); text-align: center; }
@@ -371,6 +413,8 @@ code, .mono { font-family: var(--mono); }
 }
 .dlist li .cn { flex: 1; color: var(--fg); }
 .dlist li .ck { color: var(--faint); font-size: 10.5px; }
+.dlist li .clink:hover { color: var(--accent); }
+.dlist li .clink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dsec { margin: 14px 0 4px; font-size: 10px; letter-spacing: 1.1px; text-transform: uppercase; color: var(--faint); }
 
 /* ---------- dock ---------- */

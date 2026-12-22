@@ -116,12 +116,14 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
   border: 1px solid var(--live-rule);
   border-radius: 3px;
   background: var(--live-slab);
+  /* the padding sits on the slot, not on .lterm: FitAddon reads the dims of
+   * .lterm and would count its padding as usable rows. */
+  padding: 8px 10px;
 }
 .lterm-slot:focus-within { border-color: var(--live-dim); }
 .lterm {
   width: 100%;
   height: 100%;
-  padding: 8px 10px;
   box-sizing: border-box;
 }
 .lterm .xterm { height: 100%; }
@@ -235,6 +237,9 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
   background: var(--live-markbg);
   font: 400 13.5px/1.45 var(--sans);
   color: var(--live-ink);
+  /* a long identifier must wrap inside the bubble, not push the thread
+   * into a horizontal scroll. */
+  overflow-wrap: anywhere;
 }
 
 /* the composer. it is a form, so enter sends. it lines up with the reading

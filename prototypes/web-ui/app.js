@@ -27,6 +27,12 @@ var VARIANTS = [
 
 var S = { variant: "board", screen: "fleet", sel: null, session: null, live: true, hi: null, log: [] };
 
+/* what you typed in the chat box, per session, so a redraw that swaps the
+ * composer back in (opening the event log, switching sessions, changing the
+ * source) does not throw the message away. a draft clears when the send
+ * goes through, never on a redraw. */
+var DRAFTS = {};
+
 /* ---------- helpers ---------- */
 
 function esc(s) {
@@ -166,18 +172,18 @@ function log(action, msg) {
 
 function boardCard(r) {
   var h = [];
-  h.push('<div class="card s-' + esc(r.state) + (S.sel === r.name ? " sel" : "") + '" data-act="machine" data-name="' + esc(r.name) + '">');
-  h.push('<div class="card-top"><span class="card-name">' + esc(r.name) + "</span>" + stChip(r.state) + "</div>");
-  h.push('<div class="card-meta">' + chip(r.origin) + chip(r.runtime) +
+  h.push('<button type="button" class="card s-' + esc(r.state) + (S.sel === r.name ? " sel" : "") + '" data-act="machine" data-name="' + esc(r.name) + '">');
+  h.push('<span class="card-top"><span class="card-name">' + esc(r.name) + "</span>" + stChip(r.state) + "</span>");
+  h.push('<span class="card-meta">' + chip(r.origin) + chip(r.runtime) +
     (r.default_agent ? chip("agent " + r.default_agent, "accent") : "") +
-    (r.clients.length ? chip(r.clients.length + " client" + (r.clients.length > 1 ? "s" : "")) : "") + "</div>");
-  h.push('<div class="strip">');
+    (r.clients.length ? chip(r.clients.length + " client" + (r.clients.length > 1 ? "s" : "")) : "") + "</span>");
+  h.push('<span class="strip">');
   r.components.forEach(function (c) {
     h.push('<i class="' + esc(r.component_states[c]) + '" title="' + esc(c) + ": " + esc(r.component_states[c]) + '"></i>');
   });
-  h.push("</div>");
-  h.push('<div class="card-why">' + esc(why(r)) + "</div>");
-  h.push("</div>");
+  h.push("</span>");
+  h.push('<span class="card-why">' + esc(why(r)) + "</span>");
+  h.push("</button>");
   return h.join("");
 }
 
@@ -186,7 +192,7 @@ function attentionList() {
   if (!attn.length) return '<div class="note">nothing. every machine matches its lockfile.</div>';
   var h = [];
   attn.forEach(function (r) {
-    h.push('<div class="attn-row"><span class="nm" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</span>" +
+    h.push('<div class="attn-row"><button type="button" class="nm" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button>" +
       stChip(r.state) + '<span class="why">' + esc(why(r)) + "</span></div>");
   });
   return h.join("");
@@ -236,8 +242,8 @@ function consoleFleet() {
   h.push('<p class="sub">The CLI columns, one row per machine. A row expands in place the way a CLI detail block does, so nothing is ever hidden behind a pane.</p>');
   h.push('<table class="ctable"><thead><tr><th>machine</th><th>origin</th><th>runtime</th><th>comp</th><th>state</th></tr></thead><tbody>');
   rows().forEach(function (r) {
-    h.push('<tr class="mrow' + (S.sel === r.name ? " sel" : "") + '" data-act="machine" data-name="' + esc(r.name) + '">');
-    h.push('<td class="nm">' + esc(r.name) + "</td>");
+    h.push('<tr class="mrow' + (S.sel === r.name ? " sel" : "") + '">');
+    h.push('<td class="nm"><button type="button" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button></td>");
     h.push('<td class="dim">' + esc(r.origin) + "</td>");
     h.push('<td class="dim">' + esc(r.runtime) + "</td>");
     h.push('<td class="dim">' + r.components.length + "</td>");
@@ -288,13 +294,13 @@ function topologyFleet() {
       h.push('<div class="note">The origin did not answer. What it reports is unknown, not empty.</div>');
     }
     mine.forEach(function (r) {
-      h.push('<div class="mnode' + (S.sel === r.name ? " sel" : "") + '" data-act="machine" data-name="' + esc(r.name) + '">');
-      h.push('<div class="top"><span class="nm">' + esc(r.name) + "</span>" + stChip(r.state) + "</div>");
+      h.push('<div class="mnode' + (S.sel === r.name ? " sel" : "") + '">');
+      h.push('<div class="top"><button type="button" class="mn" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button>" + stChip(r.state) + "</div>");
       h.push('<div class="comps">');
       r.components.forEach(function (c) {
         var hl = S.hi && S.hi.machine === r.name && S.hi.component === c;
-        h.push('<span class="cchip ' + esc(r.component_states[c]) + (hl ? " hi" : "") + '" data-act="component" data-machine="' +
-          esc(r.name) + '" data-component="' + esc(c) + '">' + esc(c) + "</span>");
+        h.push('<button type="button" class="cchip ' + esc(r.component_states[c]) + (hl ? " hi" : "") + '" data-act="component" data-machine="' +
+          esc(r.name) + '" data-component="' + esc(c) + '">' + esc(c) + "</button>");
       });
       h.push("</div></div>");
     });
@@ -331,9 +337,10 @@ function detailInner(r) {
   h.push('<h4 class="sec">components</h4><ul class="dlist">');
   r.components.forEach(function (c) {
     var hl = S.hi && S.hi.machine === r.name && S.hi.component === c;
-    h.push('<li class="' + (hl ? "hi" : "") + '" data-act="component" data-machine="' + esc(r.name) + '" data-component="' + esc(c) + '">');
+    h.push('<li class="' + (hl ? "hi" : "") + '">');
+    h.push('<button type="button" class="clink" data-act="component" data-machine="' + esc(r.name) + '" data-component="' + esc(c) + '">');
     h.push('<span class="cn">' + esc(c) + "</span>" + stChip(r.component_states[c]));
-    h.push("</li>");
+    h.push("</button></li>");
   });
   h.push("</ul>");
 

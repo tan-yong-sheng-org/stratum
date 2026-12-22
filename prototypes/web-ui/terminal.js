@@ -50,7 +50,7 @@ TERM.ensure = function () {
     cursorStyle: "bar",
     scrollback: 400,
     convertEol: true,
-    screenReaderMode: false,
+    screenReaderMode: true,
     theme: {
       background: "#111820",
       foreground: "#a3b0be",
