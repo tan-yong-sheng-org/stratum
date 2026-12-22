@@ -173,4 +173,4 @@ the tally is fleet-wide.
 adapter, and names these counters as the basis an upkeep arrangement is
 priced on.
 
-1587 tests pass in 15 packages; gofmt, go vet and go test -race clean.
+1588 tests pass in 15 packages; gofmt, go vet and go test -race clean.

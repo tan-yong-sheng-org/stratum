@@ -121,6 +121,24 @@ func TestTheTallyLivesUnderTheConfigDir(t *testing.T) {
 	}
 }
 
+// The snapshot verb has a read half and a write half. Only the write half
+// stores something at the provider, so only it may be counted. If the read
+// half were counted, the number a partner is priced on would be inflated by
+// every listing.
+func TestASnapshotListIsNotTallied(t *testing.T) {
+	d, _ := snapFixture(t, []string{"exists", "snapshot"})
+	if err := SnapshotList(d, SnapshotOptions{Host: "box"}); err != nil {
+		t.Fatalf("SnapshotList: %v", err)
+	}
+	tallies, err := usage.Read(d.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tallies) != 0 {
+		t.Fatalf("snapshot list was tallied: %+v", tallies)
+	}
+}
+
 // The `stratum exec` verb is the most metered call of all, and it reaches
 // the origin through its own entry point, not through the machine context.
 // It must be counted too, or the number a partner is priced on is wrong.
