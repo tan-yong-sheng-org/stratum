@@ -151,3 +151,16 @@ func TestTheExecVerbIsTallied(t *testing.T) {
 		t.Fatalf("exec count = %d, want 1", got)
 	}
 }
+
+// The remote client preflight runs on the target through the origin script,
+// so it is one exec invocation the provider metered and the tally has to
+// carry it.
+func TestThePreflightExecIsTallied(t *testing.T) {
+	mc, d := usageFixture(t, "#!/usr/bin/env bash\necho ok\n")
+	if _, code, err := mc.capturePreflight("true"); err != nil || code != 0 {
+		t.Fatalf("capturePreflight = code %d, err %v; want a clean run", code, err)
+	}
+	if got := tallyFor(t, d, "acct").Verbs["exec"]; got != 1 {
+		t.Fatalf("exec count = %d, want 1", got)
+	}
+}

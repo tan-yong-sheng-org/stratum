@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/usage"
 )
 
 func write(t *testing.T, path, body string) {
@@ -356,4 +357,40 @@ func firstClientLink(t *testing.T, r *Report) ClientLinkHealth {
 		t.Fatalf("client link rows = %+v", r.Machines)
 	}
 	return r.Machines[0].ClientLinks[0]
+}
+
+// The status report is where a partner looks for the number the upkeep
+// arrangement is priced on, so the tally has to be on it and not only on
+// the inventory report.
+func TestStatusCarriesTheOriginUsage(t *testing.T) {
+	d := load(t, fixture(t))
+	if err := usage.Count(d.Dir, "work", "push"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.OriginUsage) != 1 {
+		t.Fatalf("origin usage rows = %d, want 1", len(r.OriginUsage))
+	}
+	if r.OriginUsage[0].Instance != "work" {
+		t.Errorf("origin usage instance = %q, want work", r.OriginUsage[0].Instance)
+	}
+	if got := r.OriginUsage[0].Verbs["push"]; got != 1 {
+		t.Errorf("push count = %d, want 1", got)
+	}
+}
+
+// A fleet that has never called an origin has nothing to report, and the
+// section must stay out of the way.
+func TestStatusOmitsTheOriginUsageWhenNothingWasTallied(t *testing.T) {
+	d := load(t, fixture(t))
+	r, err := Status(d, "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.OriginUsage != nil {
+		t.Errorf("origin usage = %+v, want nil", r.OriginUsage)
+	}
 }

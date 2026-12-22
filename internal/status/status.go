@@ -135,6 +135,7 @@ func statusReport(d *config.Doc, host string, includeLiveLinks bool) (*Report, e
 	}
 	r.Problems = append(r.Problems, problems...)
 	r.Machines = rows
+	attachOriginUsage(r, d)
 	r.Summary, r.Next = statusSummary(rows)
 	return r, nil
 }
