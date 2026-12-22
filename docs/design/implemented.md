@@ -3,6 +3,10 @@
 The record of what landed and why it was built that way. It is split by
 responsibility so each part can grow on its own:
 
+- [`capability-matrix.md`](capability-matrix.md) - **what the code does
+  today, per domain**, with the file that proves each row: implemented,
+  partial, planned or unsupported.
+
 - [`implemented/components.md`](implemented/components.md) - the component
   model: kinds, the ported baseline, preflight, probes, sync uninstall,
   the update path.
