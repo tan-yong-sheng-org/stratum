@@ -6,10 +6,15 @@ already implement.
 
 ## The gap
 
-`docs/design/capability-matrix.md` marks two rows unsupported:
+`docs/design/capability-matrix.md` marked two rows unsupported when this
+proposal was written:
 
 - "An interactive terminal on a machine | unsupported"
 - "An interactive terminal a human can type into | unsupported"
+
+They are `partial` now. `stratum ssh` opens a terminal with the operator's
+own ssh client, and stratum still owns no session of its own
+(`docs/design/implemented/fleet.md`).
 
 The kit has no pty, no termios and no tty. `stratum exec` runs one command
 and returns; nothing in the kit holds a shell open for a human. That is
