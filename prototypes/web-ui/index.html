@@ -70,6 +70,11 @@
 
 <main class="main" id="main"></main>
 
+<!-- one live region for the whole app. it sits outside the screen that gets
+     rebuilt, so the region is already there when the text lands in it and a
+     screen reader hears the line that arrived while you were elsewhere. -->
+<p class="lchat-status" data-live="chatstatus" role="status"></p>
+
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" hidden aria-label="Machine detail"></aside>
 

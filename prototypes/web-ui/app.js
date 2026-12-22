@@ -765,6 +765,13 @@ function render() {
   /* the dock is fleet chrome. on the live screen it is not rendered at all,
    * not even as an empty band. */
   document.getElementById("dock").hidden = S.screen === "live";
+  /* the live region lives in the shell, so the line it holds has to go when
+   * the live screen does. an empty region still counts as present, so the
+   * next line that lands in it is a change, and a screen reader speaks it. */
+  if (S.screen !== "live") {
+    var st = document.querySelector('[data-live="chatstatus"]');
+    if (st) st.textContent = "";
+  }
   LIVE.setSelected(S.session);
   LIVE.setScreen(S.screen);
   renderScreens();

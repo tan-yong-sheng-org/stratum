@@ -457,10 +457,10 @@ function liveChat(s) {
       'aria-label="the conversation with the cloud agent">' +
       SURF.chat(liveLines(s), who) +
     "</div>" +
-    /* the transcript swaps whole blocks, which a live region would read as
-     * spam. this node carries only the newest line, so a screen reader hears
-     * one short announcement per reply. */
-    '<p class="lchat-status" data-live="chatstatus" role="status"></p>' +
+    /* the newest line is announced through the live region in the shell, not
+     * one that lives here. a region born with its text is not announced by
+     * every screen reader, and this one has to speak when the answer landed
+     * while you were on another screen. */
     '<form class="lchat-form">' +
       '<div class="lchat-box">' +
         '<input class="lchat-in" id="lchat-in" name="msg" type="text" ' +
@@ -588,7 +588,7 @@ function livePaint(force) {
       var chatFrom = LIVE.chatN || 0;
       if (lines.length > chatFrom) {
         LIVE.chatN = lines.length;
-        var stEl = document.querySelector('.lsurf [data-live="chatstatus"]');
+        var stEl = document.querySelector('[data-live="chatstatus"]');
         if (stEl) {
           var said = "", err = false;
           for (var i = chatFrom; i < lines.length; i++) {
