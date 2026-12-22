@@ -222,6 +222,36 @@ function liveAgentName(s) {
   return v.agent || "agent";
 }
 
+/* the first line the agent said at or after a point. a line that starts with
+ * a space is the output of a command, not something the agent said. */
+function saidLine(lines, from) {
+  for (var i = from; i < lines.length; i++) {
+    var t = String(lines[i]);
+    if (/^\s/.test(t)) continue;
+    t = t.trim();
+    if (!t || t.indexOf("you> ") === 0) continue;
+    if (t.indexOf("!! ") === 0) return { text: t.slice(3), err: true };
+    if (t.indexOf("> ") === 0) return { text: t.slice(2), err: false };
+    return { text: t, err: false };
+  }
+  return null;
+}
+
+/* what the agent last said, said out loud where a screen reader can hear it.
+ * the transcript stays the transcript; this is the one line of it that
+ * matters now. it is published when the answer arrives, not only when the
+ * live screen is redrawn, so leaving the screen does not swallow it. */
+function publishChatStatus(s, lines, from) {
+  var stEl = document.querySelector('[data-live="chatstatus"]');
+  if (!stEl) return;
+  var said = saidLine(lines, from);
+  if (!said || !said.text) {
+    stEl.textContent = "";
+    return;
+  }
+  stEl.textContent = (said.err ? "" : liveAgentName(s) + ": ") + said.text.slice(0, 90);
+}
+
 /* the line the agent is acting on. a page or a phone screen names it; a
  * scrollback and a transcript do not, so the last command or the last turn
  * is the mark. */
@@ -588,23 +618,7 @@ function livePaint(force) {
       var chatFrom = LIVE.chatN || 0;
       if (lines.length > chatFrom) {
         LIVE.chatN = lines.length;
-        var stEl = document.querySelector('[data-live="chatstatus"]');
-        if (stEl) {
-          var said = "", err = false;
-          for (var i = chatFrom; i < lines.length; i++) {
-            var t = String(lines[i]);
-            if (/^\s/.test(t)) continue;
-            t = t.trim();
-            if (!t || t.indexOf("you> ") === 0) continue;
-            if (t.indexOf("!! ") === 0) { said = t.slice(3); err = true; }
-            else if (t.indexOf("> ") === 0) said = t.slice(2);
-            else said = t;
-            break;
-          }
-          stEl.textContent = said
-            ? (err ? "" : liveAgentName(s) + ": ") + said.slice(0, 90)
-            : "";
-        }
+        publishChatStatus(s, lines, chatFrom);
       }
       /* a redraw swapped the composer in fresh; put the draft for this
        * session back so opening the event log or the picker does not eat
@@ -744,7 +758,11 @@ LIVE.send = function (text) {
   if (s.flaky && !LIVE.failed[s.id]) {
     LIVE.failed[s.id] = true;
     LIVE.fail[s.id] = "the message did not go: the agent did not answer in time. press send again";
+    /* the transcript as it stands, so the line that is read out is the one
+     * that just arrived and not one from earlier in the session */
+    var from = liveLines(s).length;
     out.push("!! the message did not go: the agent did not answer in time. press send again");
+    publishChatStatus(s, liveLines(s), from);
     livePush(s, liveClock(LIVE.clock), "error",
       "the message did not go: the agent did not answer in time");
     if (LIVE.onTick) LIVE.onTick();
@@ -759,10 +777,18 @@ LIVE.send = function (text) {
   var reply = SURF.answer(text);
   setTimeout(function () {
     /* the answer can be prose, a call and its output, so every line goes in */
+    /* the transcript as it stands, so the line that is read out is the one
+     * that just arrived and not one from earlier in the session */
+    var from = liveLines(s).length;
     for (var i = 0; i < reply.length; i++) out.push(reply[i]);
     /* one reply finished. the line keeps waiting while another is in the
      * air, so two sends do not clear the state early. */
     LIVE.wait[s.id] = Math.max(0, (LIVE.wait[s.id] || 0) - 1);
+    /* the answer is read out here, so it is heard even when the live screen
+     * is not the one on show. the paint would say the same thing again, so
+     * the count is moved past it. */
+    publishChatStatus(s, liveLines(s), from);
+    if (liveSession(LIVE.sel) === s) LIVE.chatN = liveLines(s).length;
     if (LIVE.onTick) LIVE.onTick();
   }, 900);
   return true;

@@ -22,7 +22,7 @@ var SCREENS = [
   { id: "live", label: "live", icon: "live", verb: "sessions", group: "streams" }
 ];
 
-var S = { screen: "fleet", sel: null, session: null, live: true, hi: null, log: [], pendingDelete: null, mnew: null, focus: null, cnew: null, snew: null };
+var S = { screen: "fleet", sel: null, session: null, live: true, hi: null, log: [], pendingDelete: null, mnew: null, focus: null, cnew: null, snew: null, memnew: {} };
 
 /* what you typed in the chat box, per session, so a redraw that swaps the
  * composer back in (opening the event log, switching sessions, changing the
@@ -60,6 +60,13 @@ function originOf(name) {
 function originCapabilities(name) {
   var o = originOf(name);
   return o ? o.capabilities : [];
+}
+
+/* An origin stratum owns: stratum makes machines there and manages their
+ * lifetime. An adopted origin is one stratum found, so it gets neither. */
+function originOwned(name) {
+  var o = originOf(name);
+  return !!(o && o.lifecycle === "owned");
 }
 
 /* One machine as the surface sees it, for the current source (live or cached). */
@@ -286,6 +293,7 @@ function fleetIssues() {
   var short = rs.filter(function (r) { return r.missing_secrets.length; });
   if (short.length) {
     out.push({
+      subject: "secrets",
       state: state("secrets", "drift"),
       summary: short.length + (short.length === 1 ? " secret value is" : " secret values are") + " not set.",
       detail: short.map(function (r) {
@@ -298,6 +306,7 @@ function fleetIssues() {
   var failed = rs.filter(function (r) { return r.state === "fail"; });
   if (failed.length) {
     out.push({
+      subject: "probes",
       state: state("probes", "fail"),
       summary: failed.length + (failed.length === 1 ? " probe failed" : " probes failed") + ".",
       detail: failed.map(function (r) {
@@ -317,6 +326,7 @@ function fleetIssues() {
   });
   if (links.length) {
     out.push({
+      subject: "clients",
       state: state("clients", "drift"),
       summary: links.length + (links.length === 1 ? " client link is" : " client links are") + " not linked.",
       detail: links.join("; "),
@@ -327,6 +337,7 @@ function fleetIssues() {
   var dead = M.origins.filter(function (o) { return !o.reachable; });
   if (dead.length) {
     out.push({
+      subject: "origins",
       state: state("origins", "fail"),
       summary: dead.length + (dead.length === 1 ? " origin did" : " origins did") + " not answer.",
       detail: dead.map(function (o) {
@@ -338,6 +349,7 @@ function fleetIssues() {
 
   if (M.orphans.length) {
     out.push({
+      subject: "inventory",
       state: state("inventory", "drift"),
       summary: M.orphans.length + (M.orphans.length === 1 ? " machine is" : " machines are") +
         " reported by an origin but not declared.",
@@ -348,6 +360,19 @@ function fleetIssues() {
 
   out.sort(function (a, b) { return SEV[a.state] - SEV[b.state]; });
   return out;
+}
+
+/* The same checks as the report carries, but each one takes the state the
+ * fleet is in now, so the envelope cannot show a check as ok while the fleet
+ * screen lists it as failing. */
+function fleetChecks() {
+  var issues = fleetIssues();
+  return M.checks.map(function (c) {
+    var hit = null;
+    issues.forEach(function (i) { if (i.subject === c.subject) hit = i; });
+    if (!hit) return { subject: c.subject, state: "ok", summary: c.summary };
+    return { subject: c.subject, state: hit.state, summary: hit.summary };
+  });
 }
 
 function boardFleet() {
@@ -543,7 +568,8 @@ function configBody() {
   h.push('<input name="name" aria-label="stack name" placeholder="stack name" value="' + esc((S.snew && S.snew.name) || "") + '">');
   h.push('<input name="version" aria-label="version of the stack" placeholder="version" value="' + esc((S.snew && S.snew.version) || "") + '">');
   h.push('<select name="origin" aria-label="origin of the stack">');
-  M.origins.forEach(function (o) {
+  /* a stack can make machines, so it needs an origin stratum owns */
+  M.origins.filter(function (o) { return o.lifecycle === "owned"; }).forEach(function (o) {
     h.push('<option value="' + esc(o.name) + '"' + ((S.snew && S.snew.origin) === o.name ? " selected" : "") + ">" + esc(o.name) + "</option>");
   });
   h.push("</select>");
@@ -604,7 +630,7 @@ function stackCard(s) {
   });
   h.push("</div>");
   h.push('<form class="mnew" data-form="add-stack-member" data-stack="' + esc(s.name) + '">');
-  h.push('<input name="member" list="names-' + esc(s.name) + '" aria-label="machine to add to ' + esc(s.name) + '" placeholder="machine name">');
+  h.push('<input name="member" list="names-' + esc(s.name) + '" aria-label="machine to add to ' + esc(s.name) + '" placeholder="machine name" value="' + esc(S.memnew[s.name] || "") + '">');
   h.push('<datalist id="names-' + esc(s.name) + '">');
   M.machines.forEach(function (m) { h.push('<option value="' + esc(m.name) + '">'); });
   h.push("</datalist>");
@@ -627,9 +653,12 @@ function powerChip(p) {
 
 var POWER_ORDER = { on: 1, off: 2, gone: 3, unknown: 4 };
 
+/* A machine is found by its name in any case, so "DEV-BOX" names the same
+ * machine as "dev-box" and cannot become a second one. */
 function machineByName(name) {
   var found = null;
-  M.machines.forEach(function (m) { if (m.name === name) found = m; });
+  var want = String(name).toLowerCase();
+  M.machines.forEach(function (m) { if (String(m.name).toLowerCase() === want) found = m; });
   return found;
 }
 
@@ -867,8 +896,15 @@ function stackToggle(s) {
     log("stack", s.name + " turned off");
   } else {
     s.enabled = true;
+    /* The names are settled before anything is made, so a stack that says
+     * "DEV-BOX" for a machine called "dev-box" does not make a second one. */
+    s.members = canonicalMembers(s.members);
     s.members.forEach(function (name) {
       if (machineByName(name)) return;
+      if (!originOwned(s.origin)) {
+        log("stack", s.name + " names " + name + ", but " + s.origin + " is adopted: stratum does not make machines there");
+        return;
+      }
       M.machines.push(newMachine(name, s.origin, "podman", {
         components: s.components,
         clients: s.clients,
@@ -879,6 +915,20 @@ function stackToggle(s) {
     });
     log("stack", s.name + " turned on");
   }
+}
+
+/* The names a stack holds, each one the name the machine already has and
+ * each one only once, so the same machine is not named twice. */
+function canonicalMembers(names) {
+  var out = [];
+  names.forEach(function (n) {
+    var ex = machineByName(n);
+    var canon = ex ? ex.name : n;
+    var there = false;
+    out.forEach(function (o) { if (o.toLowerCase() === canon.toLowerCase()) there = true; });
+    if (!there) out.push(canon);
+  });
+  return out;
 }
 
 /* The stack, other than the one named, that is on and names this machine. */
@@ -895,6 +945,7 @@ function stackClaiming(machine, except) {
 /* Hand a machine to the stack that now names it. What that stack asks for
  * becomes what the machine is declared to have, and none of it is applied. */
 function stackRehome(m, s) {
+  var moved = m.origin !== s.origin;
   m.from_stack = s.name;
   m.origin = s.origin;
   m.components = s.components.slice();
@@ -907,7 +958,21 @@ function stackRehome(m, s) {
     m.component_states[c] = "skipped";
     m.unapplied.push(c);
   });
+  /* The new origin has not been asked about this machine, so what the old
+   * origin said does not carry over. */
+  if (moved) resetOriginState(m);
   restateStack(m, s);
+}
+
+/* What is known about a machine now that it sits on a different origin. The
+ * origin has not answered about it, so the power is unknown until it does and
+ * no probe result stands. The last seen snapshot stays: that is history. */
+function resetOriginState(m) {
+  var org = originOf(m.origin);
+  var reachable = !!(org && org.reachable);
+  m.power = reachable ? "on" : "unknown";
+  m.live.state = reachable ? "skipped" : "unreachable";
+  m.live.probes = [];
 }
 
 /* The links of the clients the new stack declares. A client the machine
@@ -990,11 +1055,20 @@ function stackSetAgent(s, agent) {
 }
 
 /* Naming a machine in a stack that is on makes it, the same way the stack
- * makes the members it already named. */
+ * makes the members it already named. The stack keeps the name the machine
+ * already has, so the same machine is not made twice. */
 function stackAddMember(s, name) {
-  if (s.members.indexOf(name) < 0) s.members.push(name);
-  if (s.enabled && !machineByName(name)) {
-    M.machines.push(newMachine(name, s.origin, "podman", {
+  var ex = machineByName(name);
+  var canon = ex ? ex.name : name;
+  var there = false;
+  s.members.forEach(function (x) { if (x.toLowerCase() === canon.toLowerCase()) there = true; });
+  if (!there) s.members.push(canon);
+  if (s.enabled && !ex) {
+    if (!originOwned(s.origin)) {
+      log("stack", s.name + " names " + canon + ", but " + s.origin + " is adopted: stratum does not make machines there");
+      return canon;
+    }
+    M.machines.push(newMachine(canon, s.origin, "podman", {
       components: s.components,
       clients: s.clients,
       default_agent: s.default_agent,
@@ -1002,6 +1076,7 @@ function stackAddMember(s, name) {
       note: "declared by stack " + s.name + "; never applied"
     }));
   }
+  return canon;
 }
 
 /* Dropping a member drops the machine too, if the stack is the one that
@@ -1075,6 +1150,12 @@ function addStack(form) {
     render();
     return;
   }
+  /* a stack makes machines, so it can only sit on an origin stratum owns */
+  if (!originOwned(origin)) {
+    log("config", name + " kept: a stack needs an origin stratum owns");
+    render();
+    return;
+  }
   M.stacks.push({
     name: name, version: version || "0.0.0", enabled: false, origin: origin,
     components: [], clients: [], default_agent: null, members: []
@@ -1093,8 +1174,9 @@ function addStackMember(form) {
     render();
     return;
   }
-  stackAddMember(s, name);
-  log("stack", s.name + " now names " + name);
+  var held = stackAddMember(s, name);
+  delete S.memnew[s.name];
+  log("stack", s.name + " now names " + held);
   render();
 }
 
@@ -1217,7 +1299,7 @@ function focusJson() {
     next: fleetNext().text,
     machines: rows().map(machineRow),
     orphans: M.orphans,
-    checks: M.checks.map(function (c) { return { subject: c.subject, state: c.state, summary: c.summary }; })
+    checks: fleetChecks()
   };
 }
 
@@ -1405,6 +1487,8 @@ function syncDraft(f) {
       version: f.elements.version.value,
       origin: f.elements.origin.value
     };
+  } else if (kind === "add-stack-member") {
+    S.memnew[f.getAttribute("data-stack")] = f.elements.member.value;
   }
 }
 
@@ -1430,6 +1514,11 @@ document.addEventListener("change", function (ev) {
     if (el.value !== "agent") {
       M.stacks.forEach(function (s) {
         if (s.default_agent === name) stackSetAgent(s, null);
+      });
+      /* A machine that stands on its own keeps its own default agent, so it
+       * loses it too when the component stops being an agent. */
+      M.machines.forEach(function (m) {
+        if (m.default_agent === name) m.default_agent = null;
       });
     }
     log("config", name + " is now a " + el.value + " component");
