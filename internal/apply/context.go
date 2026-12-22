@@ -148,6 +148,11 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	if err != nil {
 		return "", code, err
 	}
+	// The script ran, so the origin saw the call. Count it whatever the exit
+	// code was: the provider metered the invocation either way.
+	if len(args) > 0 {
+		c.countVerb(args[0])
+	}
 	return stdout.text() + stderr.text(), code, nil
 }
 
@@ -211,6 +216,7 @@ func (c *ctx) execRun(cmd string, extraEnv map[string]string, run func(string, [
 	if err != nil {
 		return err
 	}
+	c.countVerb("exec")
 	if code != 0 {
 		if cerr := c.cooldownErr(out, "exec"); cerr != nil {
 			return cerr
@@ -243,6 +249,7 @@ func (c *ctx) capture(cmd string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	c.countVerb("exec")
 	if code != 0 {
 		return "", fmt.Errorf("remote command exited %d", code)
 	}
@@ -261,6 +268,7 @@ func (c *ctx) probe(comp *config.Component) (bool, string, error) {
 	if err != nil {
 		return false, "", err
 	}
+	c.countVerb("exec")
 	return code == 0, out, nil
 }
 

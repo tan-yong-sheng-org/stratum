@@ -1,6 +1,9 @@
 package status
 
-import "github.com/tan-yong-sheng/stratum/internal/plan"
+import (
+	"github.com/tan-yong-sheng/stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/usage"
+)
 
 // State is the verdict for one row. The CLI colours it, counts it, and the
 // exit code follows the report's Problems, not the state word.
@@ -142,6 +145,9 @@ type Report struct {
 	Orphans  []Orphan     `json:"orphans,omitempty"`
 	Graph    []GraphRow   `json:"graph,omitempty"`
 	Checks   []Check      `json:"checks,omitempty"`
+	// OriginUsage counts the origin verbs the fleet invoked, per origin
+	// instance. It is the number a partner prices an upkeep arrangement on.
+	OriginUsage []usage.Tally `json:"origin_usage,omitempty"`
 	// Steps carries the ordered plan for `plan`, so its JSON is the same
 	// envelope as every other read-only verb instead of a bare array.
 	Steps    []plan.Step `json:"steps,omitempty"`

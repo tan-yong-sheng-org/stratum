@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/usage"
 )
 
 // MissingMachineProblem reports whether a Problems entry is a declared
@@ -37,6 +38,7 @@ func OrphanReport(r *Report) {
 	r.Machines = nil
 	r.Graph = nil
 	r.Checks = nil
+	r.OriginUsage = nil
 	kept := r.Problems[:0]
 	for _, p := range r.Problems {
 		if !MissingMachineProblem(p) {
@@ -202,6 +204,9 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 	sortOrphans(r.Orphans)
 
 	r.Machines = rows
+	if tallies, err := usage.Read(d.Dir); err == nil {
+		r.OriginUsage = tallies
+	}
 	r.Summary, r.Next = inventorySummary(rows, r.Orphans)
 	return r, nil
 }

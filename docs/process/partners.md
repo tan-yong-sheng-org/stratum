@@ -58,6 +58,37 @@ A partner address is removed when the agreement ends, when the partner
 asks for it, or when the adapter stops working and the partner does not
 fix it. Removal is a normal pull request, not an incident.
 
+## How a vendor submits an adapter
+
+An adapter is a plugin directory under `config/origins/` or
+`config/components/`. A vendor submits one by opening a pull request that
+adds the directory. It is not in the kit until a maintainer merges it.
+
+The pull request carries:
+
+- the plugin directory: the manifest (`origin.toml` or `component.toml`)
+  and the scripts the kit runs;
+- the manifest `version`, so a later change can say what it changed;
+- `auth.signup_url`, when the vendor has a page an operator can get
+  credentials from;
+- the vendor's copyright notice, for any code carried over from the
+  vendor;
+- the docs that name the vendor, kept accurate by the vendor.
+
+A maintainer checks the pull request before merging it:
+
+- `config validate` accepts the kit;
+- every shipped file stays inside the kit's token budget;
+- the plugin's verbs behave the way its manifest claims;
+- the test suite passes.
+
+The kit counts the origin verbs the fleet invoked, per origin instance:
+create, start, stop, delete, exec, push, pull and snapshot. Those
+counters are what an upkeep arrangement is priced on, so a vendor can read
+what the kit records before agreeing to one. The read-only queries -
+exists, list, info, usage, ssh-config, url and secrets - are not
+counted, because they do not move the provider's meter.
+
 ## Current partners
 
 None yet.
