@@ -25,6 +25,17 @@ kit-level verb over those two would mean one thing to the operator and
 another to the vendor, so the kit leaves restore to the origin and keeps
 create as the single door into a machine.
 
+The origin's declared capabilities are now visible without running
+anything: the plan's origin step says whether the origin can snapshot
+(`origin fake (snapshots)`), and `status --wide` adds an `origin_caps`
+line, so a fleet mixing snapshot-capable and plain origins shows up in one
+report.
+
+Verified against a stub origin: `snapshot save` calls `snapshot save
+<name>` (and `snapshot save <name> <snap-name>` with a name), `snapshot
+list` calls `snapshot list`, an origin without the verb is refused before
+anything runs, and an unknown machine is named in the refusal.
+
 ## A machine from a snapshot (2026-12-23)
 
 `origin_settings.snapshot` is not a field the kit stores and forgets: the
@@ -51,14 +62,3 @@ carries `snapshotId` to the provider, and carries none when no snapshot
 is asked for). The `sandscale` half is pinned by
 `TestSandscaleCreateSendsTheSnapshotID` in
 `internal/plugin/origin_script_sandscale_test.go`.
-
-The origin's declared capabilities are now visible without running
-anything: the plan's origin step says whether the origin can snapshot
-(`origin fake (snapshots)`), and `status --wide` adds an `origin_caps`
-line, so a fleet mixing snapshot-capable and plain origins shows up in one
-report.
-
-Verified against a stub origin: `snapshot save` calls `snapshot save
-<name>` (and `snapshot save <name> <snap-name>` with a name), `snapshot
-list` calls `snapshot list`, an origin without the verb is refused before
-anything runs, and an unknown machine is named in the refusal.
