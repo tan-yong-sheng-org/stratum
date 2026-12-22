@@ -31,6 +31,10 @@ Module `github.com/tan-yong-sheng/stratum`.
 - `config validate` must accept the repo's own `config/` directory; run
   `go run ./cmd/stratum config validate config` after changing manifests
   or the schema.
+- The kit ships only apps that run on Linux, and stratum manages Linux
+  hosts only (`docs/adr/ADR-014-linux-only-hosts.md`). A component
+  whose upstream publishes no Linux build does not get shipped, whatever
+  else it offers.
 - The config directory is the `[dir]` argument or `$STRATUM_CONFIG_DIR`;
   there is no `--config` flag. For a scratch config dir, `mkdir -p` it
   first, and point `STRATUM_KIT_DIR` at the repo's `config/` so the

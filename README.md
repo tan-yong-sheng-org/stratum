@@ -6,6 +6,13 @@ Manage a fleet of coding-agent hosts from one configuration.
 replaces a bash kit (`remote-agent-bootstrap`) that did the same thing in
 shell; this is the Go rewrite of it.
 
+## Supported hosts
+
+stratum manages Linux hosts only, and the kit ships only apps that run
+on Linux. A component whose upstream publishes no Linux build is not
+shipped. See
+[docs/adr/ADR-014-linux-only-hosts.md](docs/adr/ADR-014-linux-only-hosts.md).
+
 ## The shape
 
 Three plugin axes, named for **where the code runs**:
