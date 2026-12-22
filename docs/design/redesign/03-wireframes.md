@@ -528,7 +528,7 @@ reader can check:
 | Description | the description, minus the product's own name | `description` in `component.toml` |
 | Source | the link to the project | `homepage` in `component.toml`, which no component sets yet; today the link comes from the mock's `source` (`data.js:366-386`) |
 | Facts | up to three chips | `daemon`, `runtime`, `after`, `[secret_bindings]`, the agent contract |
-| Where it is | "on 5 machines" | the status report; the mock puts magpie on five of its eight machines (`data.js:68-311`) |
+| Where it is | "on 5 machines" | the status report; the mock puts magpie on five of its eight machines (`data.js:68-308`) |
 
 There is no kind badge. `install`, `agent`, `configure` and `package` are
 Stratum's words for how a component is delivered, not what it gives the
