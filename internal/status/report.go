@@ -89,9 +89,12 @@ type MachineRow struct {
 	// declares (e.g. "snapshots"), so a fleet that mixes origins is
 	// visible in one report.
 	OriginCapabilities []string `json:"origin_capabilities,omitempty"`
-	Env                []string `json:"env,omitempty"`
-	SecretEnv          []string `json:"secret_env,omitempty"`
-	Capabilities       []string `json:"capabilities,omitempty"`
+	// OriginVersion is the version the machine's origin plugin declares, so a
+	// fleet that mixes adapter versions is visible in one report.
+	OriginVersion string   `json:"origin_version,omitempty"`
+	Env           []string `json:"env,omitempty"`
+	SecretEnv     []string `json:"secret_env,omitempty"`
+	Capabilities  []string `json:"capabilities,omitempty"`
 	// ComponentCapabilities are the capabilities the machine's components
 	// declare (e.g. "device:agent-device"). They are kept apart from
 	// Capabilities, which stays the agent contract's capabilities.
