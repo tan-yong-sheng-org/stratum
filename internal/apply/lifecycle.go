@@ -102,6 +102,7 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		if err != nil {
 			return fmt.Errorf("%s: origin %s: %w", t.name, verb, err)
 		}
+		countInstanceVerb(d, t.instance, verb)
 		if code != 0 {
 			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code, strings.TrimSpace(out))
 		}

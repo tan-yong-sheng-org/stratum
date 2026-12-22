@@ -517,6 +517,9 @@ func ensureOrigin(d *config.Doc, name string, m config.Machine, opts Options) (b
 	if err != nil {
 		return false, fmt.Errorf("origin create: %w", err)
 	}
+	// The origin was asked to create, so the create is counted even when the
+	// provider refused it: the call reached the provider and was metered.
+	countInstanceVerb(d, originInstance(d, m), "create")
 	if code != 0 {
 		detail := lastLine(out)
 		if at, scope, ok := cooldownWakeTime(out, time.Now()); ok {
