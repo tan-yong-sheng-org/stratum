@@ -197,61 +197,146 @@ SURF.focus = function (lines, mark) {
   return p.text || "nothing yet";
 };
 
-/* what the cloud agent answers. a mock, and it says so in the view. */
+/* what the cloud agent answers. a mock, and it says so in the view.
+ * it speaks first, then it shows the call it made to answer, so the thread
+ * reads as a person answering and not as a log of one more command. */
 SURF.answer = function (text) {
   var t = String(text).toLowerCase();
   if (/status|state|envelope/.test(t)) {
-    return ["> read internal/status/report.go", "  the envelope the fleet screen renders"];
+    return [
+      "one report per machine, one state per origin. i can walk you through it.",
+      "> read internal/status/report.go",
+      "  the envelope the fleet screen renders"
+    ];
   }
   if (/plan|apply|component/.test(t)) {
-    return ["> plan the apply", "  3 components would change on dev-box"];
+    return [
+      "let me show you what the plan would change before anything moves.",
+      "> plan the apply",
+      "  3 components would change on dev-box"
+    ];
   }
   if (/test|build/.test(t)) {
-    return ["> run go test ./internal/status", "  ok"];
+    return [
+      "the change is small. let me prove it compiles first.",
+      "> run go test ./internal/status",
+      "  ok"
+    ];
   }
   if (/device|tap|android|phone/.test(t)) {
-    return ["> tap the basket row", "  the basket screen is open on pixel-7"];
+    return [
+      "the screen is already open on the phone. i will tap the row you mean.",
+      "> tap the basket row",
+      "  the basket screen is open on pixel-7"
+    ];
   }
-  return ["> read the last file you touched", "  noted, I will keep going"];
+  return [
+    "noted. i will keep going from where you left off.",
+    "> read the last file you touched",
+    "  noted, I will keep going"
+  ];
 };
 
-/* The chat of a cloud agent. Three kinds of row: what you said, what the
- * agent said, and the call it made. A call is one line, the way a reader
- * wants it, not a scrollback of everything the agent did.
+/* The chat of a cloud agent. It reads as a conversation: what you wrote
+ * sits in a bubble on the right, the agent speaks in plain flow on the
+ * left, and every call it made is one muted row that opens into the
+ * output it got back.
  *
- * The agent's name rides on its messages, so the thread reads as a
- * conversation and not as a log with a reply buried in it.
+ * The wire does not change. "you> " is a line you wrote, "> " is a call
+ * the agent made, a line that starts with a space is what came back from
+ * it, and "!! " is a call that did not go. The lines come from the same
+ * screen text the agent reads, so the thread can never disagree with what
+ * is happening.
  *
- * The lines come from the same screen text the agent reads, so the thread
- * can never disagree with what is happening. */
+ * The agent's name rides once at the top of its turn, not on every line,
+ * so a paragraph of prose is not a column of repeated names. */
 SURF.chat = function (lines, name) {
-  var h = [];
-  var who = name ? '<span class="lchat-n">' + esc(name) + "</span> " : "";
+  var blocks = [];
+  var turn = null;
+  var call = null;
+  var head = "";
+
+  function openTurn() {
+    if (!turn) {
+      turn = { rows: [] };
+      blocks.push(turn);
+    }
+    return turn;
+  }
+
   for (var i = 0; i < lines.length; i++) {
     var raw = String(lines[i]);
     if (/^you> /.test(raw)) {
-      h.push('<p class="lchat-y"><span class="lchat-yn">you</span>' +
-        esc(raw.slice(5)) + "</p>");
+      turn = null;
+      call = null;
+      blocks.push({ kind: "you", text: raw.slice(5) });
       continue;
     }
     if (/^!! /.test(raw)) {
-      h.push('<p class="lchat-e">' + esc(raw.slice(3)) + "</p>");
+      turn = null;
+      call = null;
+      blocks.push({ kind: "err", text: raw.slice(3) });
       continue;
     }
     if (/^> /.test(raw)) {
-      var call = raw.slice(2);
-      var cut = call.indexOf(" ");
-      var verb = cut < 0 ? call : call.slice(0, cut);
-      var arg = cut < 0 ? "" : call.slice(cut + 1);
-      h.push('<p class="lchat-t"><span class="lchat-v">' + esc(verb) + "</span>" +
-        (arg ? ' <span class="lchat-a">' + esc(arg) + "</span>" : "") + "</p>");
+      var said = raw.slice(2);
+      var cut = said.indexOf(" ");
+      call = {
+        kind: "call",
+        verb: cut < 0 ? said : said.slice(0, cut),
+        arg: cut < 0 ? "" : said.slice(cut + 1),
+        out: []
+      };
+      openTurn().rows.push(call);
       continue;
     }
+    /* what came back from the call above, or the agent saying something */
+    var text = raw.replace(/^\s+/, "");
     if (i === 0) {
-      h.push('<p class="lchat-b">' + esc(raw) + "</p>");
+      head = name && text.indexOf(name) === 0
+        ? text.slice(name.length).replace(/^\s+/, "")
+        : text;
       continue;
     }
-    h.push('<p class="lchat-m">' + who + esc(raw.replace(/^\s+/, "")) + "</p>");
+    if (/^\s/.test(raw) && call) {
+      call.out.push(text);
+      continue;
+    }
+    if (!text) continue;
+    openTurn().rows.push({ kind: "say", text: text });
   }
-  return h.join("");
+
+  var h = ['<div class="lchat-col">'];
+  if (head) h.push('<p class="lchat-h">' + esc(head) + "</p>");
+  for (var b = 0; b < blocks.length; b++) {
+    var blk = blocks[b];
+    if (blk.kind === "you") {
+      h.push('<p class="lchat-y">' + esc(blk.text) + "</p>");
+      continue;
+    }
+    if (blk.kind === "err") {
+      h.push('<p class="lchat-e"><span class="lchat-x">!</span>' +
+        esc(blk.text) + "</p>");
+      continue;
+    }
+    h.push('<div class="lchat-turn">');
+    if (name) h.push('<p class="lchat-who">' + esc(name) + "</p>");
+    for (var r = 0; r < blk.rows.length; r++) {
+      var row = blk.rows[r];
+      if (row.kind === "say") {
+        h.push('<p class="lchat-p">' + esc(row.text) + "</p>");
+        continue;
+      }
+      h.push('<details class="lchat-d"><summary class="lchat-s">' +
+        '<span class="lchat-v">' + esc(row.verb) + "</span>" +
+        (row.arg ? ' <span class="lchat-a">' + esc(row.arg) + "</span>" : "") +
+        "</summary>");
+      if (row.out.length) {
+        h.push('<pre class="lchat-o">' + esc(row.out.join("\n")) + "</pre>");
+      }
+      h.push("</details>");
+    }
+    h.push("</div>");
+  }
+  return h.join("") + "</div>";
 };

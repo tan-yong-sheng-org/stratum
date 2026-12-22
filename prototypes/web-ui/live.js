@@ -442,21 +442,27 @@ function liveTermRow(s) {
 }
 
 /* the chat of a cloud agent. the transcript sits above and scrolls; the
- * composer sits under it and does not, so the caret survives a redraw. */
+ * composer sits under it and does not, so the caret survives a redraw.
+ *
+ * the thread is one reading column and the composer is one card, so the
+ * page reads as a conversation and not as a stack of panes. */
 function liveChat(s) {
   var off = liveState(s) === "stopped";
+  var who = liveAgentName(s);
   return '<div class="lchat" data-live="chat" role="log" aria-live="polite" ' +
       'aria-label="the conversation with the cloud agent">' +
-      SURF.chat(liveLines(s), liveAgentName(s)) + "</div>" +
+      SURF.chat(liveLines(s), who) +
+    "</div>" +
     '<form class="lchat-form">' +
-      '<input class="lchat-in" id="lchat-in" name="msg" type="text" ' +
-        'autocomplete="off" aria-label="message the cloud agent" ' +
-        'aria-describedby="lnow" ' +
-        (off ? " disabled" : "") +
-        ' placeholder="ask the agent something">' +
-      '<button class="lchat-send" type="submit"' + (off ? " disabled" : "") + ">send</button>" +
-    "</form>" +
-    '<p class="llegend">type a message. the agent reads it and replies in the thread above.</p>';
+      '<div class="lchat-box">' +
+        '<input class="lchat-in" id="lchat-in" name="msg" type="text" ' +
+          'autocomplete="off" aria-label="message the cloud agent" ' +
+          'aria-describedby="lnow" ' +
+          (off ? " disabled" : "") +
+          ' placeholder="ask ' + esc(who) + ' something">' +
+        '<button class="lchat-send" type="submit"' + (off ? " disabled" : "") + ">send</button>" +
+      "</div>" +
+    "</form>";
 }
 
 /* how long the ephemeral terminal has left */
@@ -499,7 +505,10 @@ function liveBody() {
   var all = liveSessions();
   if (!all.length) return '<div class="lsurf"><p class="lnow">no stream is open</p></div>';
   var s = liveSession(LIVE.sel) || all[0];
-  var h = ['<div class="lsurf">'];
+  /* the chat keeps its context in the reading column, so the session and the
+   * words in it read as one thing. the other surfaces use the full width. */
+  var chat = s.kind === "agent" && SURF.mode(s) !== "media";
+  var h = ['<div class="lsurf' + (chat ? " lsurf-chat" : "") + '">'];
   h.push(liveHead(s, all.length));
   if (LIVE.pickerOpen) h.push(livePicker(all, s));
   h.push('<p class="lhero">' + esc(s.hero || s.title) + "</p>");
@@ -708,8 +717,8 @@ LIVE.send = function (text) {
   if (LIVE.onTick) LIVE.onTick();
   var reply = SURF.answer(text);
   setTimeout(function () {
-    out.push(reply[0]);
-    out.push(reply[1]);
+    /* the answer can be prose, a call and its output, so every line goes in */
+    for (var i = 0; i < reply.length; i++) out.push(reply[i]);
     LIVE.wait[s.id] = false;
     if (LIVE.onTick) LIVE.onTick();
   }, 900);

@@ -129,119 +129,165 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
 /* the shell the agent runs in only shows. it takes no input, so no cursor. */
 .lterm-ro .xterm-cursor { visibility: hidden; }
 
-/* the chat of a cloud agent. the thread scrolls above; the composer sits
- * under it in the normal flow, so a redraw never takes the caret away. */
+/* the chat of a cloud agent. it is a conversation, so it reads like one:
+ * what you wrote sits in a bubble on the right, the agent speaks in plain
+ * flow on the left, and each call it made is one quiet row that opens into
+ * the output it got back.
+ *
+ * the thread scrolls above and the composer sits under it in the normal
+ * flow, so a redraw never takes the caret away. */
 .lchat {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  border: 1px solid var(--live-rule);
-  border-radius: 3px;
-  background: var(--live-slab);
-  padding: 14px 16px;
+  padding: 0;
   display: flex;
   flex-direction: column;
 }
-.lchat > * { margin: 0 0 10px; }
-/* the thread sits on the floor of the slab, so an early message is not a hole */
-.lchat > *:first-child { margin-top: auto; }
-.lchat > *:last-child { margin-bottom: 0; }
+/* the reading column. it is centred and it has a width a person can read,
+ * and the thread starts at the top of it, so a short thread leaves the room
+ * under it rather than a hole above it. */
+.lchat-col {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 46rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 18px;
+}
 
 /* the banner the agent opens with: what it is and what it can do */
-.lchat-b {
-  font: 400 12.5px/1.5 var(--mono);
+.lchat-h {
+  font: 400 12.5px/1.5 var(--sans);
   color: var(--live-dim);
   text-wrap: pretty;
 }
-/* what the agent said, with the name it signs it with */
-.lchat-m {
-  display: flex;
-  gap: 10px;
+/* one turn of the agent. the name rides once at the top of it, so a
+ * paragraph of prose is not a column of repeated names. */
+.lchat-turn { display: flex; flex-direction: column; gap: 8px; }
+.lchat-who {
+  font: 600 12px/1.4 var(--sans);
+  color: var(--live-dim);
+}
+/* what the agent said */
+.lchat-p {
   max-width: 68ch;
-  font: 400 13.5px/1.55 var(--sans);
+  font: 400 13.5px/1.6 var(--sans);
   color: var(--live-ink);
   text-wrap: pretty;
 }
-.lchat-n {
-  flex: 0 0 auto;
-  width: 5ch;
-  padding-top: 1px;
-  font: 600 12px/1.6 var(--sans);
-  color: var(--live-dim);
-}
 /* one call the agent made. it is an annotation on the thread, not a turn. */
-.lchat-t {
+.lchat-d {
   padding-left: 12px;
   border-left: 1px solid var(--live-rule);
-  font: 400 12px/1.5 var(--mono);
+}
+.lchat-s {
+  display: block;
+  padding: 2px 4px;
+  border-radius: 3px;
+  list-style: none;
+  font: 400 12.5px/1.5 var(--mono);
   color: var(--live-dim);
+  cursor: pointer;
+}
+.lchat-s::-webkit-details-marker { display: none; }
+.lchat-s::before { content: ">"; margin-right: 7px; color: var(--live-text); }
+.lchat-d[open] .lchat-s::before { content: "v"; }
+/* the summary is the thing you can focus, so it carries its own ring */
+.lchat-s:focus-visible {
+  outline: 2px solid var(--live-you);
+  outline-offset: 3px;
 }
 .lchat-v { color: var(--live-text); }
 .lchat-a { color: var(--live-dim); }
+/* what came back from the call */
+.lchat-o {
+  margin: 6px 0 2px;
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 400 12px/1.5 var(--mono);
+  color: var(--live-dim);
+}
 /* an attempt that did not go through. it says what went wrong and what to
  * do next. the gutter rule is the same one a tool call uses, so the thread
  * still reads as one column. */
 .lchat-e {
-  padding-left: 12px;
-  border-left: 1px solid var(--live-rule);
-  font: 400 12.5px/1.5 var(--sans);
-  color: var(--live-stop);
-}
-/* what you said */
-.lchat-y {
-  width: fit-content;
-  max-width: 56ch;
-  margin-left: auto;
-  padding: 5px 10px;
-  border-radius: 3px;
-  background: var(--live-markbg);
-  font: 400 13.5px/1.45 var(--sans);
-  color: var(--live-you);
-}
-/* the label that says which side of the thread you are on */
-.lchat-yn {
-  margin-right: 8px;
-  font: 600 12px/1.4 var(--sans);
-  color: var(--live-dim);
-}
-
-/* the composer. it is a form, so enter sends. */
-.lchat-form {
   display: flex;
   gap: 8px;
-  margin-top: 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--live-stop);
+  font: 400 13px/1.5 var(--sans);
+  color: var(--live-text);
+}
+.lchat-x { color: var(--live-stop); font-weight: 600; }
+/* what you said. a bubble on the right, in a neutral surface, so the eye
+ * finds it without the page turning into two colours. */
+.lchat-y {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 7px 12px;
+  border: 1px solid var(--live-rule2);
+  border-radius: 10px;
+  background: var(--live-markbg);
+  font: 400 13.5px/1.45 var(--sans);
+  color: var(--live-ink);
+}
+
+/* the composer. it is a form, so enter sends. it lines up with the reading
+ * column above it, so the page reads as one conversation. */
+.lchat-form {
+  width: 100%;
+  max-width: 46rem;
+  margin: 12px auto 0;
+}
+.lchat-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--live-rule2);
+  border-radius: 10px;
+  background: var(--live-slab);
 }
 .lchat-in {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 11px;
-  border: 1px solid var(--live-rule2);
-  border-radius: 3px;
-  background: var(--live-markbg);
+  padding: 4px 0;
+  border: 0;
+  background: none;
   color: var(--live-ink);
   font: 400 13.5px/1.4 var(--sans);
 }
 .lchat-in::placeholder { color: var(--live-dim); }
-.lchat-in:focus-visible { outline: 2px solid var(--live-you); outline-offset: 1px; }
+.lchat-in:focus-visible {
+  outline: 2px solid var(--live-you);
+  outline-offset: -2px;
+  border-radius: 5px;
+}
 .lchat-send {
   flex: 0 0 auto;
-  padding: 8px 15px;
-  border: 1px solid var(--live-rule2);
-  border-radius: 3px;
-  background: none;
-  color: var(--live-ink);
-  font: 400 13px/1.4 var(--sans);
+  min-height: 32px;
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--live-you);
+  color: #08121b;
+  font: 600 12.5px/1.4 var(--sans);
   cursor: pointer;
 }
-.lchat-send:hover { border-color: var(--live-dim); color: #fff; }
-.lchat-send:focus-visible { outline: 2px solid var(--live-you); outline-offset: 1px; }
+.lchat-send:hover { background: #8bc4f5; }
+.lchat-send:focus-visible { outline: 2px solid var(--live-you); outline-offset: 2px; }
 /* nothing to send yet: the button rests, it does not pretend to work */
 .lchat-send:disabled {
+  background: var(--live-rule);
   color: var(--live-dim);
-  border-color: var(--live-rule);
   cursor: default;
 }
-.lchat-send:disabled:hover { border-color: var(--live-rule); color: var(--live-dim); }
+.lchat-send:disabled:hover { background: var(--live-rule); color: var(--live-dim); }
 
 /* the dark scrollbars the slab needs, so the white default does not glare */
 .lchat, .levbox { scrollbar-color: var(--live-rule2) var(--live-slab); }
@@ -318,6 +364,18 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
 .lcap-run { color: var(--live-live); }
 .lcap-stop { color: var(--live-stop); }
 .lcap-yours { color: var(--live-you); }
+
+/* the chat keeps its context in the same reading column as the thread, so
+ * what the agent is doing and what it says start at the same line. the width
+ * keeps the block the width of the column; the auto margins centre it. */
+.lsurf-chat .lhero,
+.lsurf-chat .lnow,
+.lsurf-chat .lcap {
+  width: 100%;
+  max-width: 46rem;
+  margin-left: auto;
+  margin-right: auto;
+}
 
 /* the button that takes the pointer away from the agent */
 .lctl {
