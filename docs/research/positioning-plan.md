@@ -321,3 +321,47 @@ No commercial vocabulary exists anywhere in the tree (strict grep, exit 1).
           component for non-Linux Machines.
  Phase 4  funding rails: signup_url, partners.md, origin-verb counters, Plugin.Version.
  Phase 5  (only if decided) E2B origin adapter with ttl_seconds and a disposable capability name.
+
+------------------------------------------------------------------------
+## 10. Phase status (2026-12-22)
+
+Where each phase actually stands. Phases 1 to 4 and the two ADRs are open pull requests, all left
+open for the owner to merge. Phase 5 is delayed.
+
+ Phase 1  PR #149  exec verb, stream separation, timeout, output caps.
+ Phase 2  PR #152  stratum mcp stdio server, 7 tools.
+ Phase 3  PR #153  component-level capabilities list + ADR-013.
+          PR #154  agent-device component.
+          ego-browser skill component CANCELLED. It is not in the repo and must not land: ego-lite
+          publishes no Linux build, and ADR-014 limits the kit to Linux hosts. The ego-lite lines
+          above (31-38, 170-171, 227, 320) are superseded by ADR-014.
+ Phase 4  PR #155  funding carriers: signup_url, partners.md.
+          PR #156  origin-verb counters, Plugin.Version.
+ Phase 3b PR #157  sync target paths.
+          PR #159  ADR-014, Linux-only hosts.
+          PR #160  ADR-015, live verification before shipping.
+ Phase 5  DELAYED. E2B is not in config/origins/ and no adapter code landed, per ADR-015.
+
+### Phase 5: what was tried, and why it stopped
+
+The E2B free plan is real, but this account cannot reach it without a card payment, so the live
+test ADR-015 requires could not be run. The provider is delayed and nothing lands first.
+
+- Plan and Billing shows Hobby, FREE: 10 concurrent sandboxes, 1 hour per session, 8 vCPU, 8 GiB.
+- Every console page carries the banner "API requests are blocked for every project in Personal
+  Workspace. The workspace needs a one-time verification payment, which comes back as credits."
+- "Create a key" answers "Error: Verification required.", and the API Keys page reads "No keys
+  added yet".
+- "Create sandbox" answers "Couldn't confirm sandbox creation. Check the list before trying
+  again.", and the sandbox list stays at 0.
+- The only unlock is a one-time $5 card verification. E2B's pricing page says that check applies
+  to some accounts and not all, so a fresh account may never be asked for it.
+
+The one action that unblocks it is the owner's: either create an API key on the E2B console API
+keys page and hand over the e2b_... value, or approve the $5 workspace verification, which touches
+billing. Until one of those happens E2B stays delayed and config/origins/e2b/ stays empty.
+
+One note for whoever writes that adapter later: the E2B CLI cannot carry what stratum needs. It has
+no file transfer at all, no --metadata at create, and no user-chosen sandbox name, and the stratum
+machine name would have to travel in the sandbox metadata. The adapter has to be a REST adapter
+like Sandscale's, with a Connect-protocol client for exec.
