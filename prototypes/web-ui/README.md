@@ -28,7 +28,14 @@ Not "does this product work" but:
 - When a person drives stratum through the MCP server, what does that look
   like on screen? (see "The live layer")
 
-The answer is not one design. It is three, so the choice can be made by looking.
+The answer is one layout: a light, single-panel surface in the spirit of
+magpie - one screen at a time, a horizontal tab strip, and rows inside a
+white panel rather than a dashboard of cards.
+
+This prototype used to ship three variants (board, console, topology) so the
+choice could be made by looking. They were removed: the comparison did its job,
+and the surviving layout is the one the operator asked for. The other two are
+recoverable from git history if the argument ever needs them back.
 
 ## How to run it
 
@@ -48,64 +55,37 @@ what the backend-contract notes assume.
 
 | Control | Effect |
 | --- | --- |
-| variant bar, bottom right | switch the three variants |
-| `1` `2` `3` | switch the three variants |
 | `Esc` | clear the selected machine |
-| top nav | `fleet` `inventory` `doctor` `config` `diff` `live`. Not on the live screen; that page has its own way back |
+| top nav | `fleet` `machines` `inventory` `doctor` `config` `diff` `live`. Not on the live screen; that page has its own way back |
 | `live probes` chip | toggle live vs cached (mocked, see issue 130) |
-| click a machine | open the detail drawer, or select the row (console variant) |
+| click a machine | open the detail drawer |
 | click a session (live screen) | select that session on the page |
 | `live` screen | the four pillars, live |
 
-State lives in the URL: `?variant=board|console|topology`,
-`?screen=fleet|inventory|doctor|config|diff|live`, and on the live screen
-`&session=s-3f2a` picks the session on the page.
+State lives in the URL: `?screen=fleet|machines|inventory|doctor|config|diff|live`,
+and on the live screen `&session=s-3f2a` picks the session on the page.
 
-## The three variants
+## The layout
 
-All three render the same mocked envelope and differ only in how the fleet is
-laid out and navigated. They are not skins over one another.
+One light theme, one panel per screen. The tab strip across the top is the
+only navigation; there is no variant switcher, no rail, and no second chrome
+layer.
 
-### board
-
-A triage board. One "needs attention" list at the top, ordered worst first,
-then a card per machine.
-
-- The job of the first screen is to answer "what needs me".
-- The worst machine is one glance away; the healthy ones are below the fold.
-- Drill-down is a drawer, so the fleet stays visible behind it.
-- Supports: the operator has many machines and cares about the exceptions.
-
-### console
-
-A terminal-shaped surface with a persistent verb rail down the left.
-
-- The rail lists the **real CLI verbs** (`status`, `inventory`, `doctor`,
-  `config show`, `diff`), so the surface reads as the CLI, not as a different
-  product wearing the CLI's data.
-- The rail is the only control surface in this variant; the app chrome steps
-  aside, so there is exactly one way to move around.
-- The fleet renders as a table of `MACHINE / ORIGIN / RUNTIME / COMP / STATE`,
-  one row per machine.
-- Clicking a machine selects the row rather than opening a drawer.
-- Supports: the operator thinks in commands and wants the CLI's shape on screen.
-
-### topology
-
-Origins as containers, machines inside them, a component matrix on the right.
-
-- The origin is the container, so the shape of the fleet is the shape of the
-  origins.
-- An origin that did not answer is drawn as a box that says so, with the
-  machine it owns inside it marked `unreachable`. It is not an empty box.
-- The matrix answers "which machines have which components" in one view.
-- Supports: the operator's mental model is the estate, not a task list.
+- **fleet** is a list, not a grid of cards: one "needs attention" list on top,
+  then one row per machine with its state, origin, power, and a strip of its
+  components. Clicking a row opens the detail drawer over the page.
+- **machines** is where the fleet's power lives: power on/off, create, delete.
+  Power is a separate axis from probe state, and the two are never merged into
+  one chip.
+- The other screens (inventory, doctor, config, diff) are plain panels with
+  rows and tables.
 
 ## The screens
 
 | Screen | CLI verb | Shows |
 | --- | --- | --- |
-| fleet | `status` | the machine list, in the variant's layout |
+| fleet | `status` | the machine list |
+| machines | none | power on/off, create, delete. Power is a separate axis from probe state |
 | inventory | `inventory` | machines, orphans, and the next hint |
 | doctor | `doctor` | the checks, with their summaries |
 | config | `config show` | origins, components, clients, stacks |
@@ -323,9 +303,9 @@ the missing state as a `needed` item.
 
 ## The backend contract
 
-The bottom panel of every variant lists what the stratum binary would have to
-give the surface. It is split into `ready`, `needed` and `later`, and it is
-updated as the prototype changes.
+The bottom panel lists what the stratum binary would have to give the surface.
+It is split into `ready`, `needed` and `later`, and it is updated as the
+prototype changes.
 
 - The read half is JSON-ready. `internal/status/report.go` already defines the
   envelope the fleet screen renders: `Report{Verb, Machines, Orphans, Graph,
@@ -377,23 +357,21 @@ here is the JSON the surface would need to draw this.
 4. **Component detail inside the status envelope.** The envelope carries a
    component count; the per-component list lives in the graph envelope. Which
    one the fleet screen draws from is not settled.
-5. **How many variants.** This prototype offers three because the point is the
-   choice. The real surface will be one.
-6. **Sessions-first or fleet-first.** With the live layer in, the surface has
+5. **Sessions-first or fleet-first.** With the live layer in, the surface has
    two halves that want to be the front door. The pick in this prototype is
    the **live screen as the home surface** and the fleet as the inventory
    view: the reason the operator has the surface open is that something is
    happening. But the fleet is the denser information, and an operator who
    only ever looks at estate will want it first. This is the question to
    answer on issue 120.
-7. **How many sessions at once.** The page shows one session; the picker
+6. **How many sessions at once.** The page shows one session; the picker
    holds the rest. Whether the page should split into several frames at once
    is unanswered, and it is the question that decides how much screen the
    browser and device pillars need.
 
 ## Keyboard
 
-`1` `2` `3` switch variants. `Esc` clears the selected machine.
+`Esc` clears the selected machine.
 
 ## Branch policy
 

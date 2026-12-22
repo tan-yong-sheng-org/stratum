@@ -4,26 +4,25 @@
    looking at as plain text, and the event log behind a door. */
 
 body[data-screen="live"] {
-  --live-room: #0a0e13;
-  --live-slab: #111820;
-  --live-markbg: #16202b;
-  --live-rule: #1e2833;
-  --live-rule2: #2c3a49;
-  --live-ink: #e3eaf2;
-  --live-text: #a3b0be;
-  --live-dim: #8e9aa8;
-  --live-faint: #7a8694;
-  --live-live: #63c98a;
-  --live-stop: #e08179;
-  --live-you: #6fb3f0;
+  --live-room: #ffffff;
+  --live-slab: #f4f4f5;
+  --live-markbg: #fafafa;
+  --live-rule: #e4e4e7;
+  --live-rule2: #d4d4d8;
+  --live-ink: #18181b;
+  --live-text: #3f3f46;
+  --live-dim: #52525b;
+  --live-faint: #a1a1aa;
+  --live-live: #16a34a;
+  --live-stop: #e11d48;
+  --live-you: #2563eb;
   background: var(--live-room);
 }
 
 /* the live screen carries no fleet chrome at all */
 body[data-screen="live"] .topbar,
 body[data-screen="live"] .banner { display: none; }
-body[data-screen="live"] .dock,
-body[data-screen="live"] .variantbar { display: none; }
+body[data-screen="live"] .dock { display: none; }
 body[data-screen="live"] .main {
   padding: 0;
   height: 100vh;
@@ -83,7 +82,7 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
   padding: 5px 8px;
   cursor: pointer;
 }
-.lprow:hover { background: #131c26; }
+.lprow:hover { background: var(--live-slab); }
 .lprow.on { border-left-color: var(--live-live); color: var(--live-ink); }
 .lprow:focus-visible { outline: 2px solid var(--live-ink); outline-offset: -2px; }
 .lpt { color: var(--live-ink); }
@@ -280,11 +279,11 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
   border: 0;
   border-radius: 999px;
   background: var(--live-you);
-  color: #08121b;
+  color: #ffffff;
   font: 600 12.5px/1.4 var(--sans);
   cursor: pointer;
 }
-.lchat-send:hover { background: #8bc4f5; }
+.lchat-send:hover { background: #1d4ed8; }
 .lchat-send:focus-visible { outline: 2px solid var(--live-you); outline-offset: 2px; }
 /* nothing to send yet: the button rests, it does not pretend to work */
 .lchat-send:disabled {
@@ -317,14 +316,14 @@ body[data-screen="live"] .wrap { max-width: none; height: 100%; }
   overflow: auto;
   border: 1px solid var(--live-rule);
   border-radius: 3px;
-  background: #0d141b;
+  background: var(--live-markbg);
 }
 .lev {
   display: grid;
   grid-template-columns: 58px 46px minmax(0, 1fr);
   gap: 10px;
   padding: 4px 12px;
-  border-bottom: 1px solid #131c26;
+  border-bottom: 1px solid var(--live-rule);
   font: 400 12px/1.5 var(--mono);
 }
 .lev-t { color: var(--live-faint); }

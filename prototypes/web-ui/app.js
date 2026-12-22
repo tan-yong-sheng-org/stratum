@@ -1,7 +1,8 @@
 /* PROTOTYPE - throwaway behaviour for the stratum surface mockup.
  *
  * No framework, no build step, no persistence. State lives in memory only.
- * Three variants of the same route, switched from the floating bar or ?variant=.
+ * One light layout, one screen at a time, switched from the tab strip or
+ * ?screen=.
  */
 
 var M = MOCK;
@@ -11,6 +12,7 @@ var SEV = { missing: 1, blocked: 2, fail: 3, unreachable: 4, drift: 5, skipped: 
 
 var SCREENS = [
   { id: "fleet", label: "fleet", verb: "status" },
+  { id: "machines", label: "machines", verb: "machines" },
   { id: "inventory", label: "inventory", verb: "inventory" },
   { id: "doctor", label: "doctor", verb: "doctor" },
   { id: "config", label: "config", verb: "config show" },
@@ -19,13 +21,7 @@ var SCREENS = [
   { id: "live", label: "live", verb: "sessions", group: "streams" }
 ];
 
-var VARIANTS = [
-  { id: "board", label: "board", blurb: "machine first" },
-  { id: "console", label: "console", blurb: "verb first" },
-  { id: "topology", label: "topology", blurb: "relationship first" }
-];
-
-var S = { variant: "board", screen: "fleet", sel: null, session: null, live: true, hi: null, log: [] };
+var S = { screen: "fleet", sel: null, session: null, live: true, hi: null, log: [], pendingDelete: null, mnew: null };
 
 /* what you typed in the chat box, per session, so a redraw that swaps the
  * composer back in (opening the event log, switching sessions, changing the
@@ -72,6 +68,7 @@ function row(m) {
   var r = {
     name: m.name,
     short: m.short,
+    power: m.power || "unknown",
     origin: m.origin,
     runtime: m.runtime,
     components: m.components,
@@ -147,6 +144,7 @@ function why(r) {
 function machineRow(r) {
   return {
     name: r.name,
+    power: r.power,
     origin: r.origin,
     runtime: r.runtime,
     components: r.components.length,
@@ -168,21 +166,24 @@ function log(action, msg) {
   while (S.log.length > 40) S.log.shift();
 }
 
-/* ---------- variant A: fleet board, machine first ---------- */
+/* ---------- fleet: one list, one row per machine ---------- */
 
-function boardCard(r) {
+/* A row is a button so the whole line opens the machine. The power chip rides
+ * on the right so "is it even on" is answered before the probe state is read. */
+function fleetRow(r) {
   var h = [];
-  h.push('<button type="button" class="card s-' + esc(r.state) + (S.sel === r.name ? " sel" : "") + '" data-act="machine" data-name="' + esc(r.name) + '">');
-  h.push('<span class="card-top"><span class="card-name">' + esc(r.name) + "</span>" + stChip(r.state) + "</span>");
-  h.push('<span class="card-meta">' + chip(r.origin) + chip(r.runtime) +
+  h.push('<button type="button" class="frow' + (S.sel === r.name ? " sel" : "") + '" data-act="machine" data-name="' + esc(r.name) + '">');
+  h.push('<span class="frow-top"><span class="frow-name">' + esc(r.name) + "</span>" + stChip(r.state) + "</span>");
+  h.push('<span class="frow-why">' + esc(why(r)) + "</span>");
+  h.push('<span class="frow-meta">' + chip(r.origin) + chip(r.runtime) +
     (r.default_agent ? chip("agent " + r.default_agent, "accent") : "") +
     (r.clients.length ? chip(r.clients.length + " client" + (r.clients.length > 1 ? "s" : "")) : "") + "</span>");
-  h.push('<span class="strip">');
+  h.push('<span class="frow-strip">');
   r.components.forEach(function (c) {
     h.push('<i class="' + esc(r.component_states[c]) + '" title="' + esc(c) + ": " + esc(r.component_states[c]) + '"></i>');
   });
   h.push("</span>");
-  h.push('<span class="card-why">' + esc(why(r)) + "</span>");
+  h.push('<span class="frow-side"><span class="frow-power">' + powerChip(r.power) + "</span></span>");
   h.push("</button>");
   return h.join("");
 }
@@ -203,124 +204,18 @@ function boardFleet() {
   h.push('<h1 class="h1">fleet</h1>');
   h.push('<p class="sub">Every machine stratum knows about, worst first. The job of this screen is to answer "what needs me" in one glance, then to let one machine be opened without losing the rest of the fleet.</p>');
   h.push('<div class="attention"><h3>needs attention</h3>' + attentionList() + "</div>");
-  h.push('<div class="grid">');
-  rows().forEach(function (r) { h.push(boardCard(r)); });
+  h.push('<div class="fleet-list">');
+  rows().forEach(function (r) { h.push(fleetRow(r)); });
   h.push("</div>");
   return h.join("");
 }
 
-/* ---------- variant B: operator console, verb first ---------- */
-
-function consoleRail() {
-  var h = [];
-  h.push('<nav class="cnav">');
-  h.push('<div class="grp">verbs</div>');
-  SCREENS.filter(function (s) { return s.group !== "streams"; }).forEach(function (s) {
-    var cur = S.screen === s.id ? ' aria-current="true"' : "";
-    h.push('<button type="button" class="' + (s.soon ? "off" : "") + '" data-act="screen" data-id="' + s.id + '"' + cur + ">" + esc(s.verb) + "</button>");
-  });
-  h.push('<div class="grp">streams</div>');
-  SCREENS.filter(function (s) { return s.group === "streams"; }).forEach(function (s) {
-    var cur = S.screen === s.id ? ' aria-current="true"' : "";
-    h.push('<button type="button" data-act="screen" data-id="' + s.id + '"' + cur + ">" + esc(s.verb) + "</button>");
-  });
-  h.push('<div class="cnav-note">the streams group is not a CLI verb. it is fed by the machine-scoped MCP server.</div>');
-  h.push('<div class="grp">source</div>');
-  h.push('<button type="button" class="verb" data-act="live">source: ' + (S.live ? "live" : "cached") + "</button>");
-  h.push("</nav>");
-  return h.join("");
-}
-
-/* the rail is the whole control surface of this variant, on every screen */
-function consoleShell(inner) {
-  return '<div class="console">' + consoleRail() + "<div>" + inner + "</div></div>";
-}
-
-function consoleFleet() {
-  var h = [];
-  h.push('<h1 class="h1">status</h1>');
-  h.push('<p class="sub">The CLI columns, one row per machine. A row expands in place the way a CLI detail block does, so nothing is ever hidden behind a pane.</p>');
-  h.push('<table class="ctable"><thead><tr><th>machine</th><th>origin</th><th>runtime</th><th>comp</th><th>state</th></tr></thead><tbody>');
-  rows().forEach(function (r) {
-    h.push('<tr class="mrow' + (S.sel === r.name ? " sel" : "") + '">');
-    h.push('<td class="nm"><button type="button" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button></td>");
-    h.push('<td class="dim">' + esc(r.origin) + "</td>");
-    h.push('<td class="dim">' + esc(r.runtime) + "</td>");
-    h.push('<td class="dim">' + r.components.length + "</td>");
-    h.push("<td>" + stChip(r.state) + "</td>");
-    h.push("</tr>");
-    if (S.sel === r.name) h.push('<tr><td colspan="5">' + detailBlock(r) + "</td></tr>");
-  });
-  h.push("</tbody></table>");
-  return consoleShell(h.join(""));
-}
-
-/* ---------- variant C: topology, relationship first ---------- */
-
-function matrixHtml() {
-  var rs = rows();
-  var comps = {};
-  rs.forEach(function (r) { r.components.forEach(function (c) { comps[c] = 1; }); });
-  var names = Object.keys(comps).sort();
-  var h = ['<table class="matrix"><thead><tr><th class="rowh"></th>'];
-  rs.forEach(function (r) { h.push("<th>" + esc(r.short) + "</th>"); });
-  h.push("</tr></thead><tbody>");
-  names.forEach(function (c) {
-    h.push('<tr><td class="rowh">' + esc(c) + "</td>");
-    rs.forEach(function (r) {
-      var st = r.component_states[c] || "absent";
-      h.push('<td><span class="cell ' + esc(st) + '" title="' + esc(r.short) + " / " + esc(c) + ": " + esc(st) + '"></span></td>');
-    });
-    h.push("</tr>");
-  });
-  h.push("</tbody></table>");
-  return h.join("");
-}
-
-function topologyFleet() {
-  var rs = rows();
-  var h = [];
-  h.push('<h1 class="h1">fleet</h1>');
-  h.push('<p class="sub">Origins own machines. A machine owns components. Read the shape first, then the state. An origin that did not answer is drawn as a box that says so, not as an empty box.</p>');
-  h.push('<div class="topo"><div>');
-  h.push('<div class="origins">');
-  M.origins.forEach(function (o) {
-    var mine = rs.filter(function (r) { return r.origin === o.name; });
-    h.push('<div class="origin' + (o.reachable ? "" : " down") + '">');
-    h.push('<header><span class="on">' + esc(o.name) + "</span>" + chip(o.type) +
-      chip(o.lifecycle, o.lifecycle === "owned" ? "owned" : "adopted") +
-      (o.reachable ? chip("reachable", "owned") : stChip("unreachable")) + "</header>");
-    if (!o.reachable) {
-      h.push('<div class="note">The origin did not answer. What it reports is unknown, not empty.</div>');
-    }
-    mine.forEach(function (r) {
-      h.push('<div class="mnode' + (S.sel === r.name ? " sel" : "") + '">');
-      h.push('<div class="top"><button type="button" class="mn" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button>" + stChip(r.state) + "</div>");
-      h.push('<div class="comps">');
-      r.components.forEach(function (c) {
-        var hl = S.hi && S.hi.machine === r.name && S.hi.component === c;
-        h.push('<button type="button" class="cchip ' + esc(r.component_states[c]) + (hl ? " hi" : "") + '" data-act="component" data-machine="' +
-          esc(r.name) + '" data-component="' + esc(c) + '">' + esc(c) + "</button>");
-      });
-      h.push("</div></div>");
-    });
-    h.push("</div>");
-  });
-  h.push("</div></div>");
-  h.push("<div>");
-  h.push("<h2 class='h2'>component by machine</h2>");
-  h.push(matrixHtml());
-  h.push("<h2 class='h2'>needs attention</h2>");
-  h.push(attentionList());
-  h.push("</div></div>");
-  return h.join("");
-}
-
-/* ---------- machine detail, shared by the console block and the drawer ---------- */
+/* ---------- machine detail, shared by the fleet row and the drawer ---------- */
 
 function detailInner(r) {
   var h = [];
   h.push('<dl class="kv">');
+  h.push("<dt>power</dt><dd>" + powerChip(r.power) + "</dd>");
   h.push("<dt>origin</dt><dd>" + esc(r.origin) + "</dd>");
   h.push("<dt>runtime</dt><dd>" + esc(r.runtime) + "</dd>");
   h.push("<dt>components</dt><dd>" + r.components.length + "</dd>");
@@ -378,7 +273,7 @@ function detailBlock(r) {
   return '<div class="detail-block">' + detailInner(r) + "</div>";
 }
 
-/* ---------- the other screens, the same in every variant ---------- */
+/* ---------- the other screens ---------- */
 
 function inventoryBody() {
   var rs = rows();
@@ -489,6 +384,202 @@ function diffBody() {
   return h.join("");
 }
 
+/* ---------- machines: power and lifecycle ---------- */
+
+/* Power is what the origin reports about the machine itself. It is a
+ * different axis from probe state: a machine can be on and failing, or
+ * off and perfectly in sync. The chip colours say which axis they are on. */
+function powerChip(p) {
+  var cls = { on: "pw-on", off: "pw-off", gone: "pw-gone", unknown: "pw-unknown" }[p] || "pw-unknown";
+  return '<span class="chip ' + cls + '">' + esc(p) + "</span>";
+}
+
+var POWER_ORDER = { on: 1, off: 2, gone: 3, unknown: 4 };
+
+function machineByName(name) {
+  var found = null;
+  M.machines.forEach(function (m) { if (m.name === name) found = m; });
+  return found;
+}
+
+/* The power button is disabled, with the reason on the title, when the
+ * origin cannot carry a power request: adopted origins are not managed by
+ * stratum, and an origin that did not answer cannot be asked. */
+function powerCtl(r) {
+  var o = originOf(r.origin);
+  if (o && o.lifecycle === "adopted") {
+    return '<button type="button" class="pbtn" disabled title="adopted origin: stratum does not manage this machine&#39;s lifetime">power</button>';
+  }
+  if (o && !o.reachable) {
+    return '<button type="button" class="pbtn" disabled title="the origin did not answer; a power request cannot be delivered">power</button>';
+  }
+  if (r.power === "on") {
+    return '<button type="button" class="pbtn" data-act="power" data-name="' + esc(r.name) + '" data-to="off">power off</button>';
+  }
+  return '<button type="button" class="pbtn" data-act="power" data-name="' + esc(r.name) + '" data-to="on">power on</button>';
+}
+
+/* Delete is two-step: the first click asks, the second removes. */
+function deleteCtl(r) {
+  if (S.pendingDelete === r.name) {
+    return '<button type="button" class="pbtn danger" data-act="delete-machine" data-name="' + esc(r.name) + '">sure?</button>' +
+      '<button type="button" class="pbtn" data-act="delete-cancel">cancel</button>';
+  }
+  return '<button type="button" class="pbtn" data-act="delete-machine" data-name="' + esc(r.name) + '">delete</button>';
+}
+
+function machinesBody() {
+  var rs = rows().slice().sort(function (a, b) {
+    var d = (POWER_ORDER[a.power] || 9) - (POWER_ORDER[b.power] || 9);
+    return d !== 0 ? d : a.name.localeCompare(b.name);
+  });
+  var counts = { on: 0, off: 0, gone: 0, unknown: 0 };
+  rs.forEach(function (r) { counts[r.power] = (counts[r.power] || 0) + 1; });
+
+  var h = [];
+  h.push('<h1 class="h1">machines</h1>');
+  h.push('<p class="sub">What each origin reports about the machine itself, and the buttons to change it. Power is a different axis from probe state: a machine can be on and failing, or off and perfectly in sync.</p>');
+
+  h.push('<div class="psum">' + ["on", "off", "gone", "unknown"].map(function (k) {
+    return '<span class="psum-item">' + powerChip(k) + "<b>" + (counts[k] || 0) + "</b></span>";
+  }).join("") + "</div>");
+
+  /* create: name + origin + runtime. only owned origins can carry a new
+   * machine; adopted ones are machines stratum found, not ones it made. */
+  var owned = M.origins.filter(function (o) { return o.lifecycle === "owned"; });
+  var nv = S.mnew || {};
+  h.push('<form class="mnew" data-form="create-machine">');
+  h.push('<input class="mono" name="name" placeholder="new machine name" autocomplete="off" value="' + esc(nv.name || "") + '" required>');
+  h.push('<select name="origin">' + owned.map(function (o) {
+    return '<option value="' + esc(o.name) + '"' + (nv.origin === o.name ? " selected" : "") + ">" + esc(o.name) + "</option>";
+  }).join("") + "</select>");
+  h.push('<select name="runtime">' + ["podman", "bare"].map(function (rt) {
+    return '<option value="' + rt + '"' + (nv.runtime === rt ? " selected" : "") + ">" + rt + "</option>";
+  }).join("") + "</select>");
+  h.push('<button type="submit" class="pbtn">create</button>');
+  h.push('<span class="note">declares the machine and asks the origin for it; components stay unapplied until the next apply</span>');
+  h.push("</form>");
+
+  h.push('<table class="ptable"><thead><tr><th class="mono">machine</th><th class="mono">origin</th><th>power</th><th class="mono">probe state</th><th class="mono">last seen</th><th></th></tr></thead><tbody>');
+  rs.forEach(function (r) {
+    h.push('<tr><td class="mono"><button type="button" class="mname" data-act="machine" data-name="' + esc(r.name) + '">' + esc(r.name) + "</button></td>");
+    h.push('<td class="mono">' + esc(r.origin) + "</td>");
+    h.push("<td>" + powerChip(r.power) + "</td>");
+    h.push("<td>" + stChip(r.state) + "</td>");
+    h.push('<td class="mono note">' + esc(r.last_seen || "never") + "</td>");
+    h.push('<td class="acts">' + powerCtl(r) + deleteCtl(r) + "</td></tr>");
+  });
+  if (!rs.length) {
+    h.push('<tr><td colspan="6" class="note">no machines yet - create one above</td></tr>');
+  }
+  h.push("</tbody></table>");
+
+  h.push('<div class="infobox">Adopted origins and origins that did not answer cannot be powered from here; their buttons say why. Deleting a machine removes it from the config and from every stack that names it.</div>');
+  return h.join("");
+}
+
+/* Power on/off changes what the origin reports about the machine. Probe
+ * state is a separate axis: powering off does not fabricate a probe result,
+ * it marks the last one as from before the shutdown. */
+function powerMachine(name, to) {
+  var m = machineByName(name);
+  if (!m) return;
+  var o = originOf(m.origin);
+  if (o && o.lifecycle === "adopted") {
+    log("power", name + " refused: adopted origin, stratum does not manage its lifetime");
+    render();
+    return;
+  }
+  if (o && !o.reachable) {
+    log("power", name + " refused: " + m.origin + " did not answer");
+    render();
+    return;
+  }
+  m.power = to;
+  var src = S.live ? m.live : m.cached;
+  if (to === "on" && src.state === "missing") {
+    /* the origin reports the remote again; nothing has been applied yet */
+    src.state = "skipped";
+    src.notes = ["powered on; declared, never applied"];
+  }
+  if (to === "off") {
+    src.notes = (src.notes || []).concat(["powered off; probe state is from before shutdown"]);
+  }
+  S.pendingDelete = null;
+  log("power", name + " " + (to === "on" ? "powered on" : "powered off"));
+  render();
+}
+
+function deleteMachine(name) {
+  if (S.pendingDelete !== name) {
+    S.pendingDelete = name;
+    log("delete", name + " -> confirm?");
+    render();
+    return;
+  }
+  S.pendingDelete = null;
+  M.machines = M.machines.filter(function (m) { return m.name !== name; });
+  M.stacks.forEach(function (s) {
+    s.members = s.members.filter(function (m) { return m !== name; });
+  });
+  if (S.sel === name) S.sel = null;
+  log("delete", name + " removed from config and from stack membership");
+  render();
+}
+
+function createMachine(form) {
+  var fd = new FormData(form);
+  var name = String(fd.get("name") || "").trim();
+  var origin = String(fd.get("origin") || "");
+  var runtime = String(fd.get("runtime") || "podman");
+  if (!name) {
+    log("create", "refused: name is empty");
+    render();
+    return;
+  }
+  var clash = M.machines.some(function (m) {
+    return m.name.toLowerCase() === name.toLowerCase();
+  });
+  if (clash) {
+    log("create", name + " refused: a machine with that name already exists");
+    render();
+    return;
+  }
+  var o = originOf(origin);
+  var reachable = o && o.reachable;
+  M.machines.push({
+    name: name,
+    short: name.slice(0, 4),
+    power: reachable ? "on" : "unknown",
+    origin: origin,
+    runtime: runtime,
+    components: [],
+    clients: [],
+    client_links: {},
+    default_agent: null,
+    secret_env: [],
+    last_seen: null,
+    component_states: {},
+    drift: [],
+    unapplied: [],
+    missing_secrets: [],
+    live: {
+      state: reachable ? "skipped" : "unreachable",
+      probes: [],
+      notes: [reachable ? "created just now; declared, never applied" : "created just now; the origin did not answer"]
+    },
+    cached: {
+      state: reachable ? "skipped" : "unreachable",
+      probes: [],
+      notes: ["never seen"]
+    }
+  });
+  S.mnew = null;
+  S.pendingDelete = null;
+  log("create", name + " on " + origin + " (" + runtime + ")");
+  render();
+}
+
 /* ---------- chrome ---------- */
 
 function renderScreens() {
@@ -523,22 +614,23 @@ function renderTopRight() {
 
 function renderMain() {
   var body;
-  if (S.screen === "fleet") {
-    if (S.variant === "board") body = boardFleet();
-    else if (S.variant === "console") body = consoleFleet();
-    else body = topologyFleet();
-  } else if (S.screen === "inventory") body = inventoryBody();
+  if (S.screen === "fleet") body = boardFleet();
+  else if (S.screen === "inventory") body = inventoryBody();
+  else if (S.screen === "machines") body = machinesBody();
   else if (S.screen === "doctor") body = doctorBody();
   else if (S.screen === "config") body = configBody();
   else if (S.screen === "live") body = LIVE.body();
   else body = diffBody();
-  /* the live screen has one layout. the variant switcher does not apply to it. */
-  var variant = S.screen === "live" ? "board" : S.variant;
-  if (variant === "console" && S.screen !== "fleet") body = consoleShell(body);
   var main = document.getElementById("main");
+  /* keep the create form draft across re-renders: the rebuild below replaces
+   * the input before the submit handler can read it. */
+  var cf = main.querySelector("[data-form='create-machine']");
+  if (cf) {
+    S.mnew = { name: cf.elements.name.value, origin: cf.elements.origin.value, runtime: cf.elements.runtime.value };
+  }
   /* The rebuild replaces the slab. The tick itself only repaints the parts
    * that move, so it never steals the focus or a click. */
-  main.innerHTML = '<div class="wrap wrap-' + variant + '">' + body + "</div>";
+  main.innerHTML = '<div class="wrap">' + body + "</div>";
   if (S.screen === "live") LIVE.paint(true);
 }
 
@@ -546,7 +638,7 @@ function renderDrawer() {
   var d = document.getElementById("drawer");
   var scrim = document.getElementById("scrim");
   var r = S.sel ? rowByName(S.sel) : null;
-  if (S.variant === "console" || !r) {
+  if (!r) {
     d.hidden = true;
     scrim.hidden = true;
     d.innerHTML = "";
@@ -582,6 +674,22 @@ function focusJson() {
       clients: M.clientAxis,
       stacks: M.stacks,
       machines: M.machines.map(function (m) { return m.name; })
+    };
+  }
+  if (S.screen === "machines") {
+    var counts = { on: 0, off: 0, gone: 0, unknown: 0 };
+    M.machines.forEach(function (m) { counts[m.power] = (counts[m.power] || 0) + 1; });
+    return {
+      verb: "machines",
+      power: "reported by the origin, separate from probe state",
+      counts: counts,
+      machines: M.machines.map(function (m) {
+        var src = S.live ? m.live : m.cached;
+        return {
+          name: m.name, power: m.power, origin: m.origin, runtime: m.runtime,
+          probe_state: src.state, last_seen: m.last_seen
+        };
+      })
     };
   }
   if (S.screen === "inventory") {
@@ -642,20 +750,8 @@ function renderContract() {
   document.getElementById("contractPanel").innerHTML = h.join("");
 }
 
-function renderVariantbar() {
-  if (S.screen === "live") { document.getElementById("variantbar").innerHTML = ""; return; }
-  var h = ['<span class="lbl">variant</span>'];
-  VARIANTS.forEach(function (v, i) {
-    var cur = S.variant === v.id ? ' aria-current="true"' : "";
-    h.push('<button type="button" data-act="variant" data-id="' + v.id + '"' + cur + ' title="' + esc(v.blurb) + ' (key ' + (i + 1) + ')">' + esc(v.label) + "</button>");
-  });
-  h.push('<span class="lbl">keys 1 2 3</span>');
-  document.getElementById("variantbar").innerHTML = h.join("");
-}
-
 function updateUrl() {
   var q = new URLSearchParams(location.search);
-  q.set("variant", S.variant);
   if (S.screen === "fleet") q.delete("screen");
   else q.set("screen", S.screen);
   if (S.screen === "live" && S.session) q.set("session", S.session);
@@ -664,12 +760,10 @@ function updateUrl() {
 }
 
 function render() {
-  document.body.dataset.variant = S.screen === "live" ? "board" : S.variant;
   document.body.dataset.screen = S.screen;
-  /* the dock and the variant switcher are fleet chrome. on the live screen
-   * they are not rendered at all, not even as an empty band. */
+  /* the dock is fleet chrome. on the live screen it is not rendered at all,
+   * not even as an empty band. */
   document.getElementById("dock").hidden = S.screen === "live";
-  document.getElementById("variantbar").hidden = S.screen === "live";
   LIVE.setSelected(S.session);
   LIVE.setScreen(S.screen);
   renderScreens();
@@ -678,19 +772,14 @@ function render() {
   renderDrawer();
   renderInspector();
   renderContract();
-  renderVariantbar();
   updateUrl();
 }
 
 /* ---------- interaction ---------- */
 
 function onMachine(name) {
-  if (S.variant === "console") {
-    S.sel = S.sel === name ? null : name;
-  } else {
-    S.sel = name;
-  }
-  log("machine", name + " -> " + (S.sel ? "open" : "closed"));
+  S.sel = name;
+  log("machine", name + " -> open");
   render();
 }
 
@@ -698,6 +787,11 @@ document.addEventListener("click", function (ev) {
   var el = ev.target && ev.target.closest ? ev.target.closest("[data-act]") : null;
   if (!el) return;
   var act = el.getAttribute("data-act");
+  /* The second click of a double-click lands after the first action
+   * re-rendered and re-sorted the table, so it would strike whichever row
+   * moved under the pointer. A multi-click on power or delete is never the
+   * intent. */
+  if ((act === "power" || act === "delete-machine") && ev.detail > 1) return;
   if (act === "machine") {
     onMachine(el.getAttribute("data-name"));
     return;
@@ -706,10 +800,6 @@ document.addEventListener("click", function (ev) {
     S.screen = el.getAttribute("data-id");
     S.sel = null;
     log("screen", S.screen);
-  } else if (act === "variant") {
-    S.variant = el.getAttribute("data-id");
-    S.sel = null;
-    log("variant", S.variant + " (state re-rendered)");
   } else if (act === "component") {
     S.hi = { machine: el.getAttribute("data-machine"), component: el.getAttribute("data-component") };
     log("component", S.hi.machine + " / " + S.hi.component);
@@ -736,8 +826,22 @@ document.addEventListener("click", function (ev) {
     LIVE.toggleCtrl();
     LIVE.paint();
     return;
+  } else if (act === "power") {
+    powerMachine(el.getAttribute("data-name"), el.getAttribute("data-to"));
+  } else if (act === "delete-machine") {
+    deleteMachine(el.getAttribute("data-name"));
+  } else if (act === "delete-cancel") {
+    S.pendingDelete = null;
+    log("delete", "cancelled");
   }
   render();
+});
+
+document.addEventListener("submit", function (ev) {
+  var f = ev.target && ev.target.closest ? ev.target.closest("[data-form]") : null;
+  if (!f) return;
+  ev.preventDefault();
+  if (f.getAttribute("data-form") === "create-machine") createMachine(f);
 });
 
 document.addEventListener("keydown", function (ev) {
@@ -747,10 +851,7 @@ document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") t.blur();
     return;
   }
-  if (ev.key === "1") S.variant = "board";
-  else if (ev.key === "2") S.variant = "console";
-  else if (ev.key === "3") S.variant = "topology";
-  else if (ev.key === "Escape") S.sel = null;
+  if (ev.key === "Escape") S.sel = null;
   else return;
   ev.preventDefault();
   log("key", ev.key);
@@ -761,8 +862,6 @@ document.addEventListener("keydown", function (ev) {
 
 (function init() {
   var q = new URLSearchParams(location.search);
-  var v = q.get("variant");
-  if (v && VARIANTS.some(function (x) { return x.id === v; })) S.variant = v;
   var s = q.get("screen");
   if (s && SCREENS.some(function (x) { return x.id === s; })) S.screen = s;
 
@@ -772,7 +871,7 @@ document.addEventListener("keydown", function (ev) {
     render();
   });
 
-  log("opened", "variant " + S.variant + ", screen " + S.screen + ", source " + (S.live ? "live probes" : "cached snapshot"));
+  log("opened", "screen " + S.screen + ", source " + (S.live ? "live probes" : "cached snapshot"));
 
   /* the live layer keeps its own clock. it only redraws the stage area. */
   LIVE.onTick = function () { if (S.screen === "live") LIVE.paint(); };

@@ -15,6 +15,9 @@
  *   - component kinds: read from config/components/<name>/component.toml.
  *   - the stack: read from config/stacks/example/stack.toml.
  *   - no secret VALUE appears in this file. Secret names only.
+ *   - power: synthetic axis, what the origin reports about the machine
+ *     itself (on / off / gone / unknown). It is separate from probe state:
+ *     a machine can be on and failing, or off and perfectly in sync.
  */
 
 var MOCK = {
@@ -55,6 +58,7 @@ var MOCK = {
     {
       name: "dev-box",
       short: "dev",
+      power: "on",
       origin: "work",
       runtime: "podman",
       components: [
@@ -91,6 +95,7 @@ var MOCK = {
     {
       name: "build-runner",
       short: "bld",
+      power: "on",
       origin: "work",
       runtime: "bare",
       components: [
@@ -126,6 +131,7 @@ var MOCK = {
     {
       name: "laptop",
       short: "lap",
+      power: "on",
       origin: "here",
       runtime: "bare",
       components: ["pi", "codex"],
@@ -152,6 +158,7 @@ var MOCK = {
     {
       name: "work1",
       short: "w1",
+      power: "on",
       origin: "work",
       runtime: "podman",
       components: ["tailscale", "magpie", "pi", "t3"],
@@ -178,6 +185,7 @@ var MOCK = {
     {
       name: "work2",
       short: "w2",
+      power: "on",
       origin: "work",
       runtime: "podman",
       components: ["tailscale", "magpie", "magpie-hub-provider", "pi", "t3"],
@@ -209,6 +217,7 @@ var MOCK = {
     {
       name: "work3",
       short: "w3",
+      power: "gone",
       origin: "work",
       runtime: "podman",
       components: ["tailscale", "magpie", "pi"],
@@ -235,6 +244,7 @@ var MOCK = {
     {
       name: "playground",
       short: "play",
+      power: "off",
       origin: "work",
       runtime: "podman",
       components: ["pi", "codex"],
@@ -261,6 +271,7 @@ var MOCK = {
     {
       name: "work4",
       short: "w4",
+      power: "unknown",
       origin: "personal",
       runtime: "podman",
       components: ["pi"],
