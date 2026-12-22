@@ -148,7 +148,6 @@ type Component struct {
 
 	Config         map[string]any     `toml:"config"`
 	SecretBindings map[string]Binding `toml:"secret_bindings"`
-	Container      *Container         `toml:"container"`
 }
 
 // Key returns the registration key for this component. It falls back to

@@ -25,8 +25,8 @@ Implemented after the user approved the two approved designs.
   component's `install.sh` with `STRATUM_COMPONENT_*` +
   `STRATUM_SECRETS_DIR` env. Component config merges manifest `[config]`
   <- `components/<name>/config.toml` `[config]` <- machine `overrides`
-  (per_machine keys only). Clients, `sync` components, and container
-  runtimes are explicitly out of scope for now.
+  (per_machine keys only). Clients and `sync` components are explicitly
+  out of scope for now.
 - Unit tests: 33 passing (`internal/apply` covers env formatting, config
   merge order, remote script, secret resolution).
 
@@ -53,8 +53,8 @@ Fixed with `envValue`: slices join with commas, empty slice -> empty string.
 - magpie provider test failure on build-runner (gateway at 100.94.91.88:3425
   serves models but does not answer chat). Decide whether to keep or remove
   the provider that apply just added.
-- agent-routing and `sync` components, container runtimes, and client links
-  are not executed by apply yet.
+- agent-routing and `sync` components, and client links are not executed
+  by apply yet.
 - dev-box cannot be live-tested: the free plan allows one sandbox per org.
 - Origin deletion semantics: decided - direct remote deletion is the
   authoritative act; uninstall-first is opt-in via `--uninstall-first`.
@@ -106,15 +106,15 @@ idempotency grep still matches, so re-apply does not duplicate it; the
 `-f` guard makes the stale line harmless once the file is gone.
 ---
 
-## 12. Overnight port: read-only verbs, sync, clients, containers, sources (implemented 2026-12-03)
+## 12. Overnight port: read-only verbs, sync, clients, sources (implemented 2026-12-03)
 
 Continued the references/ -> Go port with config changes parked. Landed:
 
 - `stratum graph|status|doctor [dir] [--host]` (`internal/status`,
   `cmd/stratum/report.go`). Read-only: ordered component graph with
   edges, config-level status (origin/runtime/components/secret_env and
-  secret names only), doctor (config validation + origin CLI + runtime +
-  client binary + secret resolvability). 49 -> 57 tests green.
+  secret names only), doctor (config validation + origin CLI + client
+  binary + secret resolvability). 49 -> 57 tests green.
 - `kind = "sync"` apply (`internal/apply/sync.go`): resolves
   `{target.<field>}` from the agent contract, sources `archive:<name>`
   (`archives/<name>` or `components/<name>/archive`), `git:<url>[@ref]`,
@@ -126,11 +126,9 @@ Continued the references/ -> Go port with config changes parked. Landed:
   scripts to the target, runs `remote_link` through the origin, pipes the
   pairing line into local `link.sh` with merged `[config]` +
   `machines.<m>.overrides.<client>` (per_machine keys only).
-- Container runtimes (`internal/apply/container.go`): `runtime =
-  "podman"|"docker"` pulls `[container].image` and recreates
-  `stratum-<component>` detached (`--restart unless-stopped`), with
-  env/volumes/ports/command from the manifest; delete removes the
-  container instead of running the bare uninstall.sh.
+- Container runtimes (`internal/apply/container.go`): removed by ADR-016
+  (2026-12-23). Bare is the only runtime, so the file, the `[container]`
+  manifest block and the container delete path are gone.
 - Origin capability dispatch: apply refuses an origin plugin missing
   `exists`/`exec`/`push` (and `create` when the machine is absent) before
   calling the adapter.
@@ -244,19 +242,23 @@ failures, and `inventory` reports `remote: unknown` with the auth problem
 rather than inventing a state when `auth.json` is absent. Unit tests cover
 inventory parsing/orphans and the start/stop guard rails.
 
-## Refuse a runtime the host does not have (2026-12-08)
+## Runtime is bare only (2026-12-23, ADR-016)
 
-`runtime` is overloaded: a component names the engine it runs in, a
-machine names the engine the host has, and the plan preferred the
+`runtime` used to be overloaded: a component named the engine it ran in, a
+machine named the engine the host has, and the plan preferred the
 component's choice - so it could print a step the host cannot run.
-`config validate` now compares the two when both are set and refuses a
-container engine the machine does not declare, naming the machine, the
-component, the required engine and the declared one. `plan` and `apply`
-validate first, so neither reaches the impossible step.
+`config validate` compared the two and refused a mismatch, and `plan`
+and `apply` validated first so neither reached the impossible step.
 
-Verified: a docker machine running a podman component is refused by both
-`stratum config validate` and `stratum plan`; the repo's own config still
-validates clean.
+ADR-016 narrowed `runtime` to the single value `bare`. There is no engine
+to mismatch now: every component runs on the host, the machine-side
+runtime field accepts only `bare`, the comparison is gone, and
+`config validate` rejects any runtime other than `bare`. The
+`internal/apply/container.go` path and the `[container]` manifest block
+were removed with it.
+
+Verified: a component that declares `runtime = "chroot"` is refused by
+`stratum config validate`; the repo's own config still validates clean.
 
 ## Machine profiles (2026-12-09)
 
@@ -322,10 +324,7 @@ skipped the component, and the fix reached nobody until somebody noticed.
   script is left out: the kit pushes the whole component directory on
   every run, so a change to it cannot leave a stale copy, and hashing it
   here would make `apply` re-run the install for a fix that lives in
-  `update.sh`. The install digest also covers the container recipe - the
-  image, the command, the volumes, the ports and the environment - since
-  all of them change what `apply` runs and none are in the merged
-  config. An absent script is hashed as absent, so removing one is a
+  `update.sh`. An absent script is hashed as absent, so removing one is a
   change. The digest is empty when the component's version is unknown or a
   file cannot be read: empty means "unknown", and unknown is never
   "unchanged".
@@ -366,8 +365,8 @@ skipped the component, and the fix reached nobody until somebody noticed.
   checked.
 
 Verified: unit tests cover the digest's stability and sensitivity, the
-helper files beside a script in a subdirectory, the container recipe, the
-declared version in both digests, the skip rule with matching, changed
+helper files beside a script in a subdirectory, the declared version in
+both digests, the skip rule with matching, changed
 and unknown digests, the `behind` finding with each verb and with both,
 the summary count, the doctor check, the unreadable-lockfile path and
 its interaction with a later drift finding, the update recording, and
