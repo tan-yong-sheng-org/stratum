@@ -521,6 +521,16 @@ refused, not trimmed: `ProxyCommand`, `ProxyJump`, `RemoteCommand`,
 `IdentityAgent`, `ForwardAgent`. The refusal names the origin, the
 machine and the directive.
 
+A block that turns the host key check off is refused the same way, and by
+name: `StrictHostKeyChecking` set to `no` (or `off`), or a known hosts
+file of `/dev/null` (or `none`), leaves ssh with nothing to compare the
+host key against, so the session belongs to whoever answers. The values
+that keep the check - `yes`, `ask`, `accept-new` - and a real known
+hosts path are kept, and no shipped origin sends anything else. The check
+runs on the block as the origin printed it, so a value written as
+`Keyword=value` is caught too. The client link path hands the same block
+to ssh, so it refuses the same block.
+
 That refusal has a cost worth stating: `altare` and `sandscale` hand out
 a block whose `ProxyCommand` is how the machine is reached, so `stratum
 ssh` cannot open a session against those two origins. The operator uses

@@ -42,6 +42,13 @@ case "$1" in
         printf '  HostName 10.0.0.1\n'
         exit 0
         ;;
+      unverified)
+        printf 'Host fake-%s\n' "$2"
+        printf '  HostName 10.0.0.1\n'
+        printf '  User root\n'
+        printf '  StrictHostKeyChecking no\n'
+        exit 0
+        ;;
       extra)
         printf 'Host fake-%s\n' "$2"
         printf '  HostName 10.0.0.1\n'
@@ -83,13 +90,14 @@ func sshDoc(t *testing.T, verbs ...string) *config.Doc {
 		Config: &config.Config{
 			Origins: map[string]config.Origin{instance: {Type: "fake"}},
 			Machines: map[string]config.Machine{
-				"box":       {Origin: &instance},
-				"broken":    {Origin: &instance},
-				"empty":     {Origin: &instance},
-				"commanded": {Origin: &instance},
-				"renamed":   {Origin: &instance},
-				"star":      {Origin: &instance},
-				"extra":     {Origin: &instance},
+				"box":        {Origin: &instance},
+				"broken":     {Origin: &instance},
+				"empty":      {Origin: &instance},
+				"commanded":  {Origin: &instance},
+				"renamed":    {Origin: &instance},
+				"star":       {Origin: &instance},
+				"extra":      {Origin: &instance},
+				"unverified": {Origin: &instance},
 			},
 		},
 		Origins: map[string]*config.OriginPlugin{
@@ -213,5 +221,62 @@ func TestSSHDropsADirectiveItDoesNotKnow(t *testing.T) {
 	}
 	if strings.Contains(block.Block, "CanonicalDomains") {
 		t.Errorf("SSH Block = %q, want the unknown directive dropped", block.Block)
+	}
+}
+
+// TestSSHRefusesABlockThatLeavesTheHostKeyUnverified: the block is handed
+// to ssh as the only config ssh reads, so a directive in it decides
+// whether the operator's session is checked at all. A block that turns
+// the check off is refused by name, before the block reaches ssh.
+func TestSSHRefusesABlockThatLeavesTheHostKeyUnverified(t *testing.T) {
+	d := sshDoc(t, "ssh-config")
+	_, err := SSH(d, "unverified")
+	if err == nil {
+		t.Fatal("a block that leaves the host key unverified must be refused")
+	}
+	if !strings.Contains(err.Error(), "stricthostkeychecking") {
+		t.Errorf("SSH error = %q, want it to name the directive", err.Error())
+	}
+	if !strings.Contains(err.Error(), "fake") {
+		t.Errorf("SSH error = %q, want it to name the origin", err.Error())
+	}
+}
+
+// TestSSHHostKeyValues: the kit refuses the values that leave the host
+// key unverified and keeps the ones a shipped origin sends. The check
+// runs on the block as the origin printed it, so a value written as
+// "Keyword=value" is refused too.
+func TestSSHHostKeyValues(t *testing.T) {
+	refused := []string{
+		"  StrictHostKeyChecking no",
+		"  StrictHostKeyChecking off",
+		"  StrictHostKeyChecking=no",
+		"  StrictHostKeyChecking",
+		"  UserKnownHostsFile /dev/null",
+		"  UserKnownHostsFile none",
+		"  GlobalKnownHostsFile /dev/null",
+	}
+	for _, line := range refused {
+		block := "Host fake-box\n  HostName 10.0.0.1\n" + line + "\n"
+		if err := sshHostKeysVerified(block); err == nil {
+			t.Errorf("a block with %q must be refused", line)
+		}
+	}
+
+	kept := []string{
+		"  StrictHostKeyChecking yes",
+		"  StrictHostKeyChecking YES",
+		"  StrictHostKeyChecking ask",
+		"  StrictHostKeyChecking accept-new",
+		"  UserKnownHostsFile /home/op/.ssh/known_hosts",
+		"  GlobalKnownHostsFile /etc/ssh/ssh_known_hosts",
+		"  IdentityFile /home/op/.ssh/id_ed25519",
+		"  # StrictHostKeyChecking no",
+	}
+	for _, line := range kept {
+		block := "Host fake-box\n  HostName 10.0.0.1\n" + line + "\n"
+		if err := sshHostKeysVerified(block); err != nil {
+			t.Errorf("a block with %q must be kept: %v", line, err)
+		}
 	}
 }

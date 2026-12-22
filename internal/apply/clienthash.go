@@ -87,6 +87,13 @@ func clientSSHConfig(mc *ctx) (string, error) {
 		return "", fmt.Errorf("origin ssh-config for %s exited %d", mc.name, code)
 	}
 	block := sshConfigBlock(out)
+	// The block is written into a file the client hands to ssh, so a
+	// directive in it decides whether the host key is checked at all. A
+	// block that leaves it unverified is refused by name, the same way
+	// the ssh path refuses one.
+	if err := sshHostKeysVerified(out); err != nil {
+		return "", fmt.Errorf("origin ssh-config for %s %w", mc.name, err)
+	}
 	// The block must name a Host and a HostName to be usable.
 	if !strings.Contains(block, "HostName") {
 		return "", nil

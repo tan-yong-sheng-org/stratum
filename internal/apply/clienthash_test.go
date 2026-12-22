@@ -204,6 +204,48 @@ func TestClientSSHConfigHonoursTheDeclaredVerbs(t *testing.T) {
 	}
 }
 
+// TestClientSSHConfigRefusesABlockThatLeavesTheHostKeyUnverified: the
+// client writes the block into a file it hands to ssh, so the same rule
+// as the ssh path applies here - a block that turns the host key check
+// off is refused by name.
+func TestClientSSHConfigRefusesABlockThatLeavesTheHostKeyUnverified(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\n" +
+		"printf 'Host fake-box\\n'\n" +
+		"printf '  HostName 10.0.0.1\\n'\n" +
+		"printf '  StrictHostKeyChecking %s\\n' "
+	if err := os.WriteFile(script, []byte(body+"no\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{},
+	}
+
+	_, err := clientSSHConfig(mc)
+	if err == nil {
+		t.Fatal("a block that leaves the host key unverified must be refused")
+	}
+	if !strings.Contains(err.Error(), "stricthostkeychecking") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the directive", err.Error())
+	}
+
+	// The same block with the value a shipped origin sends is kept.
+	if err := os.WriteFile(script, []byte(body+"yes\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := clientSSHConfig(mc)
+	if err != nil {
+		t.Fatalf("clientSSHConfig failed: %v", err)
+	}
+	if !strings.Contains(got, "StrictHostKeyChecking yes") {
+		t.Errorf("clientSSHConfig = %q, want it to hold the block", got)
+	}
+}
+
 // The override table for a name that is both a component and a client
 // feeds both sides, so the client has to ACCEPT the component's keys.
 // But the client never reads them, so they must stay out of the merged
