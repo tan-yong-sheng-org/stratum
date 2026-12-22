@@ -20,6 +20,11 @@ responsibility so each part can grow on its own:
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
+A redesign of the web surface is proposed in
+[`docs/design/redesign/`](redesign/README.md). It is a proposal: it names the
+surface this record describes, what is wrong with it, and what would replace
+it. Nothing in it has been built, and it does not change anything above.
+
 ## Entries
 
 | Entry | Where | Why |
