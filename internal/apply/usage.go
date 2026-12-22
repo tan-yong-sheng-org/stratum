@@ -1,6 +1,8 @@
 package apply
 
 import (
+	"errors"
+
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/usage"
 )
@@ -37,4 +39,17 @@ func (c *ctx) countVerb(verb string) {
 		return
 	}
 	countInstanceVerb(c.d, originInstance(c.d, c.m), verb)
+}
+
+// originRan reports whether an origin call reached the origin.
+//
+// A call that failed before its script started did not reach the provider, so
+// there is nothing to count. A call that was cut short after the script
+// started did: the provider metered it, so the tally carries it.
+func originRan(err error) bool {
+	if err == nil {
+		return true
+	}
+	var started *originStartedError
+	return errors.As(err, &started)
 }
