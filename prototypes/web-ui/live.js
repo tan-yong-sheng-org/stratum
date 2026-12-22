@@ -818,15 +818,25 @@ LIVE.toggleCtrl = function () {
       LIVE.fail[s.id] = "the pointer did not come: the agent was mid-step. press the button again";
       livePush(s, liveClock(LIVE.clock), "error",
         "the pointer did not come: the agent was mid-step");
+      announce(LIVE.fail[s.id]);
     } else {
       LIVE.fail[s.id] = null;
       LIVE.ctrl[s.id] = !LIVE.ctrl[s.id];
       livePush(s, liveClock(LIVE.clock), "control",
         LIVE.ctrl[s.id] ? "you took the pointer" : "you gave the pointer back");
+      announce(LIVE.ctrl[s.id] ? "you took the pointer" : "you gave the pointer back");
     }
     if (LIVE.onTick) LIVE.onTick();
   }, 700);
 };
+
+/* the result of the handoff arrives after the button was pressed, so it goes
+ * into a status region of its own. the transcript cannot carry it: that is a
+ * log with the live region off, or every line of it would be announced. */
+function announce(text) {
+  var el = document.querySelector('[data-live="handoff"]');
+  if (el) el.textContent = text;
+}
 
 LIVE.body = liveBody;
 LIVE.paint = livePaint;

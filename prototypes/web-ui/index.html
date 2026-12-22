@@ -63,6 +63,11 @@
      screen reader hears the line that arrived while you were elsewhere. -->
 <p class="lchat-status" data-live="chatstatus" role="status"></p>
 
+<!-- the pointer handoff lands a moment after the button is pressed, so the
+     result cannot ride on the transcript: that is a log with the live region
+     off. this region carries the result and nothing else. -->
+<p class="lchat-status" data-live="handoff" role="status"></p>
+
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" hidden aria-label="Machine detail"></aside>
 
