@@ -121,9 +121,12 @@ declares, next to its state. The report reads the manifest file in the
 plugin's own directory (`origin.toml`, `component.toml` or `client.toml`)
 and prints the version in its own column, or `-` when the manifest
 declares none. The version shown is the one that is current: the source
-side for a plugin that is added, changed or unchanged, and the installed
-side for a plugin the source has dropped. An operator reading a kit diff
-can now see which adapter version a sync would install.
+side for a plugin that is added or changed, and the installed side for a
+plugin the source has dropped. A plugin that is unchanged is not listed
+at all - the report names only what a sync would change, and a kit that
+differs nowhere ends with "kit is in sync with its source". An operator
+reading a kit diff can now see which adapter version a sync would
+install.
 
 An origin manifest may declare `auth.signup_url`: the page where an
 operator creates the account the origin's credentials belong to. When
