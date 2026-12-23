@@ -33,6 +33,9 @@ type NextAction struct {
 	Title  string `json:"title"`
 	Body   string `json:"body"`
 	Screen string `json:"screen"`
+	// Machine names the machine the action is about, so the surface can
+	// take the operator straight to it instead of to the list.
+	Machine string `json:"machine,omitempty"`
 }
 
 // Issue is one thing that needs attention.
@@ -119,12 +122,25 @@ func homePayload(d *config.Doc, inv *status.Report, sessions []Session) HomePayl
 		Dir:        d.Dir,
 		Machines:   len(d.Config.Machines),
 		Apps:       len(d.Components),
-		Sessions:   len(sessions),
+		Sessions:   liveSessions(sessions),
 		Issues:     issuesOf(inv),
 		ObservedAt: time.Now(),
 	}
 	p.Next = nextAction(d, inv, sessions)
 	return p
+}
+
+// liveSessions counts the sessions that are still running. A session that
+// has ended is history, not a live session, and the first screen says
+// "live" when it says it.
+func liveSessions(sessions []Session) int {
+	n := 0
+	for _, s := range sessions {
+		if s.State == StateRunning || s.State == StateStarting {
+			n++
+		}
+	}
+	return n
 }
 
 // nextAction picks the one thing to do next, in the order that unblocks the
@@ -140,27 +156,61 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 	for _, row := range inv.Machines {
 		if row.State == status.StateMissing {
 			return NextAction{
-				Title:  row.Name + " is gone",
-				Body:   "The hosting provider does not list it any more. Remove it from the config or turn it on again.",
-				Screen: "machines",
+				Title:   row.Name + " is gone",
+				Body:    "The hosting provider does not list it any more. Remove it from the config or turn it on again.",
+				Screen:  "machines",
+				Machine: row.Name,
 			}
 		}
 	}
+	// Secrets come next, across the whole fleet. One machine waiting on a
+	// secret is the same next action as three, and the body says where
+	// the values go, because "set a secret" is a dead end without it.
+	type need struct {
+		machine string
+		names   []string
+	}
+	var needs []need
+	var allNames []string
+	seenName := map[string]bool{}
 	for _, row := range inv.Machines {
-		if len(row.Missing) > 0 {
-			return NextAction{
-				Title:  "Set " + strings.Join(row.Missing, ", "),
-				Body:   row.Name + " cannot run until those secrets are set.",
-				Screen: "machines",
+		if len(row.Missing) == 0 {
+			continue
+		}
+		needs = append(needs, need{row.Name, row.Missing})
+		for _, n := range row.Missing {
+			// The same secret can be missing on more than one machine. The
+			// operator wants the list of secrets, not the list of gaps.
+			if seenName[n] {
+				continue
 			}
+			seenName[n] = true
+			allNames = append(allNames, n)
+		}
+	}
+	if len(needs) > 0 {
+		title := "Set " + strings.Join(allNames, ", ")
+		if len(allNames) > 3 {
+			title = "Set " + plural(len(allNames), "secret", "secrets")
+		}
+		waiting := make([]string, 0, len(needs))
+		for _, n := range needs {
+			waiting = append(waiting, n.machine)
+		}
+		return NextAction{
+			Title:   title,
+			Body:    strings.Join(waiting, ", ") + " cannot run until these are set. Their values go in " + secretPlaces(d, allNames) + ".",
+			Screen:  "machines",
+			Machine: needs[0].machine,
 		}
 	}
 	for _, row := range inv.Machines {
 		if len(row.Unapplied) > 0 {
 			return NextAction{
-				Title:  "Apply " + row.Name,
-				Body:   "Its config has never been applied. Run stratum apply in a terminal.",
-				Screen: "machines",
+				Title:   "Apply " + row.Name,
+				Body:    "Its config has never been applied. Run stratum apply in a terminal.",
+				Screen:  "machines",
+				Machine: row.Name,
 			}
 		}
 	}
@@ -190,9 +240,145 @@ func issuesOf(inv *status.Report) []Issue {
 		return out
 	}
 	for _, p := range inv.Problems {
-		out = append(out, Issue{Title: p, Body: ""})
+		out = append(out, plainProblem(p))
 	}
 	return out
+}
+
+// plainProblem rewrites one internal status problem into a sentence the
+// operator can act on. A hosting provider that did not answer stays a
+// different thing from a machine that is gone.
+func plainProblem(p string) Issue {
+	switch {
+	case strings.HasPrefix(p, "machine ") && strings.Contains(p, " is missing on origin "):
+		rest := strings.TrimPrefix(p, "machine ")
+		name, origin, _ := strings.Cut(rest, " is missing on origin ")
+		return Issue{
+			Title: name + " is gone",
+			Body:  "The hosting provider " + providerName(origin) + " does not list it any more.",
+		}
+	case strings.HasPrefix(p, "origin plugin ") && strings.HasSuffix(p, " manifest missing"):
+		kind := strings.TrimSuffix(strings.TrimPrefix(p, "origin plugin "), " manifest missing")
+		return Issue{
+			Title: "The " + kind + " plugin files are missing",
+			Body:  "The kit has no " + kind + " plugin in it, so it cannot reach that hosting provider.",
+		}
+	case strings.HasPrefix(p, "origin ") && strings.HasSuffix(p, " is not declared"):
+		inst := strings.TrimSuffix(strings.TrimPrefix(p, "origin "), " is not declared")
+		return Issue{
+			Title: inst + " is not declared",
+			Body:  "The config names a hosting provider it does not define. Check the origins block in config.toml.",
+		}
+	case strings.HasPrefix(p, "origin ") && strings.Contains(p, ": list output: "):
+		inst, detail, _ := strings.Cut(strings.TrimPrefix(p, "origin "), ": list output: ")
+		return Issue{
+			Title: "The hosting provider " + providerName(inst) + " did not answer",
+			Body:  listFailure(detail),
+		}
+	case strings.HasPrefix(p, "origin ") && strings.Contains(p, ": "):
+		inst, detail, _ := strings.Cut(strings.TrimPrefix(p, "origin "), ": ")
+		return Issue{
+			Title: "The hosting provider " + providerName(inst) + " did not answer",
+			Body:  listFailure(detail),
+		}
+	case strings.HasPrefix(p, "agent config drift: "):
+		return Issue{
+			Title: "The agent config has drifted",
+			Body:  strings.TrimPrefix(p, "agent config drift: ") + ".",
+		}
+	case strings.Contains(p, ": probe ") && strings.HasSuffix(p, " failed"):
+		name, rest, _ := strings.Cut(p, ": probe ")
+		return Issue{
+			Title: "A check failed on " + name,
+			Body:  "The check for " + strings.TrimSuffix(rest, " failed") + " did not pass.",
+		}
+	default:
+		return Issue{Title: p}
+	}
+}
+
+// providerName says an origin instance as a name, so a sentence about it
+// reads as a sentence. Instance names are often plain English words
+// ("work", "here"), and without the quotes "The hosting provider work did
+// not answer" reads as a broken sentence.
+func providerName(inst string) string {
+	return "'" + inst + "'"
+}
+
+// listFailure turns the raw listing error into a sentence. The status
+// layer reports a shell exit code; an operator needs to know the listing
+// command stopped, not read a fragment like "list exited 2".
+func listFailure(detail string) string {
+	if code, ok := strings.CutPrefix(detail, "list exited "); ok {
+		return "Its list command stopped with exit code " + code + "."
+	}
+	return detail + "."
+}
+
+// secretPlaces says where the values of the named secrets go, in the words
+// a first-time operator can act on. The config says where a value comes
+// from; the default is the auth.json file in the config directory. Secrets
+// that share one place are named together under it, so the sentence does
+// not repeat the same file once per secret.
+func secretPlaces(d *config.Doc, names []string) string {
+	var order []string
+	group := map[string][]string{}
+	for _, name := range names {
+		where, key := secretPlace(d, name)
+		if _, ok := group[where]; !ok {
+			order = append(order, where)
+		}
+		if key != "" {
+			group[where] = append(group[where], key)
+		}
+	}
+	var parts []string
+	for _, where := range order {
+		keys := group[where]
+		if len(keys) == 0 {
+			parts = append(parts, where)
+			continue
+		}
+		parts = append(parts, where+", under "+listNames(keys))
+	}
+	return strings.Join(parts, " and ")
+}
+
+// listNames joins names the way a person reads a list: a, b and c.
+func listNames(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// secretPlace says where one secret's value goes, and the key it sits
+// under when the place holds more than one secret.
+func secretPlace(d *config.Doc, name string) (string, string) {
+	src := ""
+	if reg, ok := d.Config.Secrets[name]; ok {
+		src = reg.Source
+	}
+	if src == "" {
+		src = "auth.json://secrets." + name
+	}
+	switch {
+	case strings.HasPrefix(src, "auth.json://"):
+		return "the auth.json file in " + d.Dir, "secrets." + name
+	case strings.HasPrefix(src, "env://"):
+		return "the " + strings.TrimPrefix(src, "env://") + " environment variable", ""
+	case strings.HasPrefix(src, "file://"):
+		return "the file " + strings.TrimPrefix(src, "file://"), ""
+	default:
+		return "wherever [secrets." + name + "].source points", ""
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // appsPayload builds the Apps screen: the component catalog, and where each
@@ -383,11 +569,11 @@ func sessionsPayload(d *config.Doc, sessions []Session) SessionsPayload {
 		case KindTerminal:
 			info.Describe = "A shell on one machine. You type into it and see what comes back."
 		case KindAgent:
-			info.Describe = "A coding agent on one machine. You send it a message and read the answer."
+			info.Describe = "A coding agent on one machine. You send it a message and read the answer. Each message runs a model, so it costs money."
 		case KindBrowser, KindDevice:
 			info.Available = false
 			info.Describe = "A live picture of a browser or a device that you can click and type into."
-			info.Note = "Not available yet. There is no picture or input source for this kind of session on this machine. That work sits in pull requests which have not been merged."
+			info.Note = "Not available in this build yet. There is no picture or input source for this kind of session, so the button is missing rather than broken."
 		}
 		p.Kinds = append(p.Kinds, info)
 	}
