@@ -150,7 +150,7 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	var stdout, stderr cappedBuffer
 	stdout.cap = execOutputCap
 	stderr.cap = execOutputCap
-	code, err := runCaptureSplitTo(c.script, args, c.env, originCallTimeout, &stdout, &stderr)
+	code, err := runCaptureSplitTo(c.script, args, c.env, originCallTimeout, nil, &stdout, &stderr)
 	// The script ran, so the origin saw the call. Count it whatever the exit
 	// code was: the provider metered the invocation either way. A call that
 	// was cut short after the script started still counts.

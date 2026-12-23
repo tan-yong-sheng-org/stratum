@@ -37,7 +37,7 @@
       "type": "array",
       "items": { "type": "string" },
       "default": [],
-      "description": "Informational extras: snapshots, secrets, gpu, metrics, logs, fork, locations, templates, teams."
+      "description": "Informational extras: snapshots, secrets, gpu, metrics, logs, fork, locations, templates, teams. One name is the kit's to read: exec-stdin, which says the exec verb can carry the command's input."
     },
     "auth": {
       "type": "object",

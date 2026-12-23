@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strconv"
@@ -39,6 +40,7 @@ func runExec(args []string) error {
 		Cwd:     a.Cwd,
 		Timeout: a.Timeout,
 		Command: a.Command,
+		Stdin:   execStdin(),
 	})
 	if err != nil {
 		return err
@@ -63,6 +65,28 @@ func runExec(args []string) error {
 		}
 	}
 	return execOutcome(a.Host, a.Timeout, res)
+}
+
+// execStdin returns the operator's input when there is input to forward.
+//
+// A character device carries no input: a terminal is where the operator
+// types, and /dev/null is the empty end of a pipe. An empty file carries
+// none either. So neither is forwarded, and an origin that cannot carry
+// input is not asked to. A pipe, a socket or a file with content is
+// forwarded, and the remote command reads it to its end the way ssh
+// reads it.
+func execStdin() io.Reader {
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return nil
+	}
+	if info.Mode()&os.ModeCharDevice != 0 {
+		return nil
+	}
+	if info.Mode().IsRegular() && info.Size() == 0 {
+		return nil
+	}
+	return os.Stdin
 }
 
 // execOutcome maps a finished command to the CLI's error. A zero exit is

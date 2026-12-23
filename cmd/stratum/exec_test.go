@@ -1,6 +1,9 @@
 package main
 
 import (
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +158,98 @@ func TestExecOutcome(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestExecStdinForwardsOnlyRealInput: a pipe, a socket or a file with
+// content carries the operator's input to the remote command; a terminal,
+// /dev/null and an empty file do not. A terminal is where the operator
+// types, and the other two carry nothing, so an origin that cannot carry
+// input is not asked to.
+func TestExecStdinForwardsOnlyRealInput(t *testing.T) {
+	dir := t.TempDir()
+
+	filled := filepath.Join(dir, "filled")
+	if err := os.WriteFile(filled, []byte("a line of input\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+
+	for _, tc := range []struct {
+		name string
+		file *os.File
+		want bool
+	}{
+		{"pipe", r, true},
+		{"socket", socketFile(t, dir), true},
+		{"file with content", mustOpen(t, filled), true},
+		{"empty file", mustOpen(t, empty), false},
+		{"null device", null, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := os.Stdin
+			os.Stdin = tc.file
+			t.Cleanup(func() { os.Stdin = old })
+
+			got := execStdin()
+			if (got != nil) != tc.want {
+				t.Errorf("execStdin() = %v, want forwarded = %t", got, tc.want)
+			}
+		})
+	}
+}
+
+// mustOpen opens a file for the test and fails the test when it cannot.
+func mustOpen(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// socketFile returns one end of a connected unix socket as a file, so the
+// test can stand a socket in for the operator's stdin.
+func socketFile(t *testing.T, dir string) *os.File {
+	t.Helper()
+	path := filepath.Join(dir, "sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			c.Close()
+		}
+	}()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	f, err := conn.(*net.UnixConn).File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
 }
 
 // run("exec", ...) goes through the same parser, so a bad invocation fails

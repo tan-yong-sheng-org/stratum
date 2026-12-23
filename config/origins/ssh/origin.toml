@@ -31,7 +31,13 @@ cli = "none"
 # it can manage a lifecycle it does not own.
 verbs = ["exists", "exec", "push", "pull", "ssh-config"]
 
-capabilities = []
+# What this plugin can do beyond the verbs.
+#
+#   exec-stdin   the exec verb can carry the command's input
+#
+# ssh forwards the input to the remote command unless it is told not to,
+# and this adapter never passes -n, so the input reaches the command.
+capabilities = ["exec-stdin"]
 
 [auth]
 # Credentials are the user's own SSH agent/keys. Nothing to store.

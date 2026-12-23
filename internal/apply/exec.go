@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -27,12 +28,22 @@ import (
 // shrink it, as clientcheck does for its probe caps.
 var execOutputCap = 64 * 1024
 
+// execStdinCapability is the name an origin declares when its exec verb
+// can carry the command's input. The name is free-form, like every other
+// capability in the kit; this one is the kit's to read.
+const execStdinCapability = "exec-stdin"
+
 // ExecOptions is one remote command.
 type ExecOptions struct {
 	Host    string        // machine name; required
 	Cwd     string        // working directory on the machine; empty keeps the origin's
 	Timeout time.Duration // wall-clock limit; zero means no limit
 	Command []string      // argv: the program first, then its arguments
+
+	// Stdin is the input the remote command reads. Nil means no input is
+	// forwarded, which is what the MCP path wants: its own stdin is the
+	// JSON-RPC protocol, and a plugin that read it would eat the session.
+	Stdin io.Reader
 
 	// stdoutCap and stderrCap override execOutputCap for this call (a nil
 	// pointer means the package default).
@@ -42,8 +53,8 @@ type ExecOptions struct {
 // ExecResult is what the remote command produced. Stdout and Stderr hold
 // the captured streams (each bounded by the caps), ExitCode the remote
 // process's status (-1 when no status exists: a timeout or a signal), and
-// TimedOut a timeout. No stdin is forwarded: commands that need input get
-// it from the command line, a file, or a here-doc.
+// TimedOut a timeout. The input the command read is not in the result:
+// it went to the command, not back from it.
 type ExecResult struct {
 	Stdout    string
 	Stderr    string
@@ -82,6 +93,15 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	}
 	if !hasVerb(plugin.Verbs, "exec") {
 		return ExecResult{}, fmt.Errorf("origin %s (%s) does not support the %q verb", instance, inst.Type, "exec")
+	}
+	// An origin that cannot carry the input must not be told to: the bytes
+	// would be dropped and the operator would never know. The origin
+	// declares the trait it has in its manifest, so the kit can refuse
+	// before the command runs.
+	if opts.Stdin != nil && !plugin.HasCapability(execStdinCapability) {
+		return ExecResult{}, fmt.Errorf(
+			"origin %s (%s) cannot carry the input of a command on machine %q: it does not declare the %q capability",
+			instance, inst.Type, opts.Host, execStdinCapability)
 	}
 	script, err := originScript(d, inst.Type)
 	if err != nil {
@@ -131,7 +151,7 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	stdout.cap = outCap
 	stderr.cap = errCap
 
-	code, splitErr := runCaptureSplitTo(script, argv, env, opts.Timeout, &stdout, &stderr)
+	code, splitErr := runCaptureSplitTo(script, argv, env, opts.Timeout, opts.Stdin, &stdout, &stderr)
 	// The script ran, so the origin saw the call: count it even when the
 	// command timed out or was interrupted. A spawn failure never reached
 	// the origin.
