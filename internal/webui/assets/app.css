@@ -286,14 +286,28 @@ code, .mono { font-family: var(--mono); }
   overflow: hidden;
 }
 
+/* A row is a button, so it needs the browser's button chrome taken away:
+ * a row must fill the list and must not carry a grey button face, which
+ * would show in the dark theme as a pale block. */
 .mrow, .srow, .prow {
   display: flex;
   align-items: center;
   gap: 14px;
+  width: 100%;
   padding: 14px 18px;
+  border: 0;
   border-top: 1px solid var(--line);
+  background: none;
+  color: var(--fg);
+  text-align: left;
 }
 .mrow:first-child, .srow:first-child, .prow:first-child { border-top: 0; }
+
+/* A chosen machine is marked, so the operator can see the filter is on. */
+.mrow.on { background: var(--panel2); }
+.mrow.on .mrow-main h3 { color: var(--accent); }
+
+.block-hint { margin: -2px 0 10px; font-size: 12.5px; color: var(--faint); }
 
 .dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 .dot.ok { background: var(--ok); }
@@ -540,8 +554,11 @@ code, .mono { font-family: var(--mono); }
  * them to look at one thing: a shell on a machine, or what an agent is doing.
  */
 
-.sheet-back.full { padding: 0; }
+.sheet-back.full { padding: 0; background: none; }
 .sheet.full {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
   width: 100%;
   max-width: none;
   height: 100%;

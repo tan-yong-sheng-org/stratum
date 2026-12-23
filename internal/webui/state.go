@@ -94,10 +94,14 @@ type ProbeItem struct {
 
 // SessionsPayload is the Sessions screen.
 type SessionsPayload struct {
-	Sessions   []Session  `json:"sessions"`
-	Kinds      []KindInfo `json:"kinds"`
-	Machines   []string   `json:"machines"`
-	ObservedAt time.Time  `json:"observed_at"`
+	Sessions []Session  `json:"sessions"`
+	Kinds    []KindInfo `json:"kinds"`
+	Machines []string   `json:"machines"`
+	// Preferred is the machine a session starts on when the operator has
+	// not chosen one. It is a machine on this computer when the fleet has
+	// one, because that machine always answers.
+	Preferred  string    `json:"preferred,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
 }
 
 // KindInfo says what the surface can do for one kind of session.
@@ -105,6 +109,8 @@ type KindInfo struct {
 	Kind      string `json:"kind"`
 	Available bool   `json:"available"`
 	Note      string `json:"note,omitempty"`
+	// Describe is one line saying what the operator gets.
+	Describe string `json:"describe,omitempty"`
 }
 
 // homePayload builds the first screen.
@@ -370,16 +376,46 @@ func sessionsPayload(d *config.Doc, sessions []Session) SessionsPayload {
 		p.Machines = append(p.Machines, name)
 	}
 	sort.Strings(p.Machines)
+	p.Preferred = preferredMachine(d, p.Machines)
 	for _, kind := range []string{KindTerminal, KindAgent, KindBrowser, KindDevice} {
 		info := KindInfo{Kind: kind, Available: true}
 		switch kind {
+		case KindTerminal:
+			info.Describe = "A shell on one machine. You type into it and see what comes back."
+		case KindAgent:
+			info.Describe = "A coding agent on one machine. You send it a message and read the answer."
 		case KindBrowser, KindDevice:
 			info.Available = false
+			info.Describe = "A live picture of a browser or a device that you can click and type into."
 			info.Note = "Not available yet. There is no picture or input source for this kind of session on this machine. That work sits in pull requests which have not been merged."
 		}
 		p.Kinds = append(p.Kinds, info)
 	}
 	return p
+}
+
+// preferredMachine names the machine a session starts on when the operator
+// has not picked one. A machine on this computer always answers, so it
+// comes first; a remote machine may or may not answer today, so the first
+// remote one is the fallback.
+func preferredMachine(d *config.Doc, machines []string) string {
+	for _, name := range machines {
+		m, ok := d.Config.Machines[name]
+		if !ok || m.Origin == nil {
+			continue
+		}
+		inst, ok := d.Config.Origins[*m.Origin]
+		if !ok {
+			continue
+		}
+		if inst.Type == "local" {
+			return name
+		}
+	}
+	if len(machines) > 0 {
+		return machines[0]
+	}
+	return ""
 }
 
 // minutesLeft says how long a session has, in words a person can read.

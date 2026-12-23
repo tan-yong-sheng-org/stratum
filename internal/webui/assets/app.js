@@ -85,6 +85,7 @@ var counts = {};
 var lastSessions = [];
 var live = null; // the session currently open in the overlay
 var picked = {}; // the machine the operator chose for each kind of session
+var appMachine = ""; // the machine whose apps the Apps screen is showing
 
 // ------------------------------------------------------------------ wording
 
@@ -260,10 +261,14 @@ function renderApps(d) {
     main.innerHTML = h;
     return;
   }
-  h += '<div class="block"><div class="block-title">Machines</div><div class="mlist">' +
+  h += '<div class="block"><div class="block-title">Machines</div>' +
+    '<p class="block-hint">Pick a machine to see only the apps that go on it. Pick it again to see them all.</p>' +
+    '<div class="mlist">' +
     d.machines.map(function (name) {
-      return '<button type="button" class="mrow" data-act="nav" data-screen="machines">' +
-        '<span class="mrow-main"><h3>' + esc(name) + "</h3></span></button>";
+      var on = name === appMachine;
+      return '<button type="button" class="mrow' + (on ? " on" : "") + '" data-act="app-machine" data-machine="' + esc(name) + '">' +
+        '<span class="mrow-main"><h3>' + esc(name) + "</h3></span>" +
+        '<span class="row-act"><span class="fact">' + (on ? "showing its apps" : "show its apps") + "</span></span></button>";
     }).join("") + "</div></div>";
 
   if (!d.apps.length) {
@@ -287,10 +292,12 @@ function renderApps(d) {
 function appCards(apps, filter) {
   var q = (filter || "").trim().toLowerCase();
   var shown = apps.filter(function (a) {
+    if (appMachine && (a.on || []).indexOf(appMachine) < 0) return false;
     if (!q) return true;
     return (a.name + " " + (a.description || "") + " " + (a.group || "")).toLowerCase().indexOf(q) >= 0;
   });
   if (!shown.length) {
+    if (appMachine) return emptyBox("No app goes on " + appMachine + " yet.");
     return emptyBox("No app matches that search.");
   }
   return shown.map(function (a) {
@@ -386,11 +393,12 @@ function renderSessions(d) {
           "<p>" + esc(k.note) + "</p></span></div>";
       }
       var opts = d.machines.map(function (m) {
-        return '<option value="' + esc(m) + '"' + (m === picked[k.kind] ? " selected" : "") + ">" +
+        var on = picked[k.kind] || d.preferred;
+        return '<option value="' + esc(m) + '"' + (m === on ? " selected" : "") + ">" +
           esc(m) + "</option>";
       }).join("");
       return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
-        "<p>on one machine</p></span>" +
+        "<p>" + esc(k.describe || "on one machine") + "</p></span>" +
         '<span class="row-act"><select class="picker" id="pick-' + esc(k.kind) + '" aria-label="Machine for the ' +
         esc(kindLabel(k.kind)) + ' session">' + opts + "</select> " +
         '<button type="button" class="btn primary" data-act="start" data-kind="' + esc(k.kind) +
@@ -670,6 +678,10 @@ document.addEventListener("click", function (ev) {
     var machine = el.getAttribute("data-machine");
     location.hash = "#" + screen + (machine ? "/" + encodeURIComponent(machine) : "");
   } else if (act === "reload") {
+    render();
+  } else if (act === "app-machine") {
+    var pickedMachine = el.getAttribute("data-machine");
+    appMachine = appMachine === pickedMachine ? "" : pickedMachine;
     render();
   } else if (act === "start") {
     startSession(el.getAttribute("data-kind"));
