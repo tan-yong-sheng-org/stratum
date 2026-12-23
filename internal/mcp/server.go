@@ -59,9 +59,9 @@ const (
 
 // Options narrows what the server exposes.
 type Options struct {
-	// Host limits the server to one machine. Empty means every machine in
-	// the config document.
-	Host string
+	// Hosts limits the server to the named machines. Empty means every
+	// machine in the config document.
+	Hosts []string
 }
 
 // rpcError is a JSON-RPC error object.
