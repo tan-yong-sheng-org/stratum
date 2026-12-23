@@ -389,7 +389,7 @@ func TestCappedBufferMarker(t *testing.T) {
 	if got := c.text(); got != "abc" {
 		t.Errorf("text() = %q", got)
 	}
-	if got := c.answer(scrubSet{}, false); got != "abc\n[stratum: output truncated at 3 bytes]\n" {
+	if got := c.answer(scrubSet{}); got != "abc\n[stratum: output truncated at 3 bytes]\n" {
 		t.Errorf("answer() = %q", got)
 	}
 	if !c.truncated {
@@ -402,7 +402,7 @@ func TestCappedBufferMarker(t *testing.T) {
 	if full.text() != "abc" || full.truncated {
 		t.Errorf("text() = %q truncated=%v, want abc and false", full.text(), full.truncated)
 	}
-	if got := full.answer(scrubSet{}, false); got != "abc" {
+	if got := full.answer(scrubSet{}); got != "abc" {
 		t.Errorf("answer() = %q", got)
 	}
 }

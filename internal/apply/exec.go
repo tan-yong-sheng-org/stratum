@@ -173,16 +173,13 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 		countInstanceVerb(d, instance, "exec")
 	}
 	// The origin's output is the command's output, and the origin's own
-	// diagnostics when the call failed. A value from the origin's
-	// environment in either is replaced: this text lands in the agent
-	// transcript, and the agent has no business reading the operator's key.
-	// A setting is replaced only when the call failed, where the origin
-	// tends to dump its environment; in the output of a command that
-	// worked, a setting is the answer the agent asked for.
-	failed := splitErr != nil || code != 0
+	// diagnostics. A value from the origin's environment in either is
+	// replaced: this text lands in the agent transcript, and the agent has no
+	// business reading the operator's key. The transcript is the durable copy,
+	// so the rule holds whether the command worked or failed.
 	res := ExecResult{
-		Stdout:    stdout.answer(set, failed),
-		Stderr:    stderr.answer(set, failed),
+		Stdout:    stdout.answer(set),
+		Stderr:    stderr.answer(set),
 		ExitCode:  code,
 		Truncated: stdout.truncated || stderr.truncated || stdout.cut || stderr.cut,
 	}
@@ -263,8 +260,8 @@ func (c *cappedBuffer) text() string {
 // The scrub runs before the cap is applied, so a value that straddles the
 // cap is still whole and is replaced whole; the result is cut to the cap
 // afterwards, so replacing a value can never grow the answer past it.
-func (c *cappedBuffer) answer(set scrubSet, onError bool) string {
-	text := set.scrub(c.text(), onError)
+func (c *cappedBuffer) answer(set scrubSet) string {
+	text := set.scrub(c.text())
 	if len(text) > c.cap {
 		text = trimPartialReplacement(text[:c.cap])
 		c.cut = true

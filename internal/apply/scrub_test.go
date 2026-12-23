@@ -50,7 +50,8 @@ const scrubCredential = "secret-value-1234"
 const scrubSetting = "tkn-9f3ab2c7d1e4"
 
 // scrubPlainSetting is an origin setting that is ordinary configuration:
-// a region, the kind of value an operator wants to read in a message.
+// a region. It is part of the origin environment, so it is replaced wherever
+// it appears, but it is long enough to be more than an ordinary word.
 const scrubPlainSetting = "us-east-1"
 
 // scrubDocWith builds a document whose fake origin holds the given
@@ -148,18 +149,21 @@ func TestPullKeepsTheOriginSettingOutOfTheError(t *testing.T) {
 	}
 }
 
-// TestAPlainSettingStaysInTheOutputOfACommandThatWorked proves a setting
-// that is ordinary configuration stays readable where the value is the
-// answer the agent asked for.
-func TestAPlainSettingStaysInTheOutputOfACommandThatWorked(t *testing.T) {
+// TestAPlainSettingIsReplacedInTheOutputOfACommandThatWorked proves the
+// transcript is clean on the path where the call worked too. The origin
+// environment does not reach the agent, not only in the error.
+func TestAPlainSettingIsReplacedInTheOutputOfACommandThatWorked(t *testing.T) {
 	d := scrubDocWith(t, scrubCredential, map[string]any{"region": scrubPlainSetting}, "exec")
 
 	res, err := Exec(d, ExecOptions{Host: "box", Command: []string{"printenv", "STRATUM_ORIGIN_REGION"}})
 	if err != nil {
 		t.Fatalf("exec: %v", err)
 	}
-	if !strings.Contains(res.Stdout, scrubPlainSetting) {
-		t.Fatalf("the output lost the ordinary setting: %q", res.Stdout)
+	if strings.Contains(res.Stdout, scrubPlainSetting) {
+		t.Fatalf("the output carries the origin setting: %q", res.Stdout)
+	}
+	if !strings.Contains(res.Stdout, redactedValue) {
+		t.Fatalf("the output does not mark the redaction: %q", res.Stdout)
 	}
 }
 
@@ -201,6 +205,22 @@ func TestTheNamedSettingIsReplacedEverywhere(t *testing.T) {
 	}
 	if !strings.Contains(res.Stdout, redactedValue) {
 		t.Fatalf("the output does not mark the redaction: %q", res.Stdout)
+	}
+}
+
+// TestAShortOrdinarySettingIsLeftAlone proves the floor on a plain setting.
+// A short value is an ordinary word often enough - a region code, a port -
+// that replacing it would rewrite the text around it. The operator's way out
+// is to name it in `[kit].redact_env`.
+func TestAShortOrdinarySettingIsLeftAlone(t *testing.T) {
+	d := scrubDocWith(t, scrubCredential, map[string]any{"region": "us-iad"}, "exec")
+
+	res, err := Exec(d, ExecOptions{Host: "box", Command: []string{"printenv", "STRATUM_ORIGIN_REGION"}})
+	if err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+	if !strings.Contains(res.Stdout, "us-iad") {
+		t.Fatalf("the output lost the short setting: %q", res.Stdout)
 	}
 }
 

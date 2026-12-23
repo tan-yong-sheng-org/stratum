@@ -226,14 +226,22 @@ Clients shipped in this drop (`clients/<name>/`):
 
    The origin environment is redacted on the same rule, because an
    adapter that prints its environment on a bad request would
-   otherwise put the operator's key into the agent transcript. A
-   credential from `auth.json`, a setting whose name says it holds one
-   (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`), and
-   a host variable exported under such a name are replaced wherever
-   they appear. An ordinary setting - a region, a port - is replaced
-   in error text only, where the origin tends to dump its environment,
-   and is left alone in the output of a command that worked. Name it
-   in `[kit].redact_env` to have it replaced everywhere.
+   otherwise put the operator's key into the agent transcript. The
+   rule holds on the path where the call worked too: the transcript
+   is the durable copy, and the operator never asked for a setting
+   to be written down. Every value of the origin environment is
+   replaced wherever it appears - a credential from `auth.json`, a
+   setting, and a host variable exported under a name that says it
+   holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`,
+   `CREDENTIAL`).
+
+   What the name does not decide is how short a value may be. A
+   credential is replaced from three characters on. An ordinary
+   setting - a region, a port - is replaced from eight characters on,
+   because a shorter one is an ordinary word often enough ("auto",
+   "us-iad", "22") that replacing it would rewrite the text around it.
+   Name it in `[kit].redact_env` to have it replaced however short it
+   is.
 
 9. **Provenance is derived, not declared.** A plugin's origin is
    whichever source resolved its name - built-in or a named entry in

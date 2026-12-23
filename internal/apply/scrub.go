@@ -1,24 +1,28 @@
-// Keeping a credential out of the text an agent reads.
+// Keeping the origin's environment out of the text an agent reads.
 //
-// An origin adapter holds its credential in its environment. When a call
-// fails, the adapter's own words come back in the error, and one of those
-// words can be the credential: an adapter that prints its environment on a
-// bad request would put the operator's API key into the agent transcript.
-// Spec 119 asks for tool errors to carry neither a credential value nor the
-// origin environment, so the values the origin was handed are replaced
-// before the text leaves this package.
+// An origin adapter holds its credential and its settings in its
+// environment. When a call fails, the adapter's own words come back in the
+// error, and one of those words can be the credential: an adapter that
+// prints its environment on a bad request would put the operator's API key
+// into the agent transcript. Spec 119 asks for tool errors to carry neither
+// a credential value nor the origin environment, so the values the origin
+// was handed are replaced before the text leaves this package.
 //
-// The values fall into two classes.
+// The same rule holds on the path where the call worked. The transcript is
+// the durable copy: a value the agent can read on the machine today is a
+// value that lives in the transcript forever, and the operator never asked
+// for it to be written down. An adapter that prints its environment on
+// every call would put a setting there too. So every value of the origin
+// environment is replaced wherever it appears.
 //
-// A secret is a credential by declaration: a value from auth.json, a
-// setting whose name says it holds one, and a variable the operator named
-// in `[kit].redact_env`. A secret is replaced wherever it appears, in a
-// result and in an error alike.
-//
-// A setting is configuration: a region, a location, a port. It is replaced
-// in error text only, where the origin tends to dump its environment, and
-// it is left alone in the output of a command that succeeded, because there
-// the value is the answer the agent asked for.
+// What differs is how short a value may be before it is replaced. A
+// credential is a secret by declaration - a value from auth.json, a setting
+// whose name says it holds one, a variable the operator named in
+// `[kit].redact_env` - so a short one is still replaced. A plain setting
+// is an ordinary word often enough - "auto", "us-iad", "22" - that
+// replacing a short one would rewrite the message around it, so a plain
+// setting is replaced only when it is long enough to be more than an
+// ordinary word.
 
 package apply
 
@@ -48,10 +52,9 @@ const minSecretLength = 3
 // replacing every "1" in a message would mangle it.
 const minHeuristicLength = 8
 
-// minSettingLength is the shortest plain setting replaced in error text. A
-// setting is an ordinary word often enough - "auto", "us-iad", "22" - that
-// replacing a short one would mangle the message around it. An operator who
-// wants one replaced anyway names it in `[kit].redact_env`.
+// minSettingLength is the shortest plain setting replaced. A setting is an
+// ordinary word often enough - "auto", "us-iad", "22" - that replacing a
+// short one would mangle the message around it.
 const minSettingLength = 8
 
 // secretNameHints are the fragments that make an environment variable name
@@ -62,10 +65,8 @@ var secretNameHints = []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "
 type scrubSet struct {
 	// patterns are the env var name patterns from `[kit].redact_env`.
 	patterns []string
-	// secrets are replaced in every text.
-	secrets []string
-	// settings are replaced in error text only.
-	settings []string
+	// values are replaced wherever they appear.
+	values []string
 }
 
 // originScrubSet collects the values that must not reach an agent.
@@ -86,13 +87,13 @@ func originScrubSet(d *config.Doc, env map[string]string) scrubSet {
 		}
 		if strings.HasPrefix(name, originSettingPrefix) {
 			if set.named(name) || secretShaped(name) {
-				set.addSecret(value, minSecretLength)
+				set.add(value, minSecretLength)
 			} else {
-				set.addSetting(value, minSettingLength)
+				set.add(value, minSettingLength)
 			}
 			continue
 		}
-		set.addSecret(value, minSecretLength)
+		set.add(value, minSecretLength)
 	}
 	for _, entry := range os.Environ() {
 		name, value, ok := strings.Cut(entry, "=")
@@ -101,9 +102,9 @@ func originScrubSet(d *config.Doc, env map[string]string) scrubSet {
 		}
 		switch {
 		case set.named(name):
-			set.addSecret(value, minSecretLength)
+			set.add(value, minSecretLength)
 		case secretShaped(name):
-			set.addSecret(value, minHeuristicLength)
+			set.add(value, minHeuristicLength)
 		}
 	}
 	return set
@@ -132,56 +133,37 @@ func secretShaped(name string) bool {
 	return false
 }
 
-// addSecret records a value that must not reach an agent. The encoded
-// forms of the value are recorded too: an adapter that prints a URL puts
-// the value back in its encoded shape.
-func (s *scrubSet) addSecret(value string, min int) {
+// add records a value that must not reach an agent. The encoded forms of the
+// value are recorded too: an adapter that prints a URL puts the value back
+// in its encoded shape.
+func (s *scrubSet) add(value string, min int) {
 	if len(value) < min {
 		return
 	}
-	s.secrets = append(s.secrets, value)
+	s.values = append(s.values, value)
 	for _, form := range []string{url.QueryEscape(value), url.PathEscape(value)} {
 		if form != value {
-			s.secrets = append(s.secrets, form)
+			s.values = append(s.values, form)
 		}
 	}
 }
 
-// addSetting records a setting: configuration, replaced in error text only.
-func (s *scrubSet) addSetting(value string, min int) {
-	if len(value) < min {
-		return
-	}
-	s.settings = append(s.settings, value)
-}
-
 // scrub replaces the values that must not leave the kit.
-//
-// A secret is replaced in every text. A setting is replaced only in error
-// text, where the origin tends to dump its environment.
-func (s scrubSet) scrub(text string, onError bool) string {
+func (s scrubSet) scrub(text string) string {
 	if text == "" {
 		return text
 	}
-	if len(s.secrets) > 0 {
-		text = replaceValues(text, s.secrets)
+	if len(s.values) == 0 {
+		return text
 	}
-	if onError && len(s.settings) > 0 {
-		text = replaceValues(text, s.settings)
-	}
-	return text
+	return replaceValues(text, s.values)
 }
 
 // overlap is how many bytes past the cap a capture keeps, so that a value
 // which straddles the cap is still whole in the text the scrub sees.
 func (s scrubSet) overlap() int {
 	longest := 0
-	for _, value := range s.secrets {
-		if len(value) > longest {
-			longest = len(value)
-		}
-	}
-	for _, value := range s.settings {
+	for _, value := range s.values {
 		if len(value) > longest {
 			longest = len(value)
 		}

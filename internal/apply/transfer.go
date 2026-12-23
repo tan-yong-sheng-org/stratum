@@ -151,9 +151,9 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 		// the error. The trim comes after the scrub: a value at the edge
 		// of the message would not match once the space around it was
 		// gone.
-		msg := strings.TrimSpace(stderr.answer(c.scrub, true))
+		msg := strings.TrimSpace(stderr.answer(c.scrub))
 		if msg == "" {
-			msg = strings.TrimSpace(stdout.answer(c.scrub, true))
+			msg = strings.TrimSpace(stdout.answer(c.scrub))
 		}
 		if msg == "" {
 			return "", fmt.Errorf("origin url exited %d", code)
@@ -164,7 +164,7 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 	// noise the caller does not need. The URL is scrubbed like any other
 	// text that reaches an agent: an origin that puts a credential in the
 	// URL it hands out must not hand it to the agent either.
-	url := strings.TrimSpace(strings.SplitN(stdout.answer(c.scrub, false), "\n", 2)[0])
+	url := strings.TrimSpace(strings.SplitN(stdout.answer(c.scrub), "\n", 2)[0])
 	if url == "" {
 		return "", fmt.Errorf("origin %s (%s) returned no url for port %s", c.name, c.originType, port)
 	}

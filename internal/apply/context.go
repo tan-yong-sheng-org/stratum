@@ -167,11 +167,8 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 		return "", code, err
 	}
 	// The origin's own words are kept, but a value from its environment in
-	// them is not: the words travel into the error an agent reads. A
-	// setting is replaced only when the call failed, where the origin
-	// tends to dump its environment.
-	failed := code != 0
-	return stdout.answer(c.scrub, failed) + stderr.answer(c.scrub, failed), code, nil
+	// them is not: the words travel into the transcript an agent reads.
+	return stdout.answer(c.scrub) + stderr.answer(c.scrub), code, nil
 }
 
 // cooldownErr turns an origin's failed output into a cooldown when the

@@ -98,7 +98,7 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 			// the trim: a value at the edge of the message would not match
 			// once the space around it was gone.
 			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code,
-				strings.TrimSpace(originScrubSet(d, t.env).scrub(out, true)))
+				strings.TrimSpace(originScrubSet(d, t.env).scrub(out)))
 		}
 	}
 
@@ -110,7 +110,7 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		countInstanceVerb(d, t.instance, verb)
 		if code != 0 {
 			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code,
-				strings.TrimSpace(originScrubSet(d, t.env).scrub(out, true)))
+				strings.TrimSpace(originScrubSet(d, t.env).scrub(out)))
 		}
 		fmt.Fprintf(w, "[ok] %s: %s on origin %s (%s)\n", t.name, verb, t.instance, t.typ)
 	}
