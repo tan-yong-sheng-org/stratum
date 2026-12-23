@@ -20,9 +20,9 @@ type ctx struct {
 	m      config.Machine
 	script string
 	env    map[string]string
-	// secrets are the values of the origin environment that must not leave
+	// scrub holds the values of the origin environment that must not leave
 	// the kit in a message an agent reads.
-	secrets []string
+	scrub scrubSet
 	// originType is the plugin type of the machine's origin (ssh, local,
 	// ...). remoteexec needs it to pick the argv shape the origin can
 	// deliver: a shell-parsed origin takes the env-clearing program, a
@@ -50,7 +50,7 @@ func newCtx(d *config.Doc, name string, m config.Machine) (*ctx, error) {
 		return nil, err
 	}
 	return &ctx{d: d, name: name, m: m, script: script, env: env, originType: inst.Type,
-		secrets: originSecretValues(env)}, nil
+		scrub: originScrubSet(d, env)}, nil
 }
 
 func (c *ctx) mkdir(dirs []string) error {
@@ -153,7 +153,9 @@ var originCallTimeout = 10 * time.Minute
 func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	var stdout, stderr cappedBuffer
 	stdout.cap = execOutputCap
+	stdout.overlap = c.scrub.overlap()
 	stderr.cap = execOutputCap
+	stderr.overlap = c.scrub.overlap()
 	code, err := runCaptureSplitTo(c.script, args, c.env, originCallTimeout, nil, &stdout, &stderr)
 	// The script ran, so the origin saw the call. Count it whatever the exit
 	// code was: the provider metered the invocation either way. A call that
@@ -165,17 +167,11 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 		return "", code, err
 	}
 	// The origin's own words are kept, but a value from its environment in
-	// them is not: the words travel into the error an agent reads.
-	return scrubCredentials(stdout.text()+stderr.text(), c.secrets), code, nil
-}
-
-// secretValues are the values of the origin environment that must not reach
-// an agent.
-//
-// They come from the environment the origin was handed, so they are exactly
-// the values that could show up in what the origin prints.
-func (c *ctx) secretValues() []string {
-	return c.secrets
+	// them is not: the words travel into the error an agent reads. A
+	// setting is replaced only when the call failed, where the origin
+	// tends to dump its environment.
+	failed := code != 0
+	return stdout.answer(c.scrub, failed) + stderr.answer(c.scrub, failed), code, nil
 }
 
 // cooldownErr turns an origin's failed output into a cooldown when the

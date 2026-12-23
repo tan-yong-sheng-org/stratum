@@ -122,7 +122,7 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	// The values the origin was handed are the ones that must not travel
 	// back in an answer: an adapter that prints its environment would
 	// otherwise put a credential in the agent's transcript.
-	secrets := originSecretValues(env)
+	set := originScrubSet(d, env)
 	// An API-backed origin (instabox, sandscale) cuts a command off at its
 	// own default unless STRATUM_ORIGIN_EXEC_TIMEOUT says otherwise. Pass the
 	// caller's limit through so the adapter never cuts a command the caller
@@ -161,7 +161,9 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	}
 	var stdout, stderr cappedBuffer
 	stdout.cap = outCap
+	stdout.overlap = set.overlap()
 	stderr.cap = errCap
+	stderr.overlap = set.overlap()
 
 	code, splitErr := runCaptureSplitTo(script, argv, env, opts.Timeout, opts.Stdin, &stdout, &stderr)
 	// The script ran, so the origin saw the call: count it even when the
@@ -174,11 +176,15 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	// diagnostics when the call failed. A value from the origin's
 	// environment in either is replaced: this text lands in the agent
 	// transcript, and the agent has no business reading the operator's key.
+	// A setting is replaced only when the call failed, where the origin
+	// tends to dump its environment; in the output of a command that
+	// worked, a setting is the answer the agent asked for.
+	failed := splitErr != nil || code != 0
 	res := ExecResult{
-		Stdout:    scrubCredentials(stdout.text(), secrets),
-		Stderr:    scrubCredentials(stderr.text(), secrets),
+		Stdout:    stdout.answer(set, failed),
+		Stderr:    stderr.answer(set, failed),
 		ExitCode:  code,
-		Truncated: stdout.truncated || stderr.truncated,
+		Truncated: stdout.truncated || stderr.truncated || stdout.cut || stderr.cut,
 	}
 	if splitErr != nil {
 		if errors.Is(splitErr, context.DeadlineExceeded) {
@@ -205,32 +211,77 @@ func remoteCwd(dir string) string {
 // cappedBuffer keeps at most cap bytes and remembers whether anything was
 // dropped. Bytes past the cap are discarded as they arrive rather than
 // buffered and cut later, so a runaway command cannot exhaust local memory.
+//
+// The last overlap bytes past the cap are kept as well. The scrub runs
+// before the cap is applied, so a value that straddles the cap has to be
+// whole in the text the scrub sees.
 type cappedBuffer struct {
 	buf       bytes.Buffer
+	tail      []byte
 	cap       int
+	overlap   int
 	truncated bool
+	cut       bool
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
 	room := c.cap - c.buf.Len()
 	if room <= 0 {
 		c.truncated = true
+		c.keepTail(p)
 		return len(p), nil
 	}
 	if len(p) > room {
 		c.buf.Write(p[:room])
 		c.truncated = true
+		c.keepTail(p[room:])
 		return len(p), nil
 	}
 	c.buf.Write(p)
 	return len(p), nil
 }
 
-// text returns the kept bytes followed by the truncation marker when the
-// stream overflowed.
-func (c *cappedBuffer) text() string {
-	if !c.truncated {
-		return c.buf.String()
+// keepTail holds on to the last overlap bytes that came past the cap.
+func (c *cappedBuffer) keepTail(p []byte) {
+	if c.overlap <= 0 {
+		return
 	}
-	return c.buf.String() + "\n[stratum: output truncated at " + fmt.Sprint(c.cap) + " bytes]\n"
+	c.tail = append(c.tail, p...)
+	if len(c.tail) > c.overlap {
+		c.tail = c.tail[len(c.tail)-c.overlap:]
+	}
+}
+
+// text returns the bytes the capture kept, the overlap included.
+func (c *cappedBuffer) text() string {
+	return c.buf.String() + string(c.tail)
+}
+
+// answer returns the text of the stream with the values that must not reach
+// an agent replaced.
+//
+// The scrub runs before the cap is applied, so a value that straddles the
+// cap is still whole and is replaced whole; the result is cut to the cap
+// afterwards, so replacing a value can never grow the answer past it.
+func (c *cappedBuffer) answer(set scrubSet, onError bool) string {
+	text := set.scrub(c.text(), onError)
+	if len(text) > c.cap {
+		text = trimPartialReplacement(text[:c.cap])
+		c.cut = true
+	}
+	if c.truncated || c.cut {
+		text += fmt.Sprintf("\n[stratum: output truncated at %d bytes]\n", c.cap)
+	}
+	return text
+}
+
+// trimPartialReplacement drops the half of a replacement marker that a cut
+// left at the end of the text.
+func trimPartialReplacement(text string) string {
+	for i := 1; i < len(redactedValue); i++ {
+		if strings.HasSuffix(text, redactedValue[:i]) {
+			return text[:len(text)-i]
+		}
+	}
+	return text
 }

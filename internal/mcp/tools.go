@@ -329,16 +329,11 @@ func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcE
 		return err.Error(), true, nil
 	}
 	text := string(content)
-	if strings.IndexByte(text, 0) >= 0 {
-		return fmt.Sprintf("the file %s is binary content, not text", path), true, nil
-	}
-	if !utf8.ValidString(text) {
-		return fmt.Sprintf("the file %s is not UTF-8 text", path), true, nil
-	}
+	marker := ""
 	if size > maxReadFileBytes {
 		// The marker names the size of the file, not the size of the
 		// answer: the caller can say how much of the file it did not get.
-		marker := fmt.Sprintf(readTruncatedMarker, size)
+		marker = fmt.Sprintf(readTruncatedMarker, size)
 		keep := maxReadFileBytes - len(marker)
 		if keep < 0 {
 			keep = 0
@@ -351,9 +346,18 @@ func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcE
 		for len(trimmed) > 0 && !utf8.ValidString(trimmed) {
 			trimmed = trimmed[:len(trimmed)-1]
 		}
-		return trimmed + marker, false, nil
+		text = trimmed
 	}
-	return text, false, nil
+	// The checks run on the answer, not on the whole file: a file that is
+	// text where the answer stops and binary after it is still a text file
+	// to the caller, and refusing it would throw away the text it did get.
+	if strings.IndexByte(text, 0) >= 0 {
+		return fmt.Sprintf("the file %s is binary content, not text", path), true, nil
+	}
+	if !utf8.ValidString(text) {
+		return fmt.Sprintf("the file %s is not UTF-8 text", path), true, nil
+	}
+	return text + marker, false, nil
 }
 
 // runWriteFile writes a text file on one machine.

@@ -87,36 +87,38 @@ func ReadFile(d *config.Doc, host, remote string) ([]byte, int64, error) {
 	if err := Pull(d, TransferOptions{Host: host, Remote: remote, Local: local}); err != nil {
 		return nil, 0, err
 	}
-	info, err := os.Stat(local)
+	content, size, err := readPrefix(local, MaxReadFileBytes)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read pulled file: %w", err)
 	}
-	content, err := readPrefix(local, info.Size(), MaxReadFileBytes)
-	if err != nil {
-		return nil, 0, fmt.Errorf("read pulled file: %w", err)
-	}
-	return content, info.Size(), nil
+	return content, size, nil
 }
 
 // readPrefix reads the start of a file, at most limit bytes of it.
 //
-// The size is the one os.Stat reported, so the buffer is the smaller of the
-// file and the limit: a small file is not read into a big buffer.
-func readPrefix(path string, size, limit int64) ([]byte, error) {
+// The size comes from the open descriptor, not from a stat before the open:
+// a file that grows between the two would otherwise be reported as shorter
+// than it is, with nothing to say that the answer is a prefix of it.
+func readPrefix(path string, limit int64) ([]byte, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	size := info.Size()
 	if size > limit {
 		size = limit
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	buf := make([]byte, size)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, err
+		return nil, 0, err
 	}
-	return buf[:n], nil
+	return buf[:n], info.Size(), nil
 }
 
 // PortURL asks the origin for the public URL of one published port.
@@ -134,22 +136,24 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 	// capped, the same cap Exec uses.
 	var stdout, stderr cappedBuffer
 	stdout.cap = execOutputCap
+	stdout.overlap = c.scrub.overlap()
 	stderr.cap = execOutputCap
+	stderr.overlap = c.scrub.overlap()
 	code, err := runCaptureSplitTo(c.script, []string{"url", c.name, port}, c.env, 0, nil, &stdout, &stderr)
 	if err != nil {
 		return "", err
 	}
-	out := stdout.text()
 	if code != 0 {
 		// The reason a url verb failed is what the origin said about it,
 		// and it says it on stderr. Stdout is the fallback for an origin
 		// that reports the failure there instead. The origin's own words
 		// can carry a credential, so they are scrubbed before they reach
-		// the error.
-		secrets := c.secretValues()
-		msg := scrubCredentials(strings.TrimSpace(stderr.text()), secrets)
+		// the error. The trim comes after the scrub: a value at the edge
+		// of the message would not match once the space around it was
+		// gone.
+		msg := strings.TrimSpace(stderr.answer(c.scrub, true))
 		if msg == "" {
-			msg = scrubCredentials(strings.TrimSpace(out), secrets)
+			msg = strings.TrimSpace(stdout.answer(c.scrub, true))
 		}
 		if msg == "" {
 			return "", fmt.Errorf("origin url exited %d", code)
@@ -157,8 +161,10 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 		return "", fmt.Errorf("origin url exited %d: %s", code, msg)
 	}
 	// The origin prints the URL on the first line; anything after it is
-	// noise the caller does not need.
-	url := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	// noise the caller does not need. The URL is scrubbed like any other
+	// text that reaches an agent: an origin that puts a credential in the
+	// URL it hands out must not hand it to the agent either.
+	url := strings.TrimSpace(strings.SplitN(stdout.answer(c.scrub, false), "\n", 2)[0])
 	if url == "" {
 		return "", fmt.Errorf("origin %s (%s) returned no url for port %s", c.name, c.originType, port)
 	}

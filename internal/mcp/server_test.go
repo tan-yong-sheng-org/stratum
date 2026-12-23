@@ -467,6 +467,32 @@ func TestServeTrimsAReadOverThePullLimit(t *testing.T) {
 	}
 }
 
+// TestServeReadsATextFileThatTurnsBinaryPastTheCap proves the binary check
+// runs on the answer, not on the whole file: a file that is text where the
+// answer stops and binary after it is still a text file to the caller, and
+// refusing it would throw away the text it did get.
+func TestServeReadsATextFileThatTurnsBinaryPastTheCap(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+	path := filepath.Join(t.TempDir(), "mixed.bin")
+	content := strings.Repeat("a", maxReadFileBytes+4096) + "\x00binary"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	replies := serve(t, doc, Options{},
+		toolCall("read_file", map[string]any{"host": "box", "path": path}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the read failed: %s", toolText(t, replies[0]))
+	}
+	text := toolText(t, replies[0])
+	if !strings.Contains(text, "truncated") {
+		t.Errorf("the answer does not say it was trimmed: %q", text)
+	}
+	if !strings.Contains(text, strings.Repeat("a", 16)) {
+		t.Errorf("the answer does not carry the text it read: %q", text[:32])
+	}
+}
+
 func TestServeTrimsALargeRead(t *testing.T) {
 	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
 	path := filepath.Join(t.TempDir(), "big.txt")

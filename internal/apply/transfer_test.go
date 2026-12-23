@@ -209,6 +209,58 @@ func TestReadFileTrimsAnOversizedFile(t *testing.T) {
 	}
 }
 
+// TestReadPrefixReportsTheSizeOfTheFileItRead proves the size reported is
+// the size of the file the bytes came from, and the bytes are that file's
+// first ones. The size comes from the open descriptor, so the two cannot
+// describe two different files.
+func TestReadPrefixReportsTheSizeOfTheFileItRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "payload")
+	content := []byte(strings.Repeat("x", 100))
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, size, err := readPrefix(path, 10)
+	if err != nil {
+		t.Fatalf("read prefix: %v", err)
+	}
+	if size != int64(len(content)) {
+		t.Fatalf("size: got %d, want %d", size, len(content))
+	}
+	if string(got) != string(content[:10]) {
+		t.Fatalf("content: got %q, want the first 10 bytes", got)
+	}
+}
+
+// TestReadPrefixReadsAFileSmallerThanTheLimitWhole proves a file that fits
+// inside the limit comes back whole, and an empty file is not an error.
+func TestReadPrefixReadsAFileSmallerThanTheLimitWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "payload")
+	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, size, err := readPrefix(path, 100)
+	if err != nil {
+		t.Fatalf("read prefix: %v", err)
+	}
+	if string(got) != "hello" || size != 5 {
+		t.Fatalf("content %q size %d, want hello and 5", got, size)
+	}
+
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, size, err = readPrefix(empty, 100)
+	if err != nil {
+		t.Fatalf("read prefix of an empty file: %v", err)
+	}
+	if len(got) != 0 || size != 0 {
+		t.Fatalf("content %q size %d, want empty and 0", got, size)
+	}
+}
+
 // TestTransferRefusesWhatItCannotDo proves each refusal is its own error,
 // so a caller can say which one happened.
 func TestTransferRefusesWhatItCannotDo(t *testing.T) {
