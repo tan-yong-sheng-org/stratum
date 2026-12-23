@@ -55,9 +55,12 @@ on Linux, is not added. An app already in `config/` that stops
 installing or running is removed or fixed.
 
 The same live test applies to the plugins already in `config/`. The
-existing origins and components are not grandfathered. Each is verified
-on the free plan the same way, and the ones that fail are removed or
-fixed rather than left in place on the strength of an old commit.
+existing origins and components are not grandfathered. Each one is
+verified on the free plan the same way, and the ones that fail are
+removed or fixed rather than left in place on the strength of an old
+commit. That sweep has not run yet: the plugins in `config/` today
+carry no live-test record, and the sweep starts with the next plugin
+that is added or changed.
 
 Evidence is recorded next to the plugin: what was run, against which
 endpoint, on which plan, and what came back. A PR that adds an origin
