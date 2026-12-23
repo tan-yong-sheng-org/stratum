@@ -24,7 +24,7 @@ The four domains are the ones the product keeps apart:
 
 | Capability | Status | Where it lives |
 |---|---|---|
-| Provision a machine on a cloud provider | implemented | origin verbs `create`; `config/origins/instabox`, `config/origins/altare`, `config/origins/sandscale` |
+| Provision a machine on a cloud provider | implemented | origin verbs `create`; `config/origins/instabox`, `config/origins/altare`, `config/origins/sandscale`; apply can only create through an origin that declares `exists`, `exec` and `push` as well as `create` (`internal/apply/machine.go`), so of the shipped plugins that is `instabox` and `sandscale` - the `altare` origin's create is not reachable from apply |
 | Adopt an existing remote host | implemented | `config/origins/ssh` (exec, push, pull, ssh-config) |
 | Run against the local machine | implemented | `config/origins/local` |
 | Machine lifecycle (start, stop, delete) | partial | `internal/apply/lifecycle.go`; the local and ssh origins have no lifecycle verbs, so a machine there is only ever created once |
@@ -68,8 +68,9 @@ The four domains are the ones the product keeps apart:
 | An isolated, temporary environment | partial | the sandscale origin is a sandbox with a lifetime (`config/origins/README.md`), but the sandbox lifecycle lives in the provider, not in stratum |
 | Save a snapshot of a machine | implemented | `stratum snapshot save`, `internal/apply/snapshot.go` |
 | List snapshots | implemented | `stratum snapshot list`, `internal/apply/snapshot.go` |
-| Restore a snapshot | partial | the origin verb `snapshot restore` exists; the CLI has no restore verb |
-| Reuse a template as a new machine | unsupported | no template support in the origin contract |
+| Create a machine from a snapshot | partial | `origin_settings.snapshot` reaches the origin's create as `--snapshot` (`internal/apply/machine.go`); the two origins apply can create through both carry it - `instabox` sends `snapshotId` (`config/origins/instabox/verbs/lifecycle.sh`) and `sandscale` sends `snapshot_id` - but the `altare` origin's create refuses the flag, and apply cannot reach that create anyway |
+| Restore a snapshot | unsupported | by design (`internal/apply/snapshot.go`): a machine from a snapshot is created declaratively, and the vendors' restore means different things - `sandscale` restores into a new sandbox, `altare` replaces the workspace of a running one - so one kit-level restore could not mean one thing |
+| Reuse a template as a new machine | partial | `origin_settings.template` reaches the origin's create as `--template` (`internal/apply/machine.go`) and the two origins apply can create through take it, but nothing lists or names templates: the origin contract has no template verb |
 | Resource limits and isolation per execution | unsupported | the exec timeout bounds time only |
 
 ## Access
@@ -92,8 +93,10 @@ The four domains are the ones the product keeps apart:
 The three product outcomes, read off the matrix:
 
 1. **Cloud environments** - the strongest area. Provisioning, lifecycle,
-   idempotency, preflight and diagnostics are implemented across three
-   providers. The open end is recovery from a failed create.
+   idempotency, preflight and diagnostics are implemented across the two
+   providers apply can create through (`instabox`, `sandscale`). Two ends
+   stay open: the `altare` origin's create is out of apply's reach, and a
+   failed create is not recovered.
 2. **Remote access** - one-shot command, file transfer and agent-driven
    browser work are implemented. Interactive human access is now a
    session the operator's own ssh client runs (`stratum ssh`), but
@@ -102,8 +105,9 @@ The three product outcomes, read off the matrix:
    `ProxyCommand` that reaches the machine, and stratum refuses a block
    that carries a command.
 3. **Ephemeral execution** - the weakest area. The provider's own sandbox
-   is usable and snapshots save, but stratum has no sandbox session, no
-   sandbox lifecycle, no template and no restore verb of its own.
+   is usable and snapshots save, and a machine can be started from a
+   template or a snapshot by config alone, but stratum has no sandbox
+   session, no sandbox lifecycle and no restore verb of its own.
 
 The interactive-session gap still runs through both the Executions and the
 Access domain, but it is half a gap now: a human can hold a shell open

@@ -469,3 +469,108 @@ esac
 		t.Errorf("usage output %q should report maxRunning 0 when /me does not answer", stdout.String())
 	}
 }
+
+// The create verb is where every machine starts, and it is the only
+// path that carries a snapshot into the provider: the kit asks for a
+// machine from a snapshot by passing --snapshot to create, and the
+// adapter turns that into the provider's snapshotId.
+//
+// These tests run the real script with a curl shim on PATH, so the
+// contract is enforced by the script itself and not only by the fake
+// plugins the Go tests use.
+
+// instaboxCreateShim answers the three calls a create makes: it posts
+// the machine, polls the operation it was handed, then reads the
+// machine back. It logs every request as "METHOD URL DATA".
+const instaboxCreateShim = `#!/usr/bin/env bash
+out=""
+method="GET"
+data=""
+url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) shift 2 ;;
+    -X) method="$2"; shift 2 ;;
+    --data) data="$2"; shift 2 ;;
+    -H) shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+printf '%s %s %s\n' "$method" "$url" "$data" >> "$SHIM_LOG"
+body=""
+code="404"
+case "$url" in
+  */machines)
+    body='{"id":"op-1"}'; code="202" ;;
+  */operations/*)
+    body='{"state":"succeeded"}'; code="200" ;;
+  */machines/*)
+    body='{"id":"m-1","name":"box"}'; code="200" ;;
+esac
+if [ -n "$out" ]; then printf '%s' "$body" > "$out"; fi
+printf '%s' "$code"
+`
+
+// instaboxCreate runs the instabox create verb against the curl shim.
+// It returns stdout, stderr, the exit code and the log of requests the
+// shim saw.
+func instaboxCreate(t *testing.T, args ...string) (string, string, int, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(instaboxCreateShim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "requests.log")
+	t.Setenv("SHIM_LOG", log)
+	t.Setenv("INSTABOX_API_KEY", "test-key")
+
+	cmd := exec.Command("bash", append([]string{instaboxScript(t), "create"}, args...)...)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	raw, rerr := os.ReadFile(log)
+	if rerr != nil && !os.IsNotExist(rerr) {
+		t.Fatal(rerr)
+	}
+	return stdout.String(), stderr.String(), code, string(raw)
+}
+
+func TestInstaboxCreateSendsTheSnapshotToTheProvider(t *testing.T) {
+	stdout, stderr, code, log := instaboxCreate(t, "box", "--snapshot", "snap-123")
+	if code != 0 {
+		t.Fatalf("create exit = %d, stderr: %s", code, stderr)
+	}
+	flat := strings.ReplaceAll(log, " ", "")
+	if !strings.Contains(flat, `"snapshotId":"snap-123"`) {
+		t.Errorf("the create body did not carry the snapshot: %s", log)
+	}
+	if !strings.Contains(flat, `"name":"box"`) {
+		t.Errorf("the create body did not carry the name: %s", log)
+	}
+	if !strings.Contains(log, "/operations/op-1") {
+		t.Errorf("the create did not wait for its operation: %s", log)
+	}
+	if !strings.Contains(stdout, `"id":"m-1"`) {
+		t.Errorf("the create did not print the machine: %s", stdout)
+	}
+}
+
+func TestInstaboxCreateSendsNoSnapshotWhenNoneIsAskedFor(t *testing.T) {
+	_, stderr, code, log := instaboxCreate(t, "box")
+	if code != 0 {
+		t.Fatalf("create exit = %d, stderr: %s", code, stderr)
+	}
+	if strings.Contains(strings.ReplaceAll(log, " ", ""), "snapshotId") {
+		t.Errorf("the create body carried a snapshot nobody asked for: %s", log)
+	}
+}

@@ -21,7 +21,8 @@ responsibility so each part can grow on its own:
 - [`implemented/client-links.md`](implemented/client-links.md) - reading
   client link records back: link health in `status`.
 - [`implemented/snapshots.md`](implemented/snapshots.md) - the origin
-  snapshot verbs and how the origin's capabilities become visible.
+  snapshot verbs, how the origin's capabilities become visible, and how a
+  machine is created from a snapshot.
 - [`implemented/t3-browser-host-setup.md`](implemented/t3-browser-host-setup.md) -
   the T3 browser's host support and the launch check that proves the
   sandbox starts.
@@ -68,6 +69,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Separate record directories per client source | [client-links](implemented/client-links.md#separate-record-directories-per-client-source-2026-12-08) | two same-named clients from different sources keep their own link records |
 | Moving a link to a new address | [client-links](implemented/client-links.md#moving-a-link-to-a-new-address-2026-12-08) | the t3 client drops a stale link before linking a machine's new address |
 | Snapshot verbs | [snapshots](implemented/snapshots.md#snapshot-verbs-reach-the-origin-2026-12-08) | `stratum snapshot save|list` reaches the origin's snapshot verb |
+| A machine from a snapshot | [snapshots](implemented/snapshots.md#a-machine-from-a-snapshot-2026-12-23) | `origin_settings.snapshot` reaches the origin's create as `--snapshot`, and both origins apply can create through carry it |
 | Agent homes and T3 isolation | [agent-homes](implemented/agent-homes.md) | `doctor`/`plan` report when T3 isolates an agent whose user-home paths stratum configures |
 | Machine environment reaches systemd services | [systemd-env](implemented/systemd-env.md) | `machine.env` reaches a `systemd --user` unit, with an opt-in per machine (issue #57) |
 | T3 browser host setup | [t3-browser-host-setup](implemented/t3-browser-host-setup.md) | the browser's sandbox needs host support, and a profile on disk is not proof it launches (issue #80) |
