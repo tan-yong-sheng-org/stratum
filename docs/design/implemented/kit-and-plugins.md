@@ -114,4 +114,32 @@ Three additions landed in one session, all verified live:
   and the config check reports the collision so the operator can
   re-eject it. See `implemented/client-links.md`.
 
-440 tests pass in 8 packages; gofmt, go vet and go test -race clean.
+## plugin versions in the kit report, an origin signup URL (2026-12-22)
+
+`stratum kit status` now shows the version each plugin's manifest
+declares, next to its state. The report reads the manifest file in the
+plugin's own directory (`origin.toml`, `component.toml` or `client.toml`)
+and prints the version in its own column, or `-` when the manifest
+declares none. The version shown is the one that is current: the source
+side for a plugin that is added or changed, and the installed side for a
+plugin the source has dropped. A plugin that is unchanged is not listed
+at all - the report names only what a sync would change, and a kit that
+differs nowhere ends with "kit is in sync with its source". An operator
+reading a kit diff can now see which adapter version a sync would
+install.
+
+An origin manifest may declare `auth.signup_url`: the page where an
+operator creates the account the origin's credentials belong to. When
+`stratum apply` finds a missing origin credential, the error names that
+URL, so the operator has the fix in front of them instead of a guess. No
+shipped origin sets the URL yet. The field is there for partner and
+vendor adapters, which know their own signup page.
+
+The wide machine report prints the origin's version as `origin_version`,
+so a fleet that mixes adapter versions is visible in one report.
+
+`docs/process/partners.md` records who may add a partner address, what a
+partner may claim about compatibility, where the support boundary sits
+and what upkeep a partner agreement carries.
+
+1572 tests pass in 14 packages; gofmt, go vet and go test -race clean.
