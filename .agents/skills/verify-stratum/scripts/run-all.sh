@@ -20,6 +20,7 @@ FEATURES=(
   probe-portability
   build-cache
   runner
+  session
 )
 
 overall=0
