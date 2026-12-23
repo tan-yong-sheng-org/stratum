@@ -184,25 +184,25 @@ func TestValidateCatches(t *testing.T) {
 			wantSub: "has no origins/digitalocean/origin.toml",
 		},
 		{
-			name: "component runtime the host does not have",
+			name: "component runtime is not bare",
 			mutate: func(t *testing.T, dir string) {
 				path := filepath.Join(dir, "config.toml")
 				data, _ := os.ReadFile(path)
 				writeFile(t, path, strings.Replace(string(data),
-					`components = ["pi"]`, `components = ["pi", "browser"]`+"\n"+`runtime = "docker"`, 1))
+					`components = ["pi"]`, `components = ["pi", "browser"]`, 1))
 				writeFile(t, filepath.Join(dir, "components", "browser", "component.toml"), `
 name = "browser"
 version = "1.0.0"
 min_kit_version = 1
 kind = "install"
-runtime = "podman"
+runtime = "chroot"
 per_machine = []
 daemon = false
 install = "install.sh"
 install_version = "0.1.0"
 `)
 			},
-			wantSub: `machines.box.runtime = "docker" but component "browser" requires "podman"`,
+			wantSub: "value must be 'bare'",
 		},
 		{
 			name: "component that does not exist",
@@ -269,13 +269,13 @@ install_version = "0.1.0"
 			wantSub: "does not match its directory",
 		},
 		{
-			name: "bad enum value",
+			name: "runtime other than bare",
 			mutate: func(t *testing.T, dir string) {
 				path := filepath.Join(dir, "config.toml")
 				data, _ := os.ReadFile(path)
 				writeFile(t, path, strings.Replace(string(data), "version = 1", "version = 1\ndefault_runtime = \"chroot\"", 1))
 			},
-			wantSub: "value must be one of",
+			wantSub: "value must be 'bare'",
 		},
 		{
 			name: "origin lifecycle is not owned or adopted",
@@ -651,41 +651,6 @@ severity = "fatal"
 			}
 			if !found {
 				t.Fatalf("expected a problem containing %q, got: %v", tc.wantSub, problems)
-			}
-		})
-	}
-}
-
-// TestValidateAllowsRuntimeTheHostHas: the refusal is for a mismatch, not
-// for declaring a runtime. A component that runs in the engine the host
-// has is fine, and so is one that runs bare on a host with an engine.
-func TestValidateAllowsRuntimeTheHostHas(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		component string
-	}{
-		{name: "same engine", component: "podman"},
-		{name: "bare on a host with an engine", component: "bare"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := fixture(t)
-			path := filepath.Join(dir, "config.toml")
-			data, _ := os.ReadFile(path)
-			writeFile(t, path, strings.Replace(string(data),
-				`components = ["pi"]`, `components = ["pi", "browser"]`+"\n"+`runtime = "podman"`, 1))
-			writeFile(t, filepath.Join(dir, "components", "browser", "component.toml"), `
-name = "browser"
-version = "1.0.0"
-min_kit_version = 1
-kind = "install"
-runtime = "`+tc.component+`"
-per_machine = []
-daemon = false
-install = "install.sh"
-install_version = "0.1.0"
-`)
-			if problems := Validate(dir); len(problems) != 0 {
-				t.Fatalf("expected no problems, got %v", problems)
 			}
 		})
 	}

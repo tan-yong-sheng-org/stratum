@@ -83,7 +83,7 @@ Verbs: `stratum config` prints the fleet, `plan` the ordered steps,
 `apply` executes them, `update` upgrades components that ship `update.sh`,
 `delete` removes a machine, `graph` prints the component ordering without
 secrets, `status` reports config-level and lockfile drift, and `doctor`
-validates config, origin CLIs, runtimes, client binaries and secret
+validates config, origin CLIs, client binaries and secret
 availability. `status`/`doctor`/`graph` are read-only.
 
 Components shipped in this drop:
@@ -100,7 +100,7 @@ Components shipped in this drop:
 | `t3` | install | Installs T3 Code, runs `t3 serve` as a systemd user service |
 | `t3-transport` | install | Host-preserving reverse proxy that publishes a loopback-bound `t3 serve` |
 | `herdr-core` | install | Installs the herdr-core CLI (`hc`) and its headless server |
-| `agent-browser` | install | Headless Chromium + browser MCP (container recipe) |
+| `agent-browser` | install | Headless Chromium + browser MCP |
 | `agent-device` | install | Installs the agent-device CLI for driving a phone, tablet or TV |
 
 Clients shipped in this drop (`clients/<name>/`):
@@ -205,13 +205,10 @@ Clients shipped in this drop (`clients/<name>/`):
    `/tmp/stratum-<id>` scratch dir (staged secrets) when it ends, on
    success and on failure.
 
-6. **Runtime per service.** `component.toml runtime` = bare | podman |
-   docker; the SERVICE's runtime wins, then the machine's, then
-   `[kit].default_runtime` as the floor. A service that must run on
-   the host (tailscale, t3) says `bare` and is not moved into a
-   container by a machine-level default. Container runtimes read
-   `[container]` and own pull/run/stop/remove - install.sh is only
-   the bare fallback.
+6. **Runtime per service.** `component.toml runtime` is `bare`, and
+   `bare` is the only value the kit accepts (ADR-016).
+   `[kit].default_runtime` is the floor and it is `bare` too. Every
+   service runs on the host; there is no container runtime.
 
 7. **Environment is filtered, not inherited blindly.**
    `[machines.<name>.env]` holds plain values only. `env_policy` has
@@ -354,7 +351,7 @@ key lives in.
 | Key | File | Meaning |
 |---|---|---|
 | `kit.version` | config.toml | Config format version |
-| `kit.default_runtime` | config.toml | Runtime floor: bare/podman/docker |
+| `kit.default_runtime` | config.toml | Runtime floor: bare |
 | `kit.origin_sources` / `component_sources` / `client_sources` | config.toml | Named plugin sources (`source/name`) |
 | `kit.redact_env` | config.toml | Env patterns redacted in output |
 | `origins.<i>.type` | config.toml | Which plugin this instance uses |
@@ -379,7 +376,7 @@ key lives in.
 | `version` / `min_kit_version` | both manifests | Plugin version + kit compatibility floor |
 | `cli` / `verbs` / `capabilities` | origin.toml | What the adapter can do |
 | `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings, signup URL |
-| `runtime` / `per_machine` | component.toml | Runtime default, overridable keys |
+| `runtime` / `per_machine` | component.toml | Runtime (bare only), overridable keys |
 | `install` / `uninstall` / `install_version` / `update` | component.toml | Bare-runtime scripts + upstream version + optional upgrade path |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |
 | `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, per-target receipt+backup |
@@ -388,7 +385,6 @@ key lives in.
 | `capabilities` | component.toml | What the component offers a machine; free-form names (ADR-013) |
 | `config` | component.toml | Setting defaults |
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
-| `container` | component.toml | Image, command, volumes, ports, env |
 | `scripts` / `local_bin` / `per_machine` | client.toml | Local/remote link scripts, operator CLI, overridable keys |
 | `[[preflight]]` | client.toml | Read-only checks run before the link and by doctor: `binary` (on PATH) or `min_version` (reports at least `min_version`), `severity` blocking or warning |
 
@@ -430,8 +426,8 @@ key lives in.
 - `magpie-agent-routing`'s uninstall does not unroute: magpie's verb for
   removing a routing group is not known, so it reports that the
   routing is left in place rather than guessing.
-- `agent-browser`'s bare-runtime install is a stub - it fails with a
-  message pointing at the container runtimes.
+- `agent-browser`'s install needs `npm` on PATH; it fails with a message
+  saying so when npm is missing.
 - `instabox provider rm` is unverified: it appears in a comment in the
   old kit's `scripts/provider.sh`, but the CLI's own help was not
   confirmed against it.

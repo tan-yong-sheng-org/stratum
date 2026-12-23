@@ -59,9 +59,9 @@ syntax check.
 
 "Declare bare runtime on configure components" looked right in config
 validation, then broke `dev-box` apply because configure components inherit
-a podman/docker machine runtime with no `[container]` recipe. It was
-reverted. Rule: a change to runtime or skip resolution needs `stratum plan`
-and one real apply on a host that has a runtime, before merge.
+a machine runtime with no recipe of their own. It was reverted. Rule: a
+change to runtime or skip resolution needs `stratum plan` and one real
+apply on a host that has a runtime, before merge.
 
 ### 3. A value that looks like a flag is not a value (2026-12-07, `994eb49`)
 

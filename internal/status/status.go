@@ -372,14 +372,12 @@ func doctorKitVersion(d *config.Doc, machines []string) (Check, bool) {
 
 func doctorTools(d *config.Doc, machines []string) Check {
 	usedOrigins := map[string]bool{}
-	usedRuntimes := map[string]bool{}
 	usedClients := map[string]bool{}
 	for _, name := range machines {
 		m := d.Config.Machines[name]
 		if m.Origin != nil {
 			usedOrigins[d.Config.Origins[*m.Origin].Type] = true
 		}
-		usedRuntimes[runtimeOf(d, m)] = true
 		for _, c := range m.Clients {
 			usedClients[c] = true
 		}
@@ -410,21 +408,6 @@ func doctorTools(d *config.Doc, machines []string) Check {
 			found = append(found, p.CLI)
 		} else {
 			fail("origin %s: cli %s not on PATH", typ, p.CLI)
-		}
-	}
-	for _, rt := range sortedKeysBool(usedRuntimes) {
-		switch rt {
-		case "", "bare":
-			continue
-		case "podman", "docker":
-			if path, err := exec.LookPath(rt); err == nil {
-				c.Details = append(c.Details, "runtime "+rt+": "+path)
-				found = append(found, rt)
-			} else {
-				fail("runtime %s: not on PATH", rt)
-			}
-		default:
-			fail("runtime %s: unknown", rt)
 		}
 	}
 	for _, name := range sortedKeysBool(usedClients) {
