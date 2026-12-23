@@ -232,6 +232,49 @@ func mustOpen(t *testing.T, path string) *os.File {
 	return f
 }
 
+// TestExecStdinForwardsAFileWhoseSizeLies: a procfs file reports a size
+// of zero and still reads as text, so the size cannot be the test for
+// "is there anything to read". A rule that believes the size drops the
+// input on the floor, and the remote command reads nothing.
+func TestExecStdinForwardsAFileWhoseSizeLies(t *testing.T) {
+	const path = "/proc/self/cmdline"
+	f, err := os.Open(path)
+	if err != nil {
+		t.Skipf("no procfs to test with: %v", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Skipf("cannot stat the procfs file: %v", err)
+	}
+	if info.Size() != 0 {
+		t.Skipf("the procfs file reports a size of %d, not the zero this case is about", info.Size())
+	}
+	content, err := os.ReadFile(path)
+	if err != nil || len(content) == 0 {
+		t.Skipf("the procfs file reads as nothing here: %v", err)
+	}
+
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old })
+
+	got := execStdin()
+	if got == nil {
+		t.Fatal("execStdin() = nil, want the procfs input forwarded")
+	}
+	// The byte the check read was put back, so the remote command still
+	// reads the file from its start.
+	var one [1]byte
+	n, err := got.Read(one[:])
+	if err != nil || n != 1 {
+		t.Fatalf("read from the forwarded input = %d bytes, %v; want 1 byte", n, err)
+	}
+	if one[0] != content[0] {
+		t.Errorf("first forwarded byte = %q, want %q", one[0], content[0])
+	}
+}
+
 // socketFile returns one end of a connected unix socket as a file, so the
 // test can stand a socket in for the operator's stdin.
 func socketFile(t *testing.T, dir string) *os.File {

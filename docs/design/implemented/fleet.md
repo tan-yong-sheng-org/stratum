@@ -464,6 +464,12 @@ What the CLI guarantees:
   command that reads its input to the end waits for the end of the pipe,
   the way `ssh host cat` does: a stream that stays open keeps the command
   waiting until the stream closes or the timeout fires.
+- Whether a file still has something to read is decided by the file, not
+  by its size: a procfs file such as `/proc/cpuinfo` reports a size of
+  zero and still reads as text. One byte is read and the position is put
+  back, so the remote command reads the file from where the operator
+  left it. An input that cannot be classified is handed over rather than
+  dropped on a guess: the origin decides whether it can carry it.
 - The MCP path is unchanged: it passes no input, so a plugin that read the
   kit's stdin would not eat the JSON-RPC session.
 
@@ -477,8 +483,10 @@ and the `exitStatus` type that carries a code out of the CLI).
 
 Verified: unit tests cover the flag parsing, the stream split, the exit
 codes (including a command with no exit status), the timeout, the
-per-stream caps, the refusals, the rule for what stdin is forwarded and
-the `exec-stdin` refusal.
+per-stream caps, the refusals, the rule for what stdin is forwarded (a
+pipe, a socket and a file with content carry the input; `/dev/null`, an
+empty file, a file already read to its end and a procfs file whose size
+lies are each covered) and the `exec-stdin` refusal.
 `.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
 binary against the local origin and the ssh origin in the harness fixture
 and checks the whole contract end to end (45 checks, including a

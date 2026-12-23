@@ -69,23 +69,32 @@ func runExec(args []string) error {
 
 // execStdin returns the operator's input when there is input to forward.
 //
-// A character device carries no input: a terminal is where the operator
-// types, and /dev/null is the empty end of a pipe. A data device such as
-// /dev/zero is left out for the same reason - it has no end, so a
-// command that reads to its end would wait for one that never comes. So
-// a character device is never forwarded, and an origin that cannot carry
-// input is never asked to.
+// No character device is forwarded. A terminal is where the operator
+// types, and a remote command must not read it. /dev/null is the empty
+// end of a pipe. A data device such as /dev/zero is left out for the
+// same reason: it has no end, so a command that reads to its end would
+// wait for one that never comes. So an origin that cannot carry input
+// is never asked to.
 //
 // A regular file that has already been read to its end carries none
 // either. Forwarding it would refuse an origin that cannot carry input
 // for bytes that are not there.
 //
+// The file itself is the test for that, not its size: a procfs file
+// such as /proc/cpuinfo reports a size of zero and still reads as
+// text, so a size of zero proves nothing. One byte is read and the
+// position is put back, and a read that finds nothing means the file
+// is empty or spent.
+//
 // A pipe, a socket or a file with content is forwarded, and the remote
 // command reads it to its end the way ssh reads it.
+//
+// An input that cannot be classified is not dropped on a guess: it is
+// handed over and the origin decides whether it can carry it.
 func execStdin() *os.File {
 	info, err := os.Stdin.Stat()
 	if err != nil {
-		return nil
+		return os.Stdin
 	}
 	if info.Mode()&os.ModeCharDevice != 0 {
 		return nil
@@ -93,9 +102,14 @@ func execStdin() *os.File {
 	if info.Mode().IsRegular() {
 		offset, err := os.Stdin.Seek(0, io.SeekCurrent)
 		if err != nil {
+			return os.Stdin
+		}
+		var one [1]byte
+		n, _ := os.Stdin.Read(one[:])
+		if n == 0 {
 			return nil
 		}
-		if offset >= info.Size() {
+		if _, err := os.Stdin.Seek(offset, io.SeekStart); err != nil {
 			return nil
 		}
 	}
