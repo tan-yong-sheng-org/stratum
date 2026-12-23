@@ -248,7 +248,7 @@ port = "3774"
 # laptop is the control plane. Its agents are components, not clients.
 [machines.laptop]
 origin = "here"
-components = ["pi", "codex"]
+components = ["pi", "codex", "agent-browser", "agent-device"]
 default_agent = "pi"
 
 # --- secrets --------------------------------------------------------------
