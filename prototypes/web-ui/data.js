@@ -443,11 +443,11 @@ var MOCK = {
       head: "mcp: stratum.browser.navigate -> s-3f2a frame 148",
       hero: "Paying for the basket on shop.example.com, in a browser on dev-box.",
       events: [
-        ["09:41:12", "mcp", "mcp: stratum.browser.navigate -> s-3f2a frame 148"],
-        ["09:41:13", "frame", "frame 149 delivered from the origin template GUI"],
+        ["09:41:12", "agent", "the agent opened the checkout page"],
+        ["09:41:13", "frame", "the browser drew the new screen"],
         ["09:41:16", "agent", "the agent asked for the pay button to be clicked"],
-        ["09:41:16", "frame", "frame 150 delivered"],
-        ["09:41:19", "mcp", "mcp: stratum.browser.click -> s-3f2a frame 151"]
+        ["09:41:16", "frame", "the browser drew the new screen"],
+        ["09:41:19", "agent", "the agent clicked Pay now"]
       ],
       view: {
         screen: [
@@ -503,11 +503,11 @@ var MOCK = {
       head: "mcp: stratum.device.tap -> s-5b83 frame 42",
       hero: "Buying from the Example Shop app, on the pixel-7 attached to laptop.",
       events: [
-        ["09:38:02", "mcp", "mcp: stratum.device.tap -> s-5b83 frame 42"],
-        ["09:38:05", "frame", "frame 1 delivered"],
-        ["09:41:57", "input", "tap 412,88"],
-        ["09:41:59", "frame", "frame 42 delivered"],
-        ["09:42:03", "input", "swipe 180,600 -> 180,220"]
+        ["09:38:02", "agent", "the agent opened the app on the device"],
+        ["09:38:05", "frame", "the device drew the new screen"],
+        ["09:41:57", "input", "a tap at 412,88"],
+        ["09:41:59", "frame", "the device drew the new screen"],
+        ["09:42:03", "input", "a swipe from 180,600 to 180,220"]
       ],
       view: {
         device: "pixel-7",
@@ -561,10 +561,10 @@ var MOCK = {
       head: "mcp: stratum.shell.exec -> s-8e17 scratch-01",
       hero: "Running a shell on scratch-01, a machine that exists only while this session does.",
       events: [
-        ["09:40:30", "mcp", "mcp: stratum.shell.exec -> s-8e17 scratch-01"],
-        ["09:40:31", "system", "the machine was created on the origin and is not in config"],
+        ["09:40:30", "agent", "a shell was opened on a temporary machine"],
+        ["09:40:31", "system", "the machine is not in your config, it lives only while the session runs"],
         ["09:40:33", "output", "Linux scratch-01 6.1.0 #1 SMP x86_64 GNU/Linux"],
-        ["09:41:02", "system", "the machine is destroyed when the session ends"]
+        ["09:41:02", "system", "the machine goes away when the session ends"]
       ],
       view: {
         shell: "bash",
@@ -598,10 +598,10 @@ var MOCK = {
       state: "running",
       frames: 0,
       head: "mcp: stratum.agent.run -> s-4e6d build-runner",
-      hero: "pi is changing the status envelope, on build-runner.",
+      hero: "pi is changing the status report, on build-runner.",
       events: [
-        ["09:36:44", "mcp", "mcp: stratum.agent.run -> s-4e6d build-runner"],
-        ["09:36:45", "agent", "pi started with the capabilities route, packages, mcp"],
+        ["09:36:44", "agent", "pi started on build-runner"],
+        ["09:36:45", "agent", "pi can send things between models, install packages and call tools"],
         ["09:37:20", "agent", "read cmd/stratum/main.go"],
         ["09:38:01", "agent", "ran go test ./internal/status: ok"]
       ],
@@ -611,14 +611,14 @@ var MOCK = {
           "pi  capabilities route, packages, mcp",
           "> read cmd/stratum/main.go",
           "  the CLI verbs live here",
-          "i am changing the status envelope, so the home screen can show a machine that did not answer.",
+          "i am changing the status report, so the home screen can show a machine that did not answer.",
           "> read internal/status/report.go",
-          "  the envelope the home screen renders",
-          "one report per machine, one state per origin.",
+          "  the report the home screen renders",
+          "one report per machine, one state per provider.",
           "> run go test ./internal/status",
           "  ok",
           "> edit internal/status/report.go",
-          "  add a state for an origin that did not answer"
+          "  add a state for a provider that did not answer"
         ]
       }
     },
@@ -633,15 +633,15 @@ var MOCK = {
       started_at: "2026-12-21T09:33:04Z",
       stopped_at: "2026-12-21T09:41:44Z",
       state: "stopped",
-      stop_reason: "the MCP client disconnected at 09:41:44Z",
+      stop_reason: "the tool driving the browser disconnected at 09:41:44Z",
       frames: 96,
       head: "mcp: stratum.browser.navigate -> s-0c22 frame 96",
       hero: "Searching the docs for stratum, in a browser on dev-box.",
       events: [
-        ["09:33:04", "mcp", "mcp: stratum.browser.navigate -> s-0c22 frame 96"],
-        ["09:33:06", "frame", "frame 97 delivered"],
-        ["09:41:44", "system", "the MCP client disconnected"],
-        ["09:41:44", "system", "the stream is closed. the last frame is kept but it is stale"]
+        ["09:33:04", "agent", "the agent opened the docs search page"],
+        ["09:33:06", "frame", "the browser drew the new screen"],
+        ["09:41:44", "system", "the tool driving the browser disconnected"],
+        ["09:41:44", "system", "the last screen is kept, but it is no longer changing"]
       ],
       view: {
         screen: [

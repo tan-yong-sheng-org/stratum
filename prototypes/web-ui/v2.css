@@ -182,6 +182,7 @@ code, .mono { font-family: var(--mono); }
 .btn.primary:hover { filter: brightness(1.07); background: var(--accent); }
 .btn .ic { width: 16px; height: 16px; }
 .btn.big { padding: 11px 18px; font-size: 15px; }
+.btn.small { padding: 5px 10px; font-size: 13px; }
 .btn[disabled] { opacity: 0.5; cursor: default; }
 
 /* ---------- the three steps ---------- */
@@ -222,6 +223,51 @@ code, .mono { font-family: var(--mono); }
 .step-note { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--faint); }
 .step-action { flex: 0 0 auto; align-self: center; }
 .step[data-state="done"] .step-action { color: var(--ok); font-size: 13px; }
+
+/* ---------- session cards with what they are doing now ---------- */
+
+.scard {
+  padding: 16px 18px 18px;
+  border-top: 1px solid var(--line);
+}
+.scard:first-child { border-top: 0; }
+.scard-top { display: flex; align-items: center; gap: 12px; }
+.scard-top h3 { flex: 1 1 auto; font-size: 15px; }
+.scard-meta { margin: 4px 0 0; font-size: 13px; color: var(--dim); }
+.scard-hero { margin: 10px 0 0; font-size: 14px; color: var(--fg); }
+
+.live { margin-top: 12px; }
+.live-cap {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  color: var(--dim);
+}
+.live-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 620;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.live-screen {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+.live-screen.dim { opacity: 0.75; }
+.live-line { margin: 0; color: var(--dim); white-space: pre; }
+.live-line.on { color: var(--fg); font-weight: 560; }
 
 /* ---------- blocks ---------- */
 
@@ -281,6 +327,43 @@ code, .mono { font-family: var(--mono); }
 .mrow-main h3, .srow-main h3 { font-size: 14.5px; font-weight: 580; }
 .mrow-main p, .srow-main p { margin: 1px 0 0; color: var(--dim); font-size: 13.5px; }
 
+/* A machine name is a link to that machine's apps, so it is a button and
+ * looks like one. */
+.mname {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14.5px;
+  font-weight: 580;
+  color: var(--fg);
+  text-align: left;
+}
+.mname:hover { color: var(--accent); }
+
+/* A session title opens that session, so it is a button and looks like one. */
+.sname {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  font-weight: 620;
+  color: var(--fg);
+  text-align: left;
+}
+.sname:hover { color: var(--accent); }
+.scard-top .btn { flex: 0 0 auto; }
+.mhint {
+  font-size: 11px;
+  font-weight: 560;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--faint);
+}
+.mname:hover .mhint { color: var(--accent); }
+
 .kind {
   flex: 0 0 auto;
   min-width: 74px;
@@ -296,6 +379,62 @@ code, .mono { font-family: var(--mono); }
 /* ---------- apps ---------- */
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
+
+/* The machine the Apps screen is looking at. Each pill says how many apps
+ * are on that machine, so choosing is a comparison, not a guess. */
+
+.picker-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+}
+.picker-label {
+  font-size: 12px;
+  font-weight: 620;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--fg);
+}
+.picker-hint { font-size: 13.5px; color: var(--dim); }
+.picker-now { margin: -10px 0 22px; font-size: 13.5px; color: var(--dim); }
+.picker-now b { color: var(--fg); font-weight: 580; }
+
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.mpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 13.5px;
+  color: var(--dim);
+}
+.mpill:hover { border-color: var(--faint); color: var(--fg); }
+.mpill-i { width: 15px; height: 15px; flex: 0 0 15px; opacity: 0.65; }
+.mpill.on .mpill-i { opacity: 0.9; }
+.mpill.on {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--panel);
+}
+.mpill.on .mpill-n { color: var(--panel); opacity: 0.75; }
+.mpill-n {
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mpill.on .mpill-n { color: var(--panel); }
+
+.block-note { margin: 0 0 12px; font-size: 13.5px; color: var(--dim); }
 
 .search {
   flex: 0 1 260px;
@@ -419,6 +558,100 @@ code, .mono { font-family: var(--mono); }
 
 .sheet-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 
+/* ---------- full screen overlays ----------
+ * The terminal and the session replay take the whole window. The user opened
+ * them to look at one thing: a shell on a machine, or what an agent is doing.
+ */
+
+.sheet-back.full { padding: 0; }
+.sheet.full {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  border-radius: 0;
+  border: 0;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+}
+.sheet .full-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet .full-head h2 { font-size: 19px; margin: 0 0 6px; }
+.sheet .full-sub { margin: 0; max-width: 72ch; }
+.sheet .full-note { margin: 0; font-size: 13px; color: var(--faint); }
+
+/* the terminal */
+.sheet .term-screen {
+  flex: 1 1 auto;
+  min-height: 220px;
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.sheet .term-line {
+  margin: 0;
+  color: var(--dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sheet .term-line.cmd { color: var(--fg); font-weight: 560; }
+.sheet .term-row { display: flex; align-items: center; gap: 10px; }
+.sheet .term-prompt {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.sheet .term-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--fg);
+}
+.sheet .term-input::placeholder { color: var(--faint); }
+
+/* the replay */
+.sheet .watch-stage { flex: 0 0 auto; }
+.sheet .watch-act { margin: 0 0 10px; font-size: 15px; font-weight: 560; color: var(--fg); }
+.sheet .live-screen.big { font-size: 13.5px; line-height: 1.6; }
+.sheet .watch-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sheet .watch-count { font-size: 13px; color: var(--dim); }
+.sheet .watch-events { font-size: 13.5px; color: var(--dim); }
+.sheet .watch-events summary { cursor: pointer; color: var(--fg); font-weight: 560; }
+.sheet .watch-events ul {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sheet .watch-events li { display: flex; gap: 12px; }
+.sheet .ev-t {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+
 /* ---------- misc ---------- */
 
 .empty {
@@ -465,6 +698,9 @@ code, .mono { font-family: var(--mono); }
   .step { flex-direction: column; align-items: flex-start; }
   .step-action { align-self: flex-start; }
   .mrow, .srow { flex-wrap: wrap; }
+  .sheet.full { padding: 16px 14px; gap: 12px; }
+  .sheet .full-head { flex-direction: column; gap: 10px; }
+  .sheet .term-screen { min-height: 160px; }
 }
 
 /* ---------- direction: infrastructure platform ----------
@@ -481,21 +717,21 @@ body[data-dir="infra"] {
   --fg: #16202b;
   --dim: #4a5764;
   --faint: #5c6875;
-  --accent: #0b6bcb;
+  --accent: #0a5cad;
   --accent-soft: #e3eefb;
 }
 body[data-dir="infra"] .side { background: #16202b; border-right-color: #16202b; }
 body[data-dir="infra"] .wordmark { color: #f2f5f8; }
 body[data-dir="infra"] .nav button { color: #9fb0c2; }
 body[data-dir="infra"] .nav button:hover { background: #22303f; color: #f2f5f8; }
-body[data-dir="infra"] .nav button[aria-current="true"] { background: #0b6bcb; color: #fff; }
+body[data-dir="infra"] .nav button[aria-current="true"] { background: #0a5cad; color: #fff; }
 body[data-dir="infra"] .side-foot { border-top-color: #2b3a4a; }
 body[data-dir="infra"] .proto { color: #7d8d9d; }
 body[data-dir="infra"] .proto-link { color: #9fb0c2; }
 body[data-dir="infra"] .dirs-label { color: #7d8d9d; }
 body[data-dir="infra"] .dirs button { background: #22303f; border-color: #2b3a4a; color: #9fb0c2; }
 body[data-dir="infra"] .dirs button:hover { border-color: #4a5c6e; color: #f2f5f8; }
-body[data-dir="infra"] .dirs button[aria-pressed="true"] { background: #0b6bcb; border-color: #0b6bcb; color: #fff; }
+body[data-dir="infra"] .dirs button[aria-pressed="true"] { background: #0a5cad; border-color: #0a5cad; color: #fff; }
 /* the count sits on the dark rail, so it needs the light text, not --faint */
 body[data-dir="infra"] .nav .count { color: #9fb0c2; }
 body[data-dir="infra"] .nav button[aria-current="true"] .count { color: #fff; }
