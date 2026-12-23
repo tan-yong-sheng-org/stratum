@@ -66,3 +66,6 @@ Module `github.com/tan-yong-sheng/stratum`.
   shell verbs end to end without a real host, and is the scripted proof
   for a change that touches the CLI or a plugin's exit codes. Run
   `.agents/skills/verify-stratum/scripts/run-all.sh`.
+- The server checks part of the merge gate: the `test` check has to be
+  green before a pull request can merge into `develop` or `main`. See
+  `docs/process/merge-queue.md`.
