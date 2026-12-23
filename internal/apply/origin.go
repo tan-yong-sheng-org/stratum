@@ -278,7 +278,11 @@ func runCaptureSplitTo(script string, args []string, extraEnv map[string]string,
 	cmd.Env = stripStartupEnv(cmd.Env)
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
-	cmd.Stdin = stdin
+	// A nil *os.File must not be assigned: it becomes a non-nil io.Reader
+	// that hands the child a bad descriptor instead of the null device.
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
 	if timeout > 0 {
 		killProcessGroup(cmd)
 	}

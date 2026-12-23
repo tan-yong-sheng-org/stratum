@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,5 +96,23 @@ func TestOriginEnvCarriesTheOriginSettings(t *testing.T) {
 	}
 	if got := env["STRATUM_ORIGIN_PORT"]; got != "2222" {
 		t.Errorf("STRATUM_ORIGIN_PORT = %q, want %q", got, "2222")
+	}
+}
+
+// TestAnOriginCallWithNoInputReadsTheNullDevice proves the no-input path
+// hands the plugin the null device rather than a closed descriptor. A nil
+// *os.File assigned to cmd.Stdin becomes a non-nil io.Reader, and the
+// child then reads a bad descriptor instead of end of file.
+func TestAnOriginCallWithNoInputReadsTheNullDevice(t *testing.T) {
+	dir := t.TempDir()
+	script := writePluginScript(t, dir, "origin.sh", "#!/usr/bin/env bash\ncat\n")
+
+	var stdout, stderr bytes.Buffer
+	code, err := runCaptureSplitTo(script, nil, nil, 0, nil, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if code != 0 {
+		t.Errorf("code = %d, want 0", code)
 	}
 }
