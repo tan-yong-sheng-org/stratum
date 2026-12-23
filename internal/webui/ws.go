@@ -91,9 +91,11 @@ func headerHasToken(h http.Header, name, token string) bool {
 }
 
 // ReadMessage reads one message. Continuation frames are joined, because a
-// large paste arrives split.
+// large paste arrives split. A control frame in the middle of a split
+// message does not throw the message away.
 func (c *wsConn) ReadMessage() (byte, []byte, error) {
 	var payload []byte
+	dataOp := byte(0)
 	for {
 		fin, op, frame, err := c.readFrame()
 		if err != nil {
@@ -101,14 +103,20 @@ func (c *wsConn) ReadMessage() (byte, []byte, error) {
 		}
 		switch op {
 		case opPing, opPong, opClose:
-			return op, frame, nil
+			if dataOp == 0 {
+				return op, frame, nil
+			}
+			continue
+		}
+		if dataOp == 0 {
+			dataOp = op
 		}
 		payload = append(payload, frame...)
 		if len(payload) > wsMaxFrame {
-			return 0, nil, errors.New("websocket frame too large")
+			return 0, nil, errors.New("websocket message too large")
 		}
 		if fin {
-			return op, payload, nil
+			return dataOp, payload, nil
 		}
 	}
 }
@@ -121,22 +129,25 @@ func (c *wsConn) readFrame() (bool, byte, []byte, error) {
 	fin := hdr[0]&0x80 != 0
 	op := hdr[0] & 0x0F
 	masked := hdr[1]&0x80 != 0
-	length := int(hdr[1] & 0x7F)
-	switch length {
+	size := uint64(hdr[1] & 0x7F)
+	switch size {
 	case 126:
 		var b [2]byte
 		if _, err := io.ReadFull(c.br, b[:]); err != nil {
 			return false, 0, nil, err
 		}
-		length = int(binary.BigEndian.Uint16(b[:]))
+		size = uint64(binary.BigEndian.Uint16(b[:]))
 	case 127:
 		var b [8]byte
 		if _, err := io.ReadFull(c.br, b[:]); err != nil {
 			return false, 0, nil, err
 		}
-		length = int(binary.BigEndian.Uint64(b[:]))
+		size = binary.BigEndian.Uint64(b[:])
 	}
-	if length > wsMaxFrame {
+	// The size is checked as a uint64, before it becomes an int. A length
+	// with its top bit set would be negative once it is an int, and a
+	// negative length panics the reader.
+	if size > wsMaxFrame {
 		return false, 0, nil, errors.New("websocket frame too large")
 	}
 	var mask [4]byte
@@ -145,7 +156,7 @@ func (c *wsConn) readFrame() (bool, byte, []byte, error) {
 			return false, 0, nil, err
 		}
 	}
-	payload := make([]byte, length)
+	payload := make([]byte, size)
 	if _, err := io.ReadFull(c.br, payload); err != nil {
 		return false, 0, nil, err
 	}
