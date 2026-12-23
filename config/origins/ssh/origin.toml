@@ -37,7 +37,10 @@ verbs = ["exists", "exec", "push", "pull", "ssh-config"]
 #
 # ssh forwards the input to the remote command unless it is told not to.
 # This adapter never passes -n and pins StdinNull=no, so a user ssh
-# config cannot turn the forwarding off.
+# config cannot turn the forwarding off. The pin needs a client that knows
+# the option (OpenSSH 8.7 and newer); an older client cannot carry
+# StdinNull in its config either, so it gets the input without the pin
+# rather than a failed exec.
 capabilities = ["exec-stdin"]
 
 [auth]

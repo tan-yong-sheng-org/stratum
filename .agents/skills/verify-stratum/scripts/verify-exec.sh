@@ -39,22 +39,46 @@ type = "ssh"
 origin = "remote"
 EOF
 
-# The fake ssh client. It stands in for OpenSSH in the two ways this
-# case depends on: it runs the remote command with its own stdin, and
-# it replaces that stdin with the null device when the effective
-# StdinNull setting says yes. A command-line -o wins over the user ssh
-# config, which is the precedence the case is about.
+# The fake ssh client. It stands in for OpenSSH in the three ways these
+# cases depend on: it runs the remote command with its own stdin, it
+# replaces that stdin with the null device when the effective StdinNull
+# setting says yes, and it answers the -G probe the adapter uses to ask
+# whether the client knows the option. A command-line -o wins over the
+# user ssh config, which is the precedence the case is about.
+#
+# With FAKE_SSH_OLD=1 it behaves like a client from before OpenSSH 8.7:
+# it refuses an option it does not know, on the probe and on the exec
+# alike, and it cannot read StdinNull out of a config file either.
 FAKE_SSH_DIR="$RUN_DIR/fake-ssh"
 mkdir -p "$FAKE_SSH_DIR"
 cat > "$FAKE_SSH_DIR/ssh" <<'EOF' || exit 1
 #!/usr/bin/env bash
+if [ "${FAKE_SSH_OLD:-}" = 1 ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      StdinNull=*)
+        echo "command-line: line 0: Bad configuration option: stdinnull" >&2
+        exit 255
+        ;;
+    esac
+  done
+fi
+
+# ssh -G prints the effective configuration and connects to nothing.
+for arg in "$@"; do
+  if [ "$arg" = "-G" ]; then
+    echo "stinnul no"
+    exit 0
+  fi
+done
+
 # The remote command is the last argument: the kit joins the argv into
 # one shell string and hands it over as the command to run.
 cmd=""
 for arg in "$@"; do cmd="$arg"; done
 
 effective=no
-if [ -f "$HOME/.ssh/config" ]; then
+if [ "${FAKE_SSH_OLD:-}" != 1 ] && [ -f "$HOME/.ssh/config" ]; then
   found="$(sed -n 's/^[[:space:]]*StdinNull[[:space:]][[:space:]]*\([a-z]*\).*/\1/p' "$HOME/.ssh/config" | head -1)"
   [ -n "$found" ] && effective="$found"
 fi
@@ -79,6 +103,15 @@ mkdir -p "$SSH_HOME/.ssh" "$SSH_HOME/.stratum"
 cat > "$SSH_HOME/.ssh/config" <<'EOF' || exit 1
 Host *
   StdinNull yes
+EOF
+
+# The scratch home of a client that is too old to know StdinNull: its
+# config cannot carry the setting either, so it has none.
+SSH_HOME_OLD="$RUN_DIR/ssh-home-old"
+mkdir -p "$SSH_HOME_OLD/.ssh" "$SSH_HOME_OLD/.stratum"
+cat > "$SSH_HOME_OLD/.ssh/config" <<'EOF' || exit 1
+Host *
+  ServerAliveInterval 30
 EOF
 
 # A clean command: stdout arrives on stdout, nothing on stderr.
@@ -158,6 +191,13 @@ expect_stdout "$F" stdin "^a line of input$"
 # the command line, and a command-line option wins over the config file.
 expect_exit "$F" ssh-stdin 0 -- bash -c "printf 'a line of input\n' | env HOME='$SSH_HOME' PATH='$FAKE_SSH_DIR:$PATH' '$STRATUM_BIN' exec '$FIXTURE' --host remotebox -- cat"
 expect_stdout "$F" ssh-stdin "^a line of input$"
+
+# A client from before OpenSSH 8.7 does not know the option the adapter
+# pins, and refuses a command line it cannot parse. The pin is skipped
+# for such a client, not forced: the command still runs and still gets
+# its input.
+expect_exit "$F" ssh-stdin-old 0 -- bash -c "printf 'a line of input\n' | env HOME='$SSH_HOME_OLD' PATH='$FAKE_SSH_DIR:$PATH' FAKE_SSH_OLD=1 '$STRATUM_BIN' exec '$FIXTURE' --host remotebox -- cat"
+expect_stdout "$F" ssh-stdin-old "^a line of input$"
 
 # Local errors: bad flags, unknown machine. Each exits 1 with a stratum line.
 expect_exit "$F" unknown-host 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host nope -- echo hi

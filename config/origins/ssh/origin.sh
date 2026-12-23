@@ -112,7 +112,20 @@ case "$verb" in
     # to carry, so the command line says no. A command-line option wins
     # over the config file, which is what makes this a pin rather than
     # a request.
-    ssh "${ssh_args[@]}" -o StdinNull=no "$ssh_host" "$cmd"
+    #
+    # The pin goes only to a client that knows the option. StdinNull
+    # arrived in OpenSSH 8.7, and an older client refuses a command
+    # line it cannot parse, which would turn the pin into "every exec
+    # fails". An older client cannot carry StdinNull in its own config
+    # either, so there is nothing there for the pin to overrule and
+    # nothing is lost by leaving it off. ssh -G prints the effective
+    # configuration and fails when it cannot parse an option, which is
+    # how the client is asked whether it understands this one.
+    if ssh -G -o StdinNull=no "$ssh_host" >/dev/null 2>&1; then
+      ssh "${ssh_args[@]}" -o StdinNull=no "$ssh_host" "$cmd"
+    else
+      ssh "${ssh_args[@]}" "$ssh_host" "$cmd"
+    fi
     ;;
 
   push)

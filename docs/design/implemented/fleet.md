@@ -440,7 +440,11 @@ What the CLI guarantees:
   `ssh` origins declare it, because `ssh` hands stdin to the remote
   command unless it is told not to. The `ssh` adapter pins
   `StdinNull=no` on its own command line, so a user ssh config that asks
-  for the null device cannot turn the forwarding off. When the caller
+  for the null device cannot turn the forwarding off. The pin is only passed
+  to a client that knows the option: `StdinNull` arrived in OpenSSH 8.7, and
+  an older client refuses a command line it cannot parse. An older client
+  cannot carry `StdinNull` in its own config either, so it gets the input
+  without the pin rather than a failed exec. When the caller
   gives a command some input and the origin does not declare the
   capability, stratum refuses before the command runs and names the origin
   and the machine: the bytes would be dropped and the operator would never
@@ -458,7 +462,8 @@ What the CLI guarantees:
   data device such as `/dev/zero`: it has no end, so a command that
   reads its input to the end would wait for one that never comes. A
   command that reads its input to the end waits for the end of the pipe,
-  the way `ssh host cat` does.
+  the way `ssh host cat` does: a stream that stays open keeps the command
+  waiting until the stream closes or the timeout fires.
 - The MCP path is unchanged: it passes no input, so a plugin that read the
   kit's stdin would not eat the JSON-RPC session.
 
@@ -476,11 +481,13 @@ per-stream caps, the refusals, the rule for what stdin is forwarded and
 the `exec-stdin` refusal.
 `.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
 binary against the local origin and the ssh origin in the harness fixture
-and checks the whole contract end to end (43 checks, including a
+and checks the whole contract end to end (45 checks, including a
 byte-for-byte check of the truncated stream, a control proving that check
 can fail, a line piped into the CLI coming back out of the remote command
-over the local origin, and the same line reaching a remote command over
-ssh while a user ssh config asks for the null device).
+over the local origin, the same line reaching a remote command over
+ssh while a user ssh config asks for the null device, and the same line
+reaching a remote command over an ssh client too old to know the option
+the adapter pins).
 
 ## `stratum ssh`: an interactive terminal (2026-12-23)
 
