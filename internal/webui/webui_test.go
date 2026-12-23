@@ -265,8 +265,8 @@ func TestBrowserSessionIsRefused(t *testing.T) {
 			t.Errorf("%s session: got %d, want 501", kind, resp.StatusCode)
 		}
 		msg, _ := body["error"].(string)
-		if !strings.Contains(msg, "not been merged") {
-			t.Errorf("%s session: the reason is %q, want the note about the pull requests", kind, msg)
+		if !strings.Contains(msg, "no picture or input source") {
+			t.Errorf("%s session: the reason is %q, want the note about the missing picture and input source", kind, msg)
 		}
 	}
 }

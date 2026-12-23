@@ -118,6 +118,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	go func() {
 		<-ctx.Done()
+		// The sessions stop with the server, so nothing keeps running on
+		// a machine after the page is gone.
+		s.mgr.StopAll()
 		srv.Close()
 	}()
 	err := srv.Serve(ln)

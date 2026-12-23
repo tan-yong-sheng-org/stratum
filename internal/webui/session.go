@@ -53,6 +53,13 @@ const (
 	maxEvents  = 4000
 	subBuffer  = 1024
 	defaultTTL = 15 * time.Minute
+	// maxEventBytes bounds the event log by size as well as by count.
+	maxEventBytes = 8 * 1024 * 1024
+	// agentTurnTimeout bounds one agent turn. A turn that hangs must not
+	// hold the session busy forever.
+	agentTurnTimeout = 5 * time.Minute
+	// maxAgentNoise bounds the stderr kept from an agent turn.
+	maxAgentNoise = 64 * 1024
 )
 
 // Event is one thing that happened in a session.
@@ -114,12 +121,19 @@ func NewManager(doc *config.Doc, ttl time.Duration) *Manager {
 type session struct {
 	Session
 
-	mu       sync.Mutex
-	seq      int64
-	events   []Event
-	subs     map[chan Event]struct{}
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
+	mu     sync.Mutex
+	seq    int64
+	events []Event
+	// eventBytes counts the bytes kept in the event log, so the log is
+	// trimmed by size as well as by count. A count alone does not bound
+	// the memory: one reply can be megabytes.
+	eventBytes int
+	subs       map[chan Event]struct{}
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	// writeMu serializes the operator's typing, so two pages watching
+	// the same session cannot interleave their input.
+	writeMu  sync.Mutex
 	done     chan struct{}
 	closed   chan struct{}
 	closeOne sync.Once
@@ -131,6 +145,9 @@ type session struct {
 	mgr      *Manager
 	runner   agentRunner
 	turnBusy bool
+	// turnCmd is the agent turn in flight. Ending the session ends the
+	// turn, so a stopped session does not keep talking to the machine.
+	turnCmd *exec.Cmd
 }
 
 // UseDoc points the manager at a freshly loaded config.
@@ -153,7 +170,7 @@ func (m *Manager) Start(kind, machine string) (*Session, error) {
 	case KindBrowser, KindDevice:
 		return nil, &UnsupportedKindError{
 			Kind:   kind,
-			Detail: "There is no picture or input source for this kind of session on this machine yet. That work sits in pull requests which have not been merged.",
+			Detail: "There is no picture or input source for this kind of session on this machine in this build yet.",
 		}
 	default:
 		return nil, fmt.Errorf("unknown session kind %q", kind)
@@ -311,6 +328,21 @@ func (m *Manager) session(id string) (*session, bool) {
 	return s, ok
 }
 
+// StopAll ends every session and stops the processes on the machines. The
+// server calls it when it shuts down.
+func (m *Manager) StopAll() {
+	m.mu.Lock()
+	sessions := make([]*session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		sessions = append(sessions, s)
+	}
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.finish(StateEnded, "The server shut down.")
+		s.kill()
+	}
+}
+
 // snapshot copies the session for the surface, with the time left.
 func (s *session) snapshot() Session {
 	s.mu.Lock()
@@ -355,8 +387,11 @@ func (s *session) emit(kind, text string) {
 	s.seq++
 	ev := Event{Seq: s.seq, T: s.now(), Type: kind, Text: text}
 	s.events = append(s.events, ev)
-	if len(s.events) > maxEvents {
-		s.events = s.events[len(s.events)-maxEvents:]
+	s.eventBytes += len(text)
+	for len(s.events) > maxEvents || (s.eventBytes > maxEventBytes && len(s.events) > 1) {
+		drop := s.events[0]
+		s.eventBytes -= len(drop.Text)
+		s.events = s.events[1:]
 	}
 	subs := make([]chan Event, 0, len(s.subs))
 	for ch := range s.subs {
@@ -433,10 +468,26 @@ func (s *session) finish(state, reason string) {
 func (s *session) kill() {
 	s.mu.Lock()
 	cmd := s.cmd
+	turn := s.turnCmd
 	s.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		cmd.Process.Kill()
+	killCmd(cmd)
+	killCmd(turn)
+}
+
+// killCmd stops one command, if it is running.
+func killCmd(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
 	}
+	_ = cmd.Process.Kill()
+}
+
+// setTurnCmd records the agent turn in flight, so ending the session ends
+// the turn too.
+func (s *session) setTurnCmd(cmd *exec.Cmd) {
+	s.mu.Lock()
+	s.turnCmd = cmd
+	s.mu.Unlock()
 }
 
 // write sends operator input to the machine.
@@ -448,6 +499,10 @@ func (s *session) write(data string) error {
 	if s.Kind == KindAgent {
 		return s.sendMessage(data)
 	}
+	// One writer at a time, so two pages watching the same session
+	// cannot interleave their typing.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	control := s.Control
 	state := s.State
@@ -471,16 +526,13 @@ func (s *session) write(data string) error {
 // The message is one turn of the conversation: the newline the browser
 // sends is not part of it. The agent answers in the background.
 func (s *session) sendMessage(data string) error {
-	s.mu.Lock()
-	state := s.State
-	s.mu.Unlock()
-	if state != StateRunning {
-		return fmt.Errorf("the session has ended")
-	}
 	message := strings.TrimRight(data, "\r\n")
 	if strings.TrimSpace(message) == "" {
 		return fmt.Errorf("there is nothing to send")
 	}
+	// beginTurn checks the state under the same lock it takes to claim
+	// the turn, so a session that ended between the check and the turn
+	// does not get one.
 	if err := s.beginTurn(); err != nil {
 		return err
 	}
@@ -497,6 +549,9 @@ func (s *session) sendMessage(data string) error {
 func (s *session) beginTurn() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.State != StateRunning {
+		return fmt.Errorf("the session has ended")
+	}
 	if s.turnBusy {
 		return fmt.Errorf("the agent is still answering")
 	}

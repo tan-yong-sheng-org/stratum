@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/apply"
 )
@@ -158,10 +159,24 @@ func (m *Manager) runAgentTurn(s *session, runner agentRunner, message string) {
 		sc.Buffer(make([]byte, 0, 64*1024), 256*1024)
 		for sc.Scan() {
 			mu.Lock()
-			errText.WriteString(sc.Text())
-			errText.WriteString("\n")
+			if errText.Len() < maxAgentNoise {
+				errText.WriteString(sc.Text())
+				errText.WriteString("\n")
+			}
 			mu.Unlock()
 		}
+	}()
+
+	// The turn belongs to the session: ending the session ends the turn,
+	// and a turn that hangs is stopped rather than left running.
+	s.setTurnCmd(cmd)
+	timer := time.AfterFunc(agentTurnTimeout, func() {
+		s.emit("note", "The agent did not answer within "+agentTurnTimeout.String()+". The turn was stopped.")
+		killCmd(cmd)
+	})
+	defer func() {
+		timer.Stop()
+		s.setTurnCmd(nil)
 	}()
 
 	said := false
