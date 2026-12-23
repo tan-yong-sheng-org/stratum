@@ -3,8 +3,6 @@
 Design proposal, not built. Fetch a secret from the control plane at
 run time instead of staging it at apply time.
 
-## 11. Runtime secrets fetch - design proposal (not built)
-
 ### Goal
 
 Secrets never persist on the VM. Values are fetched at runtime from the
@@ -25,7 +23,7 @@ a later phase.
 [secrets_backend]
 type = "local"        # local | hub ; default local = today's machine.env behavior
 # hub:
-url = "http://100.94.91.88:3425"   # tailscale-only bind
+url = "http://<tailscale-host>:3425"   # tailscale-only bind
 ```
 
 `local` keeps the current behavior (machine.env + receipt + teardown).
@@ -41,12 +39,16 @@ url = "http://100.94.91.88:3425"   # tailscale-only bind
    token_file path.
 3. `.profile` gets helper lines instead of secret values (see below).
 4. The kit receipt records the token file + backend.json so teardown
-   removes them (same receipt mechanism as section 10).
+   removes them. That is the same receipt `applySecretEnv` writes today
+   in `internal/apply/landings.go`, and `kitTeardownScript` in the same
+   file is what turns the receipt into the teardown script.
 
 ### The consumption problem (the real design tension)
 
-`machine.env` exists because agents need env vars in EVERY shell. A
-fetch-on-demand helper does not give transparent env. Two patterns:
+The staged `machine.env` landing file exists because agents need env
+vars in EVERY shell. (The config field is `machines.<name>.secret_env`; the
+`machine.env` file is the landing it produces.) A fetch-on-demand
+helper does not give transparent env. Two patterns:
 
 - **Explicit helper** (v1, simple): `.profile` defines
   `stratum-secret NAME` (curl + bearer token, prints the value) and
@@ -98,9 +100,10 @@ receipt teardown, writes token + pointer. hub -> local: reverse.
 ### Code touch points (when built)
 
 - `internal/config`: `SecretsBackend` type, validation, schema.
-- `applySecretEnv`: branch on backend (local = today, hub = token +
-  pointer + receipt entries).
-- `kitTeardownScript`: remove token/backend.json entries.
+- `applySecretEnv` (`internal/apply/landings.go`): branch on backend
+  (local = today, hub = token + pointer + receipt entries).
+- `kitTeardownScript` (`internal/apply/landings.go`): remove
+  token/backend.json entries.
 - New: hub service, `.profile` helper template, `stratum-hub` auth.json
   section.
 

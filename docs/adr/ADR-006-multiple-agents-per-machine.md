@@ -6,32 +6,14 @@ Accepted - implemented in `931778a` (agents are components with `kind = "agent"`
 
 ## Context
 
-The original config carried a singular global `kit.coding_agent = "pi"`, which read as "one coding agent per fleet". In practice one remote VM and one client laptop can each install multiple coding agents (pi, Claude Code, Codex) in its environment.
-
-Two web-hosted advisors (Claude and ChatGPT) reviewed the proposal on 2026-12-06 and agreed on the core: agents stay components, and no new top-level axis is introduced.
+The config carried a singular global `kit.coding_agent = "pi"`, which read as "one coding agent per fleet"; in practice one remote VM and one client laptop can each install several coding agents.
 
 ## Decision
 
-Agents are components with `kind = "agent"`. A machine's component list may contain zero, one, or many agent-kind components. There is no `agents = [...]` machine key.
-
-The singular global `kit.coding_agent` is retired. An optional `default_agent` may be set per profile and overridden per machine. Resolution order:
-
-```
-explicit CLI agent
-  -> machine.default_agent
-  -> profile.default_agent
-  -> (exactly one agent installed on the machine) -> use it
-  -> error: name the agent explicitly
-```
-
-There is no silent arbitrary fallback when several agents are installed and no default is configured.
-
-Agent-aware components resolve their targets dynamically against the agent-kind components present on the machine. `targets = "*"` means every installed agent-kind component and skips silently when none is present; an explicitly named target that is not installed is a validation error.
+Agents are components with `kind = "agent"`, so a machine's component list may hold zero, one or many of them, and there is no `agents = [...]` machine key. The global `kit.coding_agent` is retired; a per-profile `default_agent` may be overridden per machine. An agent is resolved from the explicit CLI agent, then the machine's default, then the profile's default, then the single agent installed on the machine - and otherwise the command names the agent, because with several installed there is no safe fallback. Sync components resolve their targets dynamically: `targets = "*"` means every installed agent and skips silently when none is present, and a named target that is not installed is a validation error. A configure component takes its agents from `[config].agents` instead - `targets` is not a configure field - where every entry of the manifest list must name an agent component. The effective list is that list merged with the component's own overlay and the machine's per-machine overrides; `"*"` expands at apply time to the agents installed on that machine, and the merged list is not re-validated. A package component names one agent instead: `targets = "*"` hands it to the machine's default agent, and with several agents and no default the install fails rather than guess.
 
 ## Consequences
 
-- One source of truth for what is installed: the component set. No parallel ordering, delta, graph, or lockfile machinery for agents.
-- A shared profile can list several agents and still apply cleanly on heterogeneous machines.
-- The `[agent]` contract must grow capability flags over time (supports_mcp, supports_skills, supports_hooks). Do not implement them yet; leave room.
+- One source of truth for what is installed: the component set. No parallel ordering, delta or lockfile machinery for agents.
 - Agent version skew becomes real: pin versions in the per-machine lockfile and treat update as an explicit per-agent operation.
-- One authoritative writer per managed file or directory. Agent-aware components must never assume they own an agent's config directory.
+- The `[agent]` capability contract is implemented (ADR-009): an open vocabulary, validated only for the names the kit knows.

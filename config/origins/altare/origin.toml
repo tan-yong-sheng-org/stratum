@@ -39,7 +39,8 @@ capabilities = ["snapshots", "locations", "templates", "teams"]
 [auth]
 env = ["ALTARE_TOKEN"]
 login = "altr login"
-keys = ["token", "team"]
+# `team` is an instance setting (config.toml), not a credential.
+keys = ["token"]
 
 [settings]
 template = ""

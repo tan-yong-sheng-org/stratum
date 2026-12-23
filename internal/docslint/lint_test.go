@@ -351,3 +351,257 @@ func TestResolveKey(t *testing.T) {
 		})
 	}
 }
+
+// TestReadmeNamesEveryVerb checks the README's verb list against the
+// verbs the CLI dispatches.
+//
+// The README is the first thing a reader sees, and a verb it leaves out
+// is a verb nobody tries. The list is read from the dispatch switch
+// rather than a list of its own, so it cannot fall behind the code.
+func TestReadmeNamesEveryVerb(t *testing.T) {
+	readme := readRepoFile(t, "README.md")
+	block := fencedBlock(t, readme, "## Verbs")
+	for _, verb := range dispatchedVerbs(t) {
+		if !mentionsVerb(block, verb) {
+			t.Errorf("the README's verb list does not name %q, which the CLI dispatches", verb)
+		}
+	}
+}
+
+// TestDispatchedVerbsKeepTheirParent checks that the dispatch walk
+// reports a sub-verb under its parent.
+//
+// Two dispatchers switch on "list". Deduplicating on the bare verb
+// would leave one "list" and the README check would then be satisfied
+// by any README that names a "list" somewhere, so a README that dropped
+// "plugin list" would still pass.
+func TestDispatchedVerbsKeepTheirParent(t *testing.T) {
+	verbs := dispatchedVerbs(t)
+	for _, verb := range verbs {
+		if verb == "list" {
+			t.Errorf("the dispatch walk returned the bare verb %q; a sub-verb must keep its parent", verb)
+		}
+	}
+	found := map[string]bool{}
+	for _, verb := range verbs {
+		found[verb] = true
+	}
+	for _, want := range []string{"plugin list", "snapshot list", "config validate"} {
+		if !found[want] {
+			t.Errorf("the dispatch walk did not find %q", want)
+		}
+	}
+}
+
+// TestMentionsVerbNeedsTheWholePath checks that a sub-verb is only
+// counted under its own parent.
+func TestMentionsVerbNeedsTheWholePath(t *testing.T) {
+	block := "stratum plugin list|eject   work on the ejected plugins\n" +
+		"stratum snapshot save|list   capture and list snapshots\n" +
+		"stratum plan|apply|update   plan, execute or upgrade\n"
+
+	cases := []struct {
+		verb string
+		want bool
+	}{
+		{"plugin list", true},
+		{"plugin eject", true},
+		{"snapshot list", true},
+		{"snapshot save", true},
+		{"apply", true},
+		{"plan", true},
+		{"plugin", true},
+		{"snapshot", true},
+		{"list", true},
+		{"config validate", false},
+		{"kit status", false},
+		{"plugin diff", false},
+		{"delete", false},
+	}
+	for _, tc := range cases {
+		if got := mentionsVerb(block, tc.verb); got != tc.want {
+			t.Errorf("mentionsVerb(block, %q) = %v, want %v", tc.verb, got, tc.want)
+		}
+	}
+}
+
+// cliDispatchers are the functions that switch on a command word.
+//
+// The README has to name every verb the CLI dispatches, not just the
+// top-level ones: "stratum config validate" is two verbs, and the
+// sub-verb is the one a reader is most likely to type.
+//
+// The parent is the word the sub-verb hangs off, empty for the
+// top-level switch. It is part of the verb: "plugin list" and
+// "snapshot list" are two different commands, and a README that names
+// one of them has not named the other.
+var cliDispatchers = []struct {
+	file   string
+	fn     string
+	parent string
+}{
+	{"cmd/stratum/main.go", "run", ""},
+	{"cmd/stratum/main.go", "runConfig", "config"},
+	{"cmd/stratum/kit.go", "runKit", "kit"},
+	{"cmd/stratum/plugin.go", "runPlugin", "plugin"},
+	{"cmd/stratum/snapshot.go", "runSnapshot", "snapshot"},
+}
+
+// dispatchedVerbs returns the command words the CLI dispatches on.
+//
+// A sub-verb keeps its parent: the walk returns "plugin list", not
+// "list", because the two parents that dispatch a "list" are two
+// different commands and the README has to name both.
+func dispatchedVerbs(t *testing.T) []string {
+	t.Helper()
+	parsed := map[string]*ast.File{}
+	seen := map[string]bool{}
+	var out []string
+	for _, dispatcher := range cliDispatchers {
+		f, ok := parsed[dispatcher.file]
+		if !ok {
+			fset := token.NewFileSet()
+			parsedFile, err := parser.ParseFile(fset, filepath.Join(repoRoot(t), dispatcher.file), nil, 0)
+			if err != nil {
+				t.Fatalf("parse %s: %v", dispatcher.file, err)
+			}
+			f = parsedFile
+			parsed[dispatcher.file] = f
+		}
+		fn := findFunc(f, dispatcher.fn)
+		if fn == nil {
+			t.Fatalf("%s has no function %s", dispatcher.file, dispatcher.fn)
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					lit, ok := expr.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					s, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						continue
+					}
+					path := s
+					if dispatcher.parent != "" {
+						path = dispatcher.parent + " " + s
+					}
+					if seen[path] {
+						continue
+					}
+					seen[path] = true
+					out = append(out, path)
+				}
+			}
+			return true
+		})
+	}
+	if len(out) == 0 {
+		t.Fatal("the dispatch walk found no verb; the check would pass on nothing")
+	}
+	return out
+}
+
+// fencedBlock returns the code block under the given heading.
+func fencedBlock(t *testing.T, text, heading string) string {
+	t.Helper()
+	lines := strings.Split(text, "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == heading {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("the document has no %q heading", heading)
+	}
+	var body []string
+	inside := false
+	for _, line := range lines[start:] {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			if inside {
+				break
+			}
+			inside = true
+			continue
+		}
+		if inside {
+			body = append(body, line)
+		}
+	}
+	if len(body) == 0 {
+		t.Fatalf("the %q heading has no code block", heading)
+	}
+	return strings.Join(body, "\n")
+}
+
+// mentionsVerb reports whether the command column names the verb.
+//
+// The README's verb block is a table: the commands sit in the first
+// column and the description in the second. Only the first column
+// counts. A description that happens to contain a verb name is not a
+// command.
+//
+// A sub-verb has to be named under its own parent: "plugin list" is
+// satisfied by "stratum plugin list" and by nothing else. A README that
+// names "snapshot list" has not named "plugin list", even though both
+// are the same word.
+func mentionsVerb(text, verb string) bool {
+	parent, sub, nested := strings.Cut(verb, " ")
+	for _, line := range strings.Split(text, "\n") {
+		tokens := strings.Fields(commandColumn(line))
+		for i, token := range tokens {
+			if token == "stratum" {
+				continue
+			}
+			if !nested {
+				if namesVerb(token, verb) {
+					return true
+				}
+				continue
+			}
+			// The parent and its verb sit next to each other: the
+			// command column is read left to right, so "plugin list"
+			// is one command and "list" under another parent is
+			// another.
+			if token != parent || i+1 >= len(tokens) {
+				continue
+			}
+			if namesVerb(tokens[i+1], sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesVerb reports whether the token names the verb, directly or
+// through a "|" alternative: "list|eject" names "list".
+func namesVerb(token, verb string) bool {
+	for _, command := range strings.Split(token, "|") {
+		if command == verb {
+			return true
+		}
+	}
+	return false
+}
+
+// commandColumn returns the part of a verb-block line that holds the
+// commands. The columns are aligned, so the description starts at the
+// first run of two or more spaces.
+func commandColumn(line string) string {
+	if i := strings.Index(line, "  "); i >= 0 {
+		return line[:i]
+	}
+	return line
+}
