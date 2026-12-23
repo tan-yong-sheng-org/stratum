@@ -407,6 +407,40 @@ mode = "mirror"
 			wantSub: `{target.config_path}, which is a file; the destination must be a directory`,
 		},
 		{
+			name: "sync receipt names a config file",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.extensions_dir}"
+receipt = "{target.config_path}"
+mode = "copy"
+`)
+			},
+			wantSub: `sync receipt names {target.config_path}, which is the agent's own configuration file; the receipt must be a file of its own`,
+		},
+		{
+			name: "sync backup names a config file",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.extensions_dir}"
+backup = "{target.config_path}"
+mode = "copy"
+`)
+			},
+			wantSub: `sync backup names {target.config_path}, which is a file; the backup must be a directory`,
+		},
+		{
 			name: "configure lists an unknown agent",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "routing", "component.toml"), `
@@ -700,6 +734,104 @@ mode = "mirror"
 	}
 	if !found {
 		t.Fatalf("expected a problem about {target.config_path}, got %v", problems)
+	}
+}
+
+// givePiAConfigPath rewrites the fixture's pi agent so that it declares the
+// configuration file it keeps in its config directory.
+func givePiAConfigPath(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, "components", "pi", "component.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, strings.Replace(string(data),
+		`config_dir = "~/.pi/agent"`,
+		"config_dir = \"~/.pi/agent\"\nconfig_path = \"~/.pi/agent/config.json\"", 1))
+}
+
+// A sync path does not have to spell out "{target.config_path}" to land on
+// the agent's own configuration file: that file usually sits in the agent's
+// config directory, so "{target.config_dir}/config.json" names it.
+//
+// A named target is resolved here, because the agent is known.
+func TestValidateCatchesASyncPathThatResolvesToTheAgentsConfigFile(t *testing.T) {
+	dir := fixture(t)
+	givePiAConfigPath(t, dir)
+	writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.config_dir}/config.json"
+mode = "mirror"
+`)
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, `resolves to "~/.pi/agent/config.json" for agent "pi"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a problem about the resolved path, got %v", problems)
+	}
+}
+
+// The same file written with "$HOME" instead of "~" is the same file.
+func TestValidateCatchesASyncReceiptThatResolvesToTheAgentsConfigFile(t *testing.T) {
+	dir := fixture(t)
+	givePiAConfigPath(t, dir)
+	writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.config_dir}/skills"
+receipt = "$HOME/.pi/agent/config.json"
+mode = "copy"
+`)
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, `sync receipt "$HOME/.pi/agent/config.json" resolves to "$HOME/.pi/agent/config.json" for agent "pi"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a problem about the resolved path, got %v", problems)
+	}
+}
+
+// The wildcard resolves to the agents installed on the machine at apply
+// time, so it is checked here against every agent in the doc.
+func TestValidateCatchesAWildcardSyncPathThatResolvesToTheAgentsConfigFile(t *testing.T) {
+	dir := fixture(t)
+	givePiAConfigPath(t, dir)
+	writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "*"
+destination = "{target.config_dir}/config.json"
+mode = "mirror"
+`)
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, `for agent "pi", which is that agent's own configuration file`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a problem about the resolved path, got %v", problems)
 	}
 }
 
