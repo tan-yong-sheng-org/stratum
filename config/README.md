@@ -177,8 +177,9 @@ Components. `install.sh` runs on the target machine as the deploy user.
 
 `uninstall.sh` is optional. It runs with no argument, no merged settings and
 no staged secrets; it gets `STRATUM_PURGE=true` when the run purges
-(`stratum delete --purge`), and a package also gets `STRATUM_COMPONENT_SOURCE`
-plus the agent command and CLI when they resolve.
+(`stratum delete --host NAME --uninstall-first --purge`), and a package
+also gets `STRATUM_COMPONENT_SOURCE` plus the agent command and CLI when
+they resolve.
 
 `update.sh` is optional. When present, `stratum update` upgrades an
 installed component in place, with the same inputs as `install.sh` ($1,
