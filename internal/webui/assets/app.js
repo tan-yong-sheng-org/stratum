@@ -122,15 +122,21 @@ function reachDot(reach) {
 
 function timeLeft(sess) {
   if (!sess) return "";
-  if (sess.state !== "running" && sess.state !== "starting") return "ended";
+  if (sess.state !== "running" && sess.state !== "starting") return "closed";
   var t = sess.time_left_seconds;
   if (typeof t !== "number" || t <= 0) return "no time left";
   if (t < 60) return plural(t, "second", "seconds") + " left";
   return plural(Math.ceil(t / 60), "minute", "minutes") + " left";
 }
 
-function controlLabel(c) {
-  return c === "agent" ? "The agent has control" : "You have control";
+function controlLabel(sess) {
+  if (!isLive(sess)) return "Nobody has control";
+  return sess.control === "agent" ? "The agent has control" : "You have control";
+}
+
+// isLive says whether a session is still going.
+function isLive(sess) {
+  return !!sess && (sess.state === "running" || sess.state === "starting");
 }
 
 function kindLabel(k) {
@@ -407,25 +413,40 @@ function renderSessions(d) {
   }
   h += "</div>";
 
+  var live = lastSessions.filter(isLive);
+  var done = lastSessions.filter(function (s) { return !isLive(s); });
+
   h += '<div class="block"><div class="block-title">Running</div>';
-  if (!lastSessions.length) {
+  if (!live.length) {
     h += emptyBox("No session is running right now.");
   } else {
-    h += '<div class="slist">' + lastSessions.map(sessionRow).join("") + "</div>";
+    h += '<div class="slist">' + live.map(sessionRow).join("") + "</div>";
   }
   h += "</div>";
+
+  if (done.length) {
+    h += '<div class="block"><div class="block-title">Finished</div>' +
+      '<div class="slist">' + done.map(sessionRow).join("") + "</div></div>";
+  }
 
   main.innerHTML = h;
 }
 
 function sessionRow(s) {
+  var live = isLive(s);
+  var detail = live
+    ? "on " + s.machine + " - " + controlLabel(s) + " - " + timeLeft(s)
+    : "on " + s.machine + " - " + (s.ended_reason || "It has ended.");
+  var buttons = '<button type="button" class="btn small" data-act="open" data-id="' + esc(s.id) + '">' +
+    (live ? "Watch" : "Open") + "</button>";
+  if (live) {
+    buttons += ' <button type="button" class="btn small" data-act="stop" data-id="' + esc(s.id) + '">End</button>';
+  }
   return '<div class="srow"><span class="dot ' + (s.state === "running" ? "ok" : "") + '"></span>' +
     '<span class="srow-main"><h3><button type="button" class="sname" data-act="open" data-id="' + esc(s.id) + '">' +
     esc(s.title) + "</button></h3>" +
-    "<p>" + esc("on " + s.machine + " - " + controlLabel(s.control) + " - " + timeLeft(s)) + "</p></span>" +
-    '<span class="row-act"><button type="button" class="btn small" data-act="open" data-id="' + esc(s.id) +
-    '">Watch</button> <button type="button" class="btn small" data-act="stop" data-id="' + esc(s.id) +
-    '">End</button></span></div>';
+    "<p>" + esc(detail) + "</p></span>" +
+    '<span class="row-act">' + buttons + "</span></div>";
 }
 
 // ------------------------------------------------------------ session sheet
@@ -444,7 +465,8 @@ function openSession(id) {
     '<button type="button" class="btn small" data-act="close">Close</button></div></div>' +
     '<p class="full-note" id="s-note"></p>' +
     '<div class="term-screen" id="s-out"></div>' +
-    '<div class="msg-row" id="s-input"></div></div>';
+    '<div class="msg-row" id="s-input"></div>' +
+    '<p class="full-hint" id="s-hint"></p></div>';
 
   live = { id: id, term: null, sock: null, kind: "terminal", lastFocus: document.activeElement };
 
@@ -465,19 +487,57 @@ function openSession(id) {
     }
     openSocket(id);
     tick();
+    focusInSheet();
   }).catch(function (err) {
     var note = document.getElementById("s-note");
     if (note) note.textContent = err.message;
   });
 }
 
+// focusInSheet puts the caret where the operator works next: in the
+// terminal, or in the message box of an agent session.
+function focusInSheet() {
+  if (live && live.term) { live.term.focus(); return; }
+  var input = document.getElementById("s-msg");
+  if (input) { input.focus(); return; }
+  var btn = document.querySelector("#sheet button");
+  if (btn) btn.focus();
+}
+
+// inTerminal says whether the operator is typing in the terminal.
+function inTerminal() {
+  if (!live || !live.term || !live.term.textarea) return false;
+  var box = live.term.textarea;
+  return document.activeElement === box || box.contains(document.activeElement);
+}
+
+// trapTab keeps the keyboard inside the session sheet while it is open.
+function trapTab(ev) {
+  if (ev.key !== "Tab" || !live || inTerminal()) return;
+  var sheet = document.getElementById("sheet");
+  var items = sheet.querySelectorAll("button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])");
+  if (!items.length) return;
+  var first = items[0];
+  var last = items[items.length - 1];
+  if (ev.shiftKey && document.activeElement === first) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && document.activeElement === last) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+
 function paintSession(s) {
   document.getElementById("s-title").textContent = s.title;
   document.getElementById("s-sub").textContent = "on " + s.machine + " - " + kindLabel(s.kind);
   var ctl = document.getElementById("s-control");
-  ctl.textContent = controlLabel(s.control);
-  ctl.className = "chip " + (s.control === "agent" ? "agent" : "operator");
+  ctl.textContent = controlLabel(s);
+  ctl.className = "chip " + (isLive(s) && s.control === "agent" ? "agent" : "operator");
   document.getElementById("s-time").textContent = timeLeft(s);
+  document.getElementById("s-hint").textContent = s.kind === "terminal"
+    ? "Shift+Tab returns to the buttons. Escape closes this session."
+    : "Escape closes this session.";
 }
 
 function mountTerminal(s) {
@@ -598,15 +658,23 @@ function tick() {
 
 function closeSheet() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  var back = null;
   if (live) {
     if (live.sock) { try { live.sock.close(); } catch (e) { /* already closed */ } }
     if (live.term) { try { live.term.dispose(); } catch (e) { /* already gone */ } }
-    if (live.lastFocus && live.lastFocus.focus) live.lastFocus.focus();
+    // The list behind the sheet may have been redrawn, so the button that
+    // opened it can be gone. Fall back to the row of this session.
+    back = live.lastFocus;
+    if (!back || back === document.body || !document.contains(back)) {
+      back = document.querySelector('[data-act="open"][data-id="' + live.id + '"]');
+    }
+    if (!back) back = document.querySelector('[data-act="nav"]');
   }
   live = null;
   var sheet = document.getElementById("sheet");
   sheet.hidden = true;
   sheet.innerHTML = "";
+  if (back && back.focus) back.focus();
 }
 
 // ------------------------------------------------------------------ actions
@@ -694,9 +762,27 @@ document.addEventListener("click", function (ev) {
   }
 });
 
+// The sheet is a modal dialog, so Escape closes it. The terminal keeps Tab
+// for the shell, so Shift+Tab is the way back out of it. The handler sits in
+// the capture phase because xterm stops the propagation of the keys it
+// handles, and the document would never see them otherwise.
 document.addEventListener("keydown", function (ev) {
-  if (ev.key === "Escape" && live) closeSheet();
-});
+  if (!live) return;
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeSheet();
+    return;
+  }
+  if (ev.key === "Tab" && ev.shiftKey && inTerminal()) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    var close = document.querySelector('#sheet button[data-act="close"]');
+    if (close) close.focus();
+    return;
+  }
+  trapTab(ev);
+}, true);
 
 document.getElementById("theme-toggle").addEventListener("click", function () {
   setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
