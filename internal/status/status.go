@@ -163,6 +163,9 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	for _, c := range d.AgentCapabilities(m) {
 		row.Capabilities = append(row.Capabilities, c.Capability+":"+strings.Join(c.Providers, ","))
 	}
+	for _, c := range d.ComponentCapabilities(m) {
+		row.ComponentCapabilities = append(row.ComponentCapabilities, c.Capability+":"+strings.Join(c.Providers, ","))
+	}
 	row.Env = sortedKeys(m.Env)
 	for _, k := range sortedKeys(m.SecretEnv) {
 		row.SecretEnv = append(row.SecretEnv, k+"->"+m.SecretEnv[k])

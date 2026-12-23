@@ -342,3 +342,33 @@ The client then drops them again, in its `ignored_overrides` list. The
 link hash is made of the merged config, so a component-only change - a
 new project_path - would otherwise move the hash and force the
 environment to pair again for a value the client never reads.
+
+## Component capabilities (2026-12)
+
+ADR-013: a component can say what it brings. The manifest carries a
+top-level `capabilities` array, free-form like the agent contract's
+capabilities (ADR-009):
+
+```toml
+name = "agent-device"
+kind = "install"
+capabilities = ["device"]
+```
+
+`config/schema/component.schema.json` holds the property, because the
+manifest schema is `additionalProperties: false` and a new key needs
+one.
+
+Validation in `internal/config/validate_component.go` checks only what a
+free-form set can get wrong: a name that is empty after trimming, and
+two names that differ only in case. The kit carries an unknown name
+through unchanged, so a plugin can add a capability without a kit
+change.
+
+The report is its own field. `internal/config/componentcapabilities.go`
+resolves, per machine, which components offer which capability, and
+`internal/status` prints them as `component_caps`
+(`device:agent-device`) next to the agent `capabilities` line; the
+report JSON carries `component_capabilities`. The agent field is
+unchanged and still means only what the machine's agents can be asked to
+do.

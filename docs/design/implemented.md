@@ -48,6 +48,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Sync uninstall | [components](implemented/components.md#sync-uninstall-2026-07) | a sync component cleans up what it copied |
 | Dotfiles dropped | [components](implemented/components.md#dotfiles-dropped-2026-07) | one component per concern, not per file tree |
 | Component update path | [components](implemented/components.md#component-update-path-2026-07) | `stratum update` wraps the vendor updater |
+| Component capabilities | [components](implemented/components.md#component-capabilities-2026-12) | a component says what it brings, so it can be asked for by name |
 | `secret_env` and apply | [fleet](implemented/fleet.md#9-secret_env-and-stratum-apply---implemented-live-tested-on-build-runner) | secrets reach a host without being written to config |
 | Kit landings | [fleet](implemented/fleet.md#10-kit-landings-receipt-teardown-scratch-cleanup-implemented-2026-12-02) | receipt, teardown, scratch cleanup |
 | Overnight port | [fleet](implemented/fleet.md#12-overnight-port-read-only-verbs-sync-clients-containers-sources-implemented-2026-12-03) | read-only verbs, sync, clients, containers, sources |

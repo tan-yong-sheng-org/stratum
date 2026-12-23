@@ -384,6 +384,7 @@ key lives in.
 | `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, receipt+backup |
 | `targets` / `source` | component.toml | Package components: the agent that installs it, and the spec it installs |
 | `program` / `agent` | component.toml | Configure program and agent contract |
+| `capabilities` | component.toml | What the component offers a machine; free-form names (ADR-013) |
 | `config` | component.toml | Setting defaults |
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
 | `container` | component.toml | Image, command, volumes, ports, env |
