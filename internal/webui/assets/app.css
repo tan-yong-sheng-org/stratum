@@ -134,6 +134,10 @@ code, .mono { font-family: var(--mono); }
 }
 .lede { margin: 0; color: var(--dim); font-size: 15px; max-width: 62ch; }
 
+/* The legend explains what the dots mean, so the colours are not a code
+   the operator has to learn. */
+.legend { margin: 0 0 14px; color: var(--dim); font-size: 13px; max-width: 62ch; }
+
 /* ---------- buttons ---------- */
 
 .btn {

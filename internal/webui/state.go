@@ -62,8 +62,11 @@ type AppsPayload struct {
 
 // MachineItem is one machine in the list.
 type MachineItem struct {
-	Name       string   `json:"name"`
+	Name string `json:"name"`
+	// Origin is the internal key, "type/instance". OriginName is the same
+	// place said the way the operator says it.
 	Origin     string   `json:"origin"`
+	OriginName string   `json:"origin_name"`
 	Runtime    string   `json:"runtime"`
 	State      string   `json:"state"`
 	Observed   string   `json:"observed"`
@@ -97,14 +100,22 @@ type ProbeItem struct {
 
 // SessionsPayload is the Sessions screen.
 type SessionsPayload struct {
-	Sessions []Session  `json:"sessions"`
-	Kinds    []KindInfo `json:"kinds"`
-	Machines []string   `json:"machines"`
+	Sessions []Session    `json:"sessions"`
+	Kinds    []KindInfo   `json:"kinds"`
+	Machines []MachineRef `json:"machines"`
 	// Preferred is the machine a session starts on when the operator has
 	// not chosen one. It is a machine on this computer when the fleet has
 	// one, because that machine always answers.
 	Preferred  string    `json:"preferred,omitempty"`
 	ObservedAt time.Time `json:"observed_at"`
+}
+
+// MachineRef is one machine a session can start on, with how well it
+// answers. A machine whose origin did not answer is marked, so the picker
+// says so before the operator picks one.
+type MachineRef struct {
+	Name  string `json:"name"`
+	Reach string `json:"reach"`
 }
 
 // KindInfo says what the surface can do for one kind of session.
@@ -149,7 +160,7 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 	if len(d.Config.Machines) == 0 {
 		return NextAction{
 			Title:  "Add your first machine",
-			Body:   "This fleet has no machine yet. Add one to config/config.toml, then reload this page.",
+			Body:   "This fleet has no machine yet. Add one to the fleet's config.toml, then reload this page.",
 			Screen: "machines",
 		}
 	}
@@ -157,7 +168,7 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 		if row.State == status.StateMissing {
 			return NextAction{
 				Title:   row.Name + " is gone",
-				Body:    "The hosting provider does not list it any more. Remove it from the config or turn it on again.",
+				Body:    "The origin does not list it any more. Remove it from the config or turn it on again.",
 				Screen:  "machines",
 				Machine: row.Name,
 			}
@@ -189,17 +200,18 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 		}
 	}
 	if len(needs) > 0 {
-		title := "Set " + strings.Join(allNames, ", ")
-		if len(allNames) > 3 {
-			title = "Set " + plural(len(allNames), "secret", "secrets")
-		}
+		title := "Set " + plural(len(allNames), "secret value", "secret values")
+		// The body says which machine waits on which value, so the operator
+		// does not have to open every machine to find out.
 		waiting := make([]string, 0, len(needs))
 		for _, n := range needs {
-			waiting = append(waiting, n.machine)
+			waiting = append(waiting, n.machine+" needs "+listNames(n.names))
 		}
 		return NextAction{
-			Title:   title,
-			Body:    strings.Join(waiting, ", ") + " cannot run until these are set. Their values go in " + secretPlaces(d, allNames) + ".",
+			Title: title,
+			Body: "A secret value is something a machine needs before it can run, " +
+				"such as an API key. " + strings.Join(waiting, ". ") + ". " +
+				"The values go in " + secretPlaces(d, allNames) + ".",
 			Screen:  "machines",
 			Machine: needs[0].machine,
 		}
@@ -246,8 +258,8 @@ func issuesOf(inv *status.Report) []Issue {
 }
 
 // plainProblem rewrites one internal status problem into a sentence the
-// operator can act on. A hosting provider that did not answer stays a
-// different thing from a machine that is gone.
+// operator can act on. An origin that did not answer stays a different
+// thing from a machine that is gone.
 func plainProblem(p string) Issue {
 	switch {
 	case strings.HasPrefix(p, "machine ") && strings.Contains(p, " is missing on origin "):
@@ -255,30 +267,30 @@ func plainProblem(p string) Issue {
 		name, origin, _ := strings.Cut(rest, " is missing on origin ")
 		return Issue{
 			Title: name + " is gone",
-			Body:  "The hosting provider " + providerName(origin) + " does not list it any more.",
+			Body:  "The origin " + originName(origin) + " does not list it any more.",
 		}
 	case strings.HasPrefix(p, "origin plugin ") && strings.HasSuffix(p, " manifest missing"):
 		kind := strings.TrimSuffix(strings.TrimPrefix(p, "origin plugin "), " manifest missing")
 		return Issue{
 			Title: "The " + kind + " plugin files are missing",
-			Body:  "The kit has no " + kind + " plugin in it, so it cannot reach that hosting provider.",
+			Body:  "The kit has no " + kind + " plugin in it, so it cannot reach that origin.",
 		}
 	case strings.HasPrefix(p, "origin ") && strings.HasSuffix(p, " is not declared"):
 		inst := strings.TrimSuffix(strings.TrimPrefix(p, "origin "), " is not declared")
 		return Issue{
 			Title: inst + " is not declared",
-			Body:  "The config names a hosting provider it does not define. Check the origins block in config.toml.",
+			Body:  "The config names an origin it does not define. Check the origins block in the fleet's config.toml.",
 		}
 	case strings.HasPrefix(p, "origin ") && strings.Contains(p, ": list output: "):
 		inst, detail, _ := strings.Cut(strings.TrimPrefix(p, "origin "), ": list output: ")
 		return Issue{
-			Title: "The hosting provider " + providerName(inst) + " did not answer",
+			Title: "The origin " + originName(inst) + " did not answer",
 			Body:  listFailure(detail),
 		}
 	case strings.HasPrefix(p, "origin ") && strings.Contains(p, ": "):
 		inst, detail, _ := strings.Cut(strings.TrimPrefix(p, "origin "), ": ")
 		return Issue{
-			Title: "The hosting provider " + providerName(inst) + " did not answer",
+			Title: "The origin " + originName(inst) + " did not answer",
 			Body:  listFailure(detail),
 		}
 	case strings.HasPrefix(p, "agent config drift: "):
@@ -297,20 +309,105 @@ func plainProblem(p string) Issue {
 	}
 }
 
-// providerName says an origin instance as a name, so a sentence about it
-// reads as a sentence. Instance names are often plain English words
-// ("work", "here"), and without the quotes "The hosting provider work did
-// not answer" reads as a broken sentence.
-func providerName(inst string) string {
+// plainNote rewrites one internal status note into a sentence the operator
+// can act on. The raw note names the internal origin key, which is not a
+// word an operator uses.
+func plainNote(n string) string {
+	switch {
+	case strings.HasPrefix(n, "origin ") && strings.HasSuffix(n, " could not be listed"):
+		inst := strings.TrimSuffix(strings.TrimPrefix(n, "origin "), " could not be listed")
+		return "The origin " + originName(inst) + " did not answer, so this machine's state is unknown."
+	case strings.HasPrefix(n, "origin ") && strings.HasSuffix(n, " is not declared; remote state unknown"):
+		return "The config names an origin it does not define, so this machine's state is unknown."
+	case strings.HasPrefix(n, "origin plugin ") && strings.HasSuffix(n, " manifest missing; remote state unknown"):
+		kind := strings.TrimSuffix(strings.TrimPrefix(n, "origin plugin "), " manifest missing; remote state unknown")
+		return "The kit has no " + kind + " plugin in it, so this machine's state is unknown."
+	}
+	return n
+}
+
+// plainNotes rewrites a list of notes, so the surface never shows the
+// internal wording of the status layer.
+func plainNotes(notes []string) []string {
+	if len(notes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(notes))
+	for _, n := range notes {
+		out = append(out, plainNote(n))
+	}
+	return out
+}
+
+// originName says an origin as a name, so a sentence about it reads as a
+// sentence. The name is the instance: the account the operator set up.
+// Instance names are often plain English words ("work", "here"), and
+// without the quotes "The origin work did not answer" reads as a broken
+// sentence.
+func originName(origin string) string {
+	inst := origin
+	if i := strings.LastIndex(inst, "/"); i >= 0 {
+		inst = inst[i+1:]
+	}
 	return "'" + inst + "'"
+}
+
+// startFailure turns a raw plugin error into a sentence the operator can
+// act on. The plugin prints the file and the key path; the operator needs
+// the name of the value and where to put it.
+func startFailure(err error) string {
+	msg := err.Error()
+	if i := strings.Index(msg, " is not set"); i > 0 {
+		name := strings.TrimSpace(msg[:i])
+		name = strings.TrimPrefix(name, "[FAIL]")
+		name = strings.TrimSpace(name)
+		if j := strings.Index(name, "]"); j >= 0 {
+			name = strings.TrimSpace(name[j+1:])
+		}
+		if name != "" {
+			return "This machine cannot run yet: the value " + name +
+				" is not set. The Home screen says where to set it."
+		}
+	}
+	return msg
+}
+
+// originLabel names where a machine lives, the way the operator says it.
+// It is the origin, named by the account they set up. A machine with no
+// origin is reached directly at an address.
+func originLabel(origin string) string {
+	if origin == "" || origin == "none" {
+		return "no origin"
+	}
+	inst := origin
+	kind := ""
+	if i := strings.LastIndex(inst, "/"); i >= 0 {
+		kind = inst[:i]
+		inst = inst[i+1:]
+	}
+	if kind == "" {
+		return "reached directly at " + inst
+	}
+	// The status layer marks a machine stratum took over with " (adopted)".
+	// That is internal bookkeeping, so it is trimmed off the instance name
+	// rather than shown in a label where it would read as noise.
+	inst = strings.TrimSuffix(inst, " (adopted)")
+	label := "origin " + originName(inst)
+	switch kind {
+	case "local":
+		label += " (this computer)"
+	case "ssh":
+		label += " (another computer)"
+	}
+	return label
 }
 
 // listFailure turns the raw listing error into a sentence. The status
 // layer reports a shell exit code; an operator needs to know the listing
-// command stopped, not read a fragment like "list exited 2".
+// stopped, not read a fragment like "list exited 2".
 func listFailure(detail string) string {
 	if code, ok := strings.CutPrefix(detail, "list exited "); ok {
-		return "Its list command stopped with exit code " + code + "."
+		return "Stratum asked that origin which machines it has, and the answer was an error (code " + code + ")."
 	}
 	return detail + "."
 }
@@ -339,7 +436,7 @@ func secretPlaces(d *config.Doc, names []string) string {
 			parts = append(parts, where)
 			continue
 		}
-		parts = append(parts, where+", under "+listNames(keys))
+		parts = append(parts, where+", in the secrets section under "+listNames(keys))
 	}
 	return strings.Join(parts, " and ")
 }
@@ -364,13 +461,13 @@ func secretPlace(d *config.Doc, name string) (string, string) {
 	}
 	switch {
 	case strings.HasPrefix(src, "auth.json://"):
-		return "the auth.json file in " + d.Dir, "secrets." + name
+		return "the auth.json file in " + d.Dir, name
 	case strings.HasPrefix(src, "env://"):
 		return "the " + strings.TrimPrefix(src, "env://") + " environment variable", ""
 	case strings.HasPrefix(src, "file://"):
 		return "the file " + strings.TrimPrefix(src, "file://"), ""
 	default:
-		return "wherever [secrets." + name + "].source points", ""
+		return "wherever the config points for " + name, ""
 	}
 }
 
@@ -463,13 +560,14 @@ func machineItem(row status.MachineRow, sessions int) MachineItem {
 	item := MachineItem{
 		Name:       row.Name,
 		Origin:     row.Origin,
+		OriginName: originLabel(row.Origin),
 		Runtime:    row.Runtime,
 		State:      string(row.State),
 		Observed:   row.Observed,
 		Remote:     row.Remote,
 		Components: row.Components,
 		Missing:    row.Missing,
-		Notes:      row.Notes,
+		Notes:      plainNotes(row.Notes),
 		Sessions:   sessions,
 		Gone:       row.State == status.StateMissing,
 	}
@@ -539,7 +637,7 @@ func machineDetail(inv *status.Report, live *status.Report, name string) (Machin
 				d.Probes = append(d.Probes, ProbeItem{Component: p.Component, OK: p.OK})
 			}
 			if len(row.Notes) > 0 && len(d.Notes) == 0 {
-				d.Notes = row.Notes
+				d.Notes = plainNotes(row.Notes)
 			}
 		}
 	}
@@ -556,13 +654,20 @@ func machineDetail(inv *status.Report, live *status.Report, name string) (Machin
 
 // sessionsPayload builds the Sessions screen. Every kind is listed, even the
 // ones this tree cannot open yet, so the operator is told why.
-func sessionsPayload(d *config.Doc, sessions []Session) SessionsPayload {
+func sessionsPayload(d *config.Doc, inv *status.Report, sessions []Session) SessionsPayload {
 	p := SessionsPayload{Sessions: sessions, Kinds: []KindInfo{}, ObservedAt: time.Now()}
+	names := make([]string, 0, len(d.Config.Machines))
 	for name := range d.Config.Machines {
-		p.Machines = append(p.Machines, name)
+		names = append(names, name)
 	}
-	sort.Strings(p.Machines)
-	p.Preferred = preferredMachine(d, p.Machines)
+	sort.Strings(names)
+	for _, name := range names {
+		p.Machines = append(p.Machines, MachineRef{
+			Name:  name,
+			Reach: machineReach(inv, name),
+		})
+	}
+	p.Preferred = preferredMachine(d, names)
 	for _, kind := range []string{KindTerminal, KindAgent, KindBrowser, KindDevice} {
 		info := KindInfo{Kind: kind, Available: true}
 		switch kind {
@@ -573,11 +678,25 @@ func sessionsPayload(d *config.Doc, sessions []Session) SessionsPayload {
 		case KindBrowser, KindDevice:
 			info.Available = false
 			info.Describe = "A live picture of a browser or a device that you can click and type into."
-			info.Note = "Not available in this build yet. There is no picture or input source for this kind of session, so the button is missing rather than broken."
+			info.Note = "This build cannot open a browser or a device session yet."
 		}
 		p.Kinds = append(p.Kinds, info)
 	}
 	return p
+}
+
+// machineReach says how well one machine answers, so the session picker can
+// warn before the operator picks a machine that will not answer.
+func machineReach(inv *status.Report, name string) string {
+	if inv == nil {
+		return "unknown"
+	}
+	for _, row := range inv.Machines {
+		if row.Name == name {
+			return reachOf(row)
+		}
+	}
+	return "unknown"
 }
 
 // preferredMachine names the machine a session starts on when the operator

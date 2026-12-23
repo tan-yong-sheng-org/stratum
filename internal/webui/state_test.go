@@ -16,6 +16,7 @@ package webui
 // (agent or operator), the machine, and time left for ephemeral sessions".
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func docWith() *config.Doc {
 // TestSessionsPayloadDescribesEveryKind checks that every kind gets a line
 // saying what the operator gets, so no kind is a bare label.
 func TestSessionsPayloadDescribesEveryKind(t *testing.T) {
-	p := sessionsPayload(docWith(), nil)
+	p := sessionsPayload(docWith(), nil, nil)
 	if len(p.Kinds) != 4 {
 		t.Fatalf("kinds: got %d, want 4", len(p.Kinds))
 	}
@@ -73,12 +74,17 @@ func TestSessionsPayloadDescribesEveryKind(t *testing.T) {
 // TestSessionsPayloadPrefersTheMachineOnThisComputer checks that a session
 // starts on the local machine, not on a remote one that may not answer.
 func TestSessionsPayloadPrefersTheMachineOnThisComputer(t *testing.T) {
-	p := sessionsPayload(docWith(), nil)
+	p := sessionsPayload(docWith(), nil, nil)
 	if p.Preferred != "laptop" {
 		t.Errorf("preferred: got %q, want %q", p.Preferred, "laptop")
 	}
 	if len(p.Machines) != 2 {
 		t.Fatalf("machines: got %d, want 2", len(p.Machines))
+	}
+	for _, m := range p.Machines {
+		if m.Name == "" {
+			t.Errorf("machine with no name: %+v", m)
+		}
 	}
 }
 
@@ -89,7 +95,7 @@ func TestSessionsPayloadWithoutMachines(t *testing.T) {
 		Origins:  map[string]config.Origin{},
 		Machines: map[string]config.Machine{},
 	}}
-	p := sessionsPayload(doc, nil)
+	p := sessionsPayload(doc, nil, nil)
 	if p.Preferred != "" {
 		t.Errorf("preferred: got %q, want empty", p.Preferred)
 	}
@@ -186,19 +192,19 @@ func TestSecretPlacesNamesOnePlaceOnce(t *testing.T) {
 	if strings.Count(got, "/tmp/fleet") != 1 {
 		t.Errorf("place should be named once: got %q", got)
 	}
-	for _, want := range []string{"secrets.one", "secrets.two", "secrets.three"} {
+	for _, want := range []string{"one", "two", "three"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("place should name %s: got %q", want, got)
 		}
 	}
 }
 
-// TestPlainProblemNamesTheProvider checks that a provider that did not
+// TestPlainProblemNamesTheProvider checks that an origin that did not
 // answer reads as a sentence. Instance names are often plain English
 // words, and an unquoted name reads as a broken sentence.
 func TestPlainProblemNamesTheProvider(t *testing.T) {
 	got := plainProblem("origin work: list output: list exited 2")
-	want := "The hosting provider 'work' did not answer"
+	want := "The origin 'work' did not answer"
 	if got.Title != want {
 		t.Errorf("title: got %q, want %q", got.Title, want)
 	}
@@ -209,8 +215,69 @@ func TestPlainProblemNamesTheProvider(t *testing.T) {
 // operator nothing about what stopped.
 func TestPlainProblemExplainsTheExitCode(t *testing.T) {
 	got := plainProblem("origin work: list exited 2")
-	want := "Its list command stopped with exit code 2."
+	want := "Stratum asked that origin which machines it has, and the answer was an error (code 2)."
 	if got.Body != want {
 		t.Errorf("body: got %q, want %q", got.Body, want)
+	}
+}
+
+// TestPlainNoteNamesTheOrigin checks that a raw status note is rewritten
+// before it reaches the operator. The note names the internal origin key,
+// which is not a word the operator uses.
+func TestPlainNoteNamesTheOrigin(t *testing.T) {
+	got := plainNote("origin work could not be listed")
+	want := "The origin 'work' did not answer, so this machine's state is unknown."
+	if got != want {
+		t.Errorf("note: got %q, want %q", got, want)
+	}
+	if raw := plainNote("something else entirely"); raw != "something else entirely" {
+		t.Errorf("unrelated note should pass through: got %q", raw)
+	}
+}
+
+// TestOriginLabelNamesTheInstance checks that a machine says where it lives
+// the way the operator says it: by the account, not by the plugin type.
+func TestOriginLabelNamesTheInstance(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"instabox/work", "origin 'work'"},
+		{"ssh/personal", "origin 'personal' (another computer)"},
+		{"local/here", "origin 'here' (this computer)"},
+		{"none", "no origin"},
+	}
+	for _, c := range cases {
+		got := originLabel(c.in)
+		if !strings.Contains(got, c.want) {
+			t.Errorf("originLabel(%q): got %q, want it to contain %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestMachineReachFindsTheMachine checks that the session picker can say
+// how well a machine answers, so the operator finds out before starting.
+func TestMachineReachFindsTheMachine(t *testing.T) {
+	inv := &status.Report{Machines: []status.MachineRow{
+		{Name: "laptop", Remote: "local"},
+		{Name: "build-runner", State: status.StateMissing, Remote: "missing"},
+	}}
+	if got := machineReach(inv, "laptop"); got != "local" {
+		t.Errorf("reach of laptop: got %q, want %q", got, "local")
+	}
+	if got := machineReach(inv, "build-runner"); got != "gone" {
+		t.Errorf("reach of build-runner: got %q, want %q", got, "gone")
+	}
+	if got := machineReach(nil, "laptop"); got != "unknown" {
+		t.Errorf("reach without an inventory: got %q, want %q", got, "unknown")
+	}
+}
+
+// TestStartFailureNamesTheMissingValue checks that a plugin error about a
+// missing value reaches the operator as a sentence, not as a raw log line.
+func TestStartFailureNamesTheMissingValue(t *testing.T) {
+	got := startFailure(errors.New("[FAIL] INSTABOX_API_KEY is not set (auth.json origins.<instance>.api_key)"))
+	if !strings.Contains(got, "INSTABOX_API_KEY") {
+		t.Errorf("should name the value: got %q", got)
+	}
+	if strings.Contains(got, "[FAIL]") || strings.Contains(got, "auth.json") {
+		t.Errorf("should not show the raw plugin text: got %q", got)
 	}
 }

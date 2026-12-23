@@ -413,7 +413,13 @@ func (s *Server) apiSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, sessionsPayload(doc, s.mgr.List()))
+	// The picker marks machines that do not answer, so the operator finds
+	// out before starting a session rather than after.
+	inv, err := s.inventory(doc)
+	if err != nil {
+		inv = nil
+	}
+	writeJSON(w, sessionsPayload(doc, inv, s.mgr.List()))
 }
 
 type startRequest struct {
@@ -433,6 +439,21 @@ func (s *Server) apiStartSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mgr.UseDoc(doc)
+	// A machine whose origin did not answer, or that the origin does not
+	// list any more, cannot run a session. Saying so here is cheaper than
+	// letting the operator wait for a shell that never comes.
+	if inv, err := s.inventory(doc); err == nil {
+		switch machineReach(inv, req.Machine) {
+		case "gone":
+			writeError(w, http.StatusConflict,
+				"That machine is gone: its origin does not list it any more.")
+			return
+		case "no_answer":
+			writeError(w, http.StatusConflict,
+				"That machine did not answer: its origin did not reply. Check the origin, then try again.")
+			return
+		}
+	}
 	sess, err := s.mgr.Start(req.Kind, req.Machine)
 	if err != nil {
 		var unsupported *UnsupportedKindError
@@ -440,7 +461,7 @@ func (s *Server) apiStartSession(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotImplemented, unsupported.Detail)
 			return
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, startFailure(err))
 		return
 	}
 	writeJSON(w, sess)

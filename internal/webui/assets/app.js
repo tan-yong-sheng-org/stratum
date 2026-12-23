@@ -3,8 +3,8 @@
 //
 // Every value on this page comes from the stratum binary: /api for the four
 // screens, /ws/sessions/<id> for live session output. There is no mock data
-// here, so an empty fleet renders an empty state and a hosting provider that
-// did not answer reads differently from a machine that is gone.
+// here, so an empty fleet renders an empty state and an origin that did not
+// answer reads differently from a machine that is gone.
 
 // ------------------------------------------------------------- small helpers
 
@@ -90,27 +90,28 @@ var pendingEnd = ""; // the session whose end the operator is confirming
 
 // ------------------------------------------------------------------ wording
 
-// providerName turns the internal "type/instance" key into the word the
-// operator reads: a hosting provider.
-function providerName(origin) {
-  var o = origin || "";
-  var type = o.indexOf("/") >= 0 ? o.split("/")[0] : o;
-  if (type === "local") return "this computer";
-  if (type === "ssh") return "another computer";
-  return type;
-}
-
-// reachSentence keeps "the provider did not answer" and "the machine is gone"
+// reachSentence keeps "the origin did not answer" and "the machine is gone"
 // as two different sentences. They are different facts.
-function reachSentence(reach, remote) {
-  switch (reach) {
-    case "gone": return "The hosting provider does not list it any more.";
-    case "no_answer": return "The hosting provider did not answer.";
+function reachSentence(m) {
+  switch (m.reach) {
+    case "gone": return "Its origin does not list it any more.";
+    case "no_answer": return "Its origin did not answer.";
     case "unknown": return "We could not tell where this machine is.";
     case "local": return "It runs on this computer.";
     case "running": return "It is running.";
     case "stopped": return "It is stopped.";
-    default: return remote ? "It is " + remote + "." : "";
+    default: return m.remote ? "It is " + m.remote + "." : "";
+  }
+}
+
+// runtimeWord says where apps run on a machine, in plain words. The
+// internal name of the runtime is not something the operator needs.
+function runtimeWord(runtime) {
+  switch (runtime) {
+    case "bare": return "apps run straight on the machine";
+    case "podman": return "apps run inside a container";
+    case "": return "";
+    default: return "apps run in " + runtime;
   }
 }
 
@@ -154,7 +155,7 @@ function startedAt(sess) {
 function observedSentence(observed) {
   switch (observed) {
     case "observed": return "The machine answered and was checked.";
-    case "unreachable": return "The hosting provider did not answer.";
+    case "unreachable": return "The origin did not answer.";
     case "probe_failed": return "The machine answered, but a check did not pass.";
     case "not_probed": return "Nobody has checked this machine yet.";
     default: return observed ? String(observed) : "";
@@ -256,7 +257,8 @@ function renderHome(d) {
   renderNav();
   var main = document.getElementById("main");
 
-  var h = pageHead("Home", "Your machines, your apps and your sessions, on this computer.");
+  var h = pageHead("Home", "Stratum sets up coding agents on your own computers. " +
+    "This is where you watch them, talk to them, and open a shell.");
   h += '<div class="steps"><div class="step" data-state="next">' +
     '<span class="step-n">1</span>' +
     '<div class="step-body"><h2>' + esc(d.next.title) + "</h2>" +
@@ -289,7 +291,8 @@ function renderApps(d) {
   renderNav();
   var main = document.getElementById("main");
 
-  var h = pageHead("Apps", "Everything stratum can put on a machine.");
+  var h = pageHead("Apps", "Apps are the things stratum puts on a machine: a coding agent, " +
+    "a set of files, a setting, or a library.");
   if (!d.machines.length) {
     h += emptyBox("There are no machines yet, so there is nowhere to put an app. Add one first.");
     main.innerHTML = h;
@@ -363,6 +366,8 @@ function renderMachines(d) {
     main.innerHTML = h;
     return;
   }
+  h += '<p class="legend">A green dot means the machine answered. An amber dot means its origin did not answer, ' +
+    "so nobody knows whether it is there. A red dot means the origin does not list it any more, so the machine is gone.</p>";
   h += '<div class="mlist">' + d.machines.map(machineRow).join("") + "</div>";
   main.innerHTML = h;
 }
@@ -372,8 +377,8 @@ function machineRow(m) {
     ? " - missing " + m.missing.join(", ") : "";
   return '<div class="mrow"><span class="dot ' + reachDot(m.reach) + '"></span>' +
     '<span class="mrow-main"><h3>' + esc(m.name) + "</h3>" +
-    "<p>" + esc(reachSentence(m.reach, m.remote)) + "</p>" +
-    "<p>" + esc("hosting provider: " + providerName(m.origin) + " - " +
+    "<p>" + esc(reachSentence(m)) + "</p>" +
+    "<p>" + esc((m.origin_name || "no origin") + " - " +
       plural(m.components, "app", "apps") + missing) + "</p></span>" +
     '<span class="row-act"><button type="button" class="btn small" data-act="nav" data-screen="machines" data-machine="' +
     esc(m.name) + '">Open</button></span></div>';
@@ -387,13 +392,15 @@ function renderMachine(d) {
     '<h1 class="headline">' + esc(d.name) + "</h1></div>";
 
   h += '<div class="mlist"><div class="mrow"><span class="dot ' + reachDot(d.reach) + '"></span>' +
-    '<span class="mrow-main"><h3>Where it is</h3><p>' + esc(reachSentence(d.reach, d.remote)) + "</p>" +
-    "<p>" + esc("hosting provider: " + providerName(d.origin) + " - " + plural(d.components, "app", "apps")) + "</p>" +
-    (d.runtime ? "<p>" + esc("runs " + d.runtime) + "</p>" : "") +
-    "<p>" + esc(observedSentence(d.observed)) + "</p></span></div></div>";
+    '<span class="mrow-main"><h3>Status</h3><p>' + esc(reachSentence(d)) + "</p>" +
+    "<p>" + esc((d.origin_name || "no origin") + " - " + plural(d.components, "app", "apps")) + "</p>" +
+    (runtimeWord(d.runtime) ? "<p>" + esc(runtimeWord(d.runtime)) + "</p>" : "") +
+    (d.reach === "gone" || d.reach === "no_answer"
+      ? ""
+      : "<p>" + esc(observedSentence(d.observed)) + "</p>") + "</span></div></div>";
 
   if (d.gone) {
-    h += '<div class="block">' + emptyBox("This machine is gone. The hosting provider does not list it any more.") + "</div>";
+    h += '<div class="block">' + emptyBox("This machine is gone. Its origin does not list it any more.") + "</div>";
   }
 
   if (d.missing && d.missing.length) {
@@ -401,7 +408,7 @@ function renderMachine(d) {
       d.missing.map(function (m) {
         return '<div class="prow"><span class="dot warn"></span>' +
           '<span class="mrow-main"><h3>' + esc(m) + "</h3>" +
-          "<p>no value is set for this, so the machine cannot run it</p></span></div>";
+          "<p>This value is not set yet, so the machine cannot run it.</p></span></div>";
       }).join("") + "</div></div>";
   }
 
@@ -417,7 +424,7 @@ function renderMachine(d) {
       d.probes.map(function (p) {
         return '<div class="prow"><span class="dot ' + (p.ok ? "ok" : "warn") + '"></span>' +
           '<span class="mrow-main"><h3>' + esc(p.component) + "</h3><p>" +
-          (p.ok ? "answered" : "did not answer") + "</p></span></div>";
+          (p.ok ? "answered when checked" : "did not answer when checked") + "</p></span></div>";
       }).join("") + "</div></div>";
   }
 
@@ -453,8 +460,14 @@ function renderSessions(d) {
       }
       var opts = d.machines.map(function (m) {
         var on = picked[k.kind] || d.preferred;
-        return '<option value="' + esc(m) + '"' + (m === on ? " selected" : "") + ">" +
-          esc(m) + "</option>";
+        // A machine that will not answer is marked before it is picked,
+        // so the operator finds out here and not after waiting.
+        var mark = "";
+        if (m.reach === "gone") mark = " - gone";
+        else if (m.reach === "no_answer") mark = " - did not answer";
+        else if (m.reach === "unknown") mark = " - state unknown";
+        return '<option value="' + esc(m.name) + '"' + (m.name === on ? " selected" : "") + ">" +
+          esc(m.name + mark) + "</option>";
       }).join("");
       return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
         "<p>" + esc(k.describe || "on one machine") + "</p></span>" +
@@ -488,9 +501,13 @@ function renderSessions(d) {
 function sessionRow(s) {
   var running = isLive(s);
   var when = startedAt(s);
+  // The title already names the machine, so the line under it does not
+  // say it a second time.
+  var tail = " on " + s.machine;
+  var where = s.title.slice(-tail.length) === tail ? "" : "on " + s.machine + " - ";
   var detail = running
-    ? "on " + s.machine + " - " + controlLabel(s) + " - " + timeLeft(s)
-    : "on " + s.machine + " - " + (s.ended_reason || "It has ended.");
+    ? where + controlLabel(s) + " - " + timeLeft(s)
+    : where + (s.ended_reason || "It has ended.");
   if (when) detail += " - " + when;
   var buttons = '<button type="button" class="btn small" data-act="open" data-id="' + esc(s.id) + '">' +
     (running ? "Watch" : "Open") + "</button>";
@@ -595,7 +612,9 @@ function trapTab(ev) {
 function paintSession(s) {
   document.getElementById("s-title").textContent = s.title;
   var when = startedAt(s);
-  document.getElementById("s-sub").textContent = "on " + s.machine + " - " + kindLabel(s.kind) +
+  var tail = " on " + s.machine;
+  var where = s.title.slice(-tail.length) === tail ? "" : "on " + s.machine + " - ";
+  document.getElementById("s-sub").textContent = where + kindLabel(s.kind) +
     (when ? " - " + when : "");
   var ctl = document.getElementById("s-control");
   var time = document.getElementById("s-time");
@@ -613,7 +632,10 @@ function paintSession(s) {
   var hint = isLive(s)
     ? "Escape closes this view. The session keeps running."
     : "Escape closes this view.";
-  if (s.kind === "terminal") hint = "Shift+Tab returns to the buttons. " + hint;
+  hint = "Shift+Tab returns to the buttons. " + hint;
+  if (s.kind === "agent") {
+    hint = "A message takes control for that turn. " + hint;
+  }
   document.getElementById("s-hint").textContent = hint;
 }
 
