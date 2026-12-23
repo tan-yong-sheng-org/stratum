@@ -51,6 +51,7 @@ var LIVE = {
   chatHtml: null,     /* the last chat rows html, for the same reason */
   chatNode: null,     /* the transcript element, so a rebuilt one scrolls again */
   chatSession: null,  /* the session the chat rows belong to */
+  chatN: {},          /* how many lines each session has read out already */
   eventsHtml: null,   /* the last event list html, for the same reason */
   timer: null,
   onTick: null
@@ -597,7 +598,6 @@ function livePaint(force) {
     if (LIVE.chatSession !== s.id) {
       LIVE.chatSession = s.id;
       LIVE.chatHtml = null;
-      LIVE.chatN = 0;
     }
     var chatBox = document.querySelector('.lsurf [data-live="chat"]');
     if (chatBox) {
@@ -615,9 +615,9 @@ function livePaint(force) {
       /* announce only lines that arrived since the last paint: the first
        * spoken line of the new tail, with call output and your own echoes
        * skipped, so sending a message does not repeat the last reply. */
-      var chatFrom = LIVE.chatN || 0;
+      var chatFrom = LIVE.chatN[s.id] || 0;
       if (lines.length > chatFrom) {
-        LIVE.chatN = lines.length;
+        LIVE.chatN[s.id] = lines.length;
         publishChatStatus(s, lines, chatFrom);
       }
       /* a redraw swapped the composer in fresh; put the draft for this
@@ -788,7 +788,10 @@ LIVE.send = function (text) {
      * is not the one on show. the paint would say the same thing again, so
      * the count is moved past it. */
     publishChatStatus(s, liveLines(s), from);
-    if (liveSession(LIVE.sel) === s) LIVE.chatN = liveLines(s).length;
+    /* the count belongs to the session the reply is for, not to the one on
+     * screen, so a reply that lands while another session is open is not
+     * read out twice when you come back. */
+    LIVE.chatN[s.id] = liveLines(s).length;
     if (LIVE.onTick) LIVE.onTick();
   }, 900);
   return true;
