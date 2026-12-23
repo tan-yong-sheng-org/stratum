@@ -314,6 +314,24 @@ func TestExecRefusesUnusableInvocations(t *testing.T) {
 	}
 }
 
+// stdinFile returns a file holding the given input, positioned at its
+// start. The contract takes a file, not a reader, so the input is
+// handed over the way the CLI hands it over: a descriptor the child
+// reads to its end.
+func stdinFile(t *testing.T, content string) *os.File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "input")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write the input file: %v", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open the input file: %v", err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
 // TestExecRefusesAnOriginThatCannotCarryTheInput: an origin whose manifest
 // does not declare the exec-stdin capability is refused when the caller
 // gives the command some input. The refusal names the origin and the
@@ -324,7 +342,7 @@ func TestExecRefusesAnOriginThatCannotCarryTheInput(t *testing.T) {
 	_, err := Exec(d, ExecOptions{
 		Host:    "box",
 		Command: []string{"cat"},
-		Stdin:   strings.NewReader("a line of input\n"),
+		Stdin:   stdinFile(t, "a line of input\n"),
 	})
 	if err == nil {
 		t.Fatal("Exec succeeded, want a refusal: the origin cannot carry the input")
@@ -349,7 +367,7 @@ func TestExecForwardsTheInputToAnOriginThatCarriesIt(t *testing.T) {
 	res, err := Exec(d, ExecOptions{
 		Host:    "box",
 		Command: []string{"cat"},
-		Stdin:   strings.NewReader("a line of input\n"),
+		Stdin:   stdinFile(t, "a line of input\n"),
 	})
 	if err != nil {
 		t.Fatalf("Exec: %v", err)

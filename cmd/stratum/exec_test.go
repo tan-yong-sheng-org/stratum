@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -162,9 +163,9 @@ func TestExecOutcome(t *testing.T) {
 
 // TestExecStdinForwardsOnlyRealInput: a pipe, a socket or a file with
 // content carries the operator's input to the remote command; a terminal,
-// /dev/null and an empty file do not. A terminal is where the operator
-// types, and the other two carry nothing, so an origin that cannot carry
-// input is not asked to.
+// /dev/null, an empty file and a file already read to its end do not. A
+// terminal is where the operator types, and the other three carry
+// nothing, so an origin that cannot carry input is not asked to.
 func TestExecStdinForwardsOnlyRealInput(t *testing.T) {
 	dir := t.TempDir()
 
@@ -188,6 +189,13 @@ func TestExecStdinForwardsOnlyRealInput(t *testing.T) {
 	defer r.Close()
 	defer w.Close()
 
+	// A file the operator has already read to its end carries nothing:
+	// the descriptor sits at the end, so there is no byte left to read.
+	spent := mustOpen(t, filled)
+	if _, err := io.Copy(io.Discard, spent); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []struct {
 		name string
 		file *os.File
@@ -197,6 +205,7 @@ func TestExecStdinForwardsOnlyRealInput(t *testing.T) {
 		{"socket", socketFile(t, dir), true},
 		{"file with content", mustOpen(t, filled), true},
 		{"empty file", mustOpen(t, empty), false},
+		{"file already read", spent, false},
 		{"null device", null, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

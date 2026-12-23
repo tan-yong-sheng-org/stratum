@@ -35,8 +35,9 @@ verbs = ["exists", "exec", "push", "pull", "ssh-config"]
 #
 #   exec-stdin   the exec verb can carry the command's input
 #
-# ssh forwards the input to the remote command unless it is told not to,
-# and this adapter never passes -n, so the input reaches the command.
+# ssh forwards the input to the remote command unless it is told not to.
+# This adapter never passes -n and pins StdinNull=no, so a user ssh
+# config cannot turn the forwarding off.
 capabilities = ["exec-stdin"]
 
 [auth]

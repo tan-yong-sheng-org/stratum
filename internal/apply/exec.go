@@ -13,7 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +43,15 @@ type ExecOptions struct {
 	// Stdin is the input the remote command reads. Nil means no input is
 	// forwarded, which is what the MCP path wants: its own stdin is the
 	// JSON-RPC protocol, and a plugin that read it would eat the session.
-	Stdin io.Reader
+	//
+	// It is a file, not a reader, because a file is the only shape
+	// os/exec can hand to a child without a copy goroutine. A reader is
+	// copied by a goroutine that Wait blocks on until the reader reaches
+	// its end, so a reader that never ends leaves the command waiting
+	// forever after it has already exited. A file is connected to the
+	// child's descriptor directly, and the child reads it to its end on
+	// its own.
+	Stdin *os.File
 
 	// stdoutCap and stderrCap override execOutputCap for this call (a nil
 	// pointer means the package default).

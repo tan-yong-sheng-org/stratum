@@ -12,6 +12,8 @@
 #   local error (no such machine, bad flags) -> exit 1, "stratum:" line
 #   no exit status at all (killed by a signal) -> exit 1, "stratum:" line
 #   a failed remote command adds no "stratum:" line of its own
+#   the command's input reaches the remote command, over the local
+#     origin and over ssh
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +23,63 @@ STRATUM_VERIFY_SCRIPT=1 . "$SCRIPT_DIR/harness.sh"
 . "$SCRIPT_DIR/lib.sh"
 
 F=exec
+
+# The ssh origin, so the input can be carried over a real transport and
+# not only over the local one. The fixture gains the origin and a machine
+# on it; the fake ssh client stands in for OpenSSH.
+cp -R "$STRATUM_REPO/config/origins/ssh" "$FIXTURE/origins/" \
+  || { printf 'cannot copy config/origins/ssh into the fixture\n' >&2; exit 1; }
+
+cat >> "$FIXTURE/config.toml" <<'EOF' || { printf 'cannot extend the fixture config\n' >&2; exit 1; }
+
+[origins.remote]
+type = "ssh"
+
+[machines.remotebox]
+origin = "remote"
+EOF
+
+# The fake ssh client. It stands in for OpenSSH in the two ways this
+# case depends on: it runs the remote command with its own stdin, and
+# it replaces that stdin with the null device when the effective
+# StdinNull setting says yes. A command-line -o wins over the user ssh
+# config, which is the precedence the case is about.
+FAKE_SSH_DIR="$RUN_DIR/fake-ssh"
+mkdir -p "$FAKE_SSH_DIR"
+cat > "$FAKE_SSH_DIR/ssh" <<'EOF' || exit 1
+#!/usr/bin/env bash
+# The remote command is the last argument: the kit joins the argv into
+# one shell string and hands it over as the command to run.
+cmd=""
+for arg in "$@"; do cmd="$arg"; done
+
+effective=no
+if [ -f "$HOME/.ssh/config" ]; then
+  found="$(sed -n 's/^[[:space:]]*StdinNull[[:space:]][[:space:]]*\([a-z]*\).*/\1/p' "$HOME/.ssh/config" | head -1)"
+  [ -n "$found" ] && effective="$found"
+fi
+for arg in "$@"; do
+  case "$arg" in
+    StdinNull=*) effective="${arg#StdinNull=}" ;;
+  esac
+done
+
+if [ "$effective" = yes ]; then
+  exec 0</dev/null
+fi
+exec bash -c "$cmd"
+EOF
+chmod +x "$FAKE_SSH_DIR/ssh"
+
+# A user ssh config that asks for the null device, so the pin on the
+# adapter's command line has something to overrule. The home is a
+# scratch one: the operator's own ssh config is never written to.
+SSH_HOME="$RUN_DIR/ssh-home"
+mkdir -p "$SSH_HOME/.ssh" "$SSH_HOME/.stratum"
+cat > "$SSH_HOME/.ssh/config" <<'EOF' || exit 1
+Host *
+  StdinNull yes
+EOF
 
 # A clean command: stdout arrives on stdout, nothing on stderr.
 expect_exit "$F" stdout 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- echo hello-exec
@@ -93,6 +152,12 @@ expect_no_stdout "$F" quoting "^injected$"
 # the remote cat.
 expect_exit "$F" stdin 0 -- bash -c "printf 'a line of input\n' | '$STRATUM_BIN' exec '$FIXTURE' --host testbox -- cat"
 expect_stdout "$F" stdin "^a line of input$"
+
+# The input reaches a remote command over ssh, even though the user's
+# ssh config asks for the null device: the adapter pins StdinNull=no on
+# the command line, and a command-line option wins over the config file.
+expect_exit "$F" ssh-stdin 0 -- bash -c "printf 'a line of input\n' | env HOME='$SSH_HOME' PATH='$FAKE_SSH_DIR:$PATH' '$STRATUM_BIN' exec '$FIXTURE' --host remotebox -- cat"
+expect_stdout "$F" ssh-stdin "^a line of input$"
 
 # Local errors: bad flags, unknown machine. Each exits 1 with a stratum line.
 expect_exit "$F" unknown-host 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host nope -- echo hi

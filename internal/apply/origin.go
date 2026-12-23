@@ -252,7 +252,12 @@ func (e *originStartedError) Unwrap() error { return e.err }
 // stdin is the input the plugin reads. A nil stdin is the null device,
 // which is what every caller but Exec wants: a plugin that reads its
 // input must not take the operator's bytes by accident.
-func runCaptureSplitTo(script string, args []string, extraEnv map[string]string, timeout time.Duration, stdin io.Reader, stdoutW, stderrW io.Writer) (code int, err error) {
+//
+// A stdin that is a file is connected to the child's descriptor directly.
+// Any other reader would be copied by a goroutine that Wait blocks on
+// until the reader reaches its end, so a reader that never ends would
+// leave the wait hanging after the command has already exited.
+func runCaptureSplitTo(script string, args []string, extraEnv map[string]string, timeout time.Duration, stdin *os.File, stdoutW, stderrW io.Writer) (code int, err error) {
 	// The timeout path isolates the plugin in its own process group, so
 	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
 	// so an interrupt still cancels the context and kills the group.

@@ -105,7 +105,14 @@ case "$verb" in
       for a in "$@"; do cmd="$cmd $(sh_quote "$a")"; done
       cmd="${cmd# }"
     fi
-    ssh "${ssh_args[@]}" "$ssh_host" "$cmd"
+    # StdinNull=no: the input reaches the remote command because ssh
+    # forwards it, and ssh only forwards it when it is not told to
+    # replace it with the null device. A user ssh config that turns
+    # StdinNull on would otherwise swallow the input the kit promised
+    # to carry, so the command line says no. A command-line option wins
+    # over the config file, which is what makes this a pin rather than
+    # a request.
+    ssh "${ssh_args[@]}" -o StdinNull=no "$ssh_host" "$cmd"
     ;;
 
   push)
