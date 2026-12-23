@@ -132,6 +132,12 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	stderr.cap = errCap
 
 	code, splitErr := runCaptureSplitTo(script, argv, env, opts.Timeout, &stdout, &stderr)
+	// The script ran, so the origin saw the call: count it even when the
+	// command timed out or was interrupted. A spawn failure never reached
+	// the origin.
+	if originRan(splitErr) {
+		countInstanceVerb(d, instance, "exec")
+	}
 	res := ExecResult{
 		Stdout:    stdout.text(),
 		Stderr:    stderr.text(),

@@ -142,4 +142,46 @@ so a fleet that mixes adapter versions is visible in one report.
 partner may claim about compatibility, where the support boundary sits
 and what upkeep a partner agreement carries.
 
-1572 tests pass in 14 packages; gofmt, go vet and go test -race clean.
+## origin verb counters (2026-12-22)
+
+The kit counts the origin verbs the fleet invoked, per origin instance.
+The count is the number of invocations, not the number of sessions: a
+counter moves whenever the origin script ran, whatever its exit code,
+because the provider metered the call either way.
+
+The counted verbs are the ones that consume provider resources: create,
+start, stop, delete, exec, push, pull and snapshot (its save form). The
+read-only queries - exists, list, info, usage, ssh-config, url and secrets
+- are not counted, because they do not move the provider's meter.
+
+The counters live under the config directory, in `locks/usage/`, one file
+per origin instance. The file name is a hash of the instance name, so an
+instance name with a path separator in it cannot escape the directory, and
+the instance name itself is kept inside the file. Each count takes an
+exclusive lock on a sidecar lock file, reads the tally, increments it and
+writes it back through a temporary file, so two applies at once do not
+lose a count. A missing or corrupt file reads as zero counts rather than
+an error: the tally is a number to read, and a number that cannot be read
+is zero.
+
+The tally is best-effort. A write error is dropped on purpose, because a
+counter must never fail an apply.
+
+A remote client preflight runs on the target through the origin script, so
+it is one exec invocation the provider metered and the tally carries it too.
+
+`stratum status` carries the counters as `origin_usage` in its JSON and
+prints them as an "origin usage" section, one line per origin instance.
+`stratum status --live` carries them the same way. The orphan report
+(`stratum inventory --orphans`) drops them: an orphan scan is about
+stray machines, and the tally is fleet-wide.
+
+`docs/process/partners.md` now also records how a vendor submits an
+adapter, and names these counters as the basis an upkeep arrangement is
+priced on.
+
+A call that was cut short after its script had started still counts: the
+provider metered that invocation. A call that failed before its script
+started does not count, because nothing reached the provider.
+
+1597 tests pass in 15 packages; gofmt, go vet and go test -race clean.

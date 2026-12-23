@@ -19,6 +19,14 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
+// pluginWaitDelay bounds how long the CLI waits for a plugin's output
+// after the plugin itself is gone. A grandchild that inherited the output
+// pipe keeps the pipe open, so the read would block until that grandchild
+// exits. The bound applies to every plugin call, with or without a
+// timeout: without it a plugin that leaves a grandchild behind wedges the
+// caller for good.
+var pluginWaitDelay = 5 * time.Second
+
 func resolveSecret(d *config.Doc, name string) (string, error) {
 	reg, ok := d.Config.Secrets[name]
 	if !ok {
@@ -134,11 +142,11 @@ func runCaptureImpl(script string, args []string, extraEnv map[string]string, ti
 	cmd.Env = stripStartupEnv(cmd.Env)
 	if timeout > 0 {
 		killProcessGroup(cmd)
-		// Killing the plugin is not enough: a grandchild that inherited
-		// the output pipe would hold CombinedOutput open until it exits.
-		// WaitDelay bounds that wait after the context fires.
-		cmd.WaitDelay = 5 * time.Second
 	}
+	// Killing the plugin is not enough: a grandchild that inherited the
+	// output pipe would hold CombinedOutput open until it exits. WaitDelay
+	// bounds that wait, with or without a timeout.
+	cmd.WaitDelay = pluginWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -194,8 +202,13 @@ func stripEnv(env []string, drop func(key string) bool) []string {
 // the whole group when the context fires. exec.CommandContext kills
 // only the direct child, so a plugin that spawned a stuck grandchild
 // would outlive the timeout; the group kill takes it down with the
-// plugin. It is only applied when a timeout is set: without one the
-// child must stay in the CLI's process group so Ctrl+C reaches it.
+// plugin.
+//
+// It is applied only where a timeout is set. On the timeout path the
+// context is what ends the plugin, so the group must die with it. On the
+// no-timeout path the plugin stays in the CLI's process group: a
+// "stratum exec" agent then gets the terminal's Ctrl+C directly, which a
+// separate process group would cut off and replace with a hard kill.
 func killProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -216,6 +229,18 @@ func runCaptureSplit(script string, args []string, extraEnv map[string]string, t
 	code, err = runCaptureSplitTo(script, args, extraEnv, timeout, &outBuf, &errBuf)
 	return outBuf.String(), errBuf.String(), code, err
 }
+
+// originStartedError marks an origin call that was cut short after its
+// script had already started. The provider metered that invocation, so the
+// tally has to count it; the wrapped error keeps the reason the call ended
+// and stays findable with errors.Is.
+type originStartedError struct {
+	err error
+}
+
+func (e *originStartedError) Error() string { return e.err.Error() }
+
+func (e *originStartedError) Unwrap() error { return e.err }
 
 // runCaptureSplitTo is runCaptureSplit with the caller's writers, so a
 // caller can bound how much it keeps (Exec caps each stream). The loader
@@ -246,14 +271,21 @@ func runCaptureSplitTo(script string, args []string, extraEnv map[string]string,
 	cmd.Stderr = stderrW
 	if timeout > 0 {
 		killProcessGroup(cmd)
-		// Killing the plugin is not enough: a grandchild that inherited
-		// the output pipe would hold the read open until it exits.
-		// WaitDelay bounds that wait after the context fires.
-		cmd.WaitDelay = 5 * time.Second
 	}
+	// A grandchild that inherited the output pipe keeps the read open
+	// after the plugin is gone, so the wait for the output is bounded
+	// even when no timeout fires.
+	cmd.WaitDelay = pluginWaitDelay
 	err = cmd.Run()
 	if err != nil {
 		if ctx.Err() != nil {
+			// The context fired. A process state means the script had
+			// already started, so the origin saw the call before it was cut
+			// short; the tally counts it. No process state means the script
+			// never ran, so there is nothing to count.
+			if cmd.ProcessState != nil {
+				return -1, &originStartedError{err: ctx.Err()}
+			}
 			return -1, ctx.Err()
 		}
 		if ee, ok := err.(*exec.ExitError); ok {

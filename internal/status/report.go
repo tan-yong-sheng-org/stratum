@@ -1,6 +1,10 @@
 package status
 
-import "github.com/tan-yong-sheng/stratum/internal/plan"
+import (
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/usage"
+)
 
 // State is the verdict for one row. The CLI colours it, counts it, and the
 // exit code follows the report's Problems, not the state word.
@@ -142,12 +146,29 @@ type Report struct {
 	Orphans  []Orphan     `json:"orphans,omitempty"`
 	Graph    []GraphRow   `json:"graph,omitempty"`
 	Checks   []Check      `json:"checks,omitempty"`
+	// OriginUsage counts the origin verbs the fleet invoked, per origin
+	// instance. It is the number a partner prices an upkeep arrangement on.
+	OriginUsage []usage.Tally `json:"origin_usage,omitempty"`
 	// Steps carries the ordered plan for `plan`, so its JSON is the same
 	// envelope as every other read-only verb instead of a bare array.
 	Steps    []plan.Step `json:"steps,omitempty"`
 	Summary  string      `json:"summary"`
 	Next     string      `json:"next,omitempty"`
 	Problems []string    `json:"problems,omitempty"`
+}
+
+// attachOriginUsage puts the origin verb tallies on the report. The field
+// stays nil when nothing has been tallied, so the section stays out of the
+// JSON until there is something to show.
+func attachOriginUsage(r *Report, d *config.Doc) {
+	if r == nil || d == nil {
+		return
+	}
+	tallies, err := usage.Read(d.Dir)
+	if err != nil || len(tallies) == 0 {
+		return
+	}
+	r.OriginUsage = tallies
 }
 
 // Failed reports whether the verb found a problem. A machine-scoped failure

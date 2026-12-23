@@ -133,6 +133,12 @@ func (c *ctx) pull(remote, local string) error {
 	return nil
 }
 
+// originCallTimeout bounds one origin call. A push or a pull can
+// legitimately run for a long time, but an origin script that never
+// returns must not wedge the caller: the MCP server's tool loop is
+// synchronous, so a hung origin would stall every later call too.
+var originCallTimeout = 10 * time.Minute
+
 // captureOrigin runs one origin verb and keeps what the origin said.
 //
 // The origin's own words are how the operator learns why a transfer
@@ -144,7 +150,13 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	var stdout, stderr cappedBuffer
 	stdout.cap = execOutputCap
 	stderr.cap = execOutputCap
-	code, err := runCaptureSplitTo(c.script, args, c.env, 0, &stdout, &stderr)
+	code, err := runCaptureSplitTo(c.script, args, c.env, originCallTimeout, &stdout, &stderr)
+	// The script ran, so the origin saw the call. Count it whatever the exit
+	// code was: the provider metered the invocation either way. A call that
+	// was cut short after the script started still counts.
+	if len(args) > 0 && originRan(err) {
+		c.countVerb(args[0])
+	}
 	if err != nil {
 		return "", code, err
 	}
@@ -211,6 +223,7 @@ func (c *ctx) execRun(cmd string, extraEnv map[string]string, run func(string, [
 	if err != nil {
 		return err
 	}
+	c.countVerb("exec")
 	if code != 0 {
 		if cerr := c.cooldownErr(out, "exec"); cerr != nil {
 			return cerr
@@ -243,6 +256,7 @@ func (c *ctx) capture(cmd string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	c.countVerb("exec")
 	if code != 0 {
 		return "", fmt.Errorf("remote command exited %d", code)
 	}
@@ -261,6 +275,7 @@ func (c *ctx) probe(comp *config.Component) (bool, string, error) {
 	if err != nil {
 		return false, "", err
 	}
+	c.countVerb("exec")
 	return code == 0, out, nil
 }
 
