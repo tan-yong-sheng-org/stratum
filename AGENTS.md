@@ -35,6 +35,12 @@ Module `github.com/tan-yong-sheng/stratum`.
   hosts only (`docs/adr/ADR-014-linux-only-hosts.md`). A component
   whose upstream publishes no Linux build does not get shipped, whatever
   else it offers.
+- An origin or a component lands in `config/` only after a live test on
+  the vendor's free plan (`docs/adr/ADR-015-live-verification-before-shipping.md`).
+  Sign up or sign in with the magpie-browser MCP, take the API key from
+  the vendor's console, never touch billing, and run the adapter that
+  is about to ship against that key. A key that does not work on the
+  free plan delays the provider; its code does not land first.
 - The config directory is the `[dir]` argument or `$STRATUM_CONFIG_DIR`;
   there is no `--config` flag. For a scratch config dir, `mkdir -p` it
   first, and point `STRATUM_KIT_DIR` at the repo's `config/` so the
