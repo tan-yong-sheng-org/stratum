@@ -345,7 +345,7 @@ func TestServeReportsANonZeroExit(t *testing.T) {
 func TestServeRefusesAMachineOutsideItsScope(t *testing.T) {
 	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "exec"}})
 
-	replies := serve(t, doc, Options{Host: "box"},
+	replies := serve(t, doc, Options{Hosts: []string{"box"}},
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exec_command","arguments":{"host":"other","command":"echo hi"}}}`)
 	if !isError(t, replies[0]) {
 		t.Error("a machine outside the scope was served")
@@ -391,6 +391,97 @@ func TestServeRejectsAnUnknownTool(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}`)
 	if code := rpcErrorCode(t, replies[0]); code != codeInvalidParams {
 		t.Errorf("code = %d, want %d", code, codeInvalidParams)
+	}
+}
+
+// toolCall builds a tools/call request with the given arguments.
+//
+// It marshals the request, so a test can pass a payload that is too big
+// to write out by hand.
+func toolCall(name string, args map[string]any) string {
+	raw, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": name, "arguments": args},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+func TestServeScopesToSeveralMachines(t *testing.T) {
+	doc := fakeDoc(t,
+		fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "exec"}},
+		fakeMachine{name: "other", typ: "alpha", verbs: []string{"exists", "exec"}},
+		fakeMachine{name: "third", typ: "alpha", verbs: []string{"exists", "exec"}})
+
+	replies := serve(t, doc, Options{Hosts: []string{"box", "other"}},
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_machines","arguments":{}}}`)
+	if isError(t, replies[0]) {
+		t.Fatalf("the list failed: %s", toolText(t, replies[0]))
+	}
+	text := toolText(t, replies[0])
+	if !strings.Contains(text, "box") || !strings.Contains(text, "other") {
+		t.Errorf("the list does not hold the scoped machines: %q", text)
+	}
+	if strings.Contains(text, "third") {
+		t.Errorf("the list holds a machine outside the scope: %q", text)
+	}
+
+	replies = serve(t, doc, Options{Hosts: []string{"box", "other"}},
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exec_command","arguments":{"host":"third","command":"echo hi"}}}`)
+	if !isError(t, replies[0]) {
+		t.Error("a machine outside the scope was served")
+	}
+	if text := toolText(t, replies[0]); !strings.Contains(text, "outside") {
+		t.Errorf("the answer does not say the machine is out of scope: %q", text)
+	}
+}
+
+func TestServeTrimsALargeRead(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+	path := filepath.Join(t.TempDir(), "big.txt")
+	content := strings.Repeat("a", maxReadFileBytes+4096)
+
+	replies := serve(t, doc, Options{},
+		toolCall("write_file", map[string]any{"host": "box", "path": path, "content": content}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the write failed: %s", toolText(t, replies[0]))
+	}
+
+	replies = serve(t, doc, Options{},
+		toolCall("read_file", map[string]any{"host": "box", "path": path}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the read failed: %s", toolText(t, replies[0]))
+	}
+	text := toolText(t, replies[0])
+	if len(text) > maxReadFileBytes {
+		t.Errorf("the answer is %d bytes, over the %d byte cap", len(text), maxReadFileBytes)
+	}
+	if !strings.Contains(text, "truncated") {
+		t.Errorf("the answer does not say it was trimmed: %q", text[len(text)-120:])
+	}
+}
+
+func TestServeRefusesABinaryRead(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+	path := filepath.Join(t.TempDir(), "blob.bin")
+
+	replies := serve(t, doc, Options{},
+		toolCall("write_file", map[string]any{"host": "box", "path": path, "content": "head\x00tail"}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the write failed: %s", toolText(t, replies[0]))
+	}
+
+	replies = serve(t, doc, Options{},
+		toolCall("read_file", map[string]any{"host": "box", "path": path}))
+	if !isError(t, replies[0]) {
+		t.Error("a binary file was read as text")
+	}
+	if text := toolText(t, replies[0]); !strings.Contains(text, "binary") {
+		t.Errorf("the answer does not say the file is binary: %q", text)
 	}
 }
 
@@ -496,7 +587,7 @@ func TestServeStartsOnlyTheScopedMachine(t *testing.T) {
 		fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "start", "stop"}},
 		fakeMachine{name: "tower", typ: "alpha", verbs: []string{"exists", "start", "stop"}})
 
-	replies := serve(t, doc, Options{Host: "box"},
+	replies := serve(t, doc, Options{Hosts: []string{"box"}},
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_machine","arguments":{}}}`)
 	if len(replies) != 1 {
 		t.Fatalf("replies = %d, want 1", len(replies))

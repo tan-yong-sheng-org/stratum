@@ -62,7 +62,7 @@ var allTools = []tool{
 	},
 	{
 		name:        "read_file",
-		description: "Read a text file from one machine.",
+		description: "Read a text file from one machine. The answer holds at most 256 KiB of the file and says so when it trims it. A binary file is refused.",
 		verb:        "pull",
 		schema: objectSchema(map[string]any{
 			"host": stringProperty("The machine to read the file from."),
@@ -142,12 +142,17 @@ type machine struct {
 // The order is the name order, so what the client sees does not change
 // from one call to the next.
 func (f *fleet) machines() []machine {
-	if f.opts.Host != "" {
-		cfg, ok := f.doc.Config.Machines[f.opts.Host]
-		if !ok {
-			return nil
+	if len(f.opts.Hosts) > 0 {
+		out := make([]machine, 0, len(f.opts.Hosts))
+		for _, name := range f.opts.Hosts {
+			cfg, ok := f.doc.Config.Machines[name]
+			if !ok {
+				continue
+			}
+			out = append(out, machine{name: name, cfg: cfg})
 		}
-		return []machine{{name: f.opts.Host, cfg: cfg}}
+		sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+		return out
 	}
 	out := make([]machine, 0, len(f.doc.Config.Machines))
 	for name, cfg := range f.doc.Config.Machines {
@@ -211,8 +216,13 @@ func (f *fleet) unavailable(t tool) string {
 
 // inScope reports whether a machine is inside the server's scope.
 func (f *fleet) inScope(host string) bool {
-	if f.opts.Host != "" {
-		return host == f.opts.Host
+	if len(f.opts.Hosts) > 0 {
+		for _, name := range f.opts.Hosts {
+			if name == host {
+				return true
+			}
+		}
+		return false
 	}
 	_, ok := f.doc.Config.Machines[host]
 	return ok
@@ -292,6 +302,15 @@ func runExecCommand(f *fleet, args map[string]json.RawMessage) (string, bool, *r
 	return b.String(), result.ExitCode != 0 || result.TimedOut, nil
 }
 
+// maxReadFileBytes is how much of a file read_file hands back.
+//
+// Spec 119 caps the answer at 256 KiB. The file is fetched whole and
+// trimmed here, so the origin verbs stay as they are.
+const maxReadFileBytes = 256 << 10
+
+// readTruncatedMarker tells the caller the answer is a prefix of the file.
+const readTruncatedMarker = "\n[stratum: file truncated at %d bytes]\n"
+
 // runReadFile reads a text file from one machine.
 func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
 	host, rerr := argRequiredString(args, "host", "read_file")
@@ -309,10 +328,27 @@ func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcE
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	if !utf8.Valid(content) {
+	text := string(content)
+	if strings.IndexByte(text, 0) >= 0 {
+		return fmt.Sprintf("the file %s is binary content, not text", path), true, nil
+	}
+	if !utf8.ValidString(text) {
 		return fmt.Sprintf("the file %s is not UTF-8 text", path), true, nil
 	}
-	return string(content), false, nil
+	if len(text) > maxReadFileBytes {
+		marker := fmt.Sprintf(readTruncatedMarker, len(text))
+		keep := maxReadFileBytes - len(marker)
+		if keep < 0 {
+			keep = 0
+		}
+		trimmed := text[:keep]
+		// Cut on a rune boundary, so the trimmed answer is still text.
+		for len(trimmed) > 0 && !utf8.ValidString(trimmed) {
+			trimmed = trimmed[:len(trimmed)-1]
+		}
+		return trimmed + marker, false, nil
+	}
+	return text, false, nil
 }
 
 // runWriteFile writes a text file on one machine.
@@ -394,28 +430,44 @@ func (f *fleet) lifecycle(verb, host string) (string, bool, *rpcError) {
 	}
 	var buf bytes.Buffer
 	opts := apply.LifecycleOptions{Yes: true, Writer: &buf}
+	var targets []string
 	switch {
 	case host != "":
-		opts.Host = host
-	case f.opts.Host != "":
-		// The server was scoped to one machine, so a call that names no
-		// machine acts on that machine, not on the whole fleet.
-		opts.Host = f.opts.Host
+		targets = []string{host}
+	case len(f.opts.Hosts) > 0:
+		// The server was scoped, so a call that names no machine acts on
+		// the scoped machines and on nothing else.
+		targets = f.opts.Hosts
 	default:
 		opts.All = true
 	}
-	var err error
-	if verb == "start" {
-		err = apply.Start(f.doc, opts)
+	var errs []string
+	run := func() {
+		var err error
+		if verb == "start" {
+			err = apply.Start(f.doc, opts)
+		} else {
+			err = apply.Stop(f.doc, opts)
+		}
+		if err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if opts.All {
+		run()
 	} else {
-		err = apply.Stop(f.doc, opts)
+		for _, name := range targets {
+			opts.Host = name
+			run()
+		}
 	}
 	text := strings.TrimRight(buf.String(), "\n")
-	if err != nil {
+	if len(errs) > 0 {
+		joined := strings.Join(errs, "\n")
 		if text == "" {
-			return err.Error(), true, nil
+			return joined, true, nil
 		}
-		return text + "\n" + err.Error(), true, nil
+		return text + "\n" + joined, true, nil
 	}
 	if text == "" {
 		text = "nothing to do"
