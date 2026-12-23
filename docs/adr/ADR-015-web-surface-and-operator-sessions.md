@@ -2,10 +2,16 @@
 
 ## Status
 
-Proposed. Nothing in this ADR is implemented yet. It extends the read-only
+Proposed, and being built. The decision is in force on the `feat/web-ui`
+branch: the surface, the session schema and the operator input it allows
+are implemented, and the ADR lands with them. It extends the read-only
 local surface of issue #120 with one thing: an operator may drive a live
 session. It decides the open questions in issue #130 (where the surface's
 state comes from) and issue #131 (the token's lifecycle).
+
+Two kinds are not built yet: browser and device sessions. They are in
+pull requests that have not been merged, so the surface says so plainly
+instead of pretending.
 
 ## Context
 
