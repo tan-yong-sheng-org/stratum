@@ -57,6 +57,8 @@ func run(args []string) error {
 		return runStop(args[1:])
 	case "snapshot":
 		return runSnapshot(args[1:])
+	case "web":
+		return runWeb(args[1:])
 	default:
 		usage(os.Stderr)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -121,6 +123,9 @@ Usage:
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
                                  power off machines (asks first)
+  stratum web [dir] [--addr HOST:PORT]
+                                 serve the local web surface on 127.0.0.1 and
+                                 print the link with its one-time token
   stratum version
 
 The config directory is --config, then $STRATUM_CONFIG_DIR, then

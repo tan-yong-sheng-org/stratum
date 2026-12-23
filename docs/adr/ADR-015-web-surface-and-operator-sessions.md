@@ -1,0 +1,200 @@
+# ADR-015: A local web surface, and operator input to a session
+
+## Status
+
+Proposed. Nothing in this ADR is implemented yet. It extends the read-only
+local surface of issue #120 with one thing: an operator may drive a live
+session. It decides the open questions in issue #130 (where the surface's
+state comes from) and issue #131 (the token's lifecycle).
+
+## Context
+
+Issue #120 settles that stratum's human surface is local, read-only and
+served by the stratum binary: a local HTTP listener on 127.0.0.1 started by
+a new verb, a token on the first load and a header afterwards, and a page
+that reads the machine-operation layer in-process, the same layer `status`
+and `doctor` use. Issue #124 keeps every fleet-admin operation out of the
+surface. Issue #125 keeps it to one operator on one laptop: no login, no
+roles, no credential store.
+
+That is enough to watch a fleet. It is not enough to work with one. Three
+jobs want the operator to reach into a running thing:
+
+- a shell on a machine, where the operator types commands;
+- a coding agent on a machine, where the operator sends it a message;
+- a browser or a device on a machine, where the operator clicks, types and
+  swipes.
+
+The prototype built for issue #158 shows the four screens this surface
+should have (`home`, `apps`, `machines`, `sessions`), but it runs on mock
+data, and it is explicit that the backend it needs does not exist.
+
+### The session schema does not exist
+
+Issue #120's notes say the live layer needs `stratum session list --json`, a
+live event channel, a typed event envelope, frame delivery and a session
+with a bounded lifetime. Reading the CLI and MCP work on every branch in
+the repository finds none of it. What exists is:
+
+- the machine-scoped MCP server (issue #119, PR #152): `list_machines`,
+  `exec_command`, `read_file`, `write_file`, `port_url`, `start_machine`.
+  Tools over machines, with no session between the operator and the machine;
+- the exec and ssh work (PR #166, PR #170): `internal/remoteexec` builds
+  the argv for a script on a target and PR #170 forwards a command's input
+  to the origins that can carry it. That is the substrate for operator
+  input, and it is not merged.
+
+There is no session type, no event envelope, no frame source and no
+lifetime anywhere in the tree. So this ADR defines the schema, and it says
+so: the shape below is proposed here, not read from the CLI or MCP work.
+
+## Decision
+
+### The surface
+
+`stratum web` starts the listener. It serves four screens - `home`,
+`apps`, `machines`, `sessions` - and a small JSON API that reads the same
+Go layer the CLI reads: `internal/status` for what is there, `internal/config`
+for what is declared, `internal/plan` for what a machine should have. The
+surface adds no second source of truth and no fleet-admin operation: there
+is no update, remove, apply or create button anywhere in it.
+
+### The session schema
+
+A session is one live thing on one machine, with one holder of control.
+
+```
+session:
+  id            string   # s-<random hex>
+  kind          string   # terminal | agent | browser | device
+  machine       string   # the machine it runs on
+  title         string   # what it is doing, in plain words
+  control       string   # agent | operator
+  state         string   # starting | running | ended | failed
+  started_at    string   # RFC 3339
+  ends_at       string   # RFC 3339, empty when the session has no end
+  ended_reason  string   # plain words, empty while it runs
+  input_mode    string   # bytes | line | none
+```
+
+The event envelope carries the session's life:
+
+```
+event:
+  seq   number  # monotonic per session, starts at 1
+  t     string  # RFC 3339
+  type  string  # output | input | control | state | error
+  text  string  # the payload, absent for control events
+```
+
+Three rules hold the schema together:
+
+1. **Control is exclusive and visible.** Exactly one of the agent or the
+   operator holds a session. The surface always shows who holds it. Taking
+   control is an explicit act; releasing it is an explicit act.
+2. **Input goes to the holder.** While the agent holds a session, the
+   operator's keystrokes are queued, not applied. While the operator holds
+   it, the agent is paused.
+3. **The envelope says how it ended.** `ended_reason` is a sentence, not a
+   code. A session that timed out, that lost its machine, and that was
+   closed by the operator read differently.
+
+### Operator input, by kind
+
+| Kind | The operator can | Substrate |
+| --- | --- | --- |
+| terminal | type; the keystrokes go to the shell's stdin | `origin exec` with a pipe |
+| agent | send a message; the message goes to the agent's stdin | `origin exec` with a pipe |
+| browser | click, type, swipe, take and release control | a frame source |
+| device | click, type, swipe, take and release control | a frame source |
+
+`internal/remoteexec` and the origin `exec` verb are the substrate for the
+first two. The last two need a frame source - a protocol that carries
+pictures of a browser or a device and accepts input against them. The
+repository has no such protocol: the device-use and browser work (PR #154,
+`feat/agent-browser-mcp`) is a component and an MCP tool set, not a frame
+stream, and it is unmerged and stacked. **The browser and device kinds are
+therefore declared in the schema and not built.** The surface says so
+plainly instead of offering a button that does nothing.
+
+### Where the state comes from (#130)
+
+A list is computed from disk; a single machine is probed when it is opened.
+
+- The list pages read the config and the origins' `list` verb. This is one
+  vendor round trip per origin, not per machine.
+- Opening a machine probes that machine: `status.Live(d, "<machine>")`.
+- A machine row carries an `observed` field, with these values:
+  - `not_probed` - the machine is declared; nobody asked the origin yet;
+  - `observed` - the origin answered and the machine is there;
+  - `unreachable` - the origin did not answer;
+  - `probe_failed` - the origin answered and the machine is there, but a
+    component on it failed its probe.
+- `missing` stays a `state`, as issue #130 requires: the machine is
+  declared but the origin says it is not there.
+
+`unreachable` and `missing` are the two answers the surface must never
+confuse. "The origin did not answer" is a question about the origin, and
+the operator should retry. "The machine is gone" is a fact about the
+machine, and the operator should remove it. The row says which.
+
+History: the surface keeps no history of its own. The last known state of
+an unreachable machine is whatever the CLI's own report says, and a
+machine that is gone says so.
+
+### The token's lifecycle (#131)
+
+The token is a local convenience lock. It is not an identity system.
+
+1. **Generated** with `crypto/rand`, 32 bytes, hex. It is minted once per
+   run of the listener.
+2. **Handed over** by printing the URL on the terminal that started the
+   listener: `http://127.0.0.1:8790/?token=<token>`. The token is printed
+   once and never again.
+3. **Stored** nowhere on disk. A token that outlives its process would be
+   a secret at rest with no benefit: one operator, one laptop, one
+   listener. The first load with the token sets a cookie, so the operator
+   can bookmark the plain URL from then on.
+4. **Expires** with the process. A restart mints a new token and a new
+   first-load URL; the old one stops working. The cookie from the old
+   process fails the new listener, and the listener answers with the
+   first-load instruction.
+5. **Refuses** everything without the token: 401, with no body that names
+   a machine, a component or a secret. The token is accepted in the
+   `Authorization: Bearer` header, in the `stratum_token` cookie, or in
+   the query string of the first load only.
+
+The listener also refuses a foreign `Origin` header on every request, and
+refuses to serve any path other than the four screens, their assets and the
+API. A request from another site cannot read the fleet, because a browser
+will not add the token to a cross-site request and the listener would
+refuse the `Origin` anyway.
+
+### Fleet admin stays out
+
+The surface is read-only with one exception, and the exception is scoped
+to a session that is already running: the operator may drive it. Nothing
+else changes state. No create, no delete, no update, no apply. An operator
+who wants those uses the CLI, where the plan-then-apply discipline lives.
+
+## Consequences
+
+- The four screens in the prototype become real: `home` shows the next
+  action computed from what the fleet actually is, `apps` shows the
+  components the kit ships with the kinds hidden behind plain categories,
+  `machines` shows the declared machines and, when probed, whether they
+  answered, and `sessions` shows the live sessions and nothing else.
+- The operator can drive a shell and a coding agent on a machine. This is
+  new capability, and it is the first thing stratum allows that a second
+  actor could want. It is bounded by the control rule: the surface shows
+  who holds the session at all times, and taking control is explicit.
+- Browser and device sessions stay BLOCKED until a frame protocol exists.
+  The schema is ready for them; the substrate is not.
+- The surface inherits the CLI's vocabulary. It says `machine`, `origin`,
+  `component`, `session`; it does not say `host`, `plugin` or `node`.
+- The token rules mean a restart invalidates bookmarked cookies. The cost
+  is one copy and paste; the benefit is that no token sits on disk.
+- Two claims this ADR makes are proposed, not observed: the session schema
+  (it does not exist in the CLI or MCP work) and the frame source (it does
+  not exist at all). Both are marked as such in the code that implements
+  them.

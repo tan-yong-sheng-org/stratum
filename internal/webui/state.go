@@ -1,0 +1,401 @@
+package webui
+
+// The payloads the four screens read.
+//
+// Every number here comes from the same Go layer the CLI reads: the config
+// on disk and the status reports. Nothing is seeded, so an empty fleet
+// renders as an empty fleet.
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/status"
+)
+
+// HomePayload is the first screen: one clear next action and what the
+// operator should know right now.
+type HomePayload struct {
+	Dir        string     `json:"dir"`
+	Machines   int        `json:"machines"`
+	Apps       int        `json:"apps"`
+	Sessions   int        `json:"sessions"`
+	Next       NextAction `json:"next"`
+	Issues     []Issue    `json:"issues"`
+	ObservedAt time.Time  `json:"observed_at"`
+}
+
+// NextAction is the one thing to do next.
+type NextAction struct {
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Screen string `json:"screen"`
+}
+
+// Issue is one thing that needs attention.
+type Issue struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+// AppItem is one component in the catalog.
+type AppItem struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Homepage    string   `json:"homepage,omitempty"`
+	Group       string   `json:"group"`
+	On          []string `json:"on"`
+}
+
+// AppsPayload is the Apps screen.
+type AppsPayload struct {
+	Apps       []AppItem `json:"apps"`
+	Machines   []string  `json:"machines"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+// MachineItem is one machine in the list.
+type MachineItem struct {
+	Name       string   `json:"name"`
+	Origin     string   `json:"origin"`
+	Runtime    string   `json:"runtime"`
+	State      string   `json:"state"`
+	Observed   string   `json:"observed"`
+	Remote     string   `json:"remote,omitempty"`
+	Reach      string   `json:"reach"`
+	Components int      `json:"components"`
+	Missing    []string `json:"missing,omitempty"`
+	Notes      []string `json:"notes,omitempty"`
+	Sessions   int      `json:"sessions"`
+	Gone       bool     `json:"gone"`
+}
+
+// MachinesPayload is the Machines screen.
+type MachinesPayload struct {
+	Machines   []MachineItem `json:"machines"`
+	ObservedAt time.Time     `json:"observed_at"`
+}
+
+// MachineDetail is one machine, opened.
+type MachineDetail struct {
+	MachineItem
+	Probes     []ProbeItem `json:"probes,omitempty"`
+	ObservedAt time.Time   `json:"observed_at"`
+}
+
+// ProbeItem is one component probe on a machine.
+type ProbeItem struct {
+	Component string `json:"component"`
+	OK        bool   `json:"ok"`
+}
+
+// SessionsPayload is the Sessions screen.
+type SessionsPayload struct {
+	Sessions   []Session  `json:"sessions"`
+	Kinds      []KindInfo `json:"kinds"`
+	Machines   []string   `json:"machines"`
+	ObservedAt time.Time  `json:"observed_at"`
+}
+
+// KindInfo says what the surface can do for one kind of session.
+type KindInfo struct {
+	Kind      string `json:"kind"`
+	Available bool   `json:"available"`
+	Note      string `json:"note,omitempty"`
+}
+
+// homePayload builds the first screen.
+func homePayload(d *config.Doc, inv *status.Report, sessions []Session) HomePayload {
+	p := HomePayload{
+		Dir:        d.Dir,
+		Machines:   len(d.Config.Machines),
+		Apps:       len(d.Components),
+		Sessions:   len(sessions),
+		Issues:     issuesOf(inv),
+		ObservedAt: time.Now(),
+	}
+	p.Next = nextAction(d, inv, sessions)
+	return p
+}
+
+// nextAction picks the one thing to do next, in the order that unblocks the
+// operator fastest.
+func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextAction {
+	if len(d.Config.Machines) == 0 {
+		return NextAction{
+			Title:  "Add your first machine",
+			Body:   "This fleet has no machine yet. Add one to config/config.toml, then reload this page.",
+			Screen: "machines",
+		}
+	}
+	for _, row := range inv.Machines {
+		if row.State == status.StateMissing {
+			return NextAction{
+				Title:  row.Name + " is gone",
+				Body:   "The hosting provider does not list it any more. Remove it from the config or turn it on again.",
+				Screen: "machines",
+			}
+		}
+	}
+	for _, row := range inv.Machines {
+		if len(row.Missing) > 0 {
+			return NextAction{
+				Title:  "Set " + strings.Join(row.Missing, ", "),
+				Body:   row.Name + " cannot run until those secrets are set.",
+				Screen: "machines",
+			}
+		}
+	}
+	for _, row := range inv.Machines {
+		if len(row.Unapplied) > 0 {
+			return NextAction{
+				Title:  "Apply " + row.Name,
+				Body:   "Its config has never been applied. Run stratum apply in a terminal.",
+				Screen: "machines",
+			}
+		}
+	}
+	if len(sessions) > 0 {
+		return NextAction{
+			Title:  "Look at " + sessions[0].Title,
+			Body:   "A session is live. It has " + minutesLeft(sessions[0]) + " left.",
+			Screen: "sessions",
+		}
+	}
+	name := ""
+	for _, row := range inv.Machines {
+		name = row.Name
+		break
+	}
+	return NextAction{
+		Title:  "Open a terminal",
+		Body:   "Nothing needs fixing. Start a terminal on " + name + ".",
+		Screen: "sessions",
+	}
+}
+
+// issuesOf collects the things the operator should know about.
+func issuesOf(inv *status.Report) []Issue {
+	out := []Issue{}
+	if inv == nil {
+		return out
+	}
+	for _, p := range inv.Problems {
+		out = append(out, Issue{Title: p, Body: ""})
+	}
+	return out
+}
+
+// appsPayload builds the Apps screen: the component catalog, and where each
+// one is installed.
+func appsPayload(d *config.Doc) AppsPayload {
+	p := AppsPayload{Apps: []AppItem{}, Machines: []string{}, ObservedAt: time.Now()}
+	for name := range d.Config.Machines {
+		p.Machines = append(p.Machines, name)
+	}
+	sort.Strings(p.Machines)
+	on := map[string][]string{}
+	for name, m := range d.Config.Machines {
+		for _, c := range m.Components {
+			on[c] = append(on[c], name)
+		}
+		if m.Profile == "" {
+			continue
+		}
+		pr, ok := d.Config.Profiles[m.Profile]
+		if !ok {
+			continue
+		}
+		for _, c := range pr.Components {
+			on[c] = append(on[c], name)
+		}
+	}
+	names := make([]string, 0, len(d.Components))
+	for name := range d.Components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		c := d.Components[name]
+		if c == nil {
+			continue
+		}
+		machines := on[c.Name]
+		sort.Strings(machines)
+		p.Apps = append(p.Apps, AppItem{
+			Name:        c.Name,
+			Description: c.Description,
+			Homepage:    c.Homepage,
+			Group:       appGroup(c),
+			On:          machines,
+		})
+	}
+	return p
+}
+
+// appGroup names a component the way the surface talks about it. The
+// internal kinds stay internal.
+func appGroup(c *config.Component) string {
+	switch c.Kind {
+	case config.KindAgent:
+		return "agent"
+	case config.KindSync:
+		return "files"
+	case config.KindConfigure:
+		return "settings"
+	case config.KindPackage:
+		return "library"
+	default:
+		return "app"
+	}
+}
+
+// machinesPayload builds the Machines screen from the provider's own list.
+func machinesPayload(inv *status.Report, counts map[string]int) MachinesPayload {
+	p := MachinesPayload{Machines: []MachineItem{}, ObservedAt: time.Now()}
+	if inv == nil {
+		return p
+	}
+	for _, row := range inv.Machines {
+		p.Machines = append(p.Machines, machineItem(row, counts[row.Name]))
+	}
+	sort.Slice(p.Machines, func(i, j int) bool { return p.Machines[i].Name < p.Machines[j].Name })
+	return p
+}
+
+// machineItem turns one status row into what the surface shows.
+func machineItem(row status.MachineRow, sessions int) MachineItem {
+	item := MachineItem{
+		Name:       row.Name,
+		Origin:     row.Origin,
+		Runtime:    row.Runtime,
+		State:      string(row.State),
+		Observed:   row.Observed,
+		Remote:     row.Remote,
+		Components: row.Components,
+		Missing:    row.Missing,
+		Notes:      row.Notes,
+		Sessions:   sessions,
+		Gone:       row.State == status.StateMissing,
+	}
+	if item.Observed == "" {
+		item.Observed = status.ObservedNotProbed
+	}
+	item.Reach = reachOf(row)
+	return item
+}
+
+// reachOf says how the hosting provider answered, in words the surface can
+// use without reading notes.
+//
+// "gone" and "no_answer" are different facts and never merge: a machine the
+// provider does not list any more is not the same as a provider that did
+// not answer. "unknown" is a third thing again - the provider cannot be
+// asked at all, so nobody knows either way.
+func reachOf(row status.MachineRow) string {
+	switch {
+	case row.State == status.StateMissing:
+		return "gone"
+	case row.Remote == "local":
+		return "local"
+	case row.Remote == "running":
+		return "running"
+	case row.Remote == "stopped":
+		return "stopped"
+	case row.Remote == "unknown":
+		for _, n := range row.Notes {
+			if strings.Contains(n, "could not be listed") {
+				return "no_answer"
+			}
+		}
+		return "unknown"
+	}
+	return row.Remote
+}
+
+// machineDetail builds one machine, opened: the list fact (is it still on
+// the provider) plus the probe fact (did it answer).
+func machineDetail(inv *status.Report, live *status.Report, name string) (MachineDetail, bool) {
+	d := MachineDetail{Probes: []ProbeItem{}, ObservedAt: time.Now()}
+	found := false
+	if inv != nil {
+		for _, row := range inv.Machines {
+			if row.Name != name {
+				continue
+			}
+			found = true
+			d.MachineItem = machineItem(row, 0)
+		}
+	}
+	if live != nil {
+		for _, row := range live.Machines {
+			if row.Name != name {
+				continue
+			}
+			found = true
+			if row.Observed != status.ObservedNotProbed {
+				d.Observed = row.Observed
+			}
+			if row.State == status.StateMissing {
+				d.State = string(status.StateMissing)
+				d.Gone = true
+			}
+			for _, p := range row.Probes {
+				d.Probes = append(d.Probes, ProbeItem{Component: p.Component, OK: p.OK})
+			}
+			if len(row.Notes) > 0 && len(d.Notes) == 0 {
+				d.Notes = row.Notes
+			}
+		}
+	}
+	if !found {
+		return d, false
+	}
+	if d.Gone {
+		// The provider says the machine is not there. That is a different
+		// fact from the provider not answering, and it wins.
+		d.Observed = status.ObservedNotProbed
+	}
+	return d, true
+}
+
+// sessionsPayload builds the Sessions screen. Every kind is listed, even the
+// ones this tree cannot open yet, so the operator is told why.
+func sessionsPayload(d *config.Doc, sessions []Session) SessionsPayload {
+	p := SessionsPayload{Sessions: sessions, Kinds: []KindInfo{}, ObservedAt: time.Now()}
+	for name := range d.Config.Machines {
+		p.Machines = append(p.Machines, name)
+	}
+	sort.Strings(p.Machines)
+	for _, kind := range []string{KindTerminal, KindAgent, KindBrowser, KindDevice} {
+		info := KindInfo{Kind: kind, Available: true}
+		switch kind {
+		case KindBrowser, KindDevice:
+			info.Available = false
+			info.Note = "Not available yet. There is no picture or input source for this kind of session on this machine. That work sits in pull requests which have not been merged."
+		}
+		p.Kinds = append(p.Kinds, info)
+	}
+	return p
+}
+
+// minutesLeft says how long a session has, in words a person can read.
+func minutesLeft(s Session) string {
+	if s.State != StateRunning && s.State != StateStarting {
+		return "no time"
+	}
+	if s.TimeLeft <= 0 {
+		return "no time"
+	}
+	m := s.TimeLeft / 60
+	if m < 1 {
+		return fmt.Sprintf("%d seconds", s.TimeLeft)
+	}
+	if m == 1 {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", m)
+}

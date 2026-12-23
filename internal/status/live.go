@@ -51,12 +51,22 @@ func Live(d *config.Doc, host string) (*Report, error) {
 			r.Problems = append(r.Problems, msg)
 			r.Machines[idx].Notes = append(r.Machines[idx].Notes, "live: "+err.Error())
 			r.Machines[idx].State = StateFailed
+			// The hosting provider did not answer, or it answered and the
+			// probe failed. They are different facts, so they get different
+			// words.
+			if strings.HasPrefix(err.Error(), "unreachable:") {
+				r.Machines[idx].Observed = ObservedUnreachable
+			} else {
+				r.Machines[idx].Observed = ObservedProbeFailed
+			}
 			r.Machines[idx].settle()
 			continue
 		}
 		r.Machines[idx].Probes = probes
+		r.Machines[idx].Observed = ObservedSeen
 		for _, p := range probes {
 			if !p.OK {
+				r.Machines[idx].Observed = ObservedProbeFailed
 				r.Problems = append(r.Problems, name+": probe "+p.Component+" failed")
 			}
 		}

@@ -140,7 +140,7 @@ func statusReport(d *config.Doc, host string, includeLiveLinks bool) (*Report, e
 // statusRow collects the config-side facts about one machine.
 func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	m := d.Config.Machines[name]
-	row := MachineRow{Name: name, Origin: originKey(d, m), Runtime: runtimeOf(d, m)}
+	row := MachineRow{Name: name, Origin: originKey(d, m), Runtime: runtimeOf(d, m), Observed: ObservedNotProbed}
 
 	ordered, err := plan.OrderComponents(d, m.Components)
 	if err != nil {
