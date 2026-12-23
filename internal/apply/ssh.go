@@ -11,7 +11,6 @@ package apply
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -71,14 +70,14 @@ func SSH(d *config.Doc, host string) (SSHBlock, error) {
 	if err := sshHostKeysVerified(safe); err != nil {
 		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
 	}
-	alias := sshConfigHost(safe)
-	if alias == "" {
-		return SSHBlock{}, fmt.Errorf("origin %s ssh-config printed no Host block", mc.name)
+	// The alias is the name to connect to, and it is not always the
+	// machine name: the altare origin prints "altare-<name>", so the
+	// block is the source of truth rather than the name that was asked
+	// for. An alias ssh would read as an option is refused.
+	if err := sshHostAliasVerified(safe); err != nil {
+		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
 	}
-	if !sshHostAlias.MatchString(alias) {
-		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s named a Host alias %q that stratum will not connect to", mc.originType, host, alias)
-	}
-	return SSHBlock{Block: safe, Host: alias}, nil
+	return SSHBlock{Block: safe, Host: sshConfigHost(safe)}, nil
 }
 
 // sshSafeDirectives are the ssh_config directives the kit is willing to
@@ -138,24 +137,4 @@ func sshSafeBlock(block string) (string, error) {
 		kept = append(kept, trimmed)
 	}
 	return strings.Join(kept, "\n"), nil
-}
-
-// sshHostAlias is what an origin may name a host in an ssh_config block.
-// ssh reads the alias as an option when it starts with a dash, and a
-// pattern is not a host, so the alias is a plain name and nothing else.
-var sshHostAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
-// sshConfigHost returns the Host alias inside an ssh_config block. The
-// alias is the name to connect to, and it is not always the machine
-// name: the altare origin prints "altare-<name>", so the block is the
-// source of truth rather than the name that was asked for.
-func sshConfigHost(block string) string {
-	for _, line := range strings.Split(block, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[0], "host") {
-			continue
-		}
-		return fields[1]
-	}
-	return ""
 }

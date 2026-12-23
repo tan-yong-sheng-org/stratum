@@ -14,7 +14,10 @@ package apply
 
 import (
 	"fmt"
+	"os"
+	"os/user"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -57,24 +60,40 @@ func sshParseLine(line string) (sshDirective, bool) {
 	}, true
 }
 
-// sshParseValues reads the values of an ssh_config directive. A value is
-// a run of non-space characters, or a run inside quotes - ssh strips the
-// quotes, and a double-quoted value may hold an escaped quote.
+// sshParseValues reads the values of an ssh_config directive.
+//
+// ssh splits the rest of a line into values at whitespace, strips the
+// quotes anywhere in a value - so "/dev/"null"" is the null device - and
+// lets a backslash escape the character after it. A value that starts
+// with '#' is a comment, and the rest of the line is not read.
 func sshParseValues(s string) []string {
 	var values []string
+	var value strings.Builder
+	started := false
 	for i := 0; i < len(s); {
-		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		switch c := s[i]; {
+		case c == ' ' || c == '\t':
+			if started {
+				values = append(values, value.String())
+				value.Reset()
+				started = false
+			}
 			i++
-		}
-		if i >= len(s) {
-			break
-		}
-		if s[i] == '"' || s[i] == '\'' {
-			quote := s[i]
+		case c == '#' && !started:
+			// A '#' that starts a value begins a comment.
+			return values
+		case c == '\\':
 			i++
-			var value strings.Builder
-			for i < len(s) && s[i] != quote {
-				if quote == '"' && s[i] == '\\' && i+1 < len(s) {
+			if i < len(s) {
+				started = true
+				value.WriteByte(s[i])
+				i++
+			}
+		case c == '"' || c == '\'':
+			started = true
+			i++
+			for i < len(s) && s[i] != c {
+				if c == '"' && s[i] == '\\' && i+1 < len(s) {
 					i++
 					value.WriteByte(s[i])
 					i++
@@ -86,14 +105,14 @@ func sshParseValues(s string) []string {
 			if i < len(s) {
 				i++ // the closing quote
 			}
-			values = append(values, value.String())
-			continue
-		}
-		start := i
-		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+		default:
+			started = true
+			value.WriteByte(c)
 			i++
 		}
-		values = append(values, s[start:i])
+	}
+	if started {
+		values = append(values, value.String())
 	}
 	return values
 }
@@ -112,35 +131,66 @@ func sshFirstDirective(block, keyword string) (sshDirective, bool) {
 	return sshDirective{}, false
 }
 
-// sshHostKeyChecking are the StrictHostKeyChecking values the kit
-// accepts: yes refuses an unknown host key, ask asks the operator, and
-// accept-new takes a host key the first time and refuses a changed one.
-// The other values - no and off - accept whatever host answers.
+// sshHostKeyChecking are the StrictHostKeyChecking values that keep the
+// host key checked. ssh reads "yes" and "true" as yes, "ask" as ask, and
+// "accept-new" as accept-new; every other value turns the check off, or
+// is a value ssh itself rejects.
 var sshHostKeyChecking = map[string]bool{
 	"yes": true, "ask": true, "accept-new": true,
 }
 
-// sshKnownHostsDirectives are the ssh_config directives that name the
-// files ssh reads host keys from.
+// sshKnownHostsDirectives are the directives that name a source of known
+// host keys.
 var sshKnownHostsDirectives = []string{"userknownhostsfile", "globalknownhostsfile"}
 
+// sshHostAlias is the shape of a Host alias stratum connects to. ssh
+// reads an alias that starts with a dash as an option rather than as a
+// host, so "Host -oStrictHostKeyChecking=no" would turn into an option
+// that turns the host key check off.
+var sshHostAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// sshHostAliasVerified refuses a block whose Host alias is not a plain
+// name.
+//
+// Both paths that hand a block to ssh apply this rule. The ssh path
+// connects to the alias itself, and the client link passes it on the ssh
+// command line, where a leading dash is read as an option.
+func sshHostAliasVerified(block string) error {
+	alias := sshConfigHost(block)
+	if alias == "" {
+		return fmt.Errorf("printed no Host block")
+	}
+	if !sshHostAlias.MatchString(alias) {
+		return fmt.Errorf("named a Host alias %q that stratum will not connect to", alias)
+	}
+	return nil
+}
+
+// sshConfigHost returns the Host alias inside an ssh_config block. The
+// alias is the first pattern of the first Host line, read the way ssh
+// reads it. It is not always the machine name: the altare origin prints
+// "altare-<name>", so the block is the source of truth rather than the
+// name that was asked for.
+func sshConfigHost(block string) string {
+	for _, line := range strings.Split(block, "\n") {
+		d, ok := sshParseLine(line)
+		if !ok || d.Keyword != "host" {
+			continue
+		}
+		if len(d.Values) == 0 {
+			return ""
+		}
+		return d.Values[0]
+	}
+	return ""
+}
+
 // sshHostKeysVerified refuses a block that leaves the host key
-// unverified.
+// unverified: a StrictHostKeyChecking that accepts whatever host
+// answers, or a known hosts file that is the null device.
 //
-// The block comes from the origin's control plane, and the kit hands it
-// to ssh as the only config ssh reads, so a directive in it decides
-// whether the operator's session is checked at all. StrictHostKeyChecking
-// no (and off) accepts whatever host answers, and a known hosts file of
-// /dev/null (or none) turns that source of keys off.
-//
-// The kit refuses such a block by name rather than dropping the
-// directive: a dropped StrictHostKeyChecking leaves ssh's own default in
-// place, and the default is not what the origin asked for.
-//
-// The block that is checked is the one ssh will read - the directives
-// the kit kept - and the values are read the way ssh reads them: a
-// quoted value is unquoted, and the first occurrence of a directive is
-// the one that counts.
+// ssh reads the first occurrence of a directive and ignores the later
+// ones, so the check reads the first one.
 func sshHostKeysVerified(block string) error {
 	if d, ok := sshFirstDirective(block, "stricthostkeychecking"); ok {
 		switch {
@@ -158,22 +208,107 @@ func sshHostKeysVerified(block string) error {
 			continue
 		}
 		for _, value := range d.Values {
-			switch {
-			case value == "":
-				return fmt.Errorf("points %q at an empty path, which turns that source of keys off", d.Keyword)
-			case strings.EqualFold(value, "none"):
-				return fmt.Errorf("points %q at %q, which turns that source of keys off", d.Keyword, value)
-			case sshIsNullDevice(value):
-				return fmt.Errorf("points %q at %q, which turns that source of keys off", d.Keyword, value)
+			if err := sshKnownHostsPathVerified(d.Keyword, value); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
 }
 
-// sshIsNullDevice reports whether a path names the null device. ssh
-// opens the path as it is written, so the spellings of /dev/null all
-// name the same file.
+// sshKnownHostsPathVerified refuses a known hosts path that turns that
+// source of keys off, and a path the kit cannot check.
+//
+// The path is the one ssh opens, so a path that resolves to the null
+// device leaves the host key unverified.
+func sshKnownHostsPathVerified(keyword, value string) error {
+	switch {
+	case value == "":
+		return fmt.Errorf("points %q at an empty path, which turns that source of keys off", keyword)
+	case strings.EqualFold(value, "none"):
+		return fmt.Errorf("points %q at %q, which turns that source of keys off", keyword, value)
+	}
+	resolved, err := sshResolveKnownHostsPath(value)
+	if err != nil {
+		return fmt.Errorf("points %q at %q, which the kit cannot check: %w", keyword, value, err)
+	}
+	if sshIsNullDevice(resolved) {
+		return fmt.Errorf("points %q at %q, which turns that source of keys off", keyword, value)
+	}
+	return nil
+}
+
+// sshResolveKnownHostsPath returns the path ssh opens for a known hosts
+// file, or an error when the kit cannot tell what the path is.
+//
+// ssh expands "~" and the "%d" token to the local home directory. The
+// other tokens name the remote host or the local user, which the kit
+// does not know here, so a path that uses one is refused rather than
+// trusted. A path that walks up with ".." is refused for the same
+// reason: it reaches the null device from any directory.
+func sshResolveKnownHostsPath(value string) (string, error) {
+	for _, part := range strings.Split(value, "/") {
+		if part == ".." {
+			return "", fmt.Errorf("the path walks up out of the directory it names")
+		}
+	}
+	home := sshLocalHome()
+	if home == "" {
+		return "", fmt.Errorf("the local home directory is not known")
+	}
+	if strings.HasPrefix(value, "~") {
+		if value != "~" && !strings.HasPrefix(value, "~/") {
+			return "", fmt.Errorf("the path names a home directory the kit does not know")
+		}
+		value = home + value[1:]
+	}
+	return sshExpandKnownHostsTokens(value, home)
+}
+
+// sshExpandKnownHostsTokens expands the tokens ssh expands in a known
+// hosts path. Only "%d" (the local home directory) and "%%" (a literal
+// '%') name something the kit knows; the rest name the remote side.
+func sshExpandKnownHostsTokens(value, home string) (string, error) {
+	if !strings.Contains(value, "%") {
+		return value, nil
+	}
+	var expanded strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] != '%' {
+			expanded.WriteByte(value[i])
+			continue
+		}
+		if i+1 >= len(value) {
+			return "", fmt.Errorf("the path ends with an unfinished token")
+		}
+		switch value[i+1] {
+		case 'd':
+			expanded.WriteString(home)
+		case '%':
+			expanded.WriteByte('%')
+		default:
+			return "", fmt.Errorf("the path uses the token %%%c, which the kit cannot resolve", value[i+1])
+		}
+		i++
+	}
+	return expanded.String(), nil
+}
+
+// sshLocalHome is the directory ssh expands "~" and "%d" to. ssh reads it
+// from the password database, so the kit does too, and falls back to
+// $HOME when the password database has no entry.
+func sshLocalHome() string {
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		return u.HomeDir
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		return h
+	}
+	return ""
+}
+
+// sshIsNullDevice reports whether a path is the null device, which turns
+// a source of known host keys off.
 func sshIsNullDevice(value string) bool {
 	return path.Clean(value) == "/dev/null"
 }

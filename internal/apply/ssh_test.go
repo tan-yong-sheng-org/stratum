@@ -232,6 +232,18 @@ func TestSSHRefusesAnAliasThatIsNotAHost(t *testing.T) {
 	}
 }
 
+// TestSSHReadsTheHostAliasTheWaySSHDoes: ssh takes the alias written
+// "Host = name" as well as "Host name", so the kit reads the same alias
+// and does not refuse a block ssh accepts.
+func TestSSHReadsTheHostAliasTheWaySSHDoes(t *testing.T) {
+	for _, line := range []string{"Host fake-box", "Host = fake-box", "Host=fake-box", "host fake-box"} {
+		alias := sshConfigHost(line + "\n  HostName 10.0.0.1\n")
+		if alias != "fake-box" {
+			t.Errorf("the alias of %q = %q, want %q", line, alias, "fake-box")
+		}
+	}
+}
+
 // TestSSHDropsADirectiveItDoesNotKnow: a directive that runs no command
 // and is not a plain terminal need is dropped, not refused.
 func TestSSHDropsADirectiveItDoesNotKnow(t *testing.T) {
@@ -268,9 +280,10 @@ func TestSSHRefusesABlockThatLeavesTheHostKeyUnverified(t *testing.T) {
 
 // TestSSHHostKeyValues: the kit refuses the values that leave the host
 // key unverified and keeps the ones a shipped origin sends. The values
-// are read the way ssh reads them: a quoted value is unquoted, the '='
-// may sit anywhere between the keyword and the value, and a path is
-// compared after it is cleaned.
+// are read the way ssh reads them: a quoted value is unquoted wherever
+// the quotes sit, a '#' that starts a value is a comment, the '=' may
+// sit anywhere between the keyword and the value, and a path is compared
+// after it is resolved the way ssh resolves it.
 func TestSSHHostKeyValues(t *testing.T) {
 	refused := []string{
 		"  StrictHostKeyChecking no",
@@ -296,6 +309,20 @@ func TestSSHHostKeyValues(t *testing.T) {
 		"  UserKnownHostsFile \"\"",
 		"  GlobalKnownHostsFile /dev/null",
 		"  GlobalKnownHostsFile none",
+		// ssh strips the quotes wherever they sit, so these are the
+		// null device and the "none" keyword once ssh reads them.
+		"  UserKnownHostsFile /dev/\"null\"",
+		"  UserKnownHostsFile n\"one\"",
+		// ssh expands "~" and "%d" to the local home directory and
+		// resolves ".." against the directory the path names, so these
+		// are the null device once ssh opens them.
+		"  UserKnownHostsFile ~/.ssh/../../../../dev/null",
+		"  UserKnownHostsFile %d/../../../../dev/null",
+		"  GlobalKnownHostsFile ~/.ssh/../../../../dev/null",
+		// A token that names the remote side is one the kit cannot
+		// resolve, so it cannot prove where the path points.
+		"  UserKnownHostsFile %h/.ssh/known_hosts",
+		"  UserKnownHostsFile %r",
 	}
 	for _, line := range refused {
 		block := "Host fake-box\n  HostName 10.0.0.1\n" + line + "\n"
@@ -316,6 +343,14 @@ func TestSSHHostKeyValues(t *testing.T) {
 		"  GlobalKnownHostsFile /etc/ssh/ssh_known_hosts",
 		"  IdentityFile /home/op/.ssh/id_ed25519",
 		"  # StrictHostKeyChecking no",
+		// ssh reads the quotes wherever they sit, and reads a '#' that
+		// starts a value as a comment.
+		"  StrictHostKeyChecking a\"ccept-new\"",
+		"  StrictHostKeyChecking yes # the host key is checked",
+		// ssh expands "~" and "%d" to the local home directory, and the
+		// path it opens is not the null device.
+		"  UserKnownHostsFile ~/.ssh/known_hosts",
+		"  UserKnownHostsFile %d/.ssh/known_hosts",
 	}
 	for _, line := range kept {
 		block := "Host fake-box\n  HostName 10.0.0.1\n" + line + "\n"

@@ -281,6 +281,35 @@ func TestClientSSHConfigRefusesAQuotedNullKnownHostsFile(t *testing.T) {
 	}
 }
 
+// TestClientSSHConfigRefusesAHostAliasThatIsNotAPlainName: the client
+// passes the Host alias on the ssh command line, where ssh reads an
+// alias that starts with a dash as an option. The ssh path refuses such
+// an alias; the link path refuses it the same way.
+func TestClientSSHConfigRefusesAHostAliasThatIsNotAPlainName(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\n" +
+		"printf 'Host -oStrictHostKeyChecking=no\\n'\n" +
+		"printf '  HostName 10.0.0.1\\n'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{}, originType: "instabox",
+	}
+
+	_, err := clientSSHConfig(mc)
+	if err == nil {
+		t.Fatal("a Host alias that ssh would read as an option must be refused")
+	}
+	if !strings.Contains(err.Error(), "Host alias") {
+		t.Errorf("clientSSHConfig error = %q, want it to mention the alias", err.Error())
+	}
+}
+
 // The override table for a name that is both a component and a client
 // feeds both sides, so the client has to ACCEPT the component's keys.
 // But the client never reads them, so they must stay out of the merged

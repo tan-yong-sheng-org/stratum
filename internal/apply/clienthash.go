@@ -99,6 +99,12 @@ func clientSSHConfig(mc *ctx) (string, error) {
 	if !strings.Contains(block, "HostName") {
 		return "", nil
 	}
+	// The client passes the Host alias on the ssh command line, where ssh
+	// reads an alias that starts with a dash as an option. The ssh path
+	// refuses such an alias; the link path refuses it the same way.
+	if err := sshHostAliasVerified(block); err != nil {
+		return "", fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, mc.name, err)
+	}
 	return block, nil
 }
 
