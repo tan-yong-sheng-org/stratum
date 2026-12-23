@@ -39,6 +39,9 @@ responsibility so each part can grow on its own:
   and the kit now lets the operator lower it.
 - [`implemented/build-version.md`](implemented/build-version.md) - how a
   build reports which version of stratum it is.
+- [`implemented/sessions.md`](implemented/sessions.md) - the session record
+  and its event stream: what another process reads to watch a machine's
+  sessions and send input to them.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 

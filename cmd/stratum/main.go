@@ -95,6 +95,8 @@ func run(args []string) error {
 		return runStop(args[1:])
 	case "exec":
 		return runExec(args[1:])
+	case "session":
+		return runSession(args[1:])
 	case "ssh":
 		return runSSH(args[1:])
 	case "mcp":
@@ -179,6 +181,18 @@ Usage:
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
+  stratum session open --host NAME --kind KIND --name LABEL [--command ARG]
+                                 record a session and print its id; the config
+                                 directory is the one $STRATUM_CONFIG_DIR names
+  stratum session list [--json]
+                                 list the session records, newest first
+  stratum session show <id> [--json]
+                                 show one session and its event stream
+  stratum session input <id> <arg>...
+                                 run the session's command with the words
+                                 appended, on the session's machine
+  stratum session close <id>
+                                 close a session
   stratum version
 
 The config directory is the [dir] argument, then $STRATUM_CONFIG_DIR, then
