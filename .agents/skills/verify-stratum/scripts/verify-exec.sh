@@ -88,6 +88,12 @@ expect_stdout "$F" quoting "^a b$"
 expect_stdout "$F" quoting "^; echo injected$"
 expect_no_stdout "$F" quoting "^injected$"
 
+# The command's input reaches the remote command. The local origin declares
+# the exec-stdin capability, so a line piped into the CLI comes back out of
+# the remote cat.
+expect_exit "$F" stdin 0 -- bash -c "printf 'a line of input\n' | '$STRATUM_BIN' exec '$FIXTURE' --host testbox -- cat"
+expect_stdout "$F" stdin "^a line of input$"
+
 # Local errors: bad flags, unknown machine. Each exits 1 with a stratum line.
 expect_exit "$F" unknown-host 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host nope -- echo hi
 expect_stderr "$F" unknown-host 'no machine named "nope"'

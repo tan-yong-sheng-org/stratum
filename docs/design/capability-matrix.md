@@ -61,7 +61,7 @@ The four domains are the ones the product keeps apart:
 | The remote exit code becomes the local exit code | implemented | `cmd/stratum/exec.go` |
 | A timeout is its own outcome, not a failure | implemented | `internal/apply/exec.go` (`ExecResult.TimedOut`) |
 | Bounded output per stream | implemented | `execOutputCap` in `internal/apply/exec.go` |
-| A command that reads input | unsupported | `internal/apply/exec.go`: no stdin is forwarded; input must come from the command line, a file or a here-doc |
+| A command that reads input | partial | `internal/apply/exec.go`: the input is forwarded when the origin declares the `exec-stdin` capability (`config/origins/local`, `config/origins/ssh`); an origin without it is refused by name. The MCP path passes no input, and the API-backed origins cannot carry any |
 | An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); stratum owns no pty and no session - the terminal is the operator's ssh process; a block that carries a command is refused, so the `altare` and `sandscale` origins are not reachable through it; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused too |
 | A session that outlives the command that started it | unsupported | no session record, no attach, no detach |
 | A session an agent can open and keep | unsupported | the MCP server offers `exec_command` only (`internal/mcp/tools.go`) |
