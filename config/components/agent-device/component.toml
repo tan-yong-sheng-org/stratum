@@ -1,0 +1,60 @@
+# component.toml - manifest for the agent-device component.
+#
+# kind = "install". Bare-metal install: install.sh puts the npm package
+# on PATH. agent-device drives a real Android phone or tablet over adb;
+# the device stays where it is, this component only installs the driver
+# that talks to it.
+#
+# The host needs adb (Android platform-tools) already on PATH. This
+# component does not install it: it belongs to the platform, not to the
+# agent.
+#
+# iOS is out of scope. Reaching an iOS device needs xcrun from the Xcode
+# command line tools, and stratum runs on Linux only, so xcrun is never
+# on PATH here. The kit ships what runs on the supported host.
+#
+# Live test (ADR-015): install.sh 0.22.8 ran on a Linux host (Linux
+# 7.0.0-44, node v24.18.1, npm 11.16.0) and installed the pinned npm
+# package; "agent-device --version" then reported 0.22.8 and adb was on
+# PATH. No device was attached, so the test covers the install and the
+# CLI, not a round trip with a real device.
+
+name = "agent-device"
+description = "Drive a real Android phone or tablet from an agent over adb."
+
+# version = this manifest's own version (the plugin, not the upstream).
+# min_kit_version = the oldest kit that can run it. The kit refuses a
+# plugin whose min_kit_version is newer than the kit itself.
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+
+runtime = "bare"
+
+# Nothing here is per-machine today; the list stays so the escape hatch
+# exists without a manifest change later.
+per_machine = []
+
+# The CLI starts its own helpers (the metro runner, the device tunnel)
+# when a command needs them and stops them when it is done, so the kit
+# does not own a long-lived service here.
+daemon = false
+
+# The CLI prints its bundled version and nothing else; that is enough to
+# tell whether the package is on PATH.
+probe = "agent-device --version"
+
+# Ordering hint: install after the coding agent it serves.
+after = ["pi"]
+after_optional = ["codex"]
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+# Version of the UPSTREAM artifact to install, passed to install.sh as $1.
+install_version = "0.22.8"
+
+# What this component offers a machine (ADR-013): the ability to drive a
+# real device. Another component asks for "device" by name instead of
+# naming adb.
+capabilities = ["device"]
