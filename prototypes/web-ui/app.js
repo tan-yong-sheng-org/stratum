@@ -77,11 +77,6 @@ function originOf(name) {
   return found;
 }
 
-function originCapabilities(name) {
-  var o = originOf(name);
-  return o ? o.capabilities : [];
-}
-
 /* The hosting provider behind an origin. The origin is one account or team
  * on a provider; the provider is the company that serves the machines. */
 function providerOf(originName) {
@@ -241,27 +236,6 @@ function plainWhy(r) {
     default:
       return why(r);
   }
-}
-
-/* The MachineRow shape from internal/status/report.go, for the inspector. */
-function machineRow(r) {
-  return {
-    name: r.name,
-    power: r.power,
-    origin: r.origin,
-    runtime: r.runtime,
-    components: r.components.length,
-    state: r.state,
-    remote: r.origin + "/" + r.name,
-    missing_secrets: r.missing_secrets,
-    drift: r.drift,
-    unapplied: r.unapplied,
-    probes: r.probes,
-    client_links: r.client_links,
-    notes: r.notes,
-    clients: r.clients,
-    origin_capabilities: originCapabilities(r.origin)
-  };
 }
 
 function log(action, msg) {
@@ -457,19 +431,6 @@ function homeIssues() {
 
   out.sort(function (a, b) { return SEV[a.state] - SEV[b.state]; });
   return out;
-}
-
-/* The same checks as the report carries, but each one takes the state the
- * machines are in now, so the envelope cannot show a check as ok while the home
- * screen lists it as failing. */
-function homeChecks() {
-  var issues = homeIssues();
-  return M.checks.map(function (c) {
-    var hit = null;
-    issues.forEach(function (i) { if (i.subject === c.subject) hit = i; });
-    if (!hit) return { subject: c.subject, state: "ok", summary: c.summary };
-    return { subject: c.subject, state: hit.state, summary: hit.summary };
-  });
 }
 
 function homeBody() {
@@ -1679,93 +1640,6 @@ function renderDrawer() {
     detailInner(r);
 }
 
-function focusJson() {
-  if (S.screen === "live") {
-    return {
-      verb: "sessions",
-      source: "the machine-scoped MCP server, over the local listener and token",
-      sessions: (M.sessions || []).map(function (s) {
-        return {
-          id: s.id, kind: s.kind, machine: s.machine, origin: s.origin,
-          started_by: s.started_by, state: s.state, head: s.head
-        };
-      })
-    };
-  }
-  if (S.screen === "apps") {
-    return {
-      verb: "config show",
-      origins: M.origins,
-      apps: M.componentAxis,
-      clients: M.clientAxis,
-      sets: M.stacks,
-      machines: M.machines.map(function (m) { return m.name; })
-    };
-  }
-  if (S.screen === "machines") {
-    var counts = { on: 0, off: 0, gone: 0, unknown: 0 };
-    M.machines.forEach(function (m) { counts[m.power] = (counts[m.power] || 0) + 1; });
-    return {
-      verb: "machines",
-      power: "reported by the origin, separate from probe state",
-      counts: counts,
-      machines: M.machines.map(function (m) {
-        var src = S.live ? m.live : m.cached;
-        return {
-          name: m.name, power: m.power, origin: m.origin, runtime: m.runtime,
-          probe_state: src.state, last_seen: m.last_seen
-        };
-      })
-    };
-  }
-  if (S.sel) return { verb: "status", machine: machineRow(rowByName(S.sel)) };
-  return {
-    verb: "status",
-    /* the same two sentences the home screen shows, so the envelope and
-     * the screen cannot tell the user different stories */
-    summary: homeSummary(),
-    next: homeNext().text,
-    machines: rows().map(machineRow),
-    orphans: M.orphans,
-    checks: homeChecks()
-  };
-}
-
-function logHtml() {
-  if (!S.log.length) return '<div class="logline">no actions yet</div>';
-  return S.log.slice(-8).reverse().map(function (l) {
-    return '<div class="logline"><time>' + esc(l.t) + "</time> <b>" + esc(l.a) + "</b> " + esc(l.m) + "</div>";
-  }).join("");
-}
-
-function renderInspector() {
-  if (S.screen === "live") { document.getElementById("inspectorPanel").innerHTML = ""; return; }
-  var j = focusJson();
-  var what = j.verb + (S.screen === "home" && S.sel ? " / " + S.sel : "");
-  document.getElementById("inspectorPanel").innerHTML =
-    "<header>envelope<span class=\"hint\">" + esc(what) + (S.live ? "" : " (cached)") + "</span></header>" +
-    '<div class="body"><pre>' + esc(JSON.stringify(j, null, 2)) + "</pre>" +
-    '<div class="log">' + logHtml() + "</div></div>";
-}
-
-function renderContract() {
-  if (S.screen === "live") { document.getElementById("contractPanel").innerHTML = ""; return; }
-  var c = M.contract;
-  var h = ['<header>backend contract<span class="hint">what the binary must give the surface</span></header><div class="body">'];
-  h.push('<table class="ctable-mini"><thead><tr><th>need</th><th>today</th><th>note</th></tr></thead><tbody>');
-  function group(label, cls, list) {
-    h.push('<tr><td colspan="3" style="color:var(--' + cls + ')">' + label + "</td></tr>");
-    list.forEach(function (row) {
-      h.push("<tr><td>" + esc(row[0]) + '</td><td class="' + (row[1] === "yes" ? "yes" : "no") + '">' + esc(row[1]) + "</td><td>" + esc(row[2]) + "</td></tr>");
-    });
-  }
-  group("ready", "ok", c.ready);
-  group("needed", "drift", c.needed);
-  group("later", "faint", c.later);
-  h.push("</tbody></table></div>");
-  document.getElementById("contractPanel").innerHTML = h.join("");
-}
-
 function updateUrl() {
   var q = new URLSearchParams(location.search);
   if (S.screen === "home") q.delete("screen");
@@ -1777,9 +1651,6 @@ function updateUrl() {
 
 function render() {
   document.body.dataset.screen = S.screen;
-  /* the dock is home chrome. on the live screen it is not rendered at all,
-   * not even as an empty band. */
-  document.getElementById("dock").hidden = S.screen === "live";
   /* the live region lives in the shell, so the line it holds has to go when
    * the live screen does. an empty region still counts as present, so the
    * next line that lands in it is a change, and a screen reader speaks it. */
@@ -1793,8 +1664,6 @@ function render() {
   renderTopRight();
   renderMain();
   renderDrawer();
-  renderInspector();
-  renderContract();
   updateUrl();
 }
 

@@ -589,7 +589,7 @@ var MOCK = {
       kind: "agent",
       /* the first message fails to send. it shows the failure state. */
       flaky: true,
-      title: "pi working on the status envelope",
+      title: "pi updating the machine list",
       machine: "build-runner",
       origin: "work",
       source: "component pi, driven through the machine-scoped MCP server",
