@@ -11,23 +11,26 @@ steps to run after the transfer.
   inert until a queue exists; it is there so the queue has a check to wait
   on the day it is enabled.
 - Two repository level rulesets require the `test` check to pass before
-  anything merges into `develop` or `main`. Rulesets are server side
-  settings and are not committed to this repo; the payloads are recorded
-  below so they can be recreated after a transfer.
+  anything merges into `develop` or `main`, and require every change to
+  arrive as a pull request. Rulesets are server side settings and are not
+  committed to this repo; the payloads are recorded below so they can be
+  recreated after a transfer.
 
-The rulesets close a real gap. Pull requests 149, 151 and 162 merged on
-2026-12-23 with no CI run at all: `ci.yml` had only just landed on
-`develop` that day, and nothing required it.
+The rulesets close a real gap. The Go checks only started running on
+`main` on 2026-12-22 and on `develop` on 2026-12-23. Of the 19 pull
+requests opened in the week before that, 13 merged with no `test` run at
+all.
 
 The check name is the job id `test` in `.github/workflows/ci.yml`. Renaming
 that job renames the check, and the rulesets have to be updated with the
 new name in the same change.
 
 The required check is deliberately not strict. A strict check also demands
-that the branch is up to date before merging, and the base branch takes
-about 2.8 commits during the life of a pull request here, so strict mode
-means a rebase on nearly every merge. The merge queue gives the same
-guarantee without the rebase, so strict mode belongs with the queue.
+that the branch is up to date before merging. Over the same 19 pull
+requests, 7 merged with a base branch that had moved under them, so
+strict mode would have asked for a rebase and a second CI run on about
+one merge in three. The merge queue gives the same guarantee without the
+rebase, so strict mode belongs with the queue.
 
 ### Payloads
 
@@ -54,6 +57,16 @@ For `develop`:
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false
       }
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      }
     }
   ]
 }
@@ -68,18 +81,22 @@ Apply one with:
 gh api --method POST repos/tan-yong-sheng/stratum/rulesets --input ruleset.json
 ```
 
-`integration_id` 15368 is the GitHub Actions app, so only a run of this
-repo's own workflow can satisfy the check.
+`integration_id` 15368 is the GitHub Actions app, so the check has to come
+from a workflow run rather than from a status posted by a script. It does
+not pin the check to this file: a pull request that edits `ci.yml` changes
+what `test` runs. Until the workflow file is protected, that is a hole in
+the gate.
 
 What the rulesets do not do, on purpose:
 
 - No linear history. The history holds merge commits, and the rule would
   reject them.
-- No "require a pull request before merging". The process already asks for
-  pull requests (see `worktrees.md`), and the rule also blocks direct
-  pushes.
+- No required approvals. This is a solo repository, so the count stays at
+  zero and the gate never waits for a reviewer that does not exist. The
+  pull request rule is still there, so nothing lands without a CI run.
 - No bypass actors. The owner can edit or delete a ruleset when a check
   fails to report; a standing bypass is one line more when it is wanted.
+- No strict checks. See above; the queue replaces them.
 
 ## The move to tan-yong-sheng-org
 
@@ -92,6 +109,10 @@ What the transfer does:
 - The repository moves to `tan-yong-sheng-org/stratum`. Old links keep
   working, GitHub redirects them.
 - The organization's default repository permissions apply from then on.
+  Set that to none or read before the transfer, or the transfer hands
+  write access to every member of the organization. Afterwards, check the
+  member list, the collaborators, the secrets, the webhooks and the
+  installed apps, because the transfer carries them across.
 - Accepting the transfer needs `admin` on the organization.
   `tan-yong-sheng` is an admin of `tan-yong-sheng-org`.
 
@@ -107,9 +128,15 @@ What it costs in this repo:
 
 The module path can stay as it is. GitHub redirects the old repository
 location, so `go get github.com/tan-yong-sheng/stratum` keeps working and
-the 195 import paths keep compiling. Renaming the module to match the
-organization is a separate mechanical change if it is wanted: one `sed`
-over the `.go` files, the three docs above, and `go mod tidy`.
+the 195 import paths keep compiling. The redirect holds only while the
+personal namespace is not reused, so the long term answer is the module
+path that matches the owner.
+
+Renaming it is a separate mechanical change if it is wanted:
+`go mod edit -module github.com/tan-yong-sheng-org/stratum`, then the
+import paths in the `.go` files and the three docs above, then `gofmt -l .`,
+`go build ./...` and `go test ./...`. A blanket `sed` over the tree also
+rewrites text that is not an import path, so read the diff.
 
 ## After the transfer
 
@@ -143,6 +170,9 @@ over the `.go` files, the three docs above, and `go mod tidy`.
    about what this repo's CI costs. The queue stays scoped to `develop` on
    purpose: `main` is the release view, its pull requests merge with merge
    commits today, and the queue would change that.
+
+   Updating a ruleset replaces its whole rule list, so send the required
+   check and the pull request rule along with the queue rule.
 3. Put a pull request in the queue and watch it: the `merge_group` run in
    `.github/workflows/ci.yml` is the check the queue waits on, so a missing
    `merge_group` run means the trigger is missing.
@@ -151,15 +181,23 @@ over the `.go` files, the three docs above, and `go mod tidy`.
 
 ## What to measure after
 
-Baseline over the 18 pull requests merged between 2026-12-16 and
-2026-12-24:
+Baseline over the 19 pull requests opened on or after 2026-12-16 and
+merged by 2026-12-24, taken from the GitHub API:
 
-- CI on a pull request: 140 to 180 seconds.
-- Open to merge: median 0.85 hours, mean 6.64 hours, max 41.77 hours.
-- Base branch commits landing during the life of a pull request: mean 2.83,
-  median 2, and no pull request was unaffected.
-- CI green to merge: median 48 minutes.
+- CI on a pull request: 22 to 150 seconds for the `test` job, median 38
+  seconds. `setup-go` restores the build cache, so the job is short.
+- Open to merge: median 0.87 hours and max 55.6 hours. Twelve pull
+  requests sat under 1.1 hours, two sat near 3 hours and five sat above
+  18 hours.
+- Base branch commits landing during the life of a pull request: mean 2.2,
+  median 1, max 8. Four of the 19 saw none.
+- Pull requests merged with a base branch that had moved under them: 7 of
+  19. Five of the 13 that targeted `develop`, two of the 6 that targeted
+  `main`.
+- CI green to merge: median 2.1 hours and max 48 hours over the 6 pull
+  requests whose head carried a `test` run. The gap is the wait for a
+  merge, not the wait for CI.
 
 The queue should shorten the green to merge gap and remove the rebase
-step, not the CI time. Measure the same four numbers over the next 18
-merged pull requests and compare.
+step, not the CI time. Measure the same numbers over the next 19 merged
+pull requests and compare.
