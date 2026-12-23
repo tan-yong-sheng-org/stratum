@@ -60,13 +60,15 @@ func SSH(d *config.Doc, host string) (SSHBlock, error) {
 	// ProxyCommand through the shell. The text in it comes from the
 	// origin's control plane, so the kit keeps only the directives a
 	// plain terminal needs and refuses a block that carries a command.
-	// A block that leaves the host key unverified is refused too: the
-	// session the operator opens would belong to whoever answers.
-	if err := sshHostKeysVerified(stdout); err != nil {
-		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
-	}
 	safe, err := sshSafeBlock(block)
 	if err != nil {
+		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
+	}
+	// A block that leaves the host key unverified is refused too: the
+	// session the operator opens would belong to whoever answers. The
+	// check runs on the block ssh will read, so it is the directives the
+	// kit kept that are read.
+	if err := sshHostKeysVerified(safe); err != nil {
 		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
 	}
 	alias := sshConfigHost(safe)
@@ -113,6 +115,9 @@ var sshCommandDirectives = map[string]bool{
 // willing to hand to ssh, and refuses a block that carries one it will
 // not. A directive the kit does not know is dropped, the way the client
 // link path drops it.
+//
+// The keyword is read the way ssh reads it, so "ProxyCommand=..." is
+// refused as the command it is.
 func sshSafeBlock(block string) (string, error) {
 	var kept []string
 	for _, line := range strings.Split(block, "\n") {
@@ -120,90 +125,19 @@ func sshSafeBlock(block string) (string, error) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		key := strings.ToLower(strings.Fields(trimmed)[0])
-		if sshCommandDirectives[key] {
-			return "", fmt.Errorf("carries %q, which stratum does not pass to the ssh client", key)
+		d, ok := sshParseLine(trimmed)
+		if !ok {
+			continue
 		}
-		if !sshSafeDirectives[key] {
+		if sshCommandDirectives[d.Keyword] {
+			return "", fmt.Errorf("carries %q, which stratum does not pass to the ssh client", d.Keyword)
+		}
+		if !sshSafeDirectives[d.Keyword] {
 			continue
 		}
 		kept = append(kept, trimmed)
 	}
 	return strings.Join(kept, "\n"), nil
-}
-
-// sshHostKeyDirectives are the ssh_config directives that decide whether
-// ssh checks the host key of the machine it connects to.
-var sshHostKeyDirectives = map[string]bool{
-	"stricthostkeychecking": true,
-	"userknownhostsfile":    true,
-	"globalknownhostsfile":  true,
-}
-
-// sshHostKeyChecking are the StrictHostKeyChecking values the kit
-// accepts: yes refuses an unknown host key, ask asks the operator, and
-// accept-new takes a host key the first time and refuses a changed one.
-// The other values - no and off - accept whatever host answers.
-var sshHostKeyChecking = map[string]bool{
-	"yes": true, "ask": true, "accept-new": true,
-}
-
-// sshHostKeysVerified refuses a block that leaves the host key
-// unverified.
-//
-// The block comes from the origin's control plane, and the kit hands it
-// to ssh as the only config ssh reads, so a directive in it decides
-// whether the operator's session is checked at all. StrictHostKeyChecking
-// no (and off) accepts whatever host answers, and a known hosts file of
-// /dev/null (or none) leaves ssh with no key to compare against.
-//
-// The kit refuses such a block by name rather than dropping the
-// directive: a dropped StrictHostKeyChecking leaves ssh's own default in
-// place, and the default is not what the origin asked for.
-//
-// The check runs on the block as the origin printed it, not on the
-// directives the kit kept, so a value the extractor would drop is still
-// refused.
-func sshHostKeysVerified(block string) error {
-	for _, line := range strings.Split(block, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		key, values := sshDirective(trimmed)
-		if !sshHostKeyDirectives[key] {
-			continue
-		}
-		if len(values) == 0 {
-			return fmt.Errorf("sets %q with no value", key)
-		}
-		if key == "stricthostkeychecking" {
-			if !sshHostKeyChecking[strings.ToLower(values[0])] {
-				return fmt.Errorf("sets %q to %q, which leaves the host key unverified", key, values[0])
-			}
-			continue
-		}
-		for _, v := range values {
-			if strings.EqualFold(v, "none") || v == "/dev/null" {
-				return fmt.Errorf("points %q at %q, which leaves the host key unverified", key, v)
-			}
-		}
-	}
-	return nil
-}
-
-// sshDirective splits one ssh_config line into its keyword and its
-// values. ssh_config takes both "Keyword value" and "Keyword=value", and
-// a vendor's CLI writes either.
-func sshDirective(line string) (string, []string) {
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return "", nil
-	}
-	if k, v, ok := strings.Cut(fields[0], "="); ok {
-		return strings.ToLower(k), []string{v}
-	}
-	return strings.ToLower(fields[0]), fields[1:]
 }
 
 // sshHostAlias is what an origin may name a host in an ssh_config block.

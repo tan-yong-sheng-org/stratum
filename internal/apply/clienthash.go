@@ -90,9 +90,10 @@ func clientSSHConfig(mc *ctx) (string, error) {
 	// The block is written into a file the client hands to ssh, so a
 	// directive in it decides whether the host key is checked at all. A
 	// block that leaves it unverified is refused by name, the same way
-	// the ssh path refuses one.
-	if err := sshHostKeysVerified(out); err != nil {
-		return "", fmt.Errorf("origin ssh-config for %s %w", mc.name, err)
+	// the ssh path refuses one. The check runs on the block the client
+	// will read, which is the block the kit kept.
+	if err := sshHostKeysVerified(block); err != nil {
+		return "", fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, mc.name, err)
 	}
 	// The block must name a Host and a HostName to be usable.
 	if !strings.Contains(block, "HostName") {
@@ -133,19 +134,16 @@ func sshConfigBlock(out string) string {
 			}
 			continue
 		}
-		// The key is the first whitespace-separated word. ssh_config
-		// allows tabs and runs of spaces between a keyword and its
-		// value, so cutting on a single space dropped valid
-		// tab-separated directives.
-		fields := strings.Fields(trimmed)
-		if len(fields) == 0 {
+		// The keyword is read the way ssh reads it, so a directive
+		// written "Keyword=value" is the directive it looks like.
+		d, ok := sshParseLine(trimmed)
+		if !ok {
 			continue
 		}
-		key := fields[0]
-		if !sshConfigDirectives[strings.ToLower(key)] {
+		if !sshConfigDirectives[d.Keyword] {
 			continue
 		}
-		if strings.EqualFold(key, "host") {
+		if d.Keyword == "host" {
 			// A second Host starts a new block; the kit only needs the
 			// first one, so anything after it is dropped.
 			if inHost {

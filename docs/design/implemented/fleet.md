@@ -522,17 +522,27 @@ refused, not trimmed: `ProxyCommand`, `ProxyJump`, `RemoteCommand`,
 machine and the directive.
 
 A block that turns the host key check off is refused the same way, and by
-name: `StrictHostKeyChecking` set to `no` (or `off`), or a known hosts
-file of `/dev/null` (or `none`), leaves ssh with nothing to compare the
-host key against, so the session belongs to whoever answers. The values
-that keep the check - `yes`, `ask`, `accept-new` - and a real known
-hosts path are kept, and no shipped origin sends anything else. Of those,
-`accept-new` is the trust-on-first-use one: it takes the host key the
-first time it meets a host and refuses a changed one after that, so the
-first connection to a host is the one nothing is checked against yet. The
-check runs on the block as the origin printed it, so a value written as
-`Keyword=value` is caught too. The client link path hands the same block
-to ssh, so it refuses the same block.
+name: `StrictHostKeyChecking` set to `no` (or `off`) accepts whatever host
+answers, and a known hosts file of `/dev/null` (or `none`) turns that
+source of keys off. The values that keep the check - `yes`, `ask`,
+`accept-new` - and a real known hosts path are kept, and no shipped origin
+sends anything else. Of those, `accept-new` is the trust-on-first-use one:
+it takes the host key the first time it meets a host and refuses a changed
+one after that, so the first connection to a host is the one nothing is
+checked against yet.
+
+The check runs on the block ssh will read - the directives the kit kept -
+and it reads the values the way ssh reads them: a quoted value is
+unquoted, the `=` may sit anywhere between the keyword and the value, the
+first occurrence of a directive is the one that counts because ssh ignores
+the later ones, and every value on that line is one ssh reads. A known
+hosts path is compared after it is cleaned, so every spelling of the null
+device is caught. The rule is blanket: a known hosts directive that names
+the null device or `none` is refused even though the other of the two
+files ssh reads would still be there, because the block is the only config
+ssh reads and the kit cannot know which source the operator's ssh would
+fall back to. The client link path hands the same block to ssh, so it
+refuses the same block.
 
 That refusal has a cost worth stating: `altare` and `sandscale` hand out
 a block whose `ProxyCommand` is how the machine is reached, so `stratum

@@ -222,7 +222,7 @@ func TestClientSSHConfigRefusesABlockThatLeavesTheHostKeyUnverified(t *testing.T
 	d.Origins["instabox"].Verbs = []string{"ssh-config"}
 	mc := &ctx{
 		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
-		script: script, env: map[string]string{},
+		script: script, env: map[string]string{}, originType: "instabox",
 	}
 
 	_, err := clientSSHConfig(mc)
@@ -231,6 +231,12 @@ func TestClientSSHConfigRefusesABlockThatLeavesTheHostKeyUnverified(t *testing.T
 	}
 	if !strings.Contains(err.Error(), "stricthostkeychecking") {
 		t.Errorf("clientSSHConfig error = %q, want it to name the directive", err.Error())
+	}
+	if !strings.Contains(err.Error(), "instabox") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the origin", err.Error())
+	}
+	if !strings.Contains(err.Error(), "build-runner") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the machine", err.Error())
 	}
 
 	// The same block with the value a shipped origin sends is kept.
@@ -243,6 +249,35 @@ func TestClientSSHConfigRefusesABlockThatLeavesTheHostKeyUnverified(t *testing.T
 	}
 	if !strings.Contains(got, "StrictHostKeyChecking yes") {
 		t.Errorf("clientSSHConfig = %q, want it to hold the block", got)
+	}
+}
+
+// TestClientSSHConfigRefusesAQuotedNullKnownHostsFile: the client path
+// reads the block the same way the ssh path does, so a known hosts file
+// named in quotes is caught as well.
+func TestClientSSHConfigRefusesAQuotedNullKnownHostsFile(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\n" +
+		"printf 'Host fake-box\\n'\n" +
+		"printf '  HostName 10.0.0.1\\n'\n" +
+		"printf '  UserKnownHostsFile \"/dev/null\"\\n'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{}, originType: "instabox",
+	}
+
+	_, err := clientSSHConfig(mc)
+	if err == nil {
+		t.Fatal("a block that turns a known hosts source off must be refused")
+	}
+	if !strings.Contains(err.Error(), "userknownhostsfile") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the directive", err.Error())
 	}
 }
 
