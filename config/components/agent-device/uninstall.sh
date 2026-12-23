@@ -10,23 +10,25 @@
 
 set -euo pipefail
 
-if ! command -v npm >/dev/null 2>&1; then
-  echo "    [skip] npm is not on PATH; agent-device left as is"
-  exit 0
-fi
-
 removed="no"
-if npm ls -g agent-device >/dev/null 2>&1; then
+npm_missing="no"
+
+if ! command -v npm >/dev/null 2>&1; then
+  npm_missing="yes"
+elif npm ls -g agent-device >/dev/null 2>&1; then
   echo "    [..] removing the global agent-device package"
   npm uninstall -g agent-device
   removed="yes"
 fi
 
-# The state directory is the CLI's own, so it goes with it.
+# The state directory is the CLI's own, so it goes with it. It goes even
+# when the CLI is left in place: npm missing does not mean the CLI is gone.
 rm -rf "$HOME/.agent-device"
 
 if [ "$removed" = "yes" ]; then
   echo "    [OK] agent-device removed"
+elif [ "$npm_missing" = "yes" ]; then
+  echo "    [OK] agent-device state removed; the CLI is left as is (npm is not on PATH)"
 else
   echo "    [skip] agent-device not installed"
 fi
