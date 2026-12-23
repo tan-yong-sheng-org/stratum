@@ -16,6 +16,18 @@ Two layers, one page:
   `config/`; the rest is invented to make the states visible.
 - This branch is never merged. See "Branch policy" at the bottom.
 
+## The first-run surface (v2)
+
+This README describes the first prototype. There is a second one, built to
+answer a sharper question: can a person who has never seen stratum get from
+"I have nothing" to "an agent is running in a terminal" without reading an
+instruction?
+
+Open <http://127.0.0.1:8899/v2.html> (add `?new=1` for the empty first-run
+state). Its notes, before/after comparison and scorecard are in
+[V2.md](V2.md). The rest of this file is about the earlier prototype, which
+is still served at `index.html` so the two can be compared.
+
 ## What question this answers
 
 Not "does this product work" but:
