@@ -1,0 +1,106 @@
+# Capability matrix
+
+What stratum does today, per domain, with the code that proves it. The
+status column is one of:
+
+| Status | Meaning |
+|---|---|
+| implemented | works end to end, and a test or the run script covers it |
+| partial | works for some providers, components or hosts, and says so |
+| planned | the design exists, the code does not |
+| unsupported | deliberately out of scope, or no mechanism exists |
+
+A row is never marked implemented on the strength of a document. Every
+implemented row names the file that carries it.
+
+The four domains are the ones the product keeps apart:
+
+- **Machines** - where workloads run.
+- **Applications** - what is installed on a machine.
+- **Executions** - running workloads and sessions.
+- **Access** - how a user or an agent reaches a machine.
+
+## Machines
+
+| Capability | Status | Where it lives |
+|---|---|---|
+| Provision a machine on a cloud provider | implemented | origin verbs `create`; `config/origins/instabox`, `config/origins/altare`, `config/origins/sandscale` |
+| Adopt an existing remote host | implemented | `config/origins/ssh` (exec, push, pull, ssh-config) |
+| Run against the local machine | implemented | `config/origins/local` |
+| Machine lifecycle (start, stop, delete) | partial | `internal/apply/lifecycle.go`; the local and ssh origins have no lifecycle verbs, so a machine there is only ever created once |
+| Create pacing and provider cooldowns | implemented | `internal/apply/createguard.go`, `internal/cooldown` |
+| Idempotent apply (skip what is unchanged) | implemented | `internal/apply/skip.go`, ADR-010 |
+| Stable machine identity across a re-create | implemented | `internal/lockfile`, ADR-011 |
+| Preflight before a change lands | implemented | `internal/apply/clientpreflight.go`, `internal/clientcheck/preflight.go` |
+| Diagnostics on a fleet | implemented | `stratum doctor`, `cmd/stratum/report.go` |
+| Recover from a failed provisioning | partial | `internal/apply/delete.go` removes a machine that exists; a half-created machine is not reclaimed by the same run that failed to create it |
+| One config, several providers at once | implemented | `[origins.<instance>]` and `[machines.<name>].origin`; `config/origins/` |
+| Several accounts on one provider | implemented | `docs/design/proposals/accounts-and-origins.md` |
+| OS-user accounts on a machine | planned | `docs/design/open-questions.md` section 2 |
+| Host capability requirements (sudo, kvm) | planned | `docs/design/open-questions.md` section 1 |
+
+## Applications
+
+| Capability | Status | Where it lives |
+|---|---|---|
+| Component kinds: install, agent, sync, configure, package | implemented | `internal/config/config.go` |
+| Install a component and verify it with a probe | implemented | `internal/apply/component.go` |
+| Configure a component without installing | implemented | kind `configure`, `internal/apply/component.go` |
+| Sync files into an agent's own directories | implemented | `internal/apply/sync.go`; per-target sync paths |
+| Agent contract (config dir, skills, extensions, route) | implemented | `internal/config/agentcontract.go`, ADR-009 |
+| Declare what a component needs from the host | implemented | ADR-013 (component capabilities) |
+| Update a component to a new version | planned | `docs/design/proposals/component-update.md` |
+| Know what a host can satisfy | planned | `docs/design/open-questions.md` section 1 |
+| Remove a component and its files | implemented | `internal/apply/sync_uninstall.go`, `internal/apply/delete.go` |
+
+## Executions
+
+| Capability | Status | Where it lives |
+|---|---|---|
+| Run one command on one machine | implemented | `stratum exec`, `internal/apply/exec.go` |
+| The remote exit code becomes the local exit code | implemented | `cmd/stratum/exec.go` |
+| A timeout is its own outcome, not a failure | implemented | `internal/apply/exec.go` (`ExecResult.TimedOut`) |
+| Bounded output per stream | implemented | `execOutputCap` in `internal/apply/exec.go` |
+| A command that reads input | unsupported | `internal/apply/exec.go`: no stdin is forwarded; input must come from the command line, a file or a here-doc |
+| An interactive terminal on a machine | unsupported | no pty, termios or tty in `internal/` or `cmd/`; the origin contract has no session verb (`config/schema/origin.schema.json`) |
+| A session that outlives the command that started it | unsupported | no session record, no attach, no detach |
+| A session an agent can open and keep | unsupported | the MCP server offers `exec_command` only (`internal/mcp/tools.go`) |
+| An isolated, temporary environment | partial | the sandscale origin is a sandbox with a lifetime (`config/origins/README.md`), but the sandbox lifecycle lives in the provider, not in stratum |
+| Save a snapshot of a machine | implemented | `stratum snapshot save`, `internal/apply/snapshot.go` |
+| List snapshots | implemented | `stratum snapshot list`, `internal/apply/snapshot.go` |
+| Restore a snapshot | partial | the origin verb `snapshot restore` exists; the CLI has no restore verb |
+| Reuse a template as a new machine | unsupported | no template support in the origin contract |
+| Resource limits and isolation per execution | unsupported | the exec timeout bounds time only |
+
+## Access
+
+| Capability | Status | Where it lives |
+|---|---|---|
+| An agent drives the fleet over MCP | implemented | `stratum mcp serve`, `internal/mcp/server.go` |
+| Fleet operations an agent can call | implemented | list_machines, exec_command, read_file, write_file, port_url, start_machine, stop_machine (`internal/mcp/tools.go`) |
+| SSH reachability, with a host block to paste | implemented | `config/origins/ssh`, verb `ssh-config` |
+| File transfer both ways | implemented | origin verbs `push` and `pull` |
+| A local tool linked to a machine | implemented | `internal/apply/clientlink.go`, `docs/design/implemented/client-links.md` |
+| A browser an agent drives | implemented | `config/components/agent-browser` (headless Chromium over CDP plus the browser MCP server) |
+| A remote browser a human can watch | partial | the t3 components publish one (`config/components/t3`, `config/components/t3-mcp-endpoint`, `docs/design/implemented/t3-browser-host-setup.md`); it is one provider's feature, not a stratum capability |
+| An interactive terminal a human can type into | unsupported | the same gap as the interactive terminal row above |
+| Authentication for a remote MCP endpoint | partial | the t3 endpoint authenticates through the vendor's own OAuth (`docs/design/t3-mcp-endpoint.md`); the local `stratum mcp` server is a stdio process with no authentication of its own |
+| Access control beyond the vendor's | unsupported | no role, group or capability model over who may reach a machine |
+
+## Where the gaps bite
+
+The three product outcomes, read off the matrix:
+
+1. **Cloud environments** - the strongest area. Provisioning, lifecycle,
+   idempotency, preflight and diagnostics are implemented across three
+   providers. The open end is recovery from a failed create.
+2. **Remote access** - one-shot command, file transfer and agent-driven
+   browser work are implemented. Interactive human access is not: there is
+   no terminal session anywhere in the codebase.
+3. **Ephemeral execution** - the weakest area. The provider's own sandbox
+   is usable and snapshots save, but stratum has no session, no sandbox
+   lifecycle, no template and no restore verb of its own.
+
+The interactive-session gap runs through both the Executions and the
+Access domain: it is the same missing capability seen from two sides, and
+it is the reason an agent cannot hold a shell open the way a human can.

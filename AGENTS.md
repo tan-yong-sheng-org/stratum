@@ -14,6 +14,10 @@ Module `github.com/tan-yong-sheng/stratum`.
 - `docs/design/implemented/` — **what the code does today.** Start at
   `docs/design/implemented.md` (index), then `implemented/components.md`
   or `implemented/fleet.md` for the subsystem you are changing.
+- `docs/design/capability-matrix.md` — **what works today, per domain**
+  (machines, applications, executions, access), each row marked
+  implemented, partial, planned or unsupported with the file that proves
+  it. Read it before promising a capability.
 - `docs/process/worktrees.md` — **where to work.** This repo is worked on by
   several agents at once and they share one root checkout; read it before
   creating a worktree, and before removing one.
