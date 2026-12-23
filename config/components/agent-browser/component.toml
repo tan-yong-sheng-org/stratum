@@ -43,6 +43,11 @@ uninstall = "uninstall.sh"
 # Version of the UPSTREAM artifact to install, passed to install.sh as $1.
 install_version = "0.36.0"
 
+# What this component offers a machine (ADR-013): the ability to drive a
+# real browser. Another component asks for "browser" by name instead of
+# naming chromium.
+capabilities = ["browser"]
+
 # The tunables of the service: which agents get the browser's MCP server,
 # and the command that starts it. Override them in the component's
 # config.toml overlay (components/agent-browser/config.toml).
