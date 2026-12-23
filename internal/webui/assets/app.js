@@ -86,6 +86,7 @@ var lastSessions = [];
 var live = null; // the session currently open in the overlay
 var picked = {}; // the machine the operator chose for each kind of session
 var appMachine = ""; // the machine whose apps the Apps screen is showing
+var pendingEnd = ""; // the session whose end the operator is confirming
 
 // ------------------------------------------------------------------ wording
 
@@ -122,7 +123,7 @@ function reachDot(reach) {
 
 function timeLeft(sess) {
   if (!sess) return "";
-  if (sess.state !== "running" && sess.state !== "starting") return "closed";
+  if (sess.state !== "running" && sess.state !== "starting") return "";
   var t = sess.time_left_seconds;
   if (typeof t !== "number" || t <= 0) return "no time left";
   if (t < 60) return plural(t, "second", "seconds") + " left";
@@ -130,8 +131,34 @@ function timeLeft(sess) {
 }
 
 function controlLabel(sess) {
-  if (!isLive(sess)) return "Nobody has control";
+  if (!isLive(sess)) return "Ended";
   return sess.control === "agent" ? "The agent has control" : "You have control";
+}
+
+// startedAt says when a session began, so two rows that read the same can
+// still be told apart.
+function startedAt(sess) {
+  if (!sess || !sess.started_at) return "";
+  var d = new Date(sess.started_at);
+  if (isNaN(d.getTime())) return "";
+  var h = d.getHours();
+  var m = d.getMinutes();
+  var ampm = h >= 12 ? "pm" : "am";
+  var hh = h % 12;
+  if (hh === 0) hh = 12;
+  return "started " + hh + ":" + (m < 10 ? "0" + m : m) + ampm;
+}
+
+// observedSentence says how much of the machine was actually seen. It is
+// the plain reading of the internal "observed" state.
+function observedSentence(observed) {
+  switch (observed) {
+    case "observed": return "The machine answered and was checked.";
+    case "unreachable": return "The hosting provider did not answer.";
+    case "probe_failed": return "The machine answered, but a check did not pass.";
+    case "not_probed": return "Nobody has checked this machine yet.";
+    default: return observed ? String(observed) : "";
+  }
 }
 
 // isLive says whether a session is still going.
@@ -235,7 +262,8 @@ function renderHome(d) {
     '<div class="step-body"><h2>' + esc(d.next.title) + "</h2>" +
     '<p class="step-note">' + esc(d.next.body) + "</p></div>" +
     '<div class="step-action"><button type="button" class="btn primary" data-act="nav" data-screen="' +
-    esc(d.next.screen) + '">Go there</button></div></div></div>';
+    esc(d.next.screen) + '"' + (d.next.machine ? ' data-machine="' + esc(d.next.machine) + '"' : "") +
+    ">Go there</button></div></div></div>";
 
   h += '<div class="block"><div class="block-title">This fleet</div><div class="mlist">' +
     navRow("Machines", plural(d.machines, "machine", "machines"), "machines") +
@@ -307,8 +335,13 @@ function appCards(apps, filter) {
     return emptyBox("No app matches that search.");
   }
   return shown.map(function (a) {
+    // The title is the app in the catalog, not a link. The machine names on
+    // the card are the links: they take the operator to where the app lives.
     var facts = (a.on && a.on.length)
-      ? a.on.map(function (m) { return '<span class="fact">' + esc(m) + "</span>"; }).join("")
+      ? a.on.map(function (m) {
+          return '<button type="button" class="fact link" data-act="nav" data-screen="machines" data-machine="' +
+            esc(m) + '">' + esc(m) + "</button>";
+        }).join("")
       : '<span class="fact">not on any machine</span>';
     return '<div class="card"><div class="card-top"><h3>' + esc(a.name) + "</h3>" +
       '<span class="cat">' + esc(a.group) + "</span></div>" +
@@ -355,10 +388,28 @@ function renderMachine(d) {
 
   h += '<div class="mlist"><div class="mrow"><span class="dot ' + reachDot(d.reach) + '"></span>' +
     '<span class="mrow-main"><h3>Where it is</h3><p>' + esc(reachSentence(d.reach, d.remote)) + "</p>" +
-    "<p>" + esc("hosting provider: " + providerName(d.origin) + " - " + plural(d.components, "app", "apps")) + "</p></span></div></div>";
+    "<p>" + esc("hosting provider: " + providerName(d.origin) + " - " + plural(d.components, "app", "apps")) + "</p>" +
+    (d.runtime ? "<p>" + esc("runs " + d.runtime) + "</p>" : "") +
+    "<p>" + esc(observedSentence(d.observed)) + "</p></span></div></div>";
 
   if (d.gone) {
     h += '<div class="block">' + emptyBox("This machine is gone. The hosting provider does not list it any more.") + "</div>";
+  }
+
+  if (d.missing && d.missing.length) {
+    h += '<div class="block"><div class="block-title">Waiting on</div><div class="plist">' +
+      d.missing.map(function (m) {
+        return '<div class="prow"><span class="dot warn"></span>' +
+          '<span class="mrow-main"><h3>' + esc(m) + "</h3>" +
+          "<p>no value is set for this, so the machine cannot run it</p></span></div>";
+      }).join("") + "</div></div>";
+  }
+
+  if (d.notes && d.notes.length) {
+    h += '<div class="block"><div class="block-title">Notes</div><div class="plist">' +
+      d.notes.map(function (n) {
+        return '<div class="prow"><span class="mrow-main"><p>' + esc(n) + "</p></span></div>";
+      }).join("") + "</div></div>";
   }
 
   if (d.probes && d.probes.length) {
@@ -382,7 +433,9 @@ function renderMachine(d) {
 
 function renderSessions(d) {
   lastSessions = d.sessions || [];
-  counts.sessions = lastSessions.length;
+  // The count is of live sessions. A finished session is history, and the
+  // number on the sidebar should not count history.
+  counts.sessions = lastSessions.filter(function (s) { return isLive(s); }).length;
   renderNav();
   var main = document.getElementById("main");
 
@@ -433,19 +486,30 @@ function renderSessions(d) {
 }
 
 function sessionRow(s) {
-  var live = isLive(s);
-  var detail = live
+  var running = isLive(s);
+  var when = startedAt(s);
+  var detail = running
     ? "on " + s.machine + " - " + controlLabel(s) + " - " + timeLeft(s)
     : "on " + s.machine + " - " + (s.ended_reason || "It has ended.");
+  if (when) detail += " - " + when;
   var buttons = '<button type="button" class="btn small" data-act="open" data-id="' + esc(s.id) + '">' +
-    (live ? "Watch" : "Open") + "</button>";
-  if (live) {
-    buttons += ' <button type="button" class="btn small" data-act="stop" data-id="' + esc(s.id) + '">End</button>';
+    (running ? "Watch" : "Open") + "</button>";
+  var note = "";
+  if (running) {
+    if (pendingEnd === s.id) {
+      // Ending a session cannot be undone, so it asks first.
+      note = '<p class="why">Ending it stops the session on the machine. Nothing is kept.</p>';
+      buttons += ' <button type="button" class="btn small danger" data-act="stop-confirm" data-id="' +
+        esc(s.id) + '">Yes, end it</button>' +
+        ' <button type="button" class="btn small" data-act="stop-cancel" data-id="' +
+        esc(s.id) + '">Keep it running</button>';
+    } else {
+      buttons += ' <button type="button" class="btn small" data-act="stop" data-id="' + esc(s.id) + '">End session</button>';
+    }
   }
   return '<div class="srow"><span class="dot ' + (s.state === "running" ? "ok" : "") + '"></span>' +
-    '<span class="srow-main"><h3><button type="button" class="sname" data-act="open" data-id="' + esc(s.id) + '">' +
-    esc(s.title) + "</button></h3>" +
-    "<p>" + esc(detail) + "</p></span>" +
+    '<span class="srow-main"><h3>' + esc(s.title) + "</h3>" +
+    "<p>" + esc(detail) + "</p>" + note + "</span>" +
     '<span class="row-act">' + buttons + "</span></div>";
 }
 
@@ -530,14 +594,27 @@ function trapTab(ev) {
 
 function paintSession(s) {
   document.getElementById("s-title").textContent = s.title;
-  document.getElementById("s-sub").textContent = "on " + s.machine + " - " + kindLabel(s.kind);
+  var when = startedAt(s);
+  document.getElementById("s-sub").textContent = "on " + s.machine + " - " + kindLabel(s.kind) +
+    (when ? " - " + when : "");
   var ctl = document.getElementById("s-control");
-  ctl.textContent = controlLabel(s);
-  ctl.className = "chip " + (isLive(s) && s.control === "agent" ? "agent" : "operator");
-  document.getElementById("s-time").textContent = timeLeft(s);
-  document.getElementById("s-hint").textContent = s.kind === "terminal"
-    ? "Shift+Tab returns to the buttons. Escape closes this session."
-    : "Escape closes this session.";
+  var time = document.getElementById("s-time");
+  if (isLive(s)) {
+    ctl.textContent = controlLabel(s);
+    ctl.className = "chip " + (s.control === "agent" ? "agent" : "operator");
+    time.textContent = timeLeft(s);
+  } else {
+    // A finished session has no controller and no time left, so the chips
+    // say what happened instead of saying it twice.
+    ctl.textContent = "Ended";
+    ctl.className = "chip";
+    time.textContent = s.ended_reason || "It has ended.";
+  }
+  var hint = isLive(s)
+    ? "Escape closes this view. The session keeps running."
+    : "Escape closes this view.";
+  if (s.kind === "terminal") hint = "Shift+Tab returns to the buttons. " + hint;
+  document.getElementById("s-hint").textContent = hint;
 }
 
 function mountTerminal(s) {
@@ -720,13 +797,33 @@ function startSession(kind) {
 }
 
 function stopSession(id) {
+  pendingEnd = "";
   api("/api/sessions/" + encodeURIComponent(id), { method: "DELETE" })
     .then(function () { return api("/api/sessions"); })
-    .then(renderSessions)
+    .then(function (d) {
+      renderSessions(d);
+      // The row the operator was on is gone, so the focus goes to the next
+      // one instead of to nothing.
+      var next = document.querySelector('[data-act="open"]');
+      if (next) next.focus();
+    })
     .catch(function (err) {
       var f = document.getElementById("flash");
       if (f) { f.textContent = err.message; f.className = "flash err"; }
     });
+}
+
+// redrawSessions redraws the sessions screen in place. The confirm buttons
+// stay where the operator's eyes are, and the focus follows them.
+function redrawSessions(focusAct) {
+  return api("/api/sessions").then(function (d) {
+    renderSessions(d);
+    var el = focusAct ? document.querySelector('[data-act="' + focusAct + '"]') : null;
+    if (el) el.focus();
+  }).catch(function (err) {
+    var f = document.getElementById("flash");
+    if (f) { f.textContent = err.message; f.className = "flash err"; }
+  });
 }
 
 // rememberPick keeps the machine the operator chose for each kind of session,
@@ -744,6 +841,7 @@ document.addEventListener("click", function (ev) {
   if (act === "nav") {
     var screen = el.getAttribute("data-screen");
     var machine = el.getAttribute("data-machine");
+    pendingEnd = "";
     location.hash = "#" + screen + (machine ? "/" + encodeURIComponent(machine) : "");
   } else if (act === "reload") {
     render();
@@ -756,6 +854,13 @@ document.addEventListener("click", function (ev) {
   } else if (act === "open") {
     openSession(el.getAttribute("data-id"));
   } else if (act === "stop") {
+    // Ending a session cannot be undone, so the row asks first.
+    pendingEnd = el.getAttribute("data-id");
+    redrawSessions("stop-confirm");
+  } else if (act === "stop-cancel") {
+    pendingEnd = "";
+    redrawSessions("stop");
+  } else if (act === "stop-confirm") {
     stopSession(el.getAttribute("data-id"));
   } else if (act === "close") {
     closeSheet();

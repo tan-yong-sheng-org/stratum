@@ -160,6 +160,10 @@ code, .mono { font-family: var(--mono); }
 .btn .ic { width: 16px; height: 16px; }
 .btn.big { padding: 11px 18px; font-size: 15px; }
 .btn.small { padding: 5px 10px; font-size: 13px; }
+/* The button that ends a session. It says so in words and in colour, so it
+ * is never confused with closing a view. */
+.btn.danger { color: var(--bad); border-color: var(--bad); }
+.btn.danger:hover { background: var(--bad); color: var(--bg); border-color: var(--bad); }
 .btn[disabled] { opacity: 0.5; cursor: default; }
 
 /* ---------- the three steps ---------- */
@@ -316,7 +320,11 @@ code, .mono { font-family: var(--mono); }
 
 .mrow-main, .srow-main { flex: 1 1 auto; min-width: 0; }
 .mrow-main h3, .srow-main h3 { font-size: 14.5px; font-weight: 580; }
+/* A session title is the name of the session, so it reads like a heading. */
+.srow-main h3 { font-size: 15px; font-weight: 620; }
 .mrow-main p, .srow-main p { margin: 1px 0 0; color: var(--dim); font-size: 13.5px; }
+/* The question that asks before a session is ended. */
+.srow-main .why { margin-top: 5px; color: var(--fg); font-size: 13px; }
 
 /* A machine name is a link to that machine's apps, so it is a button and
  * looks like one. */
@@ -334,17 +342,6 @@ code, .mono { font-family: var(--mono); }
 }
 .mname:hover { color: var(--accent); }
 
-/* A session title opens that session, so it is a button and looks like one. */
-.sname {
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 15px;
-  font-weight: 620;
-  color: var(--fg);
-  text-align: left;
-}
-.sname:hover { color: var(--accent); }
 .scard-top .btn { flex: 0 0 auto; }
 .mhint {
   font-size: 11px;
@@ -493,6 +490,13 @@ code, .mono { font-family: var(--mono); }
   border-radius: 5px;
   padding: 2px 7px;
 }
+/* A machine on a card is a link to that machine. */
+.fact.link {
+  cursor: pointer;
+  color: var(--accent);
+  font-family: inherit;
+}
+.fact.link:hover { border-color: var(--accent); }
 .where { margin: 12px 0 0; font-size: 13px; color: var(--faint); }
 .card .btn { margin-top: 14px; align-self: flex-start; }
 
@@ -675,14 +679,24 @@ code, .mono { font-family: var(--mono); }
 /* ---------- responsive ---------- */
 
 @media (max-width: 900px) {
+  /* On a narrow screen the sidebar is a header. The brand and the theme
+   * toggle share the top row and the navigation sits under them, so the
+   * toggle is not left alone on a row of its own. */
   .side {
     position: static;
     width: auto;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 12px;
+    padding: 10px 16px 12px;
   }
-  .nav { flex-direction: row; flex-wrap: wrap; }
+  .brand { grid-column: 1; grid-row: 1; padding: 0; }
+  .nav { grid-column: 1 / -1; grid-row: 2; padding: 6px 0 0; flex-direction: row; flex-wrap: wrap; }
   .nav button { width: auto; }
+  .side-foot { grid-column: 2; grid-row: 1; margin-top: 0; padding: 0; border-top: 0; }
   .main { margin-left: 0; padding: 28px 20px 60px; }
   .page-head { flex-direction: column; align-items: stretch; }
   .cards { grid-template-columns: 1fr; }
