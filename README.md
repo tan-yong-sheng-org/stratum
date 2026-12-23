@@ -59,6 +59,7 @@ stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
 stratum start [dir] --host NAME | --all   power on existing machines
 stratum stop [dir] --host NAME | --all    power off machines (asks first)
 stratum exec [dir] --host NAME -- COMMAND [ARG...]  run a command on one machine
+stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]  open a terminal on one machine
 stratum mcp [dir] [--host NAME]                      serve the machine tools to an MCP client
 ```
 
@@ -71,6 +72,19 @@ stderr; a remote command that exits 124 itself gets no such line. On the
 API-backed origins (instabox, sandscale) output the adapter has not
 returned yet is lost when the cut fires, and `--timeout` is forwarded to
 the adapter so it does not cut the command first.
+
+`ssh` opens a terminal instead of running a command: it asks the machine's
+origin for the ssh_config block the origin already hands out, and runs the
+system `ssh` against it with your own terminal. The terminal is your ssh
+process, so stratum keeps no session of its own and ssh's exit code is the
+exit code. `--print` writes the block to stdout instead of connecting.
+Options after `--` go to ssh unchanged (`-- -L 8080:localhost:3000`); they
+are placed before the destination, because that is where ssh reads them
+from. The block is rebuilt from the directives a plain terminal needs: a
+block that carries a command of its own (a `ProxyCommand`, an `Include`) is
+refused rather than run, so the altare and sandscale origins, whose blocks
+depend on a `ProxyCommand`, are not reachable this way. Use the origin's own
+client for those, or pass your own `-o ProxyCommand=...` after `--`.
 
 `mcp` serves the same machine work to an MCP client over stdio. stdout
 carries the JSON-RPC protocol and nothing else; every diagnostic, including

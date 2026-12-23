@@ -452,6 +452,104 @@ binary against the local origin in the harness fixture and checks the
 whole contract end to end (39 checks, including a byte-for-byte check of
 the truncated stream and a control proving that check can fail).
 
+## `stratum ssh`: an interactive terminal (2026-12-23)
+
+`stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]` opens a session
+on one machine with the operator's own ssh client. The kit asks the
+machine's origin for the ssh_config block it already hands out to a client
+link, writes that block to a file of its own, and runs the system `ssh`
+against it with the operator's own stdin, stdout and stderr.
+
+The shape is the origin contract the kit already had. `ssh-config` is a
+verb four origins already declare (`altare`, `instabox`, `sandscale`,
+`ssh`), so no origin gains a verb, no plugin axis appears and no config
+format changes. A machine whose origin does not declare `ssh-config` is
+refused with the origin's name in the message, the same way `stratum exec`
+refuses an origin without `exec`; the `local` origin is one of those, and
+the refusal names it.
+
+What the CLI guarantees:
+
+- The terminal is the operator's ssh process. Stratum owns no pty, no
+  termios, no session record and no attach or detach: the session ends
+  when ssh ends, and stratum keeps nothing about it.
+- `--print` writes the block to stdout instead of connecting. It is the
+  escape hatch for an operator who wants the block in their own
+  `~/.ssh/config`: that block is what `-F` would have fed ssh.
+- ssh's exit code is stratum's exit code. A session that ends with ssh
+  exiting 255 exits 255 here too, and a session killed by a signal exits
+  128 plus the signal number.
+- ssh's own stderr is the operator's stderr, so ssh says why it ended.
+  Stratum adds no line of its own to a session that failed.
+- The options after `--` go to ssh unchanged, and they are placed BEFORE
+  the destination, because that is where ssh reads its own options from.
+  The same word after the destination would be a remote command, and a
+  remote command is `stratum exec`'s job. A bare word after `--` is
+  refused: ssh would read it as the destination, and the machine would
+  become a remote command.
+- The block is written 0600 into a temporary directory, and that
+  directory is removed when ssh exits. A signal that reaches stratum is
+  passed on to ssh and waited for, so the file is removed however the
+  session ends.
+- The alias inside the block is not always the machine name - an origin
+  may prefix it - so the session connects to the `Host` the block names,
+  not to the name that was asked for.
+- The kit does not check that the machine is reachable. ssh does that,
+  and ssh's exit code is what stratum reports.
+- One-shot commands stay one-shot: `stratum exec` is unchanged, and this
+  verb runs no remote command of its own.
+
+What the kit does with the block:
+
+The block comes from the origin's control plane, and the block is written
+into a file ssh reads. ssh runs a `ProxyCommand` through the shell, so a
+block that carries a command is a command on the operator's machine. The
+kit therefore rebuilds the block from an allow-list of the directives a
+plain terminal needs - `Host`, `HostName`, `User`, `Port`,
+`IdentityFile`, `CertificateFile`, `IdentitiesOnly`, `UserKnownHostsFile`,
+`GlobalKnownHostsFile`, `StrictHostKeyChecking`, `UpdateHostKeys`,
+`PubkeyAuthentication`, `PasswordAuthentication`,
+`PreferredAuthentications`, `BatchMode`, `ConnectTimeout`,
+`ServerAliveInterval`, `ServerAliveCountMax`, `Compression`, `LogLevel` -
+and drops a directive it does not know.
+
+A block that carries a directive that runs a command, loads another
+config, opens a tunnel or hands the environment to the far side is
+refused, not trimmed: `ProxyCommand`, `ProxyJump`, `RemoteCommand`,
+`LocalCommand`, `PermitLocalCommand`, `Match`, `Include`, `SetEnv`,
+`SendEnv`, `LocalForward`, `RemoteForward`, `DynamicForward`,
+`IdentityAgent`, `ForwardAgent`. The refusal names the origin, the
+machine and the directive.
+
+That refusal has a cost worth stating: `altare` and `sandscale` hand out
+a block whose `ProxyCommand` is how the machine is reached, so `stratum
+ssh` cannot open a session against those two origins. The operator uses
+the origin's own client, or passes their own `-o ProxyCommand=...` after
+`--`. The `ssh` and `instabox` origins hand out a plain block and are not
+affected.
+
+The `Host` alias is validated as a plain name. ssh reads an alias that
+starts with a dash as an option, and a wildcard is a pattern and not a
+host, so an alias that is neither is refused by name.
+
+Files: `cmd/stratum/ssh.go` (the flags, the ssh session and the exit
+code), `internal/apply/ssh.go` (the origin call, the allow-list and the
+alias), `internal/apply/transfer.go` (`machineCtx`, the resolution that
+refuses an origin without the verb), `cmd/stratum/main.go` (the verb, the
+usage line and the `exitStatus` type that carries a code out of the CLI).
+Design: `docs/design/proposals/interactive-access.md`.
+
+Verified: unit tests cover the flag parsing, the option order, the block
+and its alias, the refusals and the failure messages.
+`.agents/skills/verify-stratum/scripts/verify-ssh.sh` drives the built
+binary against the ssh origin in the harness fixture and checks the whole
+contract end to end (26 checks): the printed block, the refusal of an
+origin without the verb, the refusal of a machine that is not in the
+fleet, the refusal of a block that carries a command, the refusal of a
+bare word after the separator, and a session against a fake ssh client
+that records the command line, the mode of the config file and its
+removal, and exits with a code of its own.
+
 ## `stratum mcp`: the machine tools over stdio (2026-12-22)
 
 `stratum mcp [dir] [--host NAME]` serves stratum's machine work to an MCP

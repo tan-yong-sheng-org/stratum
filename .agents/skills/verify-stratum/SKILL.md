@@ -47,6 +47,15 @@ GNU/Linux cannot pass unnoticed:
 .agents/skills/verify-stratum/scripts/verify-probe-portability.sh
 ```
 
+The `ssh` feature drives the interactive terminal with the operator's own
+ssh client, against a fake ssh client on `PATH`: the point is the
+contract - the command line, the config file, the exit code - not a
+real session.
+
+```
+.agents/skills/verify-stratum/scripts/verify-ssh.sh
+```
+
 The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
 artifacts. There is nothing to install first. The fixture lives in a
@@ -232,8 +241,9 @@ Every run starts from a fresh fixture. Nothing carries over.
 
 ## What this skill does not cover
 
-Real hosts (`instabox`, `ssh`, `altare`), the components that install
-real software, the client axis (`t3`, `herdr-app`), and `stratum delete`.
+Real hosts (`instabox`, `altare`, and the hosts the `ssh` origin points
+at), the components that install real software, the client axis (`t3`,
+`herdr-app`), and `stratum delete`.
 Those need credentials, a provider account or a prompt, so they are not
 part of the local pass. Drive them by hand when a change touches them,
 and say in the report that the local pass did not cover them.
