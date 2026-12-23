@@ -454,10 +454,10 @@ the truncated stream and a control proving that check can fail).
 
 ## `stratum mcp`: the machine tools over stdio (2026-12-22)
 
-`stratum mcp [dir] [--host NAME]` serves stratum's machine work to an MCP
+`stratum mcp [dir] [--host NAME]...` serves stratum's machine work to an MCP
 client over stdio. It speaks newline-delimited JSON-RPC 2.0 on stdin and
-stdout, and it is hand-rolled: the official MCP Go SDK asks for go 1.26.0
-and this repository targets go 1.24.0, so the server carries no new
+stdout, and it is hand-rolled: the official MCP Go SDK asks for a newer
+Go than this repository targets, and the server carries no new
 dependency.
 
 stdout is the protocol channel and nothing else. Every diagnostic, a
@@ -473,8 +473,10 @@ The tool list is filtered by the scope. A tool is offered only when every
 machine in scope that takes part declares the verb it needs, so a client
 never sees a tool the fleet cannot run. A machine with no origin, or one
 whose origin plugin is not loaded, does not take part: stratum cannot
-reach it, so it decides nothing. With `--host NAME` the scope is one
-machine; without it, the scope is every machine in the config document.
+reach it, so it decides nothing. `--host` repeats: naming two machines
+scopes the server to those two, and naming the same machine twice still
+serves it once. Without the flag, the scope is every machine in the
+config document.
 
 What the tools promise:
 
@@ -486,8 +488,19 @@ What the tools promise:
   after its limit, and the exit code line reads -1.
 - Output is bounded at 64 KiB per stream, with the same truncation marker
   the CLI writes.
-- `write_file` and `read_file` carry text only, and refuse content that
-  is not UTF-8 or is over 1 MiB.
+- Every tool carries an output schema, and a tool that answers comes back
+  with structured content next to the text: the exit code, the stdout and
+  the stderr of a command, the bytes of a file, the machines of the
+  fleet. The text stays the same for a client that reads only the text.
+- Every tool states its annotations, because the protocol reads an absent
+  hint as the risky value: the reads are read-only, the calls that reach
+  a machine are open-world, and the stop is destructive.
+- `read_file` carries text only. A file that is not UTF-8 is refused, a
+  file over 1 MiB is refused, and a file between 256 KiB and 1 MiB is
+  trimmed to 256 KiB with a marker that names the file's real size.
+- `write_file` carries text only. Content that is not UTF-8 or is over
+  1 MiB is refused before the origin is called, and the file is written
+  without the executable bit.
 
 Files: `cmd/stratum/mcp.go` (the flags and the config it serves),
 `internal/mcp/server.go` (the JSON-RPC loop, the handshake and the

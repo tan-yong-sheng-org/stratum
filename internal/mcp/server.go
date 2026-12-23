@@ -2,8 +2,9 @@
 //
 // The server speaks newline-delimited JSON-RPC 2.0 on the reader and the
 // writer it is given. It is hand-rolled rather than built on the official
-// MCP SDK because that SDK asks for a newer Go than this repository
-// targets: go.mod says go 1.24.0 and the SDK needs go 1.26.0.
+// MCP SDK: the SDK would pull in a dependency this repository does not
+// carry, and the protocol the client needs here is small enough to read in
+// one file.
 //
 // Only machine-use tools are exposed. The tool list is filtered by what the
 // origins in scope actually support, so a client never sees a tool the
@@ -59,9 +60,9 @@ const (
 
 // Options narrows what the server exposes.
 type Options struct {
-	// Host limits the server to one machine. Empty means every machine in
-	// the config document.
-	Host string
+	// Hosts limits the server to the named machines. Empty means every
+	// machine in the config document. A name given twice is one machine.
+	Hosts []string
 }
 
 // rpcError is a JSON-RPC error object.
@@ -87,7 +88,10 @@ type content struct {
 // toolResult is the answer to a tools/call.
 type toolResult struct {
 	Content []content `json:"content"`
-	IsError bool      `json:"isError,omitempty"`
+	// StructuredContent is the typed form of the answer. A failed call
+	// carries none: there is no typed answer to give.
+	StructuredContent map[string]any `json:"structuredContent,omitempty"`
+	IsError           bool           `json:"isError,omitempty"`
 }
 
 // server holds the state one Serve call needs.
@@ -307,7 +311,13 @@ func (s *server) listTools() any {
 		if !s.fleet.listed(t) {
 			continue
 		}
-		defs = append(defs, toolDef{Name: t.name, Description: t.description, InputSchema: t.schema})
+		defs = append(defs, toolDef{
+			Name:         t.name,
+			Description:  t.description,
+			InputSchema:  t.schema,
+			OutputSchema: t.output,
+			Annotations:  t.annotations,
+		})
 	}
 	return map[string]any{"tools": defs}
 }
@@ -328,7 +338,13 @@ func (s *server) callTool(params json.RawMessage) (any, *rpcError) {
 	}
 	t, ok := findTool(p.Name)
 	if !ok {
-		return nil, &rpcError{Code: codeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
+		// An unknown tool is a fact about the call, not a fault in the
+		// protocol: it comes back as a failed tool result, so a client
+		// that asked for a tool the fleet does not have can read why.
+		return toolResult{
+			Content: []content{{Type: "text", Text: fmt.Sprintf("unknown tool %q", p.Name)}},
+			IsError: true,
+		}, nil
 	}
 	args := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(p.Arguments)) > 0 {
@@ -342,11 +358,18 @@ func (s *server) callTool(params json.RawMessage) (any, *rpcError) {
 		// as a failed tool result.
 		return toolResult{Content: []content{{Type: "text", Text: s.fleet.unavailable(t)}}, IsError: true}, nil
 	}
-	text, isError, rerr := t.run(s.fleet, args)
+	answer, rerr := t.run(s.fleet, args)
 	if rerr != nil {
 		return nil, rerr
 	}
-	return toolResult{Content: []content{{Type: "text", Text: text}}, IsError: isError}, nil
+	result := toolResult{Content: []content{{Type: "text", Text: answer.text}}, IsError: answer.isError}
+	// The structured answer rides along whenever the tool has one. A
+	// tool-level failure (a refusal, a missing verb, an unknown tool) has
+	// no typed answer to give, so it carries none.
+	if answer.structured != nil {
+		result.StructuredContent = answer.structured
+	}
+	return result, nil
 }
 
 // findTool looks a tool up by name.

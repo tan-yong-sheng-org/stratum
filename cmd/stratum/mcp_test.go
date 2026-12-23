@@ -12,19 +12,31 @@ func TestParseMCPArgs(t *testing.T) {
 		name    string
 		args    []string
 		dir     string
-		host    string
+		hosts   []string
 		wantErr string
 	}{
 		{name: "no arguments", args: nil},
 		{name: "a config dir", args: []string{"config"}, dir: "config"},
-		{name: "a host flag", args: []string{"config", "--host", "box"}, dir: "config", host: "box"},
-		{name: "a host flag with a value", args: []string{"--host=box", "config"}, dir: "config", host: "box"},
+		{name: "a host flag", args: []string{"config", "--host", "box"}, dir: "config", hosts: []string{"box"}},
+		{name: "a host flag with a value", args: []string{"--host=box", "config"}, dir: "config", hosts: []string{"box"}},
 		{name: "the host flag without a value", args: []string{"config", "--host"}, wantErr: "--host needs a machine name"},
 		{name: "the host flag with an empty value", args: []string{"config", "--host="}, wantErr: "--host needs a machine name"},
 		{name: "the host flag taking the next flag", args: []string{"config", "--host", "--cwd"}, wantErr: "--host needs a machine name"},
 		{name: "the host flag taking the next flag, inline", args: []string{"config", "--host=--cwd"}, wantErr: "--host needs a machine name"},
 		{name: "an unknown flag", args: []string{"config", "--verbose"}, wantErr: "unexpected argument"},
 		{name: "two config dirs", args: []string{"one", "two"}, wantErr: "unexpected argument"},
+		{
+			name:  "the host flag twice",
+			args:  []string{"config", "--host", "box", "--host", "tower"},
+			dir:   "config",
+			hosts: []string{"box", "tower"},
+		},
+		{
+			name:  "the same host twice",
+			args:  []string{"config", "--host", "box", "--host", "box"},
+			dir:   "config",
+			hosts: []string{"box"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,31 +56,31 @@ func TestParseMCPArgs(t *testing.T) {
 			if a.Dir != tc.dir {
 				t.Errorf("dir = %q, want %q", a.Dir, tc.dir)
 			}
-			if a.Host != tc.host {
-				t.Errorf("host = %q, want %q", a.Host, tc.host)
+			if strings.Join(a.Hosts, ",") != strings.Join(tc.hosts, ",") {
+				t.Errorf("hosts = %v, want %v", a.Hosts, tc.hosts)
 			}
 		})
 	}
 }
 
-func TestCheckMCPHost(t *testing.T) {
+func TestCheckMCPHosts(t *testing.T) {
 	doc := &config.Doc{
 		Dir: "config",
 		Config: &config.Config{
 			Machines: map[string]config.Machine{"box": {}},
 		},
 	}
-	if err := checkMCPHost(doc, "box"); err != nil {
-		t.Fatalf("checkMCPHost(box): %v", err)
+	if err := checkMCPHosts(doc, []string{"box"}); err != nil {
+		t.Fatalf("checkMCPHosts(box): %v", err)
 	}
-	if err := checkMCPHost(doc, ""); err != nil {
-		t.Fatalf("checkMCPHost(no host): %v", err)
+	if err := checkMCPHosts(doc, nil); err != nil {
+		t.Fatalf("checkMCPHosts(no host): %v", err)
 	}
-	err := checkMCPHost(doc, "ghost")
+	err := checkMCPHosts(doc, []string{"ghost"})
 	if err == nil {
-		t.Fatal("checkMCPHost(ghost) = nil, want an error")
+		t.Fatal("checkMCPHosts(ghost) = nil, want an error")
 	}
 	if !strings.Contains(err.Error(), "no machine named") {
-		t.Fatalf("checkMCPHost(ghost) error %q, want it to name the missing machine", err)
+		t.Fatalf("checkMCPHosts(ghost) error %q, want it to name the missing machine", err)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -11,16 +12,19 @@ import (
 
 // mcpArgs is one parsed `stratum mcp` invocation.
 type mcpArgs struct {
-	Dir  string
-	Host string
+	Dir   string
+	Hosts []string
 }
 
-// parseMCPArgs reads the config directory and the machine name out of the
+// parseMCPArgs reads the config directory and the machine names out of the
 // arguments.
 //
 // A machine name that is empty or that looks like a flag is refused, so
 // "--host --cwd" cannot swallow a flag as a machine name and "--host="
 // cannot quietly mean the whole fleet.
+//
+// The flag repeats: naming two machines serves both of them, and naming the
+// same machine twice still serves it once.
 func parseMCPArgs(args []string) (mcpArgs, error) {
 	var a mcpArgs
 	for i := 0; i < len(args); i++ {
@@ -33,14 +37,14 @@ func parseMCPArgs(args []string) (mcpArgs, error) {
 			if v == "" || strings.HasPrefix(v, "-") {
 				return a, fmt.Errorf("--host needs a machine name")
 			}
-			a.Host = v
+			a.Hosts = append(a.Hosts, v)
 			i++
 		case strings.HasPrefix(args[i], "--host="):
 			v := strings.TrimPrefix(args[i], "--host=")
 			if v == "" || strings.HasPrefix(v, "-") {
 				return a, fmt.Errorf("--host needs a machine name")
 			}
-			a.Host = v
+			a.Hosts = append(a.Hosts, v)
 		case strings.HasPrefix(args[i], "-"):
 			return a, fmt.Errorf("unexpected argument %q", args[i])
 		default:
@@ -50,19 +54,40 @@ func parseMCPArgs(args []string) (mcpArgs, error) {
 			a.Dir = args[i]
 		}
 	}
+	a.Hosts = dedupeHosts(a.Hosts)
 	return a, nil
 }
 
-// checkMCPHost refuses a machine name that the config does not hold.
+// dedupeHosts drops repeated machine names.
+//
+// The same machine named twice is one machine: serving it twice would list
+// it twice and reach its origin twice for one call.
+func dedupeHosts(hosts []string) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(hosts))
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// checkMCPHosts refuses a machine name that the config does not hold.
 //
 // A host that names nothing would serve an empty scope that quietly
 // answers "no machine" to every tool call.
-func checkMCPHost(doc *config.Doc, host string) error {
-	if host == "" {
-		return nil
-	}
-	if _, ok := doc.Config.Machines[host]; !ok {
-		return fmt.Errorf("no machine named %q in %s", host, doc.Dir)
+func checkMCPHosts(doc *config.Doc, hosts []string) error {
+	for _, host := range hosts {
+		if _, ok := doc.Config.Machines[host]; !ok {
+			return fmt.Errorf("no machine named %q in %s", host, doc.Dir)
+		}
 	}
 	return nil
 }
@@ -90,8 +115,8 @@ func runMCP(args []string) error {
 	}
 	// A host that names no machine would otherwise serve an empty scope
 	// that quietly answers "no machine" to every tool call.
-	if err := checkMCPHost(doc, a.Host); err != nil {
+	if err := checkMCPHosts(doc, a.Hosts); err != nil {
 		return err
 	}
-	return mcp.Serve(os.Stdin, os.Stdout, doc, mcp.Options{Host: a.Host})
+	return mcp.Serve(os.Stdin, os.Stdout, doc, mcp.Options{Hosts: a.Hosts})
 }
