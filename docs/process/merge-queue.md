@@ -8,13 +8,18 @@ steps to run after the transfer.
 ## In place now
 
 - `.github/workflows/ci.yml` also triggers on `merge_group`. The trigger is
-  inert until a queue exists; it is there so the queue has a check to wait
-  on the day it is enabled.
-- Two repository level rulesets require the `test` check to pass before
-  anything merges into `develop` or `main`, and require every change to
+  inert until a queue exists, so the `merge_group` path stays unverified
+  until the transfer; it is there so the queue has a check to wait on the
+  day it is enabled. The trigger lands on `develop` with this change, and
+  `main` gets it when `develop` is promoted.
+- The merge gate is a pair of repository level rulesets, one for `develop`
+  and one for `main`. Each requires the `test` check to pass before any
+  pull request merges into that branch, and requires every change to
   arrive as a pull request. Rulesets are server side settings and are not
-  committed to this repo; the payloads are recorded below so they can be
-  recreated after a transfer.
+  committed to this repo, so the payloads are recorded below, to be
+  applied and to be recreated after a transfer. The gate is not live yet:
+  `gh api repos/tan-yong-sheng/stratum/rulesets` returned an empty list
+  when this file was written.
 
 The rulesets close a real gap. The Go checks only started running on
 `main` on 2026-12-22 and on `develop` on 2026-12-23. Of the 19 pull
@@ -90,7 +95,7 @@ the gate.
 What the rulesets do not do, on purpose:
 
 - No linear history. The history holds merge commits, and the rule would
-  reject them.
+  stop new ones. It does not reject the history that already has them.
 - No required approvals. This is a solo repository, so the count stays at
   zero and the gate never waits for a reviewer that does not exist. The
   pull request rule is still there, so nothing lands without a CI run.
@@ -133,10 +138,11 @@ personal namespace is not reused, so the long term answer is the module
 path that matches the owner.
 
 Renaming it is a separate mechanical change if it is wanted:
-`go mod edit -module github.com/tan-yong-sheng-org/stratum`, then the
-import paths in the `.go` files and the three docs above, then `gofmt -l .`,
-`go build ./...` and `go test ./...`. A blanket `sed` over the tree also
-rewrites text that is not an import path, so read the diff.
+`go mod edit -module github.com/tan-yong-sheng-org/stratum`, which rewrites
+`go.mod` itself, then the import paths in the `.go` files, the three docs
+above and this file, then `gofmt -l .`, `go build ./...` and `go test ./...`.
+A blanket `sed` over the tree also rewrites text that is not an import path,
+so read the diff.
 
 ## After the transfer
 
@@ -163,19 +169,25 @@ rewrites text that is not an import path, so read the diff.
 }
 ```
 
-   The settings: `SQUASH` matches the convention in `worktrees.md` ("every
-   PR here merges with a squash"). `ALLGREEN` means every pull request in
-   the group has to pass the required checks, not only the head of the
-   group. Build concurrency of 2 keeps two CI runs in flight at once,
-   about what this repo's CI costs. The queue stays scoped to `develop` on
-   purpose: `main` is the release view, its pull requests merge with merge
-   commits today, and the queue would change that.
+   The settings: `SQUASH` matches the convention in
+   `docs/process/worktrees.md` ("Every PR here merges with a **squash**").
+   The history is mixed today, so the queue settles it one way: PRs 151,
+   162 and 163 landed on `develop` as merge commits and PRs 172, 150, 135
+   and 133 landed on `main` as merge commits, while PRs 147 and 173 landed
+   as squash commits. `ALLGREEN` means every pull request in the group has
+   to pass the required checks, not only the head of the group. Build
+   concurrency of 2 keeps two CI runs in flight at once, about what this
+   repo's CI costs. The queue stays scoped to `develop` on purpose: `main`
+   is the release view, and the queue would change how its pull requests
+   land.
 
    Updating a ruleset replaces its whole rule list, so send the required
    check and the pull request rule along with the queue rule.
 3. Put a pull request in the queue and watch it: the `merge_group` run in
    `.github/workflows/ci.yml` is the check the queue waits on, so a missing
-   `merge_group` run means the trigger is missing.
+   `merge_group` run means the trigger is missing. A queue on a branch needs
+   the trigger on that branch, so `main` needs it before a queue on `main`
+   is enabled.
 4. Expect the rebase step to disappear. A pull request no longer has to be
    up to date with `develop`; the queue builds the group commit itself.
 
