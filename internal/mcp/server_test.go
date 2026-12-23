@@ -3,12 +3,14 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tan-yong-sheng/stratum/internal/apply"
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
@@ -440,6 +442,57 @@ func TestServeScopesToSeveralMachines(t *testing.T) {
 	}
 }
 
+// TestServeTrimsAReadOverThePullLimit proves a file over the pull limit
+// comes back trimmed, not refused: the answer names the size of the file
+// it did not bring back.
+func TestServeTrimsAReadOverThePullLimit(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+	path := filepath.Join(t.TempDir(), "big.txt")
+	size := int64(apply.MaxReadFileBytes + 4096)
+	if err := os.WriteFile(path, []byte(strings.Repeat("a", int(size))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	replies := serve(t, doc, Options{},
+		toolCall("read_file", map[string]any{"host": "box", "path": path}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the read failed: %s", toolText(t, replies[0]))
+	}
+	text := toolText(t, replies[0])
+	if len(text) > maxReadFileBytes {
+		t.Errorf("the answer is %d bytes, over the %d byte cap", len(text), maxReadFileBytes)
+	}
+	if !strings.Contains(text, fmt.Sprintf("file truncated at %d bytes", size)) {
+		t.Errorf("the answer does not name the size of the file it trimmed")
+	}
+}
+
+// TestServeReadsATextFileThatTurnsBinaryPastTheCap proves the binary check
+// runs on the answer, not on the whole file: a file that is text where the
+// answer stops and binary after it is still a text file to the caller, and
+// refusing it would throw away the text it did get.
+func TestServeReadsATextFileThatTurnsBinaryPastTheCap(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+	path := filepath.Join(t.TempDir(), "mixed.bin")
+	content := strings.Repeat("a", maxReadFileBytes+4096) + "\x00binary"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	replies := serve(t, doc, Options{},
+		toolCall("read_file", map[string]any{"host": "box", "path": path}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the read failed: %s", toolText(t, replies[0]))
+	}
+	text := toolText(t, replies[0])
+	if !strings.Contains(text, "truncated") {
+		t.Errorf("the answer does not say it was trimmed: %q", text)
+	}
+	if !strings.Contains(text, strings.Repeat("a", 16)) {
+		t.Errorf("the answer does not carry the text it read: %q", text[:32])
+	}
+}
+
 func TestServeTrimsALargeRead(t *testing.T) {
 	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
 	path := filepath.Join(t.TempDir(), "big.txt")
@@ -630,5 +683,41 @@ func TestArgTimeoutRefusesANonPositiveTimeout(t *testing.T) {
 		if rerr.Code != codeInvalidParams {
 			t.Fatalf("argTimeout(%s) code = %d, want %d", raw, rerr.Code, codeInvalidParams)
 		}
+	}
+}
+
+// TestServeSaysTheWriteKeepsNoMode proves the write tool tells the agent
+// that the executable bit is not preserved, so it knows to chmod through a
+// command when it needs one.
+func TestServeSaysTheWriteKeepsNoMode(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+
+	replies := serve(t, doc, Options{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	res := result(t, replies[0])
+	tools, _ := res["tools"].([]any)
+	described := false
+	for _, tool := range tools {
+		def, _ := tool.(map[string]any)
+		if def["name"] != "write_file" {
+			continue
+		}
+		described = true
+		desc, _ := def["description"].(string)
+		if !strings.Contains(desc, "mode is not preserved") {
+			t.Errorf("the write tool does not say the mode is not preserved: %q", desc)
+		}
+	}
+	if !described {
+		t.Fatal("the write tool is not in the list")
+	}
+
+	path := filepath.Join(t.TempDir(), "run.sh")
+	replies = serve(t, doc, Options{},
+		toolCall("write_file", map[string]any{"host": "box", "path": path, "content": "#!/bin/sh\n"}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the write failed: %s", toolText(t, replies[0]))
+	}
+	if text := toolText(t, replies[0]); !strings.Contains(text, "mode is not preserved") {
+		t.Errorf("the answer does not say the mode is not preserved: %q", text)
 	}
 }

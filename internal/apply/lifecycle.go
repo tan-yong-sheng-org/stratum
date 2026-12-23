@@ -93,7 +93,12 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		case 1:
 			return fmt.Errorf("machine %q does not exist on origin %s; run stratum apply first", t.name, t.instance)
 		default:
-			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code, strings.TrimSpace(out))
+			// The origin's own words are error text, so every value from
+			// its environment is replaced in them. The scrub comes before
+			// the trim: a value at the edge of the message would not match
+			// once the space around it was gone.
+			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code,
+				strings.TrimSpace(originScrubSet(d, t.env).scrub(out)))
 		}
 	}
 
@@ -104,7 +109,8 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		}
 		countInstanceVerb(d, t.instance, verb)
 		if code != 0 {
-			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code, strings.TrimSpace(out))
+			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code,
+				strings.TrimSpace(originScrubSet(d, t.env).scrub(out)))
 		}
 		fmt.Fprintf(w, "[ok] %s: %s on origin %s (%s)\n", t.name, verb, t.instance, t.typ)
 	}

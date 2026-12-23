@@ -68,7 +68,7 @@
       "$ref": "#/$defs/env_pattern"
      },
      "default": [],
-     "description": "Env var name patterns whose values are replaced with [REDACTED] in kit output. Output hygiene, not enforcement."
+     "description": "Env var name patterns whose values are replaced with [redacted] in kit output. Output hygiene, not enforcement."
     }
    }
   },

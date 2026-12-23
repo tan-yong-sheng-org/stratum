@@ -220,9 +220,28 @@ Clients shipped in this drop (`clients/<name>/`):
    names (`PATH`, `HOME`, `SHELL`, `LD_PRELOAD`, `NONO_*`) regardless.
 
 8. **Output is redacted.** `[kit].redact_env` lists env var name
-   patterns whose values are replaced with `[REDACTED]` in kit output.
+   patterns whose values are replaced with `[redacted]` in kit output.
    This is output hygiene, not enforcement: it changes what the kit
    prints, never what the process can read.
+
+   The origin environment is redacted on the same rule, because an
+   adapter that prints its environment on a bad request would
+   otherwise put the operator's key into the agent transcript. The
+   rule holds on the path where the call worked too: the transcript
+   is the durable copy, and the operator never asked for a setting
+   to be written down. Every value of the origin environment is
+   replaced wherever it appears - a credential from `auth.json`, a
+   setting, and a host variable exported under a name that says it
+   holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`,
+   `CREDENTIAL`).
+
+   What the name does not decide is how short a value may be. A
+   credential is replaced from three characters on. An ordinary
+   setting - a region, a port - is replaced from eight characters on,
+   because a shorter one is an ordinary word often enough ("auto",
+   "us-iad", "22") that replacing it would rewrite the text around it.
+   Name it in `[kit].redact_env` to have it replaced however short it
+   is.
 
 9. **Provenance is derived, not declared.** A plugin's origin is
    whichever source resolved its name - built-in or a named entry in

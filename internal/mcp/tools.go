@@ -72,7 +72,7 @@ var allTools = []tool{
 	},
 	{
 		name:        "write_file",
-		description: "Write a text file on one machine.",
+		description: "Write a text file on one machine. The file mode is not preserved: a file that has to be executable needs a chmod through exec_command.",
 		verb:        "push",
 		schema: objectSchema(map[string]any{
 			"host":    stringProperty("The machine to write the file on."),
@@ -324,31 +324,40 @@ func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcE
 	if !f.inScope(host) {
 		return outOfScope(host), true, nil
 	}
-	content, err := apply.ReadFile(f.doc, host, path)
+	content, size, err := apply.ReadFile(f.doc, host, path)
 	if err != nil {
 		return err.Error(), true, nil
 	}
 	text := string(content)
-	if strings.IndexByte(text, 0) >= 0 {
-		return fmt.Sprintf("the file %s is binary content, not text", path), true, nil
-	}
-	if !utf8.ValidString(text) {
-		return fmt.Sprintf("the file %s is not UTF-8 text", path), true, nil
-	}
-	if len(text) > maxReadFileBytes {
-		marker := fmt.Sprintf(readTruncatedMarker, len(text))
+	marker := ""
+	if size > maxReadFileBytes {
+		// The marker names the size of the file, not the size of the
+		// answer: the caller can say how much of the file it did not get.
+		marker = fmt.Sprintf(readTruncatedMarker, size)
 		keep := maxReadFileBytes - len(marker)
 		if keep < 0 {
 			keep = 0
+		}
+		if keep > len(text) {
+			keep = len(text)
 		}
 		trimmed := text[:keep]
 		// Cut on a rune boundary, so the trimmed answer is still text.
 		for len(trimmed) > 0 && !utf8.ValidString(trimmed) {
 			trimmed = trimmed[:len(trimmed)-1]
 		}
-		return trimmed + marker, false, nil
+		text = trimmed
 	}
-	return text, false, nil
+	// The checks run on the answer, not on the whole file: a file that is
+	// text where the answer stops and binary after it is still a text file
+	// to the caller, and refusing it would throw away the text it did get.
+	if strings.IndexByte(text, 0) >= 0 {
+		return fmt.Sprintf("the file %s is binary content, not text", path), true, nil
+	}
+	if !utf8.ValidString(text) {
+		return fmt.Sprintf("the file %s is not UTF-8 text", path), true, nil
+	}
+	return text + marker, false, nil
 }
 
 // runWriteFile writes a text file on one machine.
@@ -377,7 +386,8 @@ func runWriteFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpc
 	if err := apply.WriteFile(f.doc, host, path, []byte(content)); err != nil {
 		return err.Error(), true, nil
 	}
-	return fmt.Sprintf("wrote %d bytes to %s on %s", len(content), path, host), false, nil
+	return fmt.Sprintf("wrote %d bytes to %s on %s (the file mode is not preserved; chmod through exec_command if it has to be executable)",
+		len(content), path, host), false, nil
 }
 
 // runPortURL gives the public URL of one published port.

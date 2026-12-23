@@ -8,7 +8,9 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +18,12 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-// MaxReadFileBytes bounds the file ReadFile will bring back. A file past
-// the limit is refused rather than truncated: half a file handed to a
-// caller as if it were whole is worse than no file.
+// MaxReadFileBytes bounds the file ReadFile will bring back.
+//
+// It is also the largest content write_file will send. A file past the
+// limit is not refused: the read hands back the first MaxReadFileBytes
+// bytes with the file's real size beside them, so the caller can trim the
+// answer and say how much was left out.
 const MaxReadFileBytes = 1 << 20
 
 // TransferOptions is one file transfer.
@@ -68,31 +73,52 @@ func WriteFile(d *config.Doc, host, remote string, content []byte) error {
 // ReadFile reads a file from a machine.
 //
 // The file lands in a temporary directory that is removed once the content
-// is in hand. A file over MaxReadFileBytes is refused: the caller can ask
-// for part of it with a command instead.
-func ReadFile(d *config.Doc, host, remote string) ([]byte, error) {
+// is in hand. A file over MaxReadFileBytes comes back as its first
+// MaxReadFileBytes bytes with the file's real size beside them, so a
+// caller can trim the answer and say how much was left out.
+func ReadFile(d *config.Doc, host, remote string) ([]byte, int64, error) {
 	dir, err := os.MkdirTemp("", "stratum-read-")
 	if err != nil {
-		return nil, fmt.Errorf("create temporary directory: %w", err)
+		return nil, 0, fmt.Errorf("create temporary directory: %w", err)
 	}
 	defer os.RemoveAll(dir)
 
 	local := filepath.Join(dir, "payload")
 	if err := Pull(d, TransferOptions{Host: host, Remote: remote, Local: local}); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	info, err := os.Stat(local)
+	content, size, err := readPrefix(local, MaxReadFileBytes)
 	if err != nil {
-		return nil, fmt.Errorf("read pulled file: %w", err)
+		return nil, 0, fmt.Errorf("read pulled file: %w", err)
 	}
-	if info.Size() > MaxReadFileBytes {
-		return nil, fmt.Errorf("file %s is %d bytes, over the %d byte read limit", remote, info.Size(), MaxReadFileBytes)
-	}
-	content, err := os.ReadFile(local)
+	return content, size, nil
+}
+
+// readPrefix reads the start of a file, at most limit bytes of it.
+//
+// The size comes from the open descriptor, not from a stat before the open:
+// a file that grows between the two would otherwise be reported as shorter
+// than it is, with nothing to say that the answer is a prefix of it.
+func readPrefix(path string, limit int64) ([]byte, int64, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("read pulled file: %w", err)
+		return nil, 0, err
 	}
-	return content, nil
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	size := info.Size()
+	if size > limit {
+		size = limit
+	}
+	buf := make([]byte, size)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, 0, err
+	}
+	return buf[:n], info.Size(), nil
 }
 
 // PortURL asks the origin for the public URL of one published port.
@@ -110,19 +136,24 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 	// capped, the same cap Exec uses.
 	var stdout, stderr cappedBuffer
 	stdout.cap = execOutputCap
+	stdout.overlap = c.scrub.overlap()
 	stderr.cap = execOutputCap
+	stderr.overlap = c.scrub.overlap()
 	code, err := runCaptureSplitTo(c.script, []string{"url", c.name, port}, c.env, 0, nil, &stdout, &stderr)
 	if err != nil {
 		return "", err
 	}
-	out := stdout.text()
 	if code != 0 {
 		// The reason a url verb failed is what the origin said about it,
 		// and it says it on stderr. Stdout is the fallback for an origin
-		// that reports the failure there instead.
-		msg := strings.TrimSpace(stderr.text())
+		// that reports the failure there instead. The origin's own words
+		// can carry a credential, so they are scrubbed before they reach
+		// the error. The trim comes after the scrub: a value at the edge
+		// of the message would not match once the space around it was
+		// gone.
+		msg := strings.TrimSpace(stderr.answer(c.scrub))
 		if msg == "" {
-			msg = strings.TrimSpace(out)
+			msg = strings.TrimSpace(stdout.answer(c.scrub))
 		}
 		if msg == "" {
 			return "", fmt.Errorf("origin url exited %d", code)
@@ -130,8 +161,10 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 		return "", fmt.Errorf("origin url exited %d: %s", code, msg)
 	}
 	// The origin prints the URL on the first line; anything after it is
-	// noise the caller does not need.
-	url := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	// noise the caller does not need. The URL is scrubbed like any other
+	// text that reaches an agent: an origin that puts a credential in the
+	// URL it hands out must not hand it to the agent either.
+	url := strings.TrimSpace(strings.SplitN(stdout.answer(c.scrub), "\n", 2)[0])
 	if url == "" {
 		return "", fmt.Errorf("origin %s (%s) returned no url for port %s", c.name, c.originType, port)
 	}
