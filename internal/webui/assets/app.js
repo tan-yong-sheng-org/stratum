@@ -84,6 +84,7 @@ var KIND_LABEL = { terminal: "Terminal", agent: "Agent", browser: "Browser", dev
 var counts = {};
 var lastSessions = [];
 var live = null; // the session currently open in the overlay
+var picked = {}; // the machine the operator chose for each kind of session
 
 // ------------------------------------------------------------------ wording
 
@@ -385,7 +386,8 @@ function renderSessions(d) {
           "<p>" + esc(k.note) + "</p></span></div>";
       }
       var opts = d.machines.map(function (m) {
-        return '<option value="' + esc(m) + '">' + esc(m) + "</option>";
+        return '<option value="' + esc(m) + '"' + (m === picked[k.kind] ? " selected" : "") + ">" +
+          esc(m) + "</option>";
       }).join("");
       return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
         "<p>on one machine</p></span>" +
@@ -431,7 +433,6 @@ function openSession(id) {
     '<p class="full-sub" id="s-sub"></p></div>' +
     '<div class="sess-actions"><span class="chip" id="s-control"></span>' +
     '<span class="chip" id="s-time"></span>' +
-    '<button type="button" class="btn small" id="s-control-btn"></button>' +
     '<button type="button" class="btn small" data-act="close">Close</button></div></div>' +
     '<p class="full-note" id="s-note"></p>' +
     '<div class="term-screen" id="s-out"></div>' +
@@ -469,16 +470,6 @@ function paintSession(s) {
   ctl.textContent = controlLabel(s.control);
   ctl.className = "chip " + (s.control === "agent" ? "agent" : "operator");
   document.getElementById("s-time").textContent = timeLeft(s);
-  var btn = document.getElementById("s-control-btn");
-  if (s.kind === "agent") {
-    btn.hidden = false;
-    btn.textContent = s.control === "operator" ? "Give the agent control" : "Take control";
-    btn.setAttribute("data-act", "control");
-    btn.setAttribute("data-id", s.id);
-    btn.setAttribute("data-control", s.control === "operator" ? "agent" : "operator");
-  } else {
-    btn.hidden = true;
-  }
 }
 
 function mountTerminal(s) {
@@ -498,7 +489,7 @@ function mountTerminal(s) {
   });
   term.open(host);
   live.term = term;
-  term.onData(function (data) { sendInput(live.id, data); });
+  term.onData(function (data) { sendFrame({ type: "input", text: data }); });
 }
 
 function mountMessageBox(s) {
@@ -517,7 +508,7 @@ function mountMessageBox(s) {
     var text = input.value;
     if (!text) return;
     input.value = "";
-    sendInput(live.id, text + "\n");
+    sendFrame({ type: "input", text: text + "\n" });
   }
 }
 
@@ -554,12 +545,26 @@ function handleEvent(ev) {
         log.scrollTop = log.scrollHeight;
       }
     }
+  } else if (ev.type === "say") {
+    appendLog("you: " + ev.text + "\n");
+  } else if (ev.type === "reply") {
+    appendLog("agent: " + ev.text + "\n");
+  } else if (ev.type === "note") {
+    appendLog(ev.text + "\n");
   } else if (ev.type === "state" || ev.type === "control") {
     if (ev.text) document.getElementById("s-note").textContent = ev.text;
     refreshSession();
   } else if (ev.type === "error") {
     document.getElementById("s-note").textContent = ev.text;
   }
+}
+
+// appendLog adds one line to the conversation of an agent session.
+function appendLog(text) {
+  var log = document.getElementById("s-log");
+  if (!log) return;
+  log.textContent += text;
+  log.scrollTop = log.scrollHeight;
 }
 
 function refreshSession() {
@@ -606,6 +611,17 @@ function sendInput(id, text) {
     });
 }
 
+// sendFrame hands input to the machine. The live connection carries it when
+// it is open, so a keystroke does not need a request of its own.
+function sendFrame(frame) {
+  if (!live) return;
+  if (live.sock && live.sock.readyState === 1) {
+    live.sock.send(JSON.stringify(frame));
+    return;
+  }
+  sendInput(live.id, frame.text);
+}
+
 function startSession(kind) {
   var pick = document.getElementById("pick-" + kind);
   var machine = pick ? pick.value : "";
@@ -637,14 +653,13 @@ function stopSession(id) {
     });
 }
 
-function setControl(id, control) {
-  api("/api/sessions/" + encodeURIComponent(id) + "/control", { method: "POST", body: { control: control } })
-    .then(function () { refreshSession(); })
-    .catch(function (err) {
-      var note = document.getElementById("s-note");
-      if (note) note.textContent = err.message;
-    });
-}
+// rememberPick keeps the machine the operator chose for each kind of session,
+// so a re-render does not put the choice back to the first machine.
+document.addEventListener("change", function (ev) {
+  var el = ev.target;
+  if (!el || !el.id || el.id.indexOf("pick-") !== 0) return;
+  picked[el.id.slice(5)] = el.value;
+});
 
 document.addEventListener("click", function (ev) {
   var el = ev.target.closest ? ev.target.closest("[data-act]") : null;
@@ -662,8 +677,6 @@ document.addEventListener("click", function (ev) {
     openSession(el.getAttribute("data-id"));
   } else if (act === "stop") {
     stopSession(el.getAttribute("data-id"));
-  } else if (act === "control") {
-    setControl(el.getAttribute("data-id"), el.getAttribute("data-control"));
   } else if (act === "close") {
     closeSheet();
   }
