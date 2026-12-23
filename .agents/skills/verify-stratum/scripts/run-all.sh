@@ -14,6 +14,7 @@ FEATURES=(
   status-doctor
   plugins-kit
   exec
+  mcp
   origin-verbs
   probe
   probe-portability

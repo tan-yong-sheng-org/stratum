@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // TestStripStartupEnv pins what the strip keeps and what it drops.
@@ -71,5 +73,27 @@ func writeStartupMarkerFile(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// TestOriginEnvCarriesTheOriginSettings proves the origin's own
+// settings reach the origin script. The machine name is the target the
+// kit passes as the first argument; the machine address is not part of
+// the contract, because a machine that has an origin cannot have an
+// address.
+func TestOriginEnvCarriesTheOriginSettings(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &config.Doc{Dir: dir}
+	inst := config.Origin{Type: "ssh", Settings: map[string]any{"port": "2222"}}
+
+	env, err := originEnv(d, "work1", inst, config.Machine{Address: "user@host"})
+	if err != nil {
+		t.Fatalf("originEnv: %v", err)
+	}
+	if got := env["STRATUM_ORIGIN_PORT"]; got != "2222" {
+		t.Errorf("STRATUM_ORIGIN_PORT = %q, want %q", got, "2222")
 	}
 }

@@ -8,9 +8,10 @@
 #
 # Contract: identical to origins/instabox/origin.sh.
 #
-# The target comes from STRATUM_MACHINE_ADDRESS (set by the kit from
-# [machines.<name>] address = "user@host[:port]"), falling back to $1
-# for standalone use.
+# The target is the machine name the kit passes as the first argument
+# (origin.sh <verb> <machine> ...), so SSH resolves it the way the
+# operator's ssh config resolves any other host. STRATUM_MACHINE_ADDRESS
+# overrides it, for a run of this script on its own.
 
 set -euo pipefail
 
@@ -34,7 +35,7 @@ sh_quote() {
 
 verb="${1:-}"; shift || true
 target="${STRATUM_MACHINE_ADDRESS:-${1:-}}"
-[ -n "$target" ] || fail "no target: set [machines.<name>] address or pass one"
+[ -n "$target" ] || fail "no target: pass the machine name"
 
 # Split user@host[:port] the way ssh does. Port may also come from
 # STRATUM_ORIGIN_PORT / the provider settings.
@@ -55,9 +56,19 @@ case "$ssh_host" in
     ;;
 esac
 
-ssh_args=(-p "$ssh_port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
-[ -n "$ssh_user" ] && ssh_host="$ssh_user@$ssh_host"
-[ -n "${STRATUM_ORIGIN_IDENTITY_FILE:-}" ] && ssh_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+# ssh and scp spell the port differently: ssh takes -p, scp takes -P.
+# In scp, lowercase -p means "preserve times and modes", so handing scp
+# an ssh flag list turns the port into an extra source operand and the
+# transfer breaks on the default port while a custom port is silently
+# dropped. Keep the two lists apart.
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+ssh_args=(-p "$ssh_port" "${ssh_opts[@]}")
+scp_args=(-P "$ssh_port" "${ssh_opts[@]}")
+if [ -n "$ssh_user" ]; then ssh_host="$ssh_user@$ssh_host"; fi
+if [ -n "${STRATUM_ORIGIN_IDENTITY_FILE:-}" ]; then
+  ssh_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+  scp_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+fi
 
 case "$verb" in
 
@@ -98,13 +109,19 @@ case "$verb" in
     ;;
 
   push)
-    src="${1:?usage: push <local> <remote>}"; dst="${2:?}"
-    scp "${ssh_args[@]}" -r "$src" "$ssh_host:$dst"
+    # The kit calls: push <name> <local> <remote>
+    name="${1:?usage: push <name> <local> <remote>}"; shift
+    src="${1:?usage: push <name> <local> <remote>}"; shift
+    dst="${1:?usage: push <name> <local> <remote>}"
+    scp "${scp_args[@]}" -r "$src" "$ssh_host:$dst"
     ;;
 
   pull)
-    src="${1:?usage: pull <remote> <local>}"; dst="${2:?}"
-    scp "${ssh_args[@]}" -r "$ssh_host:$src" "$dst"
+    # The kit calls: pull <name> <remote> <local>
+    name="${1:?usage: pull <name> <remote> <local>}"; shift
+    src="${1:?usage: pull <name> <remote> <local>}"; shift
+    dst="${1:?usage: pull <name> <remote> <local>}"
+    scp "${scp_args[@]}" -r "$ssh_host:$src" "$dst"
     ;;
 
   ssh-config)
