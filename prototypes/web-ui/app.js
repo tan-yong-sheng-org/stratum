@@ -778,14 +778,15 @@ function advSection(rs) {
   return h.join("");
 }
 
-/* The set that puts an app on a machine, if any. A machine in a set gets the
- * set's apps whether it asked for them or not. */
+/* The set that puts an app on a machine, if any. Only the set that holds the
+ * machine puts apps on it: a set that merely names a machine does not change
+ * what is on it. */
 function setCarrier(m, c) {
   var found = null;
   M.stacks.forEach(function (s) {
     if (!s.enabled) return;
     if (s.components.indexOf(c) < 0) return;
-    if (m.from_stack === s.name || s.members.indexOf(m.name) >= 0) found = s;
+    if (m.from_stack === s.name) found = s;
   });
   return found;
 }
@@ -819,6 +820,9 @@ function removeAppFromMachine(m, c) {
   delete m.component_states[c];
   m.unapplied = m.unapplied.filter(function (x) { return x !== c; });
   if (m.default_agent === c) m.default_agent = null;
+  /* the probe of an app the machine no longer has says nothing about the
+   * machine, so it goes with the app. */
+  m.live.probes = (m.live.probes || []).filter(function (p) { return p.subject !== c; });
   refreshMachineState(m);
   log("apps", c + " removed from " + m.name);
   return true;
@@ -826,10 +830,16 @@ function removeAppFromMachine(m, c) {
 
 /* A machine that was never applied says so. Adding an app puts it back in
  * that state; taking the last one away lets it settle again. A machine that
- * is blocked, failing or unreachable keeps the state it has. */
+ * is blocked or unreachable keeps the state it has. A failing probe is a
+ * fact about the machine, so it is read again here. */
 function refreshMachineState(m) {
   if (!m.components.length) return;
-  if (m.live.state !== "ok" && m.live.state !== "skipped") return;
+  if (m.live.state !== "ok" && m.live.state !== "skipped" && m.live.state !== "fail") return;
+  var failing = (m.live.probes || []).filter(function (p) { return p.state === "fail"; });
+  if (failing.length) {
+    m.live.state = "fail";
+    return;
+  }
   m.live.state = m.unapplied.length ? "skipped" : "ok";
 }
 
@@ -1159,6 +1169,9 @@ function newMachine(name, origin, runtime, opts) {
     /* the apps a person put on this machine by hand. a set cannot take them
      * away, and turning a set off cannot either. */
     direct: [],
+    /* the set that made this machine, if any. it owns the machine's
+     * lifetime; a set that only names the machine holds it, never owns it. */
+    made_by: null,
     clients: clients.slice(),
     client_links: links,
     default_agent: o.default_agent || null,
@@ -1181,6 +1194,8 @@ function newMachine(name, origin, runtime, opts) {
   };
   /* only a set says this. a machine made by hand has no such owner. */
   if (o.from_stack) m.from_stack = o.from_stack;
+  /* the set that made the machine is the one that owns it. */
+  if (o.made_by) m.made_by = o.made_by;
   return m;
 }
 
@@ -1240,6 +1255,53 @@ function stackByName(name) {
   return found;
 }
 
+/* Whether a set made the machine. A set that made a machine owns its
+ * lifetime; a set that only names it holds it while the set is on. */
+function madeBySet(m, name) {
+  return m.made_by === name;
+}
+
+/* The set lets go of the machine. What the set put on it goes with it; what
+ * the machine had of its own stays. */
+function detachFromSet(m, s) {
+  var keep = m.components.filter(function (c) { return s.components.indexOf(c) < 0; });
+  (m.direct || []).forEach(function (c) { if (keep.indexOf(c) < 0) keep.push(c); });
+  s.components.forEach(function (c) { delete m.component_states[c]; });
+  m.unapplied = m.unapplied.filter(function (c) { return s.components.indexOf(c) < 0; });
+  m.from_stack = null;
+  m.components = keep;
+  /* the set's agent goes with the set, unless the machine still has it. */
+  if (m.default_agent && keep.indexOf(m.default_agent) < 0) m.default_agent = null;
+  /* the note must not still name a set that does not hold the machine. */
+  var notes = (m.live && m.live.notes) || [];
+  if (notes.some(function (n) { return /^(declared|named) by set /.test(n); })) {
+    m.live.notes = notes.map(function (n) {
+      return /^(declared|named) by set /.test(n) ? "no set holds this machine any more" : n;
+    });
+  }
+  refreshMachineState(m);
+}
+
+/* The set's apps are declared on a machine that was already there. What the
+ * machine had of its own stays. */
+function declareSetOn(m, s) {
+  var added = [];
+  s.components.forEach(function (c) {
+    if (m.components.indexOf(c) < 0) {
+      m.components.push(c);
+      added.push(c);
+    }
+  });
+  m.from_stack = s.name;
+  if (s.default_agent) m.default_agent = s.default_agent;
+  added.forEach(function (c) {
+    m.component_states[c] = "skipped";
+    if (m.unapplied.indexOf(c) < 0) m.unapplied.push(c);
+  });
+  refreshMachineState(m);
+  restateStack(m, s, false);
+}
+
 /* A set names machines. Turning it on makes the ones that are not there
  * yet; turning it off removes the ones it made. A machine that was already
  * there is claimed by the set, not owned by it, so it stays. A machine with
@@ -1253,18 +1315,15 @@ function stackToggle(s) {
        * machine moves to that set instead of going away. */
       var owner = stackClaiming(m.name, s.name);
       if (!owner) {
-        if ((m.direct || []).length) {
-          /* the apps a person put here by hand are not the set's to take */
-          var keep = m.direct.slice();
-          m.from_stack = null;
-          m.components = keep.slice();
-          m.component_states = {};
-          m.unapplied = [];
-          keep.forEach(function (c) {
-            m.component_states[c] = "skipped";
-            m.unapplied.push(c);
-          });
-          log("set", s.name + " turned off; " + m.name + " kept, it has apps of its own");
+        /* a machine with apps of its own, or one that was there before the
+         * set, stays: the set does not own its lifetime. */
+        if ((m.direct || []).length || !madeBySet(m, s.name)) {
+          detachFromSet(m, s);
+          if ((m.direct || []).length) {
+            log("set", s.name + " turned off; " + m.name + " kept, it has apps of its own");
+          } else {
+            log("set", s.name + " turned off; " + m.name + " kept, it was there before the set");
+          }
           return;
         }
         dropMachine(m.name);
@@ -1279,9 +1338,23 @@ function stackToggle(s) {
      * "DEV-BOX" for a machine called "dev-box" does not make a second one. */
     s.members = canonicalMembers(s.members);
     s.members.forEach(function (name) {
-      if (machineByName(name)) return;
+      var ex = machineByName(name);
+      if (ex) {
+        /* the machine was already there: the set puts its apps on it and
+         * holds it, unless another set that is on holds it already. */
+        if (stackClaiming(ex.name, s.name)) return;
+        declareSetOn(ex, s);
+        return;
+      }
       if (!originOwned(s.origin)) {
         log("set", s.name + " names " + name + ", but " + s.origin + " is adopted: stratum does not make machines there");
+        return;
+      }
+      /* no key for the provider, no machine: the provider would refuse the
+       * make anyway, and a half-made machine is worse than none. */
+      var skey = providerOf(s.origin);
+      if (providerNeedsKey(skey) && !providerHasKey(skey)) {
+        log("set", s.name + " names " + name + ", but the " + skey + " key is not saved, so no machine was made");
         return;
       }
       M.machines.push(newMachine(name, s.origin, "podman", {
@@ -1289,6 +1362,7 @@ function stackToggle(s) {
         clients: s.clients,
         default_agent: s.default_agent,
         from_stack: s.name,
+        made_by: s.name,
         note: "declared by set " + s.name + "; never applied"
       }));
     });
@@ -1347,7 +1421,7 @@ function stackRehome(m, s) {
   /* The new origin has not been asked about this machine, so what the old
    * origin said does not carry over. */
   if (moved) resetOriginState(m);
-  restateStack(m, s);
+  restateStack(m, s, m.made_by === s.name);
 }
 
 /* What is known about a machine now that it sits on a different origin. The
@@ -1370,18 +1444,19 @@ function declaredLinks(old, clients) {
   return links;
 }
 
-/* The live note names the set that declares the machine, so it has to name
- * the new one. */
-function restateStack(m, s) {
-  var decl = "declared by set " + s.name;
+/* The live note names the set that holds the machine, so it has to name
+ * the new one. A machine the set made is declared by it; a machine that was
+ * already there is only named by it. */
+function restateStack(m, s, made) {
+  var decl = made ? "declared by set " + s.name : "named by set " + s.name;
   var notes = (m.live && m.live.notes) || [];
-  var named = notes.some(function (n) { return n.indexOf("declared by set") >= 0; });
+  var named = notes.some(function (n) { return /^(declared|named) by set /.test(n); });
   if (named) {
     m.live.notes = notes.map(function (n) {
-      return n.replace(/declared by set [^;]*/, decl);
+      return n.replace(/^(declared|named) by set [^;]*/, decl);
     });
   } else {
-    m.live.notes = notes.concat([decl + "; never applied"]);
+    m.live.notes = notes.concat([decl + (made ? "; never applied" : "; it was already there")]);
   }
 }
 
@@ -1452,9 +1527,23 @@ function stackAddMember(s, name) {
   var there = false;
   s.members.forEach(function (x) { if (x.toLowerCase() === canon.toLowerCase()) there = true; });
   if (!there) s.members.push(canon);
-  if (s.enabled && !ex) {
+  if (s.enabled) {
+    if (ex) {
+      /* the machine was already there: the set puts its apps on it and
+       * holds it, unless another set that is on holds it already. */
+      if (stackClaiming(ex.name, s.name)) return canon;
+      declareSetOn(ex, s);
+      return canon;
+    }
     if (!originOwned(s.origin)) {
       log("set", s.name + " names " + canon + ", but " + s.origin + " is adopted: stratum does not make machines there");
+      return canon;
+    }
+    /* no key for the provider, no machine: the provider would refuse the
+     * make anyway, and a half-made machine is worse than none. */
+    var skey = providerOf(s.origin);
+    if (providerNeedsKey(skey) && !providerHasKey(skey)) {
+      log("set", s.name + " names " + canon + ", but the " + skey + " key is not saved, so no machine was made");
       return canon;
     }
     M.machines.push(newMachine(canon, s.origin, "podman", {
@@ -1462,22 +1551,36 @@ function stackAddMember(s, name) {
       clients: s.clients,
       default_agent: s.default_agent,
       from_stack: s.name,
+      made_by: s.name,
       note: "declared by set " + s.name + "; never applied"
     }));
   }
   return canon;
 }
 
-/* Dropping a member drops the machine too, if the set is the one that
- * made it and no other set that is on still names it. A machine that was
- * there before is only un-declared. */
+/* Dropping a member drops the machine too, if the set is the one that made
+ * it and no other set that is on still names it. A machine that was there
+ * before is only un-declared, and a machine with apps of its own is kept
+ * with them. */
 function stackRemoveMember(s, name) {
   s.members = s.members.filter(function (x) { return x !== name; });
   var m = machineByName(name);
   if (!m || m.from_stack !== s.name) return;
   var owner = stackClaiming(name, s.name);
-  if (owner) stackRehome(m, owner);
-  else dropMachine(name);
+  if (owner) {
+    stackRehome(m, owner);
+    return;
+  }
+  if ((m.direct || []).length || !madeBySet(m, s.name)) {
+    detachFromSet(m, s);
+    if ((m.direct || []).length) {
+      log("set", s.name + " no longer names " + name + "; the machine is kept, it has apps of its own");
+    } else {
+      log("set", s.name + " no longer names " + name + "; the machine is kept, it was there before the set");
+    }
+    return;
+  }
+  dropMachine(name);
 }
 
 /* A component that is in the catalog and in use cannot be taken out. The
