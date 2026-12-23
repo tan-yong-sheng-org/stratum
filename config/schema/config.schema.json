@@ -61,14 +61,6 @@
     "kit_source": {
       "type": "string",
       "description": "Directory the built-in plugins are synced from. Leave empty to infer it: a config directory that carries plugin directories is its own source."
-    },
-    "redact_env": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/env_pattern"
-     },
-     "default": [],
-     "description": "Env var name patterns whose values are replaced with [REDACTED] in kit output. Output hygiene, not enforcement."
     }
    }
   },
@@ -167,12 +159,6 @@
      "description": "Which coding agent a machine that does not name one uses."
     }
    }
-  },
-  "env_pattern": {
-   "type": "string",
-   "minLength": 1,
-   "pattern": "^[^\\x00]*[^\\x00\\s][^\\x00]*$",
-   "description": "Env var name or glob. * may appear anywhere. A bare * matches everything."
   },
   "plugin_ref": {
    "type": "string",
@@ -294,27 +280,6 @@
       "type": "string"
      }
     },
-    "env_policy": {
-     "type": "object",
-     "additionalProperties": false,
-     "description": "Env filtering. Deny wins over allow.",
-     "properties": {
-      "allow": {
-       "type": "array",
-       "items": {
-        "$ref": "#/$defs/env_pattern"
-       },
-       "description": "When non-empty, ONLY matching vars pass through."
-      },
-      "deny": {
-       "type": "array",
-       "items": {
-        "$ref": "#/$defs/env_pattern"
-       },
-       "description": "Always stripped, even if also matched by allow."
-      }
-     }
-    },
     "overrides": {
      "type": "object",
      "description": "Per-machine component setting overrides. Only keys in the component's per_machine list are allowed.",
@@ -340,22 +305,7 @@
     "source": {
      "type": "string",
      "minLength": 1,
-     "description": "Where the value comes from: auth.json://path, env://VAR, file:///abs/path, op://vault/item/field, bw://item-id[/field], apple-password://server/account, keychain://account. Default: auth.json://secrets.<name>."
-    },
-    "when": {
-     "type": [
-      "string",
-      "array"
-     ],
-     "items": {
-      "type": "string"
-     },
-     "description": "Platform predicate: linux, macos:>=15, linux:fedora-like:>=43, or !linux:nixos. A secret that does not match is not delivered."
-    },
-    "required": {
-     "type": "boolean",
-     "default": true,
-     "description": "False makes a missing value a warning instead of an error."
+     "description": "Where the value comes from: auth.json://path, env://VAR, file:///abs/path. Default: auth.json://secrets.<name>."
     }
    }
   }

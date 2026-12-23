@@ -108,7 +108,6 @@ type Kit struct {
 	OriginSources    []string `toml:"origin_sources"`
 	ComponentSources []string `toml:"component_sources"`
 	ClientSources    []string `toml:"client_sources"`
-	RedactEnv        []string `toml:"redact_env"`
 	// KitSource is the directory the built-in plugins are synced from. It
 	// may be empty, in which case the kit source is inferred: a config
 	// directory that carries plugin directories is its own source.
@@ -210,7 +209,6 @@ type Machine struct {
 	Secrets        []string                  `toml:"secrets"`
 	SecretEnv      map[string]string         `toml:"secret_env"`
 	Env            map[string]string         `toml:"env"`
-	EnvPolicy      *EnvPolicy                `toml:"env_policy"`
 	Overrides      map[string]map[string]any `toml:"overrides"`
 	OriginSettings map[string]any            `toml:"origin_settings"`
 }
@@ -235,26 +233,10 @@ type Profile struct {
 	Agents []string `toml:"agents"`
 }
 
-// EnvPolicy filters the environment passed to a machine. Deny wins over allow.
-type EnvPolicy struct {
-	Allow []string `toml:"allow"`
-	Deny  []string `toml:"deny"`
-}
-
 // Secret says where one secret's value comes from. The value itself lives in
 // auth.json (or another source), never in config.toml.
 type Secret struct {
-	Source   string `toml:"source"`
-	When     any    `toml:"when"`
-	Required *bool  `toml:"required"`
-}
-
-// IsRequired reports whether the secret must be present. Absent means required.
-func (s Secret) IsRequired() bool {
-	if s.Required == nil {
-		return true
-	}
-	return *s.Required
+	Source string `toml:"source"`
 }
 
 type Auth struct {
@@ -319,11 +301,12 @@ func (d *Doc) MachineOriginPlugin(m Machine) *OriginPlugin {
 	return d.Origins[inst.Type]
 }
 
-// Dir resolves the configuration directory: --config, then
-// $STRATUM_CONFIG_DIR, then $XDG_CONFIG_HOME/stratum, then ~/.config/stratum.
-func Dir(flag string) string {
-	if flag != "" {
-		return flag
+// Dir resolves the configuration directory: the positional dir argument,
+// then $STRATUM_CONFIG_DIR, then $XDG_CONFIG_HOME/stratum, then
+// ~/.config/stratum.
+func Dir(dir string) string {
+	if dir != "" {
+		return dir
 	}
 	if v := os.Getenv("STRATUM_CONFIG_DIR"); v != "" {
 		return v

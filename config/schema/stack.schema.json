@@ -127,14 +127,6 @@
           "type": "object",
           "additionalProperties": { "type": "string" }
         },
-        "env_policy": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "allow": { "type": "array", "items": { "type": "string" } },
-            "deny": { "type": "array", "items": { "type": "string" } }
-          }
-        },
         "overrides": {
           "type": "object",
           "description": "Per-machine component settings, keyed by component name.",

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://stratum.local/schema/component.schema.json",
   "title": "stratum component plugin manifest",
-  "description": "Schema for components/<name>/component.toml. One axis, four kinds, discriminated by `kind`. The kind selects which algorithm the kit uses to reach the desired state: install a program, install an agent, sync a tree, or mutate another program's settings.",
+  "description": "Schema for components/<name>/component.toml. One axis, five kinds, discriminated by `kind`. The kind selects which algorithm the kit uses to reach the desired state: install a program, install an agent, sync a tree, mutate another program's settings, or declare a package an agent installs into itself.",
   "type": "object",
   "additionalProperties": false,
   "required": ["name", "kind", "version", "min_kit_version"],
