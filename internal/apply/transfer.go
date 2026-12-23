@@ -146,10 +146,10 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 		// that reports the failure there instead. The origin's own words
 		// can carry a credential, so they are scrubbed before they reach
 		// the error.
-		creds := c.originCredentials()
-		msg := scrubCredentials(strings.TrimSpace(stderr.text()), creds)
+		secrets := c.secretValues()
+		msg := scrubCredentials(strings.TrimSpace(stderr.text()), secrets)
 		if msg == "" {
-			msg = scrubCredentials(strings.TrimSpace(out), creds)
+			msg = scrubCredentials(strings.TrimSpace(out), secrets)
 		}
 		if msg == "" {
 			return "", fmt.Errorf("origin url exited %d", code)

@@ -23,7 +23,7 @@ case "$1" in
     exit $?
     ;;
   pull)
-    printf 'origin failed with the key %s\n' "$FAKE_API_KEY" >&2
+    printf 'origin failed with the key %s and the setting %s\n' "$FAKE_API_KEY" "$STRATUM_ORIGIN_API_TOKEN" >&2
     exit 3
     ;;
 esac
@@ -32,6 +32,11 @@ exit 0
 
 // scrubCredential is the secret the fake origin is handed.
 const scrubCredential = "secret-value-1234"
+
+// scrubSetting is an origin setting the fake origin is handed. It is
+// configuration the operator wrote, not a credential, but it is part of the
+// origin environment all the same.
+const scrubSetting = "tkn-9f3ab2c7d1e4"
 
 // scrubDoc builds a document whose fake origin holds one credential.
 func scrubDoc(t *testing.T, verbs ...string) *config.Doc {
@@ -52,7 +57,8 @@ func scrubDoc(t *testing.T, verbs ...string) *config.Doc {
 	return &config.Doc{
 		Dir: dir,
 		Config: &config.Config{
-			Origins:  map[string]config.Origin{instance: {Type: "fake"}},
+			Origins: map[string]config.Origin{instance: {Type: "fake",
+				Settings: map[string]any{"api_token": scrubSetting}}},
 			Machines: map[string]config.Machine{"box": {Origin: &instance}},
 		},
 		Origins: map[string]*config.OriginPlugin{
@@ -96,6 +102,43 @@ func TestExecKeepsTheCredentialOutOfTheOutput(t *testing.T) {
 	}
 	if !strings.Contains(res.Stdout, redactedValue) {
 		t.Fatalf("the output does not mark the redaction: %q", res.Stdout)
+	}
+}
+
+// TestPullKeepsTheOriginSettingOutOfTheError proves the origin environment
+// is kept out of the error too, not only the credentials from auth.json.
+func TestPullKeepsTheOriginSettingOutOfTheError(t *testing.T) {
+	d := scrubDoc(t, "pull")
+	remote := filepath.Join(t.TempDir(), "payload")
+	if err := os.WriteFile(remote, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Pull(d, TransferOptions{Host: "box", Remote: remote, Local: filepath.Join(t.TempDir(), "out")})
+	if err == nil {
+		t.Fatal("want a failure from the origin, got none")
+	}
+	if strings.Contains(err.Error(), scrubSetting) {
+		t.Fatalf("the error carries the origin setting: %s", err)
+	}
+	if !strings.Contains(err.Error(), redactedValue) {
+		t.Fatalf("the error does not mark the redaction: %s", err)
+	}
+}
+
+// TestOriginSecretValuesLeavesAnOrdinarySettingAlone proves a setting that
+// is an ordinary word stays readable in the message around it.
+func TestOriginSecretValuesLeavesAnOrdinarySettingAlone(t *testing.T) {
+	env := map[string]string{
+		"FAKE_API_KEY":          scrubCredential,
+		"STRATUM_ORIGIN_REGION": "auto",
+	}
+	got := scrubCredentials("the region auto and the key "+scrubCredential, originSecretValues(env))
+	if !strings.Contains(got, "the region auto") {
+		t.Fatalf("text: got %q, want the ordinary setting left alone", got)
+	}
+	if strings.Contains(got, scrubCredential) {
+		t.Fatalf("text: got %q, want the credential replaced", got)
 	}
 }
 

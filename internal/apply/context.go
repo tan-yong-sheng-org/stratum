@@ -20,6 +20,9 @@ type ctx struct {
 	m      config.Machine
 	script string
 	env    map[string]string
+	// secrets are the values of the origin environment that must not leave
+	// the kit in a message an agent reads.
+	secrets []string
 	// originType is the plugin type of the machine's origin (ssh, local,
 	// ...). remoteexec needs it to pick the argv shape the origin can
 	// deliver: a shell-parsed origin takes the env-clearing program, a
@@ -46,7 +49,8 @@ func newCtx(d *config.Doc, name string, m config.Machine) (*ctx, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ctx{d: d, name: name, m: m, script: script, env: env, originType: inst.Type}, nil
+	return &ctx{d: d, name: name, m: m, script: script, env: env, originType: inst.Type,
+		secrets: originSecretValues(env)}, nil
 }
 
 func (c *ctx) mkdir(dirs []string) error {
@@ -160,22 +164,18 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	if err != nil {
 		return "", code, err
 	}
-	// The origin's own words are kept, but a credential value in them is
-	// not: the words travel into the error an agent reads.
-	return scrubCredentials(stdout.text()+stderr.text(), c.originCredentials()), code, nil
+	// The origin's own words are kept, but a value from its environment in
+	// them is not: the words travel into the error an agent reads.
+	return scrubCredentials(stdout.text()+stderr.text(), c.secrets), code, nil
 }
 
-// originCredentials returns the credential values this machine's origin was
-// handed.
+// secretValues are the values of the origin environment that must not reach
+// an agent.
 //
-// The values come from auth.json, which is where the origin's environment
-// gets them from, so they are exactly the values that could show up in what
-// the origin prints.
-func (c *ctx) originCredentials() []string {
-	if c.m.Origin == nil {
-		return nil
-	}
-	return credentialValues(c.d, *c.m.Origin)
+// They come from the environment the origin was handed, so they are exactly
+// the values that could show up in what the origin prints.
+func (c *ctx) secretValues() []string {
+	return c.secrets
 }
 
 // cooldownErr turns an origin's failed output into a cooldown when the

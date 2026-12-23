@@ -659,3 +659,39 @@ func TestArgTimeoutRefusesANonPositiveTimeout(t *testing.T) {
 		}
 	}
 }
+
+// TestServeSaysTheWriteKeepsNoMode proves the write tool tells the agent
+// that the executable bit is not preserved, so it knows to chmod through a
+// command when it needs one.
+func TestServeSaysTheWriteKeepsNoMode(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+
+	replies := serve(t, doc, Options{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	res := result(t, replies[0])
+	tools, _ := res["tools"].([]any)
+	described := false
+	for _, tool := range tools {
+		def, _ := tool.(map[string]any)
+		if def["name"] != "write_file" {
+			continue
+		}
+		described = true
+		desc, _ := def["description"].(string)
+		if !strings.Contains(desc, "mode is not preserved") {
+			t.Errorf("the write tool does not say the mode is not preserved: %q", desc)
+		}
+	}
+	if !described {
+		t.Fatal("the write tool is not in the list")
+	}
+
+	path := filepath.Join(t.TempDir(), "run.sh")
+	replies = serve(t, doc, Options{},
+		toolCall("write_file", map[string]any{"host": "box", "path": path, "content": "#!/bin/sh\n"}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the write failed: %s", toolText(t, replies[0]))
+	}
+	if text := toolText(t, replies[0]); !strings.Contains(text, "mode is not preserved") {
+		t.Errorf("the answer does not say the mode is not preserved: %q", text)
+	}
+}

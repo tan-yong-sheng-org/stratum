@@ -119,6 +119,10 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	if err != nil {
 		return ExecResult{}, err
 	}
+	// The values the origin was handed are the ones that must not travel
+	// back in an answer: an adapter that prints its environment would
+	// otherwise put a credential in the agent's transcript.
+	secrets := originSecretValues(env)
 	// An API-backed origin (instabox, sandscale) cuts a command off at its
 	// own default unless STRATUM_ORIGIN_EXEC_TIMEOUT says otherwise. Pass the
 	// caller's limit through so the adapter never cuts a command the caller
@@ -167,13 +171,12 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 		countInstanceVerb(d, instance, "exec")
 	}
 	// The origin's output is the command's output, and the origin's own
-	// diagnostics when the call failed. A credential value in either is
-	// replaced: this text lands in the agent transcript, and the agent has
-	// no business reading the operator's key.
-	creds := credentialValues(d, instance)
+	// diagnostics when the call failed. A value from the origin's
+	// environment in either is replaced: this text lands in the agent
+	// transcript, and the agent has no business reading the operator's key.
 	res := ExecResult{
-		Stdout:    scrubCredentials(stdout.text(), creds),
-		Stderr:    scrubCredentials(stderr.text(), creds),
+		Stdout:    scrubCredentials(stdout.text(), secrets),
+		Stderr:    scrubCredentials(stderr.text(), secrets),
 		ExitCode:  code,
 		Truncated: stdout.truncated || stderr.truncated,
 	}

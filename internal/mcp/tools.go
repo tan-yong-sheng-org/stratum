@@ -72,7 +72,7 @@ var allTools = []tool{
 	},
 	{
 		name:        "write_file",
-		description: "Write a text file on one machine.",
+		description: "Write a text file on one machine. The file mode is not preserved: a file that has to be executable needs a chmod through exec_command.",
 		verb:        "push",
 		schema: objectSchema(map[string]any{
 			"host":    stringProperty("The machine to write the file on."),
@@ -382,7 +382,8 @@ func runWriteFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpc
 	if err := apply.WriteFile(f.doc, host, path, []byte(content)); err != nil {
 		return err.Error(), true, nil
 	}
-	return fmt.Sprintf("wrote %d bytes to %s on %s", len(content), path, host), false, nil
+	return fmt.Sprintf("wrote %d bytes to %s on %s (the file mode is not preserved; chmod through exec_command if it has to be executable)",
+		len(content), path, host), false, nil
 }
 
 // runPortURL gives the public URL of one published port.
