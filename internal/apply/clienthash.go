@@ -39,6 +39,15 @@ func clientScriptHash(dir string, c *config.ClientPlugin) string {
 		remote = "remote-link.sh"
 	}
 	names := []string{link, remote}
+	// The helper files a control-plane script sources or calls. An edit
+	// to one of them changes what the link does, so it has to change the
+	// hash too - otherwise a changed helper is applied only on --force.
+	names = append(names, c.Scripts.Aux...)
+	// A client that batches its links has a second control-plane script:
+	// a change to it changes what the link does just as link.sh does.
+	if c.Scripts.LinkBatch != "" {
+		names = append(names, c.Scripts.LinkBatch)
+	}
 	h := sha256.New()
 	for _, rel := range names {
 		data, err := os.ReadFile(filepath.Join(dir, rel))
@@ -66,12 +75,6 @@ func clientScriptHash(dir string, c *config.ClientPlugin) string {
 // The client script writes the block to a file under the fleet's state
 // directory and points its CLI at it with `ssh -F`, so the key material
 // never touches the user's ~/.ssh/config.
-// originHasVerb reports whether the origin plugin declares verb. The
-// kit refuses a verb that is absent rather than calling a script that
-// will fail, and the client link path must honour the same contract:
-// an origin without ssh-config has no SSH endpoint to hand out, so the
-// link proceeds without one instead of aborting the apply.
-
 func clientSSHConfig(mc *ctx) (string, error) {
 	if !mc.originHasVerb("ssh-config") {
 		return "", nil
@@ -95,23 +98,11 @@ func clientSSHConfig(mc *ctx) (string, error) {
 // hash sidecar stores. The sidecar is a world-readable file next to the
 // record, and the SSH config it would otherwise carry verbatim can
 // contain key paths and user names, so only a digest is persisted.
-
-// clientLinkHash folds the values a link depends on into the string the
-// hash sidecar stores. The sidecar is a world-readable file next to the
-// record, and the SSH config it would otherwise carry verbatim can
-// contain key paths and user names, so only a digest is persisted.
 func clientLinkHash(configHash, publicURL, sshConfig, scriptHash string) string {
 	sum := sha256.Sum256([]byte(configHash + "\npublic_url=" + publicURL +
 		"\nssh_config=" + sshConfig + "\nscripts=" + scriptHash))
 	return hex.EncodeToString(sum[:])
 }
-
-// sshConfigBlock extracts the ssh_config directives from a blob of output.
-//
-// An ssh_config file is a sequence of directives and comments. A line that
-// is neither a known directive nor a comment is not part of the config, so
-// it is dropped. The Host line starts the block; everything after it that
-// parses as a directive belongs to it.
 
 // sshConfigBlock extracts the ssh_config directives from a blob of output.
 //
@@ -163,10 +154,6 @@ func sshConfigBlock(out string) string {
 // sshConfigDirectives are the ssh_config keywords the kit understands.
 // A line whose first word is not one of these is not an ssh_config
 // directive, whatever else it may be.
-
-// sshConfigDirectives are the ssh_config keywords the kit understands.
-// A line whose first word is not one of these is not an ssh_config
-// directive, whatever else it may be.
 var sshConfigDirectives = map[string]bool{
 	"host": true, "hostname": true, "user": true, "port": true,
 	"identityfile": true, "certificatefile": true, "identitiesonly": true,
@@ -191,11 +178,6 @@ var sshConfigDirectives = map[string]bool{
 // (origins that implement the `url` verb, e.g. instabox). It returns ""
 // when no port is configured or the origin cannot answer, leaving the
 // remote script to fall back to its own discovery (tailscale).
-
-// clientPortURL asks the origin for the public URL of one published port
-// (origins that implement the `url` verb, e.g. instabox). It returns ""
-// when no port is configured or the origin cannot answer, leaving the
-// remote script to fall back to its own discovery (tailscale).
 func clientPortURL(mc *ctx, port string) string {
 	if port == "" {
 		return ""
@@ -210,20 +192,6 @@ func clientPortURL(mc *ctx, port string) string {
 // captureOutput runs a remote command and returns stdout/stderr combined,
 // the exit code, and any transport error.
 
-// clientSSHConfig asks the origin for an SSH config Host block for this
-// machine. It returns the block text (HostName, User, Port, IdentityFile,
-// CertificateFile, ...) or "" when the origin cannot provide one.
-//
-// The output is filtered to the SSH config itself. An origin wraps a
-// vendor CLI, and that CLI may print notices of its own - an upgrade
-// reminder, for example - on stdout. Those lines are not ssh_config
-// directives, and ssh refuses a file that contains them ("bad
-// configuration options"), so they are dropped here rather than at every
-// consumer.
-//
-// The client script writes the block to a file under the fleet's state
-// directory and points its CLI at it with `ssh -F`, so the key material
-// never touches the user's ~/.ssh/config.
 // originHasVerb reports whether the origin plugin declares verb. The
 // kit refuses a verb that is absent rather than calling a script that
 // will fail, and the client link path must honour the same contract:

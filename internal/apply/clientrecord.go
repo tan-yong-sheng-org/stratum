@@ -15,20 +15,10 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
-
-// clientHashPath is the path of the sidecar that records which client
-// config produced the link record next to it.
-//
-// The link record itself is written by the client's own link script, so
-// stratum cannot put a hash inside it. The sidecar is stratum's own
-// file: after a successful link it stores the config hash of the merged
-// client settings that produced the link. A later apply compares the
-// hash and re-links when the settings changed - a different port,
-// access level, label or public URL. Without it the skip would be
-// existence-only and a changed pairing would never take effect.
 
 // clientHashPath is the path of the sidecar that records which client
 // config produced the link record next to it.
@@ -67,6 +57,63 @@ func clientHashPath(d *config.Doc, client, machine string) string {
 // clientRecordPath is the path of one client's link record for a machine.
 func clientRecordPath(d *config.Doc, client, machine string) string {
 	return filepath.Join(d.ClientRecordDir(client), machine+".json")
+}
+
+// clientLinkExpiry reads the deadline a link record carries, and whether
+// one was there at all.
+//
+// The deadline is the one the client CLI reported when the link was made.
+// The CLI renews a link's expiry when the link is used and reports the new
+// date, so the recorded value is a snapshot: it can be stale, and it is
+// stale in the safe direction - a link that was used after the record was
+// written still shows an older, earlier deadline.
+//
+// A record with no deadline, or one whose deadline cannot be parsed, is
+// NOT expired. The CLI did not say the link had a deadline, so stratum
+// has no ground to call it dead; treating an unknown deadline as an
+// expiry would re-link every client whose record predates this field.
+func clientLinkExpiry(d *config.Doc, client, machine string) (time.Time, bool) {
+	data, err := os.ReadFile(clientRecordPath(d, client, machine))
+	if err != nil {
+		return time.Time{}, false
+	}
+	var record struct {
+		ExpiresAt    string `json:"expires_at"`
+		ExpiresAtAlt string `json:"expiresAt"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return time.Time{}, false
+	}
+	raw := record.ExpiresAt
+	if raw == "" {
+		raw = record.ExpiresAtAlt
+	}
+	if raw == "" {
+		return time.Time{}, false
+	}
+	deadline, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return deadline, true
+}
+
+// clientLinkExpired says whether a recorded link is past the deadline its
+// record carries.
+//
+// The comparison is against the recorded deadline, never against the age
+// of the link: the CLI renews the expiry when the link is used, so a
+// creation-time age check would declare a live, in-use link expired and
+// re-mint a token for the whole fleet on every apply.
+//
+// A link with no recorded deadline is not expired. It is not known to be
+// live either, but "not known to be dead" is not a reason to re-link.
+func clientLinkExpired(d *config.Doc, client, machine string, now time.Time) bool {
+	deadline, ok := clientLinkExpiry(d, client, machine)
+	if !ok {
+		return false
+	}
+	return now.After(deadline)
 }
 
 // invalidateClientLinks drops the hash sidecars of a machine's link
@@ -116,6 +163,14 @@ func recordSafeName(name string) bool {
 // re-links.
 func clientLinkCurrent(d *config.Doc, client, machine string, configHash string) bool {
 	if !clientLinked(d, client, machine) {
+		return false
+	}
+	// A link past the deadline its record carries is not current, even
+	// when the config hash still matches. The hash says the link was
+	// made from this config; it says nothing about whether the link
+	// still works. Skipping here is what let an expired fleet keep
+	// reporting "already linked" and never re-mint.
+	if clientLinkExpired(d, client, machine, time.Now()) {
 		return false
 	}
 	dir := d.ClientRecordDir(client)
@@ -172,14 +227,6 @@ func clientLinkCurrent(d *config.Doc, client, machine string, configHash string)
 	}
 	return strings.TrimSpace(string(got)) == configHash
 }
-
-// recordClientLink stores the config hash of the link that was just made.
-// It reports whether the hash was persisted.
-//
-// A record without its hash cannot prove the link matches the config, and
-// the skip would adopt it as a baseline it cannot verify. So a failed
-// hash write removes the record too: the next apply re-links instead of
-// skipping on an unverifiable record.
 
 // recordClientLink stores the config hash of the link that was just made.
 // It reports whether the hash was persisted.

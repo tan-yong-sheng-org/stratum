@@ -1,0 +1,61 @@
+# component.toml - manifest for the agent-context component.
+#
+# Converges the control plane's portable agent context into each agent's
+# own directories, preserving whatever the agent already has.
+#
+# WHY THIS EXISTS
+#
+# An operator who runs several coding agents (pi, claude, codex, ...) wants
+# the same skills and dotfiles on every one of them, and wants drift between
+# agents reconciled by `stratum apply` rather than by hand. Upstream has no
+# surface for "the same context on every agent": each agent keeps its own
+# skills directory and its own dotfiles tree, and nothing copies between
+# them.
+#
+# WHAT IT DOES
+#
+# kind = "configure": it mutates each agent's settings in place. For every
+# targeted agent it copies the portable tree under portable/skills into the
+# agent's skills_dir (copy, never mirror-delete, so a skill the agent added
+# itself survives), and merges the portable dotfiles into the agent's
+# dotfiles_dir, replacing only the marked block this component owns in
+# AGENTS.md and leaving every foreign file and every foreign block alone.
+#
+# The portable paths come from each agent's contract (skills_dir,
+# dotfiles_dir), passed to install.sh as STRATUM_COMPONENT_AGENT_PATHS, so
+# the script never names an agent or learns a config layout. An agent whose
+# home is isolated (AgentContract.ClientHome) is skipped: writing into an
+# isolated home would be invisible to the agent that reads it.
+#
+# Plan-time diff: the component records the content it last pushed in a
+# receipt, so `stratum plan` can diff the source against the last push
+# without a live remote read. See docs/design/implemented/agent-context.md.
+
+name = "agent-context"
+description = "Converges the control plane's portable agent context (skills, dotfiles) into each agent's own directories, preserving foreign files and marked blocks."
+
+version = "0.1.0"
+min_kit_version = 1
+kind = "configure"
+
+# These three config keys may be overridden per machine
+# ([machines.<name>.overrides.agent-context]): a machine can narrow the
+# wildcard or switch a category off. Without this list such an override
+# fails validation and the whole machine config stops applying.
+per_machine = ["agents", "skills", "dotfiles"]
+
+# The program being configured: the agents themselves, through their own
+# contract-declared directories.
+program = "stratum"
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+[config]
+# Which agent components get the portable context. "*" expands to every
+# agent-kind component installed on the machine at apply time.
+agents = ["*"]
+
+# Per-category enable flags. A category with no portable source is a no-op.
+skills = true
+dotfiles = true

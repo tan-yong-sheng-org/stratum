@@ -40,10 +40,46 @@ config_dir = "~/.pi/agent"
 config_path = "~/.pi/agent/config.json"
 extensions_dir = "~/.pi/agent/extensions"
 dotfiles_dir = "~/.pi/agent/dotfiles"
+skills_dir = "~/.pi/agent/skills"
 route = "magpie pi {group}"
 package = "pi install --no-approve {source}"
 package_remove = "pi remove --no-approve {source}"
+# MCP servers are registered through pi's own CLI, so the config format
+# stays pi's business. `pi mcp add` replaces an entry of the same name;
+# `pi mcp login` has no --no-browser flag, so the component wraps it in its
+# own timeout and the sign-in output goes to the apply log, where a
+# headless host gets the URL to open elsewhere.
+mcp_add = "pi mcp add {name} --url {url}"
+# A server the agent starts itself (a stdio server) is added with the
+# `-- <command>` form instead. {command} is the command that starts it.
+mcp_add_command = "pi mcp add {name} -- {command}"
+mcp_remove = "pi mcp remove {name}"
+mcp_login = "pi mcp login {name}"
+mcp_list = "pi mcp list --json"
 capabilities = ["route", "packages", "extensions", "dotfiles", "skills", "mcp", "hooks"]
+
+# Portable config paths that should match across the fleet. Relative to
+# config_dir unless they start with / or ~. Sessions, projects, and other
+# machine-local state are excluded.
+#
+# AGENTS.md is the file the kit writes its marked block into: agent-context
+# merges that block into the agent's dotfiles_dir and preserves any foreign
+# content outside it, so the drift check hashes dotfiles/AGENTS.md, not the
+# bare AGENTS.md next to config.json. Only the marked block is kit-owned;
+# foreign content outside it is operator-owned, and because the whole file
+# is hashed, an edit there reads as drift like any other portable-path
+# difference.
+portable_paths = [
+  "config.json",
+  "dotfiles/AGENTS.md",
+  "skills/",
+  "extensions/",
+]
+machine_local_paths = [
+  "sessions/",
+  "projects/",
+  "history/",
+]
 
 [config]
 # No knobs: the installer is https://pi.dev/install.sh (managed install,

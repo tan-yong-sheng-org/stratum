@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -44,13 +45,24 @@ const (
 	// The agent's `dotfiles_dir` says where.
 	CapabilityDotfiles = "dotfiles"
 
-	// CapabilitySkills: the agent reads skills from a directory.
+	// CapabilitySkills: the agent reads skills from a directory it
+	// watches, so a tree can be synced into it. The agent's
+	// `skills_dir` says where.
 	CapabilitySkills = "skills"
 
-	// CapabilityMCP: the agent reads MCP servers from a config file.
+	// CapabilityMCP: the agent can be given an MCP server, and the agent's
+	// own CLI is how. The agent's `mcp_add` (a server at a URL) or
+	// `mcp_add_command` (a server the agent starts itself), `mcp_remove`
+	// and `mcp_login` templates say how; `mcp_list` says how to read the
+	// current entries
+	// back. An agent that only reads a config file by hand declares the
+	// capability without the templates, and a component that needs to
+	// register servers skips it.
 	CapabilityMCP = "mcp"
 
-	// CapabilityHooks: the agent runs hooks declared in its config.
+	// CapabilityHooks: the agent runs hooks declared in its config
+	// file. The agent's `config_path` says where, so hooks are
+	// config-file-shaped, not a directory of their own.
 	CapabilityHooks = "hooks"
 )
 
@@ -79,6 +91,9 @@ type AgentContract struct {
 	// DotfilesDir is where this agent's tracked dotfiles tree lives.
 	DotfilesDir string `toml:"dotfiles_dir"`
 
+	// SkillsDir is where this agent loads skills from.
+	SkillsDir string `toml:"skills_dir"`
+
 	// Route is the command template that points this agent at a gateway
 	// group. {group} is substituted.
 	Route string `toml:"route"`
@@ -99,10 +114,79 @@ type AgentContract struct {
 	// matching remove verb.
 	PackageRemove string `toml:"package_remove"`
 
+	// MCPAdd is the command template that registers an MCP server with this
+	// agent. {name} is substituted with the server name and {url} with the
+	// server URL. The agent's own CLI does the write, so the format stays
+	// the agent's business and an existing entry of the same name is
+	// replaced rather than duplicated.
+	MCPAdd string `toml:"mcp_add"`
+
+	// MCPAddCommand is the command template that registers a stdio MCP
+	// server with this agent. {name} is substituted with the server name
+	// and {command} with the command that starts the server. It is the
+	// sibling of MCPAdd: an agent that can take a server over HTTP can
+	// usually take one over stdio as well, and a component that installs a
+	// local server has nothing to offer a URL-shaped template.
+	//
+	// An agent may declare MCPAdd, MCPAddCommand, or both. A component
+	// asks for what it needs: `mcp_add` for a server that lives at a URL,
+	// `mcp_add_command` for one the agent starts itself.
+	MCPAddCommand string `toml:"mcp_add_command"`
+
+	// MCPRemove is the command template that removes the MCP server {name}
+	// from this agent. It is required when MCPAdd or MCPAddCommand is set:
+	// a component that can add an entry it cannot take back out is a leak.
+	MCPRemove string `toml:"mcp_remove"`
+
+	// MCPLogin is the command template that signs this agent in to an OAuth
+	// MCP server {name}. It is optional: without it the component registers
+	// the endpoint and leaves sign-in to the operator. The component wraps
+	// the command in its own timeout, so the template needs no timeout flag.
+	MCPLogin string `toml:"mcp_login"`
+
+	// MCPList is the command template that lists this agent's MCP servers as
+	// JSON, so a component can read the current entry back instead of
+	// guessing. Required when MCPAdd or MCPAddCommand is set: without it the
+	// component cannot tell its own entry from one it did not write.
+	MCPList string `toml:"mcp_list"`
+
 	// Capabilities names what this agent can be asked to do. A component
 	// asks for a capability; the kit resolves it to the agents that have
 	// it. Unknown names are carried through, so a plugin can add its own.
 	Capabilities []string `toml:"capabilities"`
+
+	// ClientHome is the absolute path where this agent's home lives when
+	// the client launches it with an isolated home.
+	//
+	// It is empty when the agent reads the user's real home. A client that
+	// isolates the agent's home sets this to the resolved home path, so the
+	// kit can report that stratum's user-home configuration is invisible to
+	// the agent.
+	//
+	// The value is the agent's home, not one file inside it: isolation
+	// covers the whole tree (skills, rules, MCP config), so pointing at one
+	// file would understate the gap.
+	ClientHome string `toml:"client_home"`
+
+	// PortablePaths are the agent config paths that should match across
+	// the fleet. They are relative to the agent's config_dir (or absolute
+	// when they start with / or ~). A status check hashes each path on
+	// every machine and reports drift when hashes differ.
+	//
+	// Machine-local state (sessions, project trust, credentials, runtime
+	// paths) belongs in MachineLocalPaths, not here.
+	PortablePaths []string `toml:"portable_paths"`
+
+	// MachineLocalPaths are the agent config paths that are expected to
+	// differ per machine. They are excluded from drift verdicts.
+	MachineLocalPaths []string `toml:"machine_local_paths"`
+}
+
+// IsolatesHome reports whether the agent contract declares a separate
+// client home. Such an agent does not read the user's home directory, so
+// configuration stratum writes there is invisible to it.
+func (a *AgentContract) IsolatesHome() bool {
+	return a != nil && strings.TrimSpace(a.ClientHome) != ""
 }
 
 // HasCapability reports whether the agent declares the given capability.
@@ -220,7 +304,184 @@ func ValidateAgentContract(at string, c *Component) []Problem {
 				problems = append(problems, Problem{at,
 					fmt.Sprintf("agent declares the %q capability but has no dotfiles_dir", CapabilityDotfiles)})
 			}
+		case CapabilitySkills:
+			if c.Agent.SkillsDir == "" {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent declares the %q capability but has no skills_dir", CapabilitySkills)})
+			}
+		case CapabilityHooks:
+			// Hooks are declared inside the agent's own configuration, so
+			// there is no hooks_dir to point at: the agent looks in its
+			// config file, or in a config directory that holds one.
+			if c.Agent.ConfigPath == "" && c.Agent.ConfigDir == "" {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent declares the %q capability but has neither a config_path nor a config_dir", CapabilityHooks)})
+			}
+		}
+	}
+	problems = append(problems, validateAgentMCPTemplates(at, c.Agent)...)
+	if home := c.Agent.ClientHome; home != "" {
+		if !filepath.IsAbs(home) {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("agent client_home = %q must be an absolute path", home)})
+		}
+	}
+	problems = append(problems, validateAgentConfigPaths(at, c.Agent)...)
+	return problems
+}
+
+// AgentConfigPathKey canonicalizes a declared agent config path so that two
+// spellings of the same path compare equal: a relative declaration
+// resolves against the agent's config dir, and the ~ and $HOME spellings
+// of the home directory collapse to one form.
+//
+// This is the ONE key for a declared path. The manifest validator and the
+// drift probe must agree on it: if they disagree, a path declared both
+// portable and machine-local can pass validation and then be dropped by
+// the probe, and the fleet would read clean for a path that is never
+// hashed. An empty declaration has no key.
+func AgentConfigPathKey(a *AgentContract, p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = agentRemotePath(a, p)
+	for _, prefix := range []string{"~/", "$HOME/"} {
+		if strings.HasPrefix(p, prefix) {
+			p = "$HOME/" + strings.TrimPrefix(p, prefix)
+			break
+		}
+	}
+	if p == "~" || p == "$HOME" {
+		p = "$HOME"
+	}
+	return normalizeAgentPath(p)
+}
+
+// agentRemotePath resolves a declared path against the agent's config dir
+// when it is relative, leaving ~ and $HOME forms alone for the shell to
+// expand.
+//
+// Only $HOME (and $HOME/...) is home-rooted. Any other $-prefixed name is
+// a relative declaration: the probe's shell only expands $HOME, so
+// treating "$FOO/bar" as rooted would make the key name a path that
+// nothing on the machine has. Resolving it against the config dir keeps
+// the key a real path the probe can stat.
+func agentRemotePath(a *AgentContract, p string) string {
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "~/") || p == "~" ||
+		p == "$HOME" || strings.HasPrefix(p, "$HOME/") {
+		return p
+	}
+	return filepath.Join(a.ConfigDir, p)
+}
+
+// normalizeAgentPath makes two spellings of the same declared path compare
+// equal: "skills" and "skills/", "~/.pi/agent/skills" and its clean form.
+//
+// The root stays the root: trimming the trailing slash off "/" would leave
+// an empty path, which cleans to "." and would name the current directory
+// instead of the filesystem root. A path that cleans to "." has no key at
+// all: it names the directory the probe runs in, and nothing may be
+// hashed against it.
+func normalizeAgentPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = strings.TrimSuffix(p, "/")
+	if p == "" {
+		return "/"
+	}
+	p = filepath.ToSlash(filepath.Clean(p))
+	if p == "." {
+		return ""
+	}
+	return p
+}
+
+// validateAgentConfigPaths checks the two agent config path lists. They are
+// interpolated into a shell script that runs on every machine, so an empty
+// entry, a .. segment, or a path declared in both lists is a manifest bug
+// and is reported here rather than at probe time.
+//
+// The two lists are keyed by the SAME canonical key the drift probe uses
+// (AgentConfigPathKey). Keying them by their raw spelling would let a
+// manifest declare "config.json" as portable and "~/.pi/agent/config.json"
+// as machine-local: validation would see two different paths and pass,
+// while the probe would resolve both to one and silently drop the portable
+// entry. The path would then never be hashed and never reported, and the
+// fleet would read clean.
+func validateAgentConfigPaths(at string, a *AgentContract) []Problem {
+	var problems []Problem
+	portable := make(map[string]string, len(a.PortablePaths))
+	local := make(map[string]string, len(a.MachineLocalPaths))
+
+	declare := func(kind string, paths []string, into map[string]string) {
+		for _, raw := range paths {
+			p := strings.TrimSpace(raw)
+			if p == "" {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent %s has an empty path", kind)})
+				continue
+			}
+			for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+				if seg == ".." {
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("agent %s path %q contains a .. segment", kind, p)})
+					break
+				}
+			}
+			// A declared path is printed by the probe as "<path>\t<hash>".
+			// A TAB or a NEWLINE in the path collides with that delimiter
+			// and makes the parsed output ambiguous, so a path carrying one
+			// could forge a hash line. Reject every control character: no
+			// legitimate config path has one, and the probe's own output
+			// format depends on there being none.
+			if controlCharIndex(p) >= 0 {
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent %s path %q contains a control character", kind, p)})
+				continue
+			}
+			key := AgentConfigPathKey(a, p)
+			if key == "" {
+				// The declaration has no canonical path: it names the
+				// directory the probe runs in (".") rather than a file or
+				// a directory of its own. Reporting it here keeps the
+				// manifest honest - the probe would silently skip it.
+				problems = append(problems, Problem{at,
+					fmt.Sprintf("agent %s path %q does not name a path", kind, p)})
+				continue
+			}
+			if _, ok := into[key]; !ok {
+				into[key] = p
+			}
+		}
+	}
+	declare("portable_paths", a.PortablePaths, portable)
+	declare("machine_local_paths", a.MachineLocalPaths, local)
+
+	// The overlap check walks the keys in sorted order so the reported
+	// conflicts are the same on every run: Go randomizes map iteration,
+	// and a manifest error that changes order between runs is two bugs to
+	// chase instead of one.
+	for _, key := range sortedKeys(portable) {
+		if other, ok := local[key]; ok {
+			declared := portable[key]
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("agent path %q is declared both portable and machine-local (as %q)", declared, other)})
 		}
 	}
 	return problems
+}
+
+// controlCharIndex returns the index of the first control character in s,
+// or -1 when there is none. Control characters are the C0 range plus DEL:
+// they are what makes the probe's TAB-delimited output ambiguous.
+func controlCharIndex(s string) int {
+	for i, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return i
+		}
+	}
+	return -1
 }

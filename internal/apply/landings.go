@@ -5,6 +5,12 @@
 // shell can source, and a receipt naming every file the kit put there. The
 // receipt is what makes the teardown safe - only what the receipt names is
 // removed, and only from the paths it names.
+//
+// The teardown also has to decide whether machine.env still holds the bytes
+// apply wrote. That decision runs a digest tool ON THE TARGET, so the tool
+// itself has to be trusted: a digest tool that lies makes an edited
+// machine.env look unchanged, and the teardown then deletes it. The trust
+// rule is in trusted_digest.go; it is the same rule #98 needs.
 
 package apply
 
@@ -98,9 +104,7 @@ func applySecretEnv(mc *ctx, secretsDir string) error {
 }
 
 // kitEnvInstallScript installs the staged machine.env, appends the canonical
-// .profile line once, and writes the kit receipt. The receipt travels as
-// STRATUM_KIT_RECEIPT (the origin forwards STRATUM_* vars) so the landing and
-// its record are written by one remote script.
+// .profile line if it is not there yet, and writes the kit receipt.
 func kitEnvInstallScript(remoteTmp string) string {
 	return "set -e\n" +
 		"dir=\"$HOME/" + kitLandingDir + "\"\n" +
@@ -138,7 +142,7 @@ func teardownKitLandings(mc *ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := mc.exec(script, nil); err != nil {
+	if err := mc.execCleanEnv(script, nil); err != nil {
 		return fmt.Errorf("kit teardown: %w", err)
 	}
 	fmt.Printf("[ok] kit landings removed from %s\n", mc.name)
@@ -149,9 +153,38 @@ func teardownKitLandings(mc *ctx) error {
 // and the profile line come from the receipt, so they are validated before
 // being interpolated into shell. The .profile line is removed only when it
 // still matches byte-for-byte: an operator edit wins.
+//
+// The digest tool that decides whether machine.env still matches the receipt
+// is chosen by trustedDigestShell, so the decision cannot be made by a
+// stand-in planted on the target. The commands that carry the decision out
+// are pinned to absolute paths for the same reason.
 func kitTeardownScript(r kitReceipt) (string, error) {
 	var sb strings.Builder
+	// The loader variables are cleared FIRST, before any helper runs. A
+	// loader variable is not reached through PATH, so pinning the helper
+	// does not stop it: LD_PRELOAD makes the dynamic loader run a library
+	// the caller chose BEFORE the helper starts, and that library can
+	// change what stat reports - which is the field every owner check
+	// reads. Unsetting them is not the same as setting them empty: a
+	// loader acts on the variable when it is PRESENT.
+	sb.WriteString("unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_ORIGIN_PATH\n")
+	// The interpreter of a candidate is the same hole as the loader: one
+	// candidate is a PERL SCRIPT, and perl reads PERL5LIB into @INC and
+	// PERL5OPT as switches before the script runs.
+	sb.WriteString("unset PERL5LIB PERL5OPT PERLLIB PERL5SHELL\n")
+	// The commands that carry the decision out are pinned to absolute
+	// paths for the same reason. Which helpers are required depends on
+	// the branch: a receipt with no machine.env only removes the receipt
+	// and the directory, so it must not be blocked by a missing mv or
+	// grep.
+	//
+	// The trust rule refuses a caller that IS the reference principal,
+	// because that principal can rewrite any trusted tool. A service
+	// running as that principal therefore cannot use this path: the
+	// teardown must run as a distinct, non-reference user, and when it
+	// cannot, it exits 12 and leaves the landing in place.
 	if e := r.MachineEnv; e != nil {
+		sb.WriteString(trustedFileHelpers("rm", "mv", "grep", "rmdir"))
 		for _, p := range []string{e.Path, e.Profile} {
 			if !safeRelPath(p) {
 				return "", fmt.Errorf("kit receipt path %q is not a safe relative path", p)
@@ -166,25 +199,71 @@ func kitTeardownScript(r kitReceipt) (string, error) {
 		profileEdit := ""
 		if e.ProfileLine != "" && !strings.Contains(e.ProfileLine, "'") {
 			q := shellQuote(e.ProfileLine)
-			profileEdit = "if [ -f \"$HOME/" + e.Profile + "\" ] && grep -qxF -- " + q + " \"$HOME/" + e.Profile + "\"; then " +
-				"grep -vxF -- " + q + " \"$HOME/" + e.Profile + "\" > \"$HOME/" + e.Profile + ".stratum.tmp\" && " +
-				"mv \"$HOME/" + e.Profile + ".stratum.tmp\" \"$HOME/" + e.Profile + "\"; fi; "
+			// grep -v exits 1 when it selects NO line, which happens when
+			// the profile held only the canonical line. The old
+			// `grep ... && mv ...` chain then never moved the temp file and
+			// left the canonical line in place. Branch on the status
+			// instead: either the rewrite happened or it did not.
+			//
+			// But status 1 is NOT an error here. It means the profile
+			// held nothing but the canonical line, so the correct
+			// rewrite is an EMPTY profile, and the empty temp file is
+			// exactly that rewrite. Deleting it and leaving the
+			// canonical line behind would keep a landing that the
+			// teardown decided to remove, and the receipt would go
+			// with it: the landing is orphaned.
+			//
+			// So status 0 and status 1 both move the temp file over the
+			// profile, and only status 2 (a real error) refuses.
+			profileEdit = "if [ -f \"$HOME/" + e.Profile + "\" ] && \"$stratum_grep\" -qxF -- " + q + " \"$HOME/" + e.Profile + "\"; then " +
+				"\"$stratum_grep\" -vxF -- " + q + " \"$HOME/" + e.Profile + "\" > \"$HOME/" + e.Profile + ".stratum.tmp\"; " +
+				"stratum_grep_status=$?; " +
+				"if [ \"$stratum_grep_status\" -le 1 ]; then " +
+				"\"$stratum_mv\" \"$HOME/" + e.Profile + ".stratum.tmp\" \"$HOME/" + e.Profile + "\" || { echo 'cannot rewrite the profile' >&2; exit 1; }; " +
+				"else \"$stratum_rm\" -f \"$HOME/" + e.Profile + ".stratum.tmp\"; " +
+				"echo 'cannot rewrite the profile' >&2; exit 1; fi; fi; "
 		}
 		envPath := `"$HOME/` + e.Path + `"`
 		receiptPath := `"$HOME/` + kitLandingDir + "/" + kitReceiptName + `"`
+		// The digest tool is chosen and vetted on the target by the trust
+		// rule. If it cannot be trusted, the file is left alone: a
+		// teardown that cannot verify must not delete.
+		digest := trustedDigestRule(trustedDigestCandidates) + trustedDigestShell(envPath)
 		// Preserve an operator-edited machine.env. Keep its receipt too so
 		// uninstall-only leaves a recovery trail instead of orphaning it.
-		sb.WriteString("remove_receipt=1; if [ -f " + envPath + " ]; then " +
-			"if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum " + envPath + " | cut -d' ' -f1); " +
-			"if [ \"$actual\" = " + shellQuote(e.SHA256) + " ]; then rm -f " + envPath + "; " +
+		//
+		// The exit status is part of the result, and the two reasons for
+		// keeping the landing are NOT the same thing.
+		//
+		// An OPERATOR EDIT is a decided outcome: the rule worked, the
+		// file is not the one apply wrote, so it is left alone on purpose
+		// and the receipt is kept as the recovery trail. That is a
+		// successful teardown, and it exits 0.
+		//
+		// NO TRUSTED DIGEST TOOL is not a decision at all: the teardown
+		// could not tell whether the file was apply's, so it must not
+		// claim it removed the landing. The caller prints "[ok] kit
+		// landings removed" when the script exits 0, so a silent no-op
+		// would be reported as a removal that never happened. Exit 12
+		// says the landing is still there and why.
+		sb.WriteString("remove_receipt=1; unverifiable=0; if [ -f " + envPath + " ]; then " +
+			digest +
+			"if [ -z \"$actual\" ]; then " +
+			"printf '%s\\n' '[warn] no trusted sha256 tool; leaving machine.env and the kit receipt in place' >&2; remove_receipt=0; unverifiable=1; " +
+			"elif [ \"$actual\" = " + shellQuote(e.SHA256) + " ]; then \"$stratum_rm\" -f " + envPath + " || { echo 'cannot remove machine.env' >&2; exit 1; }; " +
 			profileEdit +
 			"else printf '%s\\n' '[warn] machine.env changed; leaving it and the kit receipt in place' >&2; remove_receipt=0; fi; " +
-			"else printf '%s\\n' '[warn] sha256sum unavailable; leaving machine.env and the kit receipt in place' >&2; remove_receipt=0; fi; " +
 			"else " + profileEdit + "fi; ")
-		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then rm -f " + receiptPath + "; rmdir \"$HOME/" + kitLandingDir + `" 2>/dev/null || true; fi`)
+		// The receipt is removed only after every step above succeeded: an
+		// early exit keeps it, so a failed machine.env removal or profile
+		// rewrite leaves a recovery trail instead of orphaning the
+		// landing.
+		sb.WriteString("if [ \"$remove_receipt\" = 1 ]; then \"$stratum_rm\" -f " + receiptPath + " || { echo 'cannot remove the kit receipt' >&2; exit 1; }; \"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true; " +
+			"elif [ \"$unverifiable\" = 1 ]; then exit 12; fi")
 	} else {
-		sb.WriteString("rm -f \"$HOME/" + kitLandingDir + "/" + kitReceiptName + "\"; ")
-		sb.WriteString("rmdir \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true")
+		sb.WriteString(trustedFileHelpers("rm", "rmdir"))
+		sb.WriteString("\"$stratum_rm\" -f \"$HOME/" + kitLandingDir + "/" + kitReceiptName + "\" || { echo 'cannot remove the kit receipt' >&2; exit 1; }; ")
+		sb.WriteString("\"$stratum_rmdir\" \"$HOME/" + kitLandingDir + "\" 2>/dev/null || true")
 	}
 	return sb.String(), nil
 }

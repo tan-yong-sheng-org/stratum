@@ -2,6 +2,7 @@ package apply
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -105,6 +106,14 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 		if err := uninstallComponents(mc, d, m, opts.Purge); err != nil {
 			return err
 		}
+		// The systemd drop-ins go with the components: a drop-in pointing at
+		// an env file the kit no longer writes would fail the unit on its
+		// next start. The units the kit wired before are removed too, so a
+		// unit dropped from the config does not keep its drop-in.
+		units := systemdUnitsForMachine(machineComponents(d, m), m)
+		if err := teardownSystemdEnvByName(mc, systemdUnitNames(units)); err != nil {
+			return err
+		}
 		// Kit landings (machine.env, receipt) outlive component teardown so
 		// uninstall scripts can still use them; remove them last.
 		if err := teardownKitLandings(mc); err != nil {
@@ -198,9 +207,19 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 // uninstalled. The file stays: the machine still exists, and an empty
 // lockfile says "nothing is applied" honestly, which is different from
 // "no record".
+//
+// A lockfile in a format this kit does not understand is removed instead
+// of emptied. The components are already uninstalled, so the records in
+// it are stale either way, and the uninstall itself has succeeded - failing
+// here would report a failed uninstall after the work was done. Removing
+// the file leaves the machine honestly unrecorded, and a newer kit can
+// write a fresh one.
 func clearLockfile(configDir, machine string, m config.Machine) error {
 	lock, err := lockfile.Load(configDir, machine)
 	if err != nil {
+		if unknownLockfileFormat(err) {
+			return removeLockfile(configDir, machine)
+		}
 		return err
 	}
 	if lock == nil {
@@ -208,6 +227,15 @@ func clearLockfile(configDir, machine string, m config.Machine) error {
 	}
 	lock.Components = map[string]lockfile.Record{}
 	return lock.Save(configDir)
+}
+
+// unknownLockfileFormat reports whether a lockfile load failed because
+// the file is not a format this kit understands, as opposed to a missing
+// file or a filesystem error.
+func unknownLockfileFormat(err error) bool {
+	var version *lockfile.UnknownVersionError
+	var format *lockfile.UnknownFormatError
+	return errors.As(err, &version) || errors.As(err, &format)
 }
 
 // removeLockfile deletes a machine's lockfile. A missing lockfile is not an
@@ -275,19 +303,20 @@ func uninstallComponents(mc *ctx, d *config.Doc, m config.Machine, purge bool) e
 			"export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n" +
 			"cd '" + compDir + "'\n" +
 			"bash '" + c.Uninstall + "'\n"
-		// STRATUM_PURGE tells the script to remove the state it created,
-		// not only the program. It is passed the same way as any other
-		// kit variable: in the environment, never in argv.
-		var env map[string]string
-		if purge {
-			env = map[string]string{"STRATUM_PURGE": "true"}
+		// Uninstall reads the same merged configuration install did: a script
+		// that only removes what its config named needs the config to know
+		// what that was. STRATUM_PURGE is added on top, and a package's source
+		// reaches the script the same way it reaches install.sh.
+		merged, err := componentConfig(mc.d, mc.m, c)
+		if err != nil {
+			return fmt.Errorf("component config %s: %w", c.Name, err)
 		}
-		// A package's source reaches its uninstall script the same way it
-		// reaches install.sh, so the script removes exactly what was added.
+		extras := map[string]string{}
+		if purge {
+			extras["STRATUM_PURGE"] = "true"
+		}
+		env := componentEnv(mc.d, merged, extras)
 		if c.Kind == config.KindPackage && c.Source != "" {
-			if env == nil {
-				env = map[string]string{}
-			}
 			applyPackageEnv(env, mc.d, mc.m, c, "remove")
 		}
 		if err := mc.exec(script, env); err != nil {

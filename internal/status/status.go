@@ -12,7 +12,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tan-yong-sheng/stratum/internal/clientcheck"
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/lockfile"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
@@ -251,23 +253,116 @@ func Doctor(dir string, host string) (*Report, error) {
 	r.Checks = append(r.Checks, doctorTools(d, machines))
 	r.Checks = append(r.Checks, doctorSecrets(d, machines))
 	r.Checks = append(r.Checks, doctorMachines(d, machines))
+	if check, found := doctorCooldownCheck(d, machines); found {
+		r.Checks = append(r.Checks, check)
+	}
+	if check, found := doctorKitVersion(d, machines); found {
+		r.Checks = append(r.Checks, check)
+	}
 	if check, found := doctorClientLinkCheck(d, machines); found {
 		r.Checks = append(r.Checks, check)
 	}
+	if check, found := doctorAgentHomesCheck(d, machines); found {
+		r.Checks = append(r.Checks, check)
+	}
 	ok := 0
+	drift := 0
 	for _, c := range r.Checks {
-		if c.State == StateOK {
+		switch c.State {
+		case StateOK:
 			ok++
+		case StateDrift:
+			drift++
 		}
 	}
 	if r.Failed() {
 		r.Summary = fmt.Sprintf("%d checks, %d failed.", len(r.Checks), len(r.Checks)-ok)
 		r.Next = "fix the failed checks above, then run stratum doctor again"
+	} else if drift > 0 {
+		// A drifting check is not a failure, so the run still exits zero,
+		// but "all ok" would be a lie: the fleet is behind the kit.
+		r.Summary = fmt.Sprintf("%d checks, %d ok, %d drifted.", len(r.Checks), ok, drift)
+		r.Next = "stratum plan"
 	} else {
 		r.Summary = fmt.Sprintf("%d checks, all ok.", len(r.Checks))
 		r.Next = "stratum plan"
 	}
 	return r, nil
+}
+
+// doctorKitVersion reports the machines that are running older component
+// code than the kit ships.
+//
+// This is a drift check, not a failure: the host is not broken, it is just
+// behind. A kit release that fixes a component's install script changes no
+// config, so nothing else in doctor would notice that the fix never
+// reached the host. The check names the verb that carries the change.
+func doctorKitVersion(d *config.Doc, machines []string) (Check, bool) {
+	c := Check{Subject: "kit version", State: StateOK}
+	behind := 0
+	for _, name := range machines {
+		lock, err := lockfile.Load(d.Dir, name)
+		if err != nil {
+			// A lockfile that cannot be read is not the same as no
+			// lockfile. Swallowing the error here would let a malformed
+			// file suppress the check and report a fleet with no drift
+			// that in fact has no idea what it runs.
+			c.State = StateFailed
+			c.Details = append(c.Details, fmt.Sprintf("%s  lockfile cannot be read: %v", name, err))
+			continue
+		}
+		if lock == nil {
+			// A machine with no lockfile has never been applied. That is
+			// the unrecorded finding's business, not this one's.
+			continue
+		}
+		// Only the components the machine's config asks for are checked. A
+		// record for a component that is no longer managed is stale, and
+		// reporting it as behind would ask for an update of something
+		// nobody runs any more.
+		m := d.Config.Machines[name]
+		ordered, err := plan.OrderComponents(d, m.Components)
+		if err != nil {
+			c.State = StateFailed
+			c.Details = append(c.Details, fmt.Sprintf("%s  %v", name, err))
+			continue
+		}
+		for _, compName := range ordered {
+			comp := d.Components[compName]
+			if comp == nil {
+				continue
+			}
+			rec, ok := lock.Components[compName]
+			if !ok {
+				continue
+			}
+			hashes := d.ComponentCodeHashes(comp)
+			finding := behindFinding(name, comp, rec, hashes)
+			if finding == nil {
+				continue
+			}
+			behind++
+			// A failure is not downgraded to drift. The lockfile of
+			// another machine could not be read, so the fleet's state is
+			// not fully known; reporting drift instead would let doctor
+			// exit successfully over a fleet it could not read.
+			if c.State != StateFailed {
+				c.State = StateDrift
+			}
+			c.Details = append(c.Details, fmt.Sprintf("%s  %s", name, finding.Detail))
+		}
+	}
+	if behind == 0 && c.State != StateFailed {
+		return c, false
+	}
+	if behind > 0 && c.State != StateFailed {
+		c.Summary = fmt.Sprintf("%d component(s) behind the kit", behind)
+	} else if behind > 0 {
+		c.Summary = fmt.Sprintf("%d component(s) behind the kit, and a lockfile could not be read", behind)
+	} else {
+		c.Summary = "lockfiles could not be read"
+	}
+	return c, true
 }
 
 func doctorTools(d *config.Doc, machines []string) Check {
@@ -335,13 +430,42 @@ func doctorTools(d *config.Doc, machines []string) Check {
 		}
 		if cl.LocalBin == "" {
 			c.Details = append(c.Details, "client "+name+": no local binary declared")
-			continue
-		}
-		if path, err := exec.LookPath(cl.LocalBin); err == nil {
+		} else if path, err := exec.LookPath(cl.LocalBin); err == nil {
 			c.Details = append(c.Details, "client "+name+": "+path)
 			found = append(found, cl.LocalBin)
 		} else {
 			fail("client %s: %s not on PATH", name, cl.LocalBin)
+		}
+		// The client's declared checks are the same ones apply runs, so
+		// doctor reports what a link would refuse on. A warning is
+		// reported but does not count as missing.
+		//
+		// These run for a client that declares no local binary too: a
+		// client may declare only preflight checks, and skipping them
+		// would make doctor pass what apply refuses.
+		for _, f := range clientcheck.Check(cl) {
+			if f.OK {
+				c.Details = append(c.Details, "client "+name+" preflight "+f.ID+": "+f.Detail)
+				continue
+			}
+			if f.Blocking() {
+				fail("client %s preflight %s: %s", name, f.ID, f.Detail)
+			} else {
+				c.Details = append(c.Details, "client "+name+" preflight "+f.ID+" (warning): "+f.Detail)
+			}
+		}
+		// Remote checks need the target, which doctor without --live
+		// cannot reach. Say so, so a pass here is not read as a pass on
+		// the target: apply and `status --live` run them there.
+		remote := 0
+		for _, p := range cl.Preflight {
+			if p.Side == clientcheck.SideRemote {
+				remote++
+			}
+		}
+		if remote > 0 {
+			c.Details = append(c.Details, fmt.Sprintf(
+				"client %s: %d remote preflight check(s) run on the target (apply, status --live)", name, remote))
 		}
 	}
 

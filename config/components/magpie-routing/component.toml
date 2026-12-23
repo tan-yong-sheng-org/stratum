@@ -1,0 +1,71 @@
+# component.toml - manifest for magpie-routing.
+#
+# kind = "configure": it installs nothing. It converges the providers,
+# groups and their order inside magpie's own configuration, so the fleet
+# can declare which vendors and model groups every machine routes through
+# without each machine being configured by hand.
+#
+# magpie keeps that state in providers.json and exposes a CLI for it
+# (`magpie provider add|set|rm`, `magpie group add|set|rm`). This
+# component drives that CLI and never edits magpie's source; the one
+# direct edit is the order arrays in providers.json, which the CLI has no
+# verb for. Everything magpie or another component owns and this
+# component does not name is left exactly as it is.
+#
+# Secrets are out of scope: a provider's API key is never part of this
+# configuration. Add keys with magpie itself (`magpie provider key`) or
+# with the magpie-hub-provider component, then declare the provider here.
+
+name = "magpie-routing"
+description = "Converges magpie's providers, groups and their order from the fleet config."
+
+version = "1.0.0"
+min_kit_version = 1
+kind = "configure"
+
+program = "magpie"
+
+# Drives the magpie CLI, so magpie must be installed first.
+after = ["magpie"]
+
+# Every table here is per-machine: one fleet may run different vendors on
+# different machines, and overrides replace the whole table.
+per_machine = ["providers", "groups", "order", "group_order", "removed", "removed_groups"]
+
+install = "install.sh"
+uninstall = "uninstall.sh"
+
+[config]
+# Providers, keyed by the id magpie knows them under. Each value is a table
+# of `magpie provider set` k=v pairs: name, url (alias chat/openai),
+# responses, anthropic, gemini, decide, models, routing, family,
+# catalog, website, icon, keys, models.url, media.url, media.api, balance,
+# balance.path, balance.method, header.X-Name, and any other key
+# `magpie provider set` accepts. `fallback` is not one of them - it has
+# its own verb, `magpie provider fallback <id> ...`.
+#
+# `kind` (aliases `api`, `preset`) names the magpie preset to add from (see
+# `magpie presets`); it is add-only and has no `set` equivalent. Omit it
+# for a custom provider, which is added by `name` (defaulting to the id).
+# A `key` field is refused: this component does not manage credentials.
+providers = {}
+
+# Groups, keyed by id, each a table of `magpie group set` k=v pairs:
+# name, note, routing, stays, pick, family, members (the member list,
+# "provider/model" ids), levels, fast, ultra, standard, speed, effort,
+# context, compact, output, review, and the rest `magpie group set`
+# accepts. Additive members syntax (models+, models-) is refused.
+groups = {}
+
+# Provider ids, in the order magpie should offer them. Ids that do not
+# exist are ignored; every other existing id follows in its current order.
+order = []
+
+# Group ids, in the order magpie should offer them. Same rules as order.
+group_order = []
+
+# Provider and group ids to remove. Removal is explicit and idempotent:
+# an id that is already gone is not an error, and an id this component
+# does not own is never touched unless it is named here.
+removed = []
+removed_groups = []

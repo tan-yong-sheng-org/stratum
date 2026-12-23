@@ -30,9 +30,45 @@ narrow - skip only when ALL of these hold:
   that changed kind must re-run; the previous script was a different
   kind of script),
 - the record's `config_hash` is non-empty and equals the hash of the
-  component's merged configuration as it is **now**.
+  component's merged configuration as it is **now**,
+- the record's `install_code_hash` is non-empty and equals the digest of
+  the kit's install code for the component as it is **now** (its declared
+  version, its install version, the declared install script and the
+  helper files beside it, and - for a component that runs as a container
+  - the container recipe: the image, the command, the volumes, the ports
+  and the environment). The config hash says what the component was
+  told to do; the code hash says what the kit does. A kit release that
+  fixes a component's install script changes no config, so without the
+  code hash the fix would never reach the hosts. The same holds for a
+  container component whose only change is the recipe: the image, the
+  command, the volumes, the ports and the environment are all outside the
+  merged config, so hashing only the image would let a changed command
+  or a changed mount read as unchanged and the new recipe would never
+  reach the host.
 
-An empty hash is "unknown", and unknown never reads as unchanged.
+The rule covers the INSTALL step only. A component's update code has its
+own digest (`update_code_hash`), tracked separately, and a change to it
+is carried by `stratum update` - not by re-running the install, which
+would install the component again rather than upgrade it. A successful
+update records the update digest it ran, so the host stops being reported
+as behind the kit - and an update that was SKIPPED (the probe gate found
+the component not installed or unhealthy) records nothing, because no
+update code ran.
+
+`stratum apply` does not advance the update digest. It did not run the
+update script, so recording the current update digest would claim the
+host runs update code it never ran, and an update that is still owed
+would look done.
+
+A FIRST apply is the one exception, because it has no prior digest to
+carry over. A component that was never applied is installed fresh, so the
+host runs the kit's current code and the current update digest is the
+honest one to record. Every later apply carries the prior update digest
+over instead, and only `stratum update` replaces it.
+
+An empty hash is "unknown", and unknown never reads as unchanged. A
+record written before the code hash existed has none, so it re-applies
+once and then skips again.
 
 Two bypasses and one exemption:
 
@@ -67,6 +103,10 @@ host state, and re-linking refreshes the pairing token.
 - `version = "latest"` components are skipped while their config is
   unchanged. `stratum update` remains the update path; that separation
   already existed and is now load-bearing.
+- A kit release that changes a component's script re-applies that
+  component even though its config is unchanged. `status` reports it as
+  `behind` drift, and `doctor` reports a `kit version` check, so a
+  merged fix is visible without applying it.
 - The install-step skip does not skip a component's config merge or its
   secret staging: preflight and secret env still run, so a rotated secret
   still reaches the host on an otherwise-skipped apply.

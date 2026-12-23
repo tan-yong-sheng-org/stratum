@@ -315,6 +315,22 @@
       }
      }
     },
+    "systemd_env": {
+     "type": "array",
+     "description": "Environment variables that may reach a systemd-managed service. An opt-in: a variable in secret_env reaches a service only when it is named here. env_policy applies on top, so a denied name is stripped even when it is named here.",
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+     }
+    },
+    "service_units": {
+     "type": "array",
+     "description": "systemd user units this machine runs that stratum does not own. The kit writes an environment drop-in for each of them and never restarts them. A unit a component owns is declared by the component, with service_unit in its manifest.",
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+$"
+     }
+    },
     "overrides": {
      "type": "object",
      "description": "Per-machine component setting overrides. Only keys in the component's per_machine list are allowed.",

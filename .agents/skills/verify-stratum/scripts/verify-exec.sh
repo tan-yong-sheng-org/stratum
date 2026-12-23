@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# verify-exec.sh - the `stratum exec` verb, driven end to end.
+#
+# The fixture's testbox machine sits on the local origin, so every exec
+# here really runs on this host: the CLI parses the flags, apply.Exec
+# shapes the origin call, the local origin.sh runs the command, and the
+# CLI passes on stdout, stderr and the exit code.
+#
+# The contract:
+#   stdout -> stdout, stderr -> stderr, exit code -> exit code
+#   timeout -> exit 124, one "stratum: remote command timed out" line
+#   local error (no such machine, bad flags) -> exit 1, "stratum:" line
+#   no exit status at all (killed by a signal) -> exit 1, "stratum:" line
+#   a failed remote command adds no "stratum:" line of its own
+
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=harness.sh
+STRATUM_VERIFY_SCRIPT=1 . "$SCRIPT_DIR/harness.sh"
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
+
+F=exec
+
+# A clean command: stdout arrives on stdout, nothing on stderr.
+expect_exit "$F" stdout 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- echo hello-exec
+expect_stdout "$F" stdout "^hello-exec$"
+expect_no_stderr "$F" stdout "stratum:"
+
+# Stderr stays on stderr and does not leak into stdout.
+expect_exit "$F" stderr 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- sh -c "echo remote-error >&2"
+expect_stderr "$F" stderr "^remote-error$"
+expect_no_stdout "$F" stderr "remote-error"
+
+# A failing remote command: its exit code comes back, and stratum does not
+# add a line of its own (the output is already the explanation).
+expect_exit "$F" exit-code 7 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- sh -c "exit 7"
+expect_no_stderr "$F" exit-code "stratum:"
+
+# A remote command killed by a signal has no exit status (go reports -1).
+# stratum exits 1 with a line of its own instead of passing a negative code on.
+expect_exit "$F" no-status 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- sh -c 'kill -TERM $$'
+expect_stderr "$F" no-status "remote command on testbox ended without an exit status"
+expect_no_stdout "$F" no-status "stratum:"
+
+# A timeout is its own outcome: 124, a stratum line naming the limit, and
+# the output produced before the cut is kept.
+expect_exit "$F" timeout 124 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --timeout 1 -- sh -c "echo before-timeout; sleep 5"
+expect_stdout "$F" timeout "^before-timeout$"
+expect_stderr "$F" timeout "remote command timed out after 1s"
+
+# A timeout line starts on a line of its own even when the remote's last
+# stderr byte was not a newline; the remote's own bytes stay unchanged.
+expect_exit "$F" timeout-no-newline 124 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --timeout 1 -- sh -c "printf partial-stderr >&2; sleep 5"
+expect_stderr "$F" timeout-no-newline "^partial-stderr$"
+expect_stderr "$F" timeout-no-newline "^stratum: remote command timed out after 1s$"
+
+# The stderr is byte-exact: the remote's own bytes, then the separator
+# newline, then the stratum line, and nothing else. Build the same bytes
+# independently and compare; then prove the comparison can fail by
+# changing one byte of a copy.
+expected="$RUN_DIR/timeout-no-newline-expected"
+printf 'partial-stderr\nstratum: remote command timed out after 1s\n' > "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/timeout-no-newline.stderr"; then
+  ok "$F" timeout-no-newline-exact "the remote bytes then the timeout line, byte for byte"
+else
+  bad "$F" timeout-no-newline-exact "differs from the remote bytes then the timeout line"
+fi
+printf x >> "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/timeout-no-newline.stderr"; then
+  bad "$F" timeout-no-newline-control "a one-byte change still matched"
+else
+  ok "$F" timeout-no-newline-control "a one-byte change is caught"
+fi
+
+# --cwd changes the working directory; a missing one fails on the remote
+# side, with the cd error on stderr and exit code 1 (the shell's).
+expect_exit "$F" cwd 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --cwd /tmp -- pwd
+expect_stdout "$F" cwd "^/tmp$"
+expect_exit "$F" cwd-missing 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --cwd /nope-not-here -- echo hi
+expect_stderr "$F" cwd-missing "cd:"
+
+# Arguments reach the remote command intact: quoting is stratum's job, not
+# the caller's. The remote shell must see the two words, not run a second
+# command.
+expect_exit "$F" quoting 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- printf '%s\n' "a b" '; echo injected'
+expect_stdout "$F" quoting "^a b$"
+expect_stdout "$F" quoting "^; echo injected$"
+expect_no_stdout "$F" quoting "^injected$"
+
+# Local errors: bad flags, unknown machine. Each exits 1 with a stratum line.
+expect_exit "$F" unknown-host 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host nope -- echo hi
+expect_stderr "$F" unknown-host 'no machine named "nope"'
+expect_exit "$F" no-host 1 -- "$STRATUM_BIN" exec "$FIXTURE" -- echo hi
+expect_stderr "$F" no-host "exec needs --host NAME"
+expect_exit "$F" no-command 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox
+expect_stderr "$F" no-command "exec needs a command after --"
+expect_exit "$F" bad-timeout 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox --timeout 0 -- echo hi
+expect_stderr "$F" bad-timeout "timeout needs whole seconds greater than 0"
+
+# Bounded output: 2000 lines of 41 bytes is about 80 KiB, over the 64 KiB
+# per-stream cap, so stdout is cut and carries the marker on the same
+# stream. Pure bash so the case depends on nothing but the shell.
+expect_exit "$F" truncated 0 -- "$STRATUM_BIN" exec "$FIXTURE" --host testbox -- bash -c 'i=0; while [ "$i" -lt 2000 ]; do echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; i=$((i+1)); done'
+expect_stdout "$F" truncated "output truncated at 65536 bytes"
+
+# The cut is exact: the first 65536 bytes and nothing else, then the marker.
+# Build the same bytes independently and compare; then prove the comparison
+# can fail by changing one byte of a copy.
+payload="$RUN_DIR/truncated-payload"
+expected="$RUN_DIR/truncated-expected"
+i=0
+while [ "$i" -lt 2000 ]; do
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  i=$((i + 1))
+done > "$payload"
+head -c 65536 "$payload" > "$expected"
+printf '\n[stratum: output truncated at 65536 bytes]\n' >> "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/truncated.stdout"; then
+  ok "$F" truncated-exact "the first 65536 bytes plus the marker, byte for byte"
+else
+  bad "$F" truncated-exact "differs from the first 65536 bytes plus the marker"
+fi
+printf x >> "$expected"
+if cmp -s "$expected" "$EVIDENCE_DIR/$F/truncated.stdout"; then
+  bad "$F" truncated-control "a one-byte change still matched"
+else
+  ok "$F" truncated-control "a one-byte change is caught"
+fi
+
+summary "$F"

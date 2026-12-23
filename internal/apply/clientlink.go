@@ -69,6 +69,20 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		return nil
 	}
 
+	// The client's declared checks run before anything is pushed or
+	// minted: a missing or too-old binary is found here, not inside the
+	// link script after a pairing code has been spent.
+	if err := checkClientPreflight(c); err != nil {
+		return fmt.Errorf("client %s preflight failed: %w", name, err)
+	}
+
+	// The remote checks run on the target, still before anything is
+	// pushed there: a host without the runtime the link script needs
+	// is refused before a pairing token is minted.
+	if err := checkClientRemotePreflight(mc, c); err != nil {
+		return fmt.Errorf("client %s remote preflight failed: %w", name, err)
+	}
+
 	remoteDir := runDir + "/clients/" + name
 	if err := pushClient(mc, localDir, remoteDir); err != nil {
 		return err
@@ -102,6 +116,15 @@ func applyClient(mc *ctx, name string, runDir string, force bool) error {
 		// code is the contract the client script documents (3: no
 		// client, 4: not ready, 5: no token).
 		return fmt.Errorf("remote link exited %d; run the client's remote link script on %s for the reason", code, mc.name)
+	}
+
+	// A fresh link joins the fleet batch: the client's link_batch script
+	// links every collected machine in one `environment link --from` call
+	// at the end of the run. A machine that already has a record re-links
+	// through link.sh, so the single path still refreshes access and
+	// expiry. --force always takes the single path.
+	if mc.linking != nil && !force && c.Scripts.LinkBatch != "" && !clientLinked(mc.d, name, mc.name) {
+		return mc.linking.add(name, mc.name, access, label, linkHash, ttl, remoteOut)
 	}
 
 	// Some clients link over SSH rather than a minted token (herdr's
@@ -181,6 +204,15 @@ func clientConfig(d *config.Doc, m config.Machine, c *config.ClientPlugin) (map[
 			return nil, fmt.Errorf("client %s override %q is not in per_machine", c.Name, k)
 		}
 		merged[k] = v
+	}
+	// A key the client accepts but does not use must not reach the link
+	// hash. The override table for a name that is both a component and
+	// a client feeds both, so a component-only change - a new
+	// project_path, say - would otherwise change the client's hash and
+	// force the environment to pair again for a value the client never
+	// reads.
+	for _, k := range c.IgnoredOverrides {
+		delete(merged, k)
 	}
 	return merged, nil
 }

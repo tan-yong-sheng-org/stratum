@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted - implemented in `internal/apply/client.go` (`clientLinked`,
-`applyClient` force parameter) and a fail-closed rewrite of
+Accepted - implemented in `internal/apply/clientlink.go` (`applyClient`
+force parameter) and `internal/apply/clientrecord.go` (`clientLinked`),
+plus a fail-closed rewrite of
 `config/clients/t3/unlink.sh`.
 
 ## Context

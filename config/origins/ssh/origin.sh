@@ -16,6 +16,22 @@ set -euo pipefail
 
 fail() { echo "    [FAIL] $*" >&2; exit 1; }
 
+# sh_quote prints one argv word so a POSIX sh on the far side re-parses it
+# as the same word. printf %q is not portable: for control characters it
+# emits bash's $'...' ANSI-C quoting, which dash and other POSIX shells
+# pass through literally, so the remote shell would hand bash a different
+# word. Words made only of safe characters stay bare and anything else is
+# single-quoted with the '\'' escape. The stream form keeps a trailing
+# newline: command substitution would strip it from inside the quotes.
+sh_quote() {
+  case "$1" in
+    ''|*[!A-Za-z0-9_./:@%+=,-]*)
+      printf "'"; printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf "'"
+      ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 verb="${1:-}"; shift || true
 target="${STRATUM_MACHINE_ADDRESS:-${1:-}}"
 [ -n "$target" ] || fail "no target: set [machines.<name>] address or pass one"
@@ -58,9 +74,27 @@ case "$verb" in
     ;;
 
   exec)
+    # The kit calls: exec <name> -- <argv...>. Strip the name and the
+    # "--". A leading @program@ means the next argument is already a
+    # complete shell program (the issue #109 loader-clearing shape) and is
+    # sent verbatim; anything else is joined into one quoted shell string
+    # so the remote shell re-parses it into the same argv. Quoting
+    # matters: an unquoted join would split a `bash -c <script>` argument
+    # at its spaces, and the script would not run. sh_quote is POSIX-safe:
+    # the remote shell may be dash, which does not understand bash's $'...'
+    # quoting.
+    name="${1:?usage: exec <name> -- <cmd...>}"; shift
     [ "${1:-}" = "--" ] && shift
-    [ $# -gt 0 ] || fail "exec needs a command"
-    ssh "${ssh_args[@]}" "$ssh_host" "$@"
+    [ $# -gt 0 ] || fail "exec needs a command after --"
+    if [ "$1" = "@program@" ]; then
+      [ $# -eq 2 ] || fail "@program@ takes exactly one program argument"
+      cmd="$2"
+    else
+      cmd=""
+      for a in "$@"; do cmd="$cmd $(sh_quote "$a")"; done
+      cmd="${cmd# }"
+    fi
+    ssh "${ssh_args[@]}" "$ssh_host" "$cmd"
     ;;
 
   push)

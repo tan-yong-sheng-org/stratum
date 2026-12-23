@@ -350,7 +350,10 @@ verbs = ["link", "unlink", "status"]
 		t.Fatal(err)
 	}
 	writeT3LinkRecord(t, dir, "env-123")
-	writeT3FailingList(t)
+	// The fake t3 answers the client's preflight checks (a version, the
+	// link protocol) but fails `environment list`, so the link stays
+	// unverifiable while doctor passes.
+	writeT3PreflightOKListFailing(t)
 
 	r, err := Doctor(dir, "box")
 	if err != nil {

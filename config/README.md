@@ -108,6 +108,7 @@ Clients shipped in this drop (`clients/<name>/`):
 |---|---|
 | `t3` | T3 Code on the control plane to the host's `t3 serve` |
 | `herdr-app` | the herdr desktop app to the host's `hc` machine registry |
+| `orca` | the Orca app on the control plane to the host's Orca runtime |
 
 ## The rules
 
@@ -174,7 +175,7 @@ Clients shipped in this drop (`clients/<name>/`):
 
    Secrets reach install.sh as staged files under `$STRATUM_SECRETS_DIR`, at
    the path the binding names, mode 0600, never in argv or logs. Where a
-   provider has a `secrets` capability (instabox does, altare does not),
+   provider has a `secrets` capability (instabox does, the others do not),
    the kit prefers provider-side delivery so the value never touches
    the machine's disk.
 
@@ -259,7 +260,7 @@ fails (not installed or unhealthy - run `apply` first).
 - `$1` = verb, remaining args verb-specific
 - `STRATUM_ORIGIN_<KEY>` env = instance settings, with the machine's
   `origin_settings` merged over them
-- Credentials via the vendor CLI's own env vars (e.g. `INSTABOX_API_KEY`)
+- Credentials via the vendor's own env vars (e.g. `INSTABOX_API_KEY`)
 - stdout = result, stderr = diagnostics, exit 0 = ok
 - `exists` returns **2** when the API failed, distinct from 1 (absent) -
   the kit must never create a duplicate because a network blinked.
@@ -345,6 +346,10 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 
 ## Field reference - every key and where it lives
 
+`config/schema/component.schema.json` is the source of truth for what
+each component.toml field means; this table only indexes which file a
+key lives in.
+
 | Key | File | Meaning |
 |---|---|---|
 | `kit.version` | config.toml | Config format version |
@@ -383,6 +388,7 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
 | `container` | component.toml | Image, command, volumes, ports, env |
 | `scripts` / `local_bin` / `per_machine` | client.toml | Local/remote link scripts, operator CLI, overridable keys |
+| `[[preflight]]` | client.toml | Read-only checks run before the link and by doctor: `binary` (on PATH) or `min_version` (reports at least `min_version`), `severity` blocking or warning |
 
 ## Dropped fields (and why)
 
@@ -427,5 +433,3 @@ service's *defaults* (`component.toml [config]`) and the user's *values*
 - `instabox provider rm` is unverified: it appears in a comment in the
   old kit's `scripts/provider.sh`, but the CLI's own help was not
   confirmed against it.
-- `altare` has no recursive file copy and no provider-side secrets, so
-  the kit falls back to `exec` + `tar` for file transfer there.

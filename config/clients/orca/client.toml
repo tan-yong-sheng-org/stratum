@@ -1,0 +1,122 @@
+# client.toml - manifest for the orca client.
+#
+# A client links a deployed host into an app on the OPERATOR's machine.
+# It is the third plugin axis:
+#
+#   origins/<name>/    how to get a machine            (control plane -> cloud API)
+#   components/<name>/ what to put on it               (runs on the target)
+#   clients/<name>/    how to link it to a local app   (control plane -> local app)
+#
+# Pairing is two-sided, so the scripts split:
+#
+#   remote-link.sh    runs on the TARGET. Asks the running Orca runtime for
+#                     a pairing offer and prints PAIRING_URL<TAB>ENDPOINT.
+#   link.sh           runs on the CONTROL PLANE. Reads that line from stdin
+#                     and registers it with `orca-ide environment add`.
+#
+# The kit owns the transport between the two. A client plugin never speaks
+# SSH itself, and never sees the transport.
+
+name = "orca"
+description = "Links a deployed host into the Orca app on the operator's machine."
+
+version = "1.0.0"
+min_kit_version = 1
+
+# The operator-side CLI this plugin drives. This is `orca-ide`, not `orca`:
+# the bare `orca` name is the GNOME screen reader, and a headless install
+# of the Orca CLI installs an `orca-ide` dispatcher that does not shadow it.
+local_bin = "orca-ide"
+
+verbs = ["link", "unlink", "status"]
+
+# [config] keys a machine may override via
+# [machines.<name>.overrides.orca]. Anything else is a config error.
+#
+# `ttl` and `access` are deliberately absent: an Orca pairing offer does
+# not expire, and a pairing has no access level, so the kit's values for
+# them are ignored by the scripts.
+per_machine = ["label", "public_url", "port"]
+
+[scripts]
+link = "link.sh"
+unlink = "unlink.sh"
+remote_link = "remote-link.sh"
+remote_unlink = "remote-unlink.sh"
+# Helper files the control-plane scripts source or call. lock.sh is the
+# lock library link.sh and unlink.sh both take; orca_json.py parses the
+# orca-ide envelopes. They are hashed with the scripts, so an edit to one
+# of them re-links the client instead of waiting for --force.
+aux = ["lock.sh", "orca_json.py", "record.sh", "register.sh"]
+
+[config]
+# Label shown for the linked environment in Orca's Remote Orca Servers list.
+# Empty = name the environment after the machine it links to. A shared
+# label cannot work: Orca environment names are unique, so a fixed label
+# would make every machine after the first clash with the first.
+label = ""
+# Port published through the origin whose public URL the pairing links to.
+# Empty = no port override.
+port = ""
+# Explicit public URL override; wins over `port` when both are set. Only the
+# host part is used: it is passed to `orca-ide pair --address` as the
+# address the client should dial, and `pair` appends the port itself.
+public_url = ""
+
+# Read-only checks run before the client is linked, and by `stratum
+# doctor`. A blocking failure stops apply before remote-link.sh mints a
+# pairing offer. They mirror what link.sh and remote-link.sh need; the
+# runtime's own state (ACTIVE, INACTIVE, NO_ORCA) is reported by
+# remote-link.sh, not by preflight, because `orca-ide pair` must not be
+# spent by a check.
+[[preflight]]
+id = "orca-ide"
+kind = "binary"
+bin = "orca-ide"
+side = "local"
+reason = "link.sh drives the local orca-ide CLI to register the environment"
+
+[[preflight]]
+id = "python3"
+kind = "binary"
+bin = "python3"
+side = "local"
+reason = "link.sh reads the Orca environment list with python3"
+
+[[preflight]]
+id = "orca-environment-add"
+kind = "probe"
+command = "orca-ide environment add --help 2>&1 | grep -q -- '--pairing-code'"
+failure = "incompatible"
+side = "local"
+reason = "link.sh registers the environment with `orca-ide environment add --pairing-code`"
+
+[[preflight]]
+id = "orca-environment-list"
+kind = "probe"
+command = "orca-ide environment list --help 2>&1 | grep -q -- '--json'"
+failure = "incompatible"
+side = "local"
+reason = "link.sh and record.sh read the saved environments as JSON"
+
+[[preflight]]
+id = "orca-ide"
+kind = "binary"
+bin = "orca-ide"
+side = "remote"
+reason = "remote-link.sh mints the pairing offer with the orca-ide CLI on the target"
+
+[[preflight]]
+id = "python3"
+kind = "binary"
+bin = "python3"
+side = "remote"
+reason = "remote-link.sh reads the pairing offer JSON with python3"
+
+[[preflight]]
+id = "orca-pair"
+kind = "probe"
+command = "orca-ide pair --help 2>&1 | grep -q -- '--address' && orca-ide pair --help 2>&1 | grep -q -- '--json'"
+failure = "incompatible"
+side = "remote"
+reason = "remote-link.sh asks for an offer with `orca-ide pair --address --json`"

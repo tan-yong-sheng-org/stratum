@@ -6,6 +6,46 @@ config dir is edited in place, and an operator may want to edit a plugin
 without forking the project. These entries record the verbs that cover
 both.
 
+## kit budget: a token budget for shipped plugin files (2026-12-15)
+
+- **`stratum kit budget [dir]`** (`internal/kit/budget.go`). Every file the
+  kit ships - the plugin directories under `origins/`, `components/` and
+  `clients/`, plus everything under `schema/` - is measured against a
+  token budget: **5000 tokens** (20000 bytes) is the limit, **4000 tokens**
+  (16000 bytes) is the warning line, and bytes convert to tokens at 4
+  bytes per token, rounded up. A file over the limit fails the command and
+  names the file; a file over the warning line is reported but does not
+  fail. The shipped set is the plugin directories, not the loose files
+  that sit directly in an axis directory: the kit copies plugin
+  directories, so a loose `config/origins/README.md` never reaches a host
+  and is not measured.
+
+  There is one exemption inside the measured set: **generated Python
+  bytecode** (`.pyc`/`.pyo`) is not measured. Python writes a compiled
+  copy of every module it imports next to the module, and a `__pycache__`
+  directory is skipped whole; a loose `.pyc` is caught by its suffix. Such
+  a file is build output rather than source - it is regenerated on the
+  host, and its size is an accident of the Python version that ran last.
+  Every other shipped file is measured.
+
+- **The gate is enforced in CI-by-test, not by a human reading a number.**
+  `TestShippedPluginFilesStayWithinBudget` measures this repo's own
+  `config/` directory and fails when any shipped file is over the limit.
+  That test is the gate: a file that grows past 5000 tokens cannot be
+  merged, and the fix is to **split the file into a sibling module, not to
+  trim it**. Trimming trades away behaviour to buy headroom; splitting
+  keeps it. `config/components/agent-context/` is the worked example:
+  `agent_context.py` was split into `agent_context.py`,
+  `agent_context_lib.py`, `agent_context_io.py` and `agent_context_block.py`,
+  and the kit copies them together because the axis copy is recursive.
+
+- **Why the budget is on the shipped set and not on every file.** The
+  budget exists because a plugin file is read into an agent's context
+  window. A file that is never installed on a host costs nothing. The
+  repository also runs a separate file-size gate over *changed* files at
+  5000 tokens; this gate covers the whole shipped set, so a file that was
+  already over the limit cannot hide there.
+
 ## kit status / kit sync, plugin eject/diff/reset, capabilities in status (2026-12-05)
 
 Three additions landed in one session, all verified live:
@@ -58,7 +98,7 @@ Three additions landed in one session, all verified live:
   id, falling back to matching the machine name. A stale record is dropped
   after a successful unlink; a record for a still-linked id survives.
   Closes the "record linked environment id for delete unlink" item from
-  headless-pairing.md. `--from` batch linking stays deferred (it does not
+  docs/design/proposals/headless-pairing.md. `--from` batch linking stays deferred (it does not
   fit the per-machine pairing-token flow).
 
 - **client record directories are per client source**: the record

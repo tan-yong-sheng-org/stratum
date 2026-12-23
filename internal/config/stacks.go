@@ -1,7 +1,7 @@
 package config
 
 // Stacks: named presets that contribute machines, and the components, clients
-// and settings they carry. See docs/design/stacks.md.
+// and settings they carry. See docs/design/proposals/stacks.md.
 //
 // A stack is data, not behaviour. It expands into ordinary machine
 // declarations at load time, so every verb downstream (plan, apply, status,
@@ -327,6 +327,12 @@ func mergeMachine(base, over Machine) Machine {
 	}
 	if over.Secrets != nil {
 		out.Secrets = over.Secrets
+	}
+	if over.ServiceUnits != nil {
+		out.ServiceUnits = over.ServiceUnits
+	}
+	if over.SystemdEnv != nil {
+		out.SystemdEnv = over.SystemdEnv
 	}
 	if over.EnvPolicy != nil {
 		out.EnvPolicy = over.EnvPolicy

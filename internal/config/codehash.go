@@ -68,18 +68,19 @@ func recipeKind(kind string) bool {
 // ComponentCodeHashes returns the digests of a component's code, one per
 // command that runs it.
 //
-// It returns empty digests when the component's version is unknown or its
-// script directory cannot be read. Empty means "unknown", and unknown is
-// never "unchanged": a caller that compares an empty digest against an
-// empty one must not conclude that nothing changed.
+// It returns empty digests when the script directory cannot be read. Empty
+// means "unknown", and unknown is never "unchanged": a caller that compares
+// an empty digest against an empty one must not conclude that nothing
+// changed.
+//
+// The declared version is an INPUT to the digest, not a precondition for
+// having one. A component with no version still has scripts, and those
+// scripts decide what the host runs. Refusing a digest there would leave
+// the component permanently "unknown", and the skip rule reads unknown as
+// "never unchanged" - so an ordinary user plugin that omits version would
+// re-run its install script on every apply.
 func (d *Doc) ComponentCodeHashes(c *Component) CodeHashes {
 	if c == nil {
-		return CodeHashes{}
-	}
-	// The declared version matters: a kit release bumps it when it ships a
-	// change, and a component with no version says nothing about which
-	// version it is.
-	if c.Version == "" {
 		return CodeHashes{}
 	}
 	dir := d.PluginDir("components", c.Key())
@@ -87,6 +88,30 @@ func (d *Doc) ComponentCodeHashes(c *Component) CodeHashes {
 		Install: d.roleDigest(c, dir, roleInstall),
 		Update:  d.roleDigest(c, dir, roleUpdate),
 	}
+}
+
+// InstallCodeHash returns the digest of the code `stratum apply` runs for
+// the component, and nothing else.
+//
+// It exists so a caller can ask for one command's digest without paying
+// for the other: the skip decision needs the install digest, and only a
+// component that is going to run needs the update digest. A no-op apply
+// used to hash every component's scripts - and for a sync component with a
+// local archive, its whole tree - only to skip it.
+func (d *Doc) InstallCodeHash(c *Component) string {
+	if c == nil {
+		return ""
+	}
+	return d.roleDigest(c, d.PluginDir("components", c.Key()), roleInstall)
+}
+
+// UpdateCodeHash returns the digest of the code `stratum update` runs for
+// the component, and nothing else.
+func (d *Doc) UpdateCodeHash(c *Component) string {
+	if c == nil {
+		return ""
+	}
+	return d.roleDigest(c, d.PluginDir("components", c.Key()), roleUpdate)
 }
 
 // roleDigest computes the digest for one command's code.

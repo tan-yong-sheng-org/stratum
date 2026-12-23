@@ -13,7 +13,7 @@ import (
 
 func TestSyncDestinationResolvesTargetFields(t *testing.T) {
 	d := &config.Doc{Components: map[string]*config.Component{
-		"pi": {Name: "pi", Agent: &config.AgentContract{ExtensionsDir: "~/.pi/agent/extensions", DotfilesDir: "~/.pi/agent/dotfiles"}},
+		"pi": {Name: "pi", Agent: &config.AgentContract{ExtensionsDir: "~/.pi/agent/extensions", DotfilesDir: "~/.pi/agent/dotfiles", SkillsDir: "~/.pi/agent/skills"}},
 	}}
 	c := &config.Component{Name: "pi-extensions", Targets: "pi", Destination: "{target.extensions_dir}"}
 	got, err := syncDestination(d, c, "pi")
@@ -38,6 +38,66 @@ func TestSyncDestinationResolvesTargetFields(t *testing.T) {
 	c.Destination = "{target.missing}"
 	if _, err := syncDestination(d, c, "pi"); err == nil || !strings.Contains(err.Error(), "unknown target field") {
 		t.Fatalf("expected unknown field error, got %v", err)
+	}
+}
+
+func TestSyncDestinationResolvesSkillsDir(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{SkillsDir: "~/.pi/agent/skills"}},
+	}}
+	c := &config.Component{Name: "pi-skills", Targets: "pi", Destination: "{target.skills_dir}"}
+	got, err := syncDestination(d, c, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "~/.pi/agent/skills" {
+		t.Fatalf("got %q, want ~/.pi/agent/skills", got)
+	}
+}
+
+// A component that ships hooks content syncs into a directory under the
+// agent's config directory. The config_path field names the agent's own
+// configuration FILE, so it cannot be the destination: the sync unpacks
+// a tree into a directory, and naming the file would have the sync
+// treat that file as a directory.
+func TestSyncDestinationRejectsConfigPath(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigPath: "~/.pi/agent/hooks.json"}},
+	}}
+	c := &config.Component{Name: "pi-hooks", Targets: "pi", Destination: "{target.config_path}"}
+	_, err := syncDestination(d, c, "pi")
+	if err == nil {
+		t.Fatal("a config_path destination was accepted, but the destination must be a directory")
+	}
+	if !strings.Contains(err.Error(), "must be a directory") {
+		t.Errorf("error = %v, want it to say the destination must be a directory", err)
+	}
+}
+
+// A config_dir destination is the directory an agent's files live in, so
+// it is a valid sync destination, and so is a path under it.
+//
+// The expected value is spelled out for each input, because a prefix
+// check would pass even if the resolution dropped the suffix - which
+// would send the content to the agent's config directory instead of the
+// subdirectory it belongs in.
+func TestSyncDestinationResolvesConfigDir(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{ConfigDir: "~/.pi/agent"}},
+	}}
+	cases := map[string]string{
+		"{target.config_dir}":       "~/.pi/agent",
+		"{target.config_dir}/hooks": "~/.pi/agent/hooks",
+	}
+	for dest, want := range cases {
+		c := &config.Component{Name: "pi-hooks", Targets: "pi", Destination: dest}
+		got, err := syncDestination(d, c, "pi")
+		if err != nil {
+			t.Fatalf("%s: %v", dest, err)
+		}
+		if got != want {
+			t.Errorf("%s resolved to %q, want %q", dest, got, want)
+		}
 	}
 }
 

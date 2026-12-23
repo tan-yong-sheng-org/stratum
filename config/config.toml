@@ -98,11 +98,6 @@ type = "instabox"
 region = "auto"
 lifecycle = "owned"
 
-[origins.personal]
-type = "altare"
-team = "personal"
-location = "us-iad"
-
 # The operator's own machine. There is no vendor account behind it and no
 # credentials: the plugin runs commands here.
 #
@@ -169,6 +164,19 @@ MAGPIE_LOG_LEVEL = "debug"
 allow = []
 deny = ["*_TOKEN", "*_SECRET", "AWS_*"]
 
+# Variables that may reach a systemd user service. Opt-in: a secret_env
+# var reaches a service only when named here, and env_policy still
+# applies on top. The kit writes them to ~/.config/stratum/systemd.env
+# (systemd format, mode 0600) and points each unit's stratum-env.conf
+# drop-in at it, then reloads and restarts the units the kit owns.
+# systemd_env = ["GH_TOKEN"]
+
+# systemd user units this machine runs that stratum does NOT own (the
+# magpie daemon, herdr). The kit writes the drop-in but never restarts
+# them: a unit stratum owns declares itself with `service_unit` in its
+# component manifest instead.
+# service_units = ["magpie.service", "herdr-core.service"]
+
 # Origin settings for THIS machine; they override the instance defaults
 # and reach the adapter as STRATUM_ORIGIN_<KEY>. instabox: template is
 # the sandbox image (agent-browser = universal + desktop; minimal =
@@ -211,6 +219,15 @@ daemon = true                 # run `magpie serve` as a user service (gateway + 
 # 3774) instead of the tailscale flow: the origin's `url` verb publishes
 # the port and returns its public URL.
 port = "3774"
+
+# The workspace root the T3 server serves as a project. Upstream `t3
+# serve` never auto-bootstraps one, so without this the host has no
+# project and its agents have nothing to work on. The path must exist on
+# the machine. project_title and project_tracks (comma-separated) are
+# optional.
+# project_path = "~/code/app"
+# project_title = "app"
+# project_tracks = "~/shared-libs"
 
 # The operator's own machine, managed like any other.
 #

@@ -6,6 +6,11 @@ dist/
 .DS_Store
 __pycache__/
 
+# Agent worktrees: one per task, all under one directory (docs/process/
+# worktrees.md). Each is a checkout of its own, so ignoring the directory
+# keeps the main checkout's untracked set readable.
+.worktrees/
+
 # The bash kit this repo replaces. It is kept on disk as the source the
 # port was read from, but it is not part of the Go project: nothing in
 # cmd/ or internal/ reads it, and the ADRs that still govern the Go

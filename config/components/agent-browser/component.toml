@@ -4,6 +4,11 @@
 # on PATH and `agent-browser install` fetches the browser binaries into
 # the user's home. The [container] recipe below is kept for a podman/
 # docker runtime but is not used while runtime = "bare".
+#
+# The bare install also registers the browser's MCP server with the
+# agents on the machine (see [config] below). A container runtime runs
+# the [container] recipe instead, so it registers nothing: an agent
+# outside the container cannot start a process inside it.
 
 name = "agent-browser"
 description = "Headless Chromium over CDP for agents, plus the browser MCP server."
@@ -26,8 +31,11 @@ daemon = false
 # For container runtimes the kit translates this into an exec probe.
 probe = "agent-browser --version"
 
-# Ordering hint: install after the coding agent it serves.
+# Ordering hint: install after the coding agent it serves. The agents that
+# do not name an MCP server are optional: the registration is skipped for
+# an agent whose CLI is not on the machine yet.
 after = ["pi"]
+after_optional = ["codex"]
 
 install = "install.sh"
 uninstall = "uninstall.sh"
@@ -35,9 +43,24 @@ uninstall = "uninstall.sh"
 # Version of the UPSTREAM artifact to install, passed to install.sh as $1.
 install_version = "0.36.0"
 
-# No tunables yet - add keys under [config] as the service grows, then
-# override them here or per machine under [machines.<name>.overrides.agent-browser].
+# The tunables of the service: which agents get the browser's MCP server,
+# and the command that starts it. Override them in the component's
+# config.toml overlay (components/agent-browser/config.toml).
 [config]
+# Which agents get the browser's MCP server. "*" expands to every agent
+# installed on the machine; `agent_capability` then keeps only the ones
+# whose contract declares the `mcp` capability, so the component asks the
+# contract instead of naming pi and codex. An agent that cannot take a
+# stdio server is skipped by the registration script.
+agents = ["*"]
+agent_capability = "mcp"
+
+# The command that starts the browser's MCP server, and the name it is
+# registered under in each agent's own configuration. The agent starts the
+# command itself, so the command has to be on the PATH the agent runs
+# with - the same PATH the install put agent-browser on.
+mcp_command = "agent-browser mcp"
+mcp_server_name = "agent-browser"
 
 # --- secret bindings ------------------------------------------------------
 # This service needs no secrets today. The shape is here so a later

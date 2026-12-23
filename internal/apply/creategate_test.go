@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	cooldownstate "github.com/tan-yong-sheng/stratum/internal/cooldown"
 )
 
 func gateDoc(t *testing.T, parallel int, interval string) *config.Doc {
@@ -104,7 +105,7 @@ func TestCreateGateScopesByProviderType(t *testing.T) {
 	}
 	defer g1.release()
 
-	g2, err := acquireCreate(d, "altare")
+	g2, err := acquireCreate(d, "sandscale")
 	if err != nil {
 		t.Fatalf("another provider type was blocked: %v", err)
 	}
@@ -263,12 +264,39 @@ func TestEnsureOriginRecordsProviderCooldown(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "cooling down") {
 		t.Fatalf("ensureOrigin = %v, want a cooldown error", err)
 	}
-	_, at, ok := activeCooldown(d, *m.Origin, time.Now())
+	// A per-sandbox code cools one machine, not the account: writing it
+	// at instance scope would refuse every other create on the origin.
+	if _, _, ok := activeCooldown(d, *m.Origin, time.Now()); ok {
+		t.Error("a per-sandbox cooldown was recorded as an account lock")
+	}
+	_, at, ok := cooldownstate.ActiveMachine(d.Dir, "box", time.Now())
 	if !ok {
 		t.Fatal("the provider cooldown was not recorded")
 	}
 	if wait := time.Until(at); wait < 50*time.Minute || wait > 61*time.Minute {
 		t.Errorf("recorded cooldown is %s away, want about 1h", wait)
+	}
+}
+
+// An account lock in the provider text is recorded at instance scope:
+// it refuses every create on the origin, not one machine.
+func TestEnsureOriginRecordsAnAccountLockAtInstanceScope(t *testing.T) {
+
+	d, m, _ := fakeOriginMachine(t, `echo '{"error":"abuse_lockstep","retryAfterSeconds":3600}'; exit 1`)
+
+	_, err := ensureOrigin(d, "box", m, Options{})
+	if err == nil || !strings.Contains(err.Error(), "cooling down") {
+		t.Fatalf("ensureOrigin = %v, want a cooldown error", err)
+	}
+	_, at, ok := activeCooldown(d, *m.Origin, time.Now())
+	if !ok {
+		t.Fatal("the account lock was not recorded")
+	}
+	if wait := time.Until(at); wait < 50*time.Minute || wait > 61*time.Minute {
+		t.Errorf("recorded cooldown is %s away, want about 1h", wait)
+	}
+	if _, _, ok := cooldownstate.ActiveMachine(d.Dir, "box", time.Now()); ok {
+		t.Error("an account lock was recorded as one machine sleeping")
 	}
 }
 

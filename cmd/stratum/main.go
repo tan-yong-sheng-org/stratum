@@ -2,21 +2,56 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/apply"
+	"github.com/tan-yong-sheng/stratum/internal/buildinfo"
+	"github.com/tan-yong-sheng/stratum/internal/clientcheck"
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 )
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "stratum: "+err.Error())
-		os.Exit(1)
+		// An empty message marks a status that is already reported on its
+		// own stream (a remote command's own stderr, for example), so
+		// nothing is added.
+		if msg := err.Error(); msg != "" {
+			fmt.Fprintln(os.Stderr, "stratum: "+msg)
+		}
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitStatus fails the process with a given code, printing msg (when it is
+// not empty) as the usual "stratum: ..." line.
+type exitStatus struct {
+	Code int
+	Msg  string
+}
+
+func (e exitStatus) Error() string { return e.Msg }
+
+// ExitCode lets exitCode read the code back through errors.As, so a
+// wrapped exitStatus still carries its code.
+func (e exitStatus) ExitCode() int { return e.Code }
+
+// exitCode keeps distinct outcomes distinguishable: client-preflight
+// codes first (see clientcheck), then any error that names its own exit
+// code (stratum exec passes the remote's through), everything else exit 1.
+func exitCode(err error) int {
+	if code, ok := clientcheck.ExitCode(err); ok {
+		return code
+	}
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
+	}
+	return 1
 }
 
 func run(args []string) error {
@@ -27,7 +62,10 @@ func run(args []string) error {
 
 	switch args[0] {
 	case "version":
-		fmt.Printf("stratum (config format %d)\n", config.KitVersion)
+		// The version and the config format share one line: "stratum
+		// 0.1.0 (config format 1)". Nothing in the repo parses this
+		// output, so the line carries the build as well.
+		fmt.Printf("stratum %s (config format %d)\n", buildinfo.String(), config.KitVersion)
 		return nil
 	case "config":
 		return runConfig(args[1:])
@@ -55,6 +93,8 @@ func run(args []string) error {
 		return runStart(args[1:])
 	case "stop":
 		return runStop(args[1:])
+	case "exec":
+		return runExec(args[1:])
 	case "snapshot":
 		return runSnapshot(args[1:])
 	case "web":
@@ -73,6 +113,7 @@ Usage:
   stratum config show [dir]          print the resolved fleet
   stratum kit status [dir]           compare the installed kit with its source
   stratum kit sync [dir]             copy the kit source's plugins into the kit
+  stratum kit budget [dir]           measure the kit source's files against the token budget
   stratum plugin list [dir]          list the ejected (user-owned) plugins
   stratum plugin eject [dir] AXIS/NAME [KEY]
                                  copy a built-in plugin into the user home
@@ -118,18 +159,23 @@ Usage:
   stratum start [dir] --host NAME | --all
                                  power on existing machines
   stratum stop [dir] --host NAME | --all [--yes]
+                                 power off machines (asks first)
+  stratum exec [dir] --host NAME [--cwd DIR] [--timeout SECONDS] -- COMMAND [ARG...]
+                                 run a command on one machine over the origin's
+                                 exec verb and pass on its
+                                 stdout, stderr and exit code; exit 124 means
+                                 the command timed out
   stratum snapshot save|list [dir] --host NAME [snapshot-name]
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
-                                 power off machines (asks first)
   stratum web [dir] [--addr HOST:PORT] [--session-ttl DURATION]
                                  serve the local web surface on 127.0.0.1 and
                                  print the link with its one-time token;
                                  a session lives for DURATION (default 15m)
   stratum version
 
-The config directory is --config, then $STRATUM_CONFIG_DIR, then
+The config directory is the [dir] argument, then $STRATUM_CONFIG_DIR, then
 $XDG_CONFIG_HOME/stratum, then ~/.config/stratum.
 `)
 }

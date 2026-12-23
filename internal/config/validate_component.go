@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 )
 
 // componentRefs checks the components in the fleet against each other.
@@ -62,6 +63,14 @@ func (d *Doc) componentRefs() []Problem {
 		// asks for it has nothing to run.
 		problems = append(problems, ValidateAgentContract(at, c)...)
 
+		// A component that names a systemd unit has to name a plain one.
+		// The name becomes a path the kit builds, so a name with a slash
+		// could write outside the unit's drop-in directory.
+		if c.ServiceUnit != "" && !ValidSystemdUnitName(c.ServiceUnit) {
+			problems = append(problems, Problem{at,
+				fmt.Sprintf("service_unit = %q is not a plain systemd unit name", c.ServiceUnit)})
+		}
+
 		switch c.Kind {
 		case KindInstall, KindAgent, KindPackage:
 			if c.Runtime == "bare" && c.Install == "" {
@@ -71,6 +80,30 @@ func (d *Doc) componentRefs() []Problem {
 			if c.Update != "" {
 				problems = append(problems, Problem{at,
 					`kind = "sync" cannot declare update; re-running install.sh IS the update`})
+			}
+			// A sync destination is a directory: the kit unpacks a tree
+			// into it. config_path is the agent's own configuration FILE,
+			// so a destination that names it would have the sync treat
+			// that file as a directory.
+			//
+			// This is checked at validation time, not at apply time,
+			// because the advice has to be followable: an agent that
+			// declares only config_path has no config_dir to fall back
+			// on, and the operator is told to use config_dir.
+			//
+			// A sync with no target agent uses its destination
+			// literally, so a directory that happens to be named
+			// "{target.config_path}" is a perfectly good directory
+			// name. The check applies only where the placeholder would
+			// actually be substituted - which includes the "*"
+			// wildcard, because a wildcard resolves to the agents
+			// installed on the machine at apply time.
+			if c.Targets != "" &&
+				strings.Contains(c.Destination, "{target.config_path}") {
+				// Every agent declares a config_dir (the schema
+				// requires it), so the advice is always followable.
+				problems = append(problems, Problem{at,
+					`sync destination names {target.config_path}, which is a file; the destination must be a directory (use {target.config_dir}, or a path under it)`})
 			}
 			if c.Targets != "" && c.Targets != TargetAllAgents {
 				t, ok := d.Components[c.Targets]

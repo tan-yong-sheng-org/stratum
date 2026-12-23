@@ -7,14 +7,14 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/kit"
 )
 
-// runKit dispatches the kit subcommands: status and sync.
+// runKit dispatches the kit subcommands: status, sync and budget.
 //
 // The kit holds the built-in plugins - the origin adapters, the component
 // installers, the client link scripts and the schemas. It is program code,
 // separate from the fleet config (ADR-002).
 func runKit(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("kit needs status or sync")
+		return fmt.Errorf("kit needs status, sync or budget")
 	}
 	dirArg, rest := splitDir(args[1:])
 	dir := config.Dir(dirArg)
@@ -30,8 +30,13 @@ func runKit(args []string) error {
 			return fmt.Errorf("unexpected argument %q", rest[0])
 		}
 		return kitSync(dir)
+	case "budget":
+		if len(rest) > 0 {
+			return fmt.Errorf("unexpected argument %q", rest[0])
+		}
+		return kitBudget(dir)
 	default:
-		return fmt.Errorf("unknown kit command %q", args[0])
+		return fmt.Errorf("unknown kit command %q (want status, sync or budget)", args[0])
 	}
 }
 
@@ -76,6 +81,25 @@ func kitSync(dir string) error {
 	}
 	if res.SchemasSynced {
 		fmt.Printf("  schemas  synced\n")
+	}
+	return nil
+}
+
+// kitBudget measures the kit source's shipped files against the token
+// budget. A file over the limit is a failure: it has to be split, not
+// trimmed.
+func kitBudget(dir string) error {
+	source, _, err := kitPaths(dir)
+	if err != nil {
+		return err
+	}
+	rep, err := kit.Budget(source)
+	if err != nil {
+		return err
+	}
+	fmt.Print(kit.FormatBudget(rep))
+	if rep.BudgetExceeded() {
+		return fmt.Errorf("%d shipped file(s) are over the token limit", len(rep.Over))
 	}
 	return nil
 }

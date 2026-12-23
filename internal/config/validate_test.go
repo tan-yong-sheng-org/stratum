@@ -139,6 +139,35 @@ func TestValidateCleanFixture(t *testing.T) {
 	}
 }
 
+// A client may declare the checks it needs before it is linked. The
+// fixture's t3 client gets one of each kind, and the real schema must
+// accept them.
+func TestValidateAcceptsClientPreflight(t *testing.T) {
+	dir := fixture(t)
+	path := filepath.Join(dir, "clients", "t3", "client.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, string(data)+`
+[[preflight]]
+id = "t3-cli"
+kind = "binary"
+bin = "t3"
+
+[[preflight]]
+id = "t3-version"
+kind = "min_version"
+bin = "t3"
+min_version = "0.1.0"
+severity = "warning"
+reason = "0.1.1 regressed t3 service status"
+`)
+	if problems := Validate(dir); len(problems) != 0 {
+		t.Fatalf("expected no problems, got %d: %v", len(problems), problems)
+	}
+}
+
 func TestValidateCatches(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -362,6 +391,22 @@ mode = "mirror"
 			wantSub: `is a "install" component, not an agent`,
 		},
 		{
+			name: "sync destination names a config file",
+			mutate: func(t *testing.T, dir string) {
+				writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "pi"
+destination = "{target.config_path}"
+mode = "mirror"
+`)
+			},
+			wantSub: `{target.config_path}, which is a file; the destination must be a directory`,
+		},
+		{
 			name: "configure lists an unknown agent",
 			mutate: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "components", "routing", "component.toml"), `
@@ -496,6 +541,64 @@ install = "install.sh"
 			},
 			wantSub: "install_version",
 		},
+		{
+			name: "preflight check with an unknown kind",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "service"
+bin = "t3"
+`)
+			},
+			wantSub: "which is not binary, min_version or probe",
+		},
+		{
+			name: "min_version check with no min_version",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "min_version"
+bin = "t3"
+`)
+			},
+			wantSub: "no min_version",
+		},
+		{
+			name: "preflight check with an unreadable min_version",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "min_version"
+bin = "t3"
+min_version = "banana"
+`)
+			},
+			wantSub: "not an X.Y.Z version",
+		},
+		{
+			name: "preflight check with a bad severity",
+			mutate: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "clients", "t3", "client.toml")
+				data, _ := os.ReadFile(path)
+				writeFile(t, path, string(data)+`
+[[preflight]]
+id = "cli"
+kind = "binary"
+bin = "t3"
+severity = "fatal"
+`)
+			},
+			wantSub: "not blocking or warning",
+		},
 	}
 
 	for _, tc := range tests {
@@ -551,6 +654,52 @@ install_version = "0.1.0"
 				t.Fatalf("expected no problems, got %v", problems)
 			}
 		})
+	}
+}
+
+// A sync with no target agent uses its destination as written, so a
+// directory whose name happens to contain the config_path placeholder is
+// a directory like any other. The refusal is only for a sync that would
+// actually substitute the placeholder.
+func TestValidateAllowsATargetlessSyncDestinationNamedAfterAConfigFile(t *testing.T) {
+	dir := fixture(t)
+	writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+destination = "/srv/{target.config_path}"
+mode = "mirror"
+`)
+	if problems := Validate(dir); len(problems) != 0 {
+		t.Fatalf("expected no problems, got %v", problems)
+	}
+}
+
+// A wildcard sync resolves to the agents installed on the machine at
+// apply time, so it does substitute the placeholder and must be refused.
+func TestValidateCatchesAWildcardSyncDestinationNamedAfterAConfigFile(t *testing.T) {
+	dir := fixture(t)
+	writeFile(t, filepath.Join(dir, "components", "extensions", "component.toml"), `
+name = "extensions"
+version = "1.0.0"
+min_kit_version = 1
+kind = "sync"
+source = "archive:extensions"
+targets = "*"
+destination = "{target.config_path}"
+mode = "mirror"
+`)
+	problems := Validate(dir)
+	found := false
+	for _, p := range problems {
+		if strings.Contains(p.Msg, "{target.config_path}, which is a file") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a problem about {target.config_path}, got %v", problems)
 	}
 }
 
@@ -616,5 +765,26 @@ func TestMergeOriginSettingsMachineWins(t *testing.T) {
 	}
 	if got["size"] != "4" {
 		t.Errorf("machine-only key missing: got %q", got["size"])
+	}
+}
+
+// A manifest that declares a skills_dir must validate against the schema:
+// the agent block sets additionalProperties false, so a field the schema
+// does not know is a hard error, not an ignored extra.
+//
+// The check is on the WHOLE result, not on a message that mentions
+// skills_dir: a problem the schema words differently, or an unrelated
+// problem in the same fixture, would pass a substring check without
+// ever exercising the acceptance of the field.
+func TestValidateAcceptsSkillsDirInAgentContract(t *testing.T) {
+	dir := fixture(t)
+	appendTOML(t, filepath.Join(dir, "components", "pi", "component.toml"), `
+skills_dir = "~/.pi/agent/skills"
+`)
+	// The appended line lands inside the [agent] block, since the fixture
+	// ends there.
+	problems := Validate(dir)
+	if len(problems) != 0 {
+		t.Fatalf("expected no problems, got %d: %v", len(problems), problems)
 	}
 }

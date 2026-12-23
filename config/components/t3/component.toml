@@ -9,7 +9,7 @@
 name = "t3"
 description = "T3 Code server, running as a systemd user service."
 
-version = "1.0.0"
+version = "1.1.0"
 min_kit_version = 1
 kind = "install"
 
@@ -19,9 +19,14 @@ runtime = "bare"
 # A machine without pi is fine, so this is optional, not `after`.
 after_optional = ["pi"]
 
-per_machine = []
+per_machine = ["project_path", "project_title", "project_tracks", "telemetry",
+  "default_runtime_mode", "enable_providers"]
 
 daemon = true
+
+# The systemd user unit this component owns. The kit wires the machine's
+# environment into it and restarts it when the values change.
+service_unit = "t3code.service"
 
 probe = "t3 --version"
 
@@ -38,4 +43,80 @@ restart = "restart.sh"
 [config]
 # Which providers to enable in ~/.t3/userdata/settings.json when their
 # CLI is present on the machine.
+#
+# Each entry is either a driver name ("pi") or a table with a driver and
+# an optional environment array:
+#
+#   enable_providers = [
+#     "pi",
+#     { driver = "claudeAgent",
+#       environment = [
+#         { name = "ANTHROPIC_BASE_URL", value = "https://gateway.example.com" },
+#         { name = "ANTHROPIC_AUTH_TOKEN", secret = "anthropic-token" },
+#       ] },
+#   ]
+#
+# An environment entry's `value` is written as-is; `secret = "<name>"`
+# reads the value from STRATUM_SECRETS_DIR/<name> (staged by
+# secret_bindings) and writes it with sensitive = true. The secret must
+# be declared in [secret_bindings.<name>] below and registered in the
+# fleet's [secrets.<name>] so `stratum plan` reports a missing token
+# before the deploy runs.
 enable_providers = ["pi"]
+
+# Fleet-owned t3 settings (issue #92), merged into settings.json on every
+# deploy. Only these keys are accepted: favorites, providerModelPreferences,
+# defaultModelSelection, fallbackModelSelection,
+# textGenerationModelSelection, reviewGuideModelSelection, textGenerators.
+# Undeclared keys are left as the user set them.
+#
+# The settings live in a TABLE, not an inline table, so the operator can
+# extend them with the sub-tables the comment at the bottom of this file
+# shows. Writing `settings = {}` here and then adding
+# `[config.settings.defaultModelSelection]` is a TOML error ("expected
+# settings to be a table, not a value"), and it breaks the whole manifest.
+# See [config.settings] at the end of this file.
+
+# Secrets the provider environment may reference. Each binding stages the
+# fleet's secret value as a file in STRATUM_SECRETS_DIR so install.sh can
+# read it without the value passing through argv. Add one entry per secret
+# name used in enable_providers' `secret` field.
+#
+# [secret_bindings.anthropic-token]
+# file = "anthropic-token"
+
+# Whether the T3 server sends product telemetry. Upstream enables it by
+# default outside CI, so a stratum-provisioned VM would report events the
+# operator never asked for. "off" writes T3CODE_TELEMETRY_ENABLED=false
+# into {T3CODE_HOME}/service.env; "on" leaves telemetry on; "unset"
+# writes nothing and leaves upstream's default in place.
+#
+# The default is "off": a fleet of unattended machines should not phone
+# home unless the operator says so.
+telemetry = "off"
+
+# The permission mode agents start in, written as defaultRuntimeMode
+# into ~/.t3/userdata/settings.json.
+#
+# Upstream's default is "full-access" (bypass approvals), so a
+# stratum-provisioned machine ran every agent with no approval gate
+# unless the operator said otherwise. The accepted values are upstream's
+# own RuntimeMode literals: "approval-required" (upstream's supervised
+# mode), "auto-accept-edits", "auto" and "full-access". "unset" leaves
+# the setting alone, so upstream's default applies.
+#
+# The default here is "unset": the fleet's posture stays what the
+# operator chose, and stratum does not silently change it. Set it per
+# machine through [machines.<name>.overrides.t3].
+default_runtime_mode = "unset"
+
+# The fleet-owned t3 settings themselves. This is a TABLE (not
+# `settings = {}`) so the operator can add the sub-tables below without
+# breaking the manifest.
+#
+# Example:
+#
+#   [config.settings.defaultModelSelection]
+#   provider = "codex"
+#   model = "gpt-5"
+[config.settings]

@@ -47,7 +47,35 @@ route = "magpie codex {group}"
 # codex installs plugins with `codex plugin`, which is its own installer.
 package = "codex plugin install {source}"
 package_remove = "codex plugin remove {source}"
+# MCP servers are registered through codex's own CLI. `codex mcp add`
+# replaces an entry of the same name, and `codex mcp login --no-browser`
+# prints the authorization URL for a headless host instead of opening one.
+# The component runs the sign-in without capturing its output, so that URL
+# reaches the apply log where the operator can open it.
+mcp_add = "codex mcp add {name} --url {url}"
+# A server the agent starts itself (a stdio server) is added with the
+# `-- <command>` form instead. {command} is the command that starts it.
+mcp_add_command = "codex mcp add {name} -- {command}"
+mcp_remove = "codex mcp remove {name}"
+mcp_login = "codex mcp login {name} --no-browser"
+mcp_list = "codex mcp list --json"
 capabilities = ["route", "packages", "mcp"]
+
+portable_paths = [
+  "AGENTS.md",
+]
+machine_local_paths = [
+  # codex's config.toml holds per-machine entries: stratum registers the
+  # machine's own T3 endpoint into it through `codex mcp add`, and codex
+  # itself keeps entries such as project trust keyed by absolute path.
+  # Hashing it as portable would report that legitimate difference as
+  # drift, so it is machine-local.
+  "config.toml",
+  "sessions/",
+  # codex keeps its history in one file, not in a directory.
+  "history.jsonl",
+  "log/",
+]
 
 [config]
 # The release channel the installer tracks. "latest" follows the newest
