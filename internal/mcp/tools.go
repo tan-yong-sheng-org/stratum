@@ -102,7 +102,7 @@ var allTools = []tool{
 		name:        "exec_command",
 		description: "Run a command on one machine and return its stdout, its stderr and its exit code. The command runs through a login shell, so a tool a component installed is on PATH.",
 		verb:        "exec",
-		annotations: annotations(false, false, true),
+		annotations: annotations(false, true, true),
 		schema: objectSchema(map[string]any{
 			"host": stringProperty("The machine to run the command on."),
 			"command": map[string]any{
@@ -148,7 +148,7 @@ var allTools = []tool{
 		name:        "write_file",
 		description: "Write a text file on one machine. The file is written without the executable bit: a file that has to run is written by a command, not by this tool.",
 		verb:        "push",
-		annotations: annotations(false, false, true),
+		annotations: annotations(false, true, true),
 		schema: objectSchema(map[string]any{
 			"host":    stringProperty("The machine to write the file on."),
 			"path":    stringProperty("The path of the file on the machine."),
@@ -209,7 +209,9 @@ var allTools = []tool{
 // annotations builds the hints a client reads before it calls.
 //
 // Every hint is stated, not left out. The protocol reads an absent hint as
-// the risky value, so a tool that only reads, or that only adds, says so.
+// the risky value, and a stated false is a claim of its own: a false
+// destructiveHint says the tool only adds, so a tool that overwrites what
+// was there, or that runs an arbitrary command, says true.
 func annotations(readOnly, destructive, openWorld bool) map[string]any {
 	return map[string]any{
 		"readOnlyHint":    readOnly,

@@ -80,6 +80,11 @@ tool_count() {
   reply "$1" "$2" | grep -o '"inputSchema"' | wc -l
 }
 
+# count_hints <step> <n> <hint> - how many tools state the hint as true.
+count_hints() {
+  reply "$1" "$2" | grep -o "\"$3\":true" | wc -l
+}
+
 # The local fleet: one machine on the local origin, scoped to it.
 local_code=0
 mcp_session local "$FIXTURE" --host testbox <<EOF || local_code=$?
@@ -136,6 +141,21 @@ mcp_has local 2 '"name":"write_file"' "write_file is listed"
 mcp_lacks local 2 '"name":"start_machine"' "start_machine is left out, not answered with an error"
 mcp_lacks local 2 '"name":"stop_machine"' "stop_machine is left out, not answered with an error"
 mcp_lacks local 2 '"name":"port_url"' "port_url is left out, not answered with an error"
+
+# The annotations a client reads before it calls. The two reads are
+# read-only, and the two tools that can take something away - a command
+# that runs anything, a write that overwrites what was there - say they
+# are destructive, so a client that trusts the hint asks first.
+if [ "$(count_hints local 2 readOnlyHint)" = 2 ]; then
+  ok "$F" local "the two read-only tools say so"
+else
+  bad "$F" local "$(count_hints local 2 readOnlyHint) tools are read-only, expected 2"
+fi
+if [ "$(count_hints local 2 destructiveHint)" = 2 ]; then
+  ok "$F" local "exec_command and write_file say they are destructive"
+else
+  bad "$F" local "$(count_hints local 2 destructiveHint) tools are destructive, expected 2"
+fi
 
 # A command: the stdout and the exit code come back, in the text and in
 # the typed content.
@@ -236,5 +256,13 @@ mcp_has fleet7 2 '"name":"write_file"' "write_file is listed"
 mcp_has fleet7 2 '"name":"port_url"' "port_url is listed"
 mcp_has fleet7 2 '"name":"start_machine"' "start_machine is listed"
 mcp_has fleet7 2 '"name":"stop_machine"' "stop_machine is listed"
+
+# Three of the seven are destructive: the command, the write and the
+# stop. The other four only add or only read.
+if [ "$(count_hints fleet7 2 destructiveHint)" = 3 ]; then
+  ok "$F" fleet7 "the command, the write and the stop say they are destructive"
+else
+  bad "$F" fleet7 "$(count_hints fleet7 2 destructiveHint) tools are destructive, expected 3"
+fi
 
 summary "$F"

@@ -693,6 +693,22 @@ func TestServeListsTheToolsWithAnnotationsAndOutputSchemas(t *testing.T) {
 	if stop["readOnlyHint"] != false {
 		t.Errorf("stop_machine readOnlyHint = %v, want false", stop["readOnlyHint"])
 	}
+	// A tool that runs an arbitrary command, and a tool that overwrites
+	// what was there, are destructive. The hint says so, so a client that
+	// trusts it does not skip its confirmation.
+	for _, name := range []string{"exec_command", "write_file"} {
+		ann, ok := seen[name]["annotations"].(map[string]any)
+		if !ok {
+			t.Errorf("the tool %s has no annotations", name)
+			continue
+		}
+		if ann["destructiveHint"] != true {
+			t.Errorf("%s destructiveHint = %v, want true", name, ann["destructiveHint"])
+		}
+		if ann["readOnlyHint"] != false {
+			t.Errorf("%s readOnlyHint = %v, want false", name, ann["readOnlyHint"])
+		}
+	}
 }
 
 func TestServeHidesTheToolsTheFleetCannotRun(t *testing.T) {

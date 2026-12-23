@@ -456,9 +456,9 @@ the truncated stream and a control proving that check can fail).
 
 `stratum mcp [dir] [--host NAME]...` serves stratum's machine work to an MCP
 client over stdio. It speaks newline-delimited JSON-RPC 2.0 on stdin and
-stdout, and it is hand-rolled: the official MCP Go SDK asks for a newer
-Go than this repository targets, and the server carries no new
-dependency.
+stdout, and it is hand-rolled: the official MCP Go SDK would pull in a
+dependency this repository does not carry, and the protocol a client needs
+here is small enough to read in one file.
 
 stdout is the protocol channel and nothing else. Every diagnostic, a
 config the server refuses to serve included, goes to stderr, so a client
@@ -494,7 +494,10 @@ What the tools promise:
   fleet. The text stays the same for a client that reads only the text.
 - Every tool states its annotations, because the protocol reads an absent
   hint as the risky value: the reads are read-only, the calls that reach
-  a machine are open-world, and the stop is destructive.
+  a machine are open-world, and the tools that can take something away
+  are destructive. A tool that runs an arbitrary command and a tool that
+  overwrites the file at a path are destructive, because neither only
+  adds.
 - `read_file` carries text only. A file that is not UTF-8 is refused, a
   file over 1 MiB is refused, and a file between 256 KiB and 1 MiB is
   trimmed to 256 KiB with a marker that names the file's real size.
