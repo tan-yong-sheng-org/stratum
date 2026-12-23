@@ -97,6 +97,7 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 	}
 
 	remoteByInstance := map[string]map[string]remoteMachine{}
+	localInstances := map[string]bool{}
 	for _, instance := range order {
 		inst, ok := d.Config.Origins[instance]
 		if !ok {
@@ -106,6 +107,15 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 		plugin := d.Origins[inst.Type]
 		if plugin == nil {
 			r.Problems = append(r.Problems, "origin plugin "+inst.Type+" manifest missing")
+			continue
+		}
+		if inst.Type == "local" {
+			// A local origin is this computer, so the machine it carries
+			// is here and now. Its list verb answers with a placeholder
+			// name, because the kit asks for the account, not for a
+			// machine, and there is nothing to ask for. Asking it would
+			// report a machine that is running right here as gone.
+			localInstances[instance] = true
 			continue
 		}
 		if !hasVerb(plugin.Verbs, "list") {
@@ -147,6 +157,12 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 		var plugin *config.OriginPlugin
 		if declared {
 			plugin = d.Origins[inst.Type]
+		}
+		if declared && localInstances[*m.Origin] {
+			// The machine is on this computer, so it is here.
+			row.Remote = "local"
+			rows = append(rows, row)
+			continue
 		}
 		if !declared || plugin == nil || !hasVerb(plugin.Verbs, "list") {
 			row.Remote = "unknown"

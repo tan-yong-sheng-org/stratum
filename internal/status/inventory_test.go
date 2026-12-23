@@ -111,6 +111,71 @@ func TestInventoryUnknownWhenOriginCannotList(t *testing.T) {
 	}
 }
 
+// localInvFixture declares laptop on a local origin. The local origin script
+// answers the account-wide list verb with a placeholder name, because the kit
+// asks for the account and there is no machine to name.
+func localInvFixture(t *testing.T) *config.Doc {
+	t.Helper()
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "origins", "local")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/usr/bin/env bash\nverb=\"${1:-}\"; shift\nname=\"${1:-local}\"\n" +
+		"if [ \"$verb\" = list ]; then\n  echo \"$name\"\nfi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	here := "here"
+	return &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins: map[string]config.Origin{here: {Type: "local"}},
+			Machines: map[string]config.Machine{
+				"laptop": {Origin: &here},
+			},
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"local": {Name: "local", Verbs: []string{"exists", "list", "exec"}},
+		},
+	}
+}
+
+// TestLocalOriginMachineIsNotGone proves the machine on a local origin is
+// reported as present. The origin here is this computer, so the machine is
+// here; a placeholder answer from its list verb must not call it gone.
+func TestLocalOriginMachineIsNotGone(t *testing.T) {
+	d := localInvFixture(t)
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Machines) != 1 {
+		t.Fatalf("machines = %+v, want laptop", r.Machines)
+	}
+	row := r.Machines[0]
+	if row.Name != "laptop" {
+		t.Fatalf("machine = %q, want laptop", row.Name)
+	}
+	if row.State == StateMissing {
+		t.Errorf("laptop state = %q, want it to be present", row.State)
+	}
+	if row.Remote != "local" {
+		t.Errorf("laptop remote = %q, want local", row.Remote)
+	}
+	for _, p := range r.Problems {
+		if strings.Contains(p, "laptop") {
+			t.Errorf("problem = %q, want none about laptop", p)
+		}
+	}
+	if len(r.Orphans) != 0 {
+		t.Errorf("orphans = %+v, want none for a local origin", r.Orphans)
+	}
+}
+
 func TestParseRemoteListAcceptsWrappedAndBare(t *testing.T) {
 	for _, body := range []string{
 		`[{"name":"a","state":"running"}]`,
