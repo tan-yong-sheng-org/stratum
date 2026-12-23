@@ -323,6 +323,13 @@ func TestSSHHostKeyValues(t *testing.T) {
 		// resolve, so it cannot prove where the path points.
 		"  UserKnownHostsFile %h/.ssh/known_hosts",
 		"  UserKnownHostsFile %r",
+		// A path that walks up out of the directory it names points
+		// somewhere the origin did not name, so it is refused even when
+		// it does not reach the null device.
+		"  UserKnownHostsFile ~/.ssh/../../../../etc/passwd",
+		"  UserKnownHostsFile %d/../../../../etc/passwd",
+		// A "~user" path names a home directory the kit does not know.
+		"  UserKnownHostsFile ~someone/.ssh/known_hosts",
 	}
 	for _, line := range refused {
 		block := "Host fake-box\n  HostName 10.0.0.1\n" + line + "\n"
