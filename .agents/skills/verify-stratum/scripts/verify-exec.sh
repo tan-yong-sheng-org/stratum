@@ -64,13 +64,17 @@ if [ "${FAKE_SSH_OLD:-}" = 1 ]; then
   done
 fi
 
-# ssh -G prints the effective configuration and connects to nothing.
+# ssh -G prints the effective configuration and connects to nothing. Every
+# invocation is recorded, probe and exec apart, so a case can check what the
+# adapter put on the command line.
 for arg in "$@"; do
   if [ "$arg" = "-G" ]; then
+    printf 'probe %s\n' "$*" >> "${FAKE_SSH_ARGS_LOG:-/dev/null}"
     echo "stinnul no"
     exit 0
   fi
 done
+printf 'exec %s\n' "$*" >> "${FAKE_SSH_ARGS_LOG:-/dev/null}"
 
 # The remote command is the last argument: the kit joins the argv into
 # one shell string and hands it over as the command to run.
@@ -189,15 +193,27 @@ expect_stdout "$F" stdin "^a line of input$"
 # The input reaches a remote command over ssh, even though the user's
 # ssh config asks for the null device: the adapter pins StdinNull=no on
 # the command line, and a command-line option wins over the config file.
-expect_exit "$F" ssh-stdin 0 -- bash -c "printf 'a line of input\n' | env HOME='$SSH_HOME' PATH='$FAKE_SSH_DIR:$PATH' '$STRATUM_BIN' exec '$FIXTURE' --host remotebox -- cat"
+expect_exit "$F" ssh-stdin 0 -- bash -c "printf 'a line of input\n' | env HOME='$SSH_HOME' PATH='$FAKE_SSH_DIR:$PATH' FAKE_SSH_ARGS_LOG='$RUN_DIR/fake-ssh-args.log' '$STRATUM_BIN' exec '$FIXTURE' --host remotebox -- cat"
 expect_stdout "$F" ssh-stdin "^a line of input$"
 
 # A client from before OpenSSH 8.7 does not know the option the adapter
 # pins, and refuses a command line it cannot parse. The pin is skipped
 # for such a client, not forced: the command still runs and still gets
 # its input.
-expect_exit "$F" ssh-stdin-old 0 -- bash -c "printf 'a line of input\n' | env HOME='$SSH_HOME_OLD' PATH='$FAKE_SSH_DIR:$PATH' FAKE_SSH_OLD=1 '$STRATUM_BIN' exec '$FIXTURE' --host remotebox -- cat"
+expect_exit "$F" ssh-stdin-old 0 -- bash -c "printf 'a line of input\n' | env HOME='$SSH_HOME_OLD' PATH='$FAKE_SSH_DIR:$PATH' FAKE_SSH_OLD=1 FAKE_SSH_ARGS_LOG='$RUN_DIR/fake-ssh-args.log' '$STRATUM_BIN' exec '$FIXTURE' --host remotebox -- cat"
 expect_stdout "$F" ssh-stdin-old "^a line of input$"
+
+# exec is one-shot command execution, not an interactive session: the
+# adapter passes -T, so a user ssh config that forces a pty cannot make the
+# remote side process the forwarded input as terminal bytes. The fake
+# client records its arguments; every exec invocation must carry the flag,
+# and there must be at least one exec invocation to check.
+exec_args="$(grep '^exec ' "$RUN_DIR/fake-ssh-args.log" 2>/dev/null || true)"
+if [ -n "$exec_args" ] && ! printf '%s\n' "$exec_args" | grep -v ' -T ' | grep -q .; then
+  ok "$F" ssh-no-pty "every exec invocation carries -T"
+else
+  bad "$F" ssh-no-pty "an exec invocation is missing -T"
+fi
 
 # Local errors: bad flags, unknown machine. Each exits 1 with a stratum line.
 expect_exit "$F" unknown-host 1 -- "$STRATUM_BIN" exec "$FIXTURE" --host nope -- echo hi
