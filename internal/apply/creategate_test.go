@@ -105,7 +105,7 @@ func TestCreateGateScopesByProviderType(t *testing.T) {
 	}
 	defer g1.release()
 
-	g2, err := acquireCreate(d, "altare")
+	g2, err := acquireCreate(d, "sandscale")
 	if err != nil {
 		t.Fatalf("another provider type was blocked: %v", err)
 	}

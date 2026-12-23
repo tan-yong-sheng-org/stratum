@@ -42,7 +42,7 @@
 //
 // Origins differ in how they transport argv, and the shape has to match:
 //
-//   - ssh, instabox and altare parse the joined argv as a shell command, so
+//   - ssh and instabox parse the joined argv as a shell command, so
 //     the program is parsed by that shell. This package returns the
 //     @program@ shape for them.
 //   - local and sandscale exec the argv directly. A leading @program@ would

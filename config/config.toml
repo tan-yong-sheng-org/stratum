@@ -98,11 +98,6 @@ type = "instabox"
 region = "auto"
 lifecycle = "owned"
 
-[origins.personal]
-type = "altare"
-team = "personal"
-location = "us-iad"
-
 # The operator's own machine. There is no vendor account behind it and no
 # credentials: the plugin runs commands here.
 #

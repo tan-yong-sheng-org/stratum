@@ -150,7 +150,7 @@ order.
 
 ## Not covered here
 
-- Real hosts: the `instabox`, `ssh` and `altare` origins, and the
+- Real hosts: the `instabox`, `ssh` and `sandscale` origins, and the
   components that install real software. Those need credentials and a
   provider account, so they are not part of the local pass.
 - The client axis (`t3`, `herdr-app`): linking needs the vendor CLI and a
