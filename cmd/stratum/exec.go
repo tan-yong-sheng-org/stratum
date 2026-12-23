@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -86,6 +87,11 @@ func runExec(args []string) error {
 // position is put back, and a read that finds nothing means the file
 // is empty or spent.
 //
+// A read that fails says nothing about whether the file has bytes
+// left, so it is not read as emptiness: the input is handed over
+// instead. The same holds for a position that could not be put back,
+// which costs the one byte already read and nothing more.
+//
 // A pipe, a socket or a file with content is forwarded, and the remote
 // command reads it to its end the way ssh reads it.
 //
@@ -105,12 +111,22 @@ func execStdin() *os.File {
 			return os.Stdin
 		}
 		var one [1]byte
-		n, _ := os.Stdin.Read(one[:])
+		n, err := os.Stdin.Read(one[:])
+		if err != nil && !errors.Is(err, io.EOF) {
+			// The read failed, which says nothing about whether the
+			// file has bytes left: hand the input over rather than
+			// drop it on a guess. The end of the file is not a
+			// failure, it is the answer.
+			return os.Stdin
+		}
 		if n == 0 {
 			return nil
 		}
 		if _, err := os.Stdin.Seek(offset, io.SeekStart); err != nil {
-			return nil
+			// The position could not be put back, so the input is
+			// handed over from where the file now stands: the one
+			// byte read is lost and the rest is not.
+			return os.Stdin
 		}
 	}
 	return os.Stdin

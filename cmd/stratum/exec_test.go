@@ -275,6 +275,48 @@ func TestExecStdinForwardsAFileWhoseSizeLies(t *testing.T) {
 	}
 }
 
+// TestExecStdinHandsOverInputThatFailsToRead: a read that fails says
+// nothing about whether the file has bytes left, so it is not read as
+// emptiness. An input dropped on that guess never reaches the remote
+// command and the operator is not told. /proc/self/mem is a regular
+// file that reports a size of zero and fails the read outside the
+// mapped memory, which is exactly this case.
+func TestExecStdinHandsOverInputThatFailsToRead(t *testing.T) {
+	const path = "/proc/self/mem"
+	f, err := os.Open(path)
+	if err != nil {
+		t.Skipf("no procfs to test with: %v", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Skipf("cannot stat the procfs file: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Skip("the procfs file is not a regular file here")
+	}
+	// Far past the end of this process's memory, so the read fails.
+	const beyond = 1 << 40
+	if _, err := f.Seek(beyond, io.SeekStart); err != nil {
+		t.Skipf("cannot seek the procfs file: %v", err)
+	}
+	var one [1]byte
+	if n, err := f.Read(one[:]); err == nil || n != 0 {
+		t.Skipf("the read here does not fail: %d bytes, %v", n, err)
+	}
+	if _, err := f.Seek(beyond, io.SeekStart); err != nil {
+		t.Skipf("cannot seek the procfs file: %v", err)
+	}
+
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old })
+
+	if got := execStdin(); got == nil {
+		t.Fatal("execStdin() = nil, want the input handed over rather than dropped")
+	}
+}
+
 // socketFile returns one end of a connected unix socket as a file, so the
 // test can stand a socket in for the operator's stdin.
 func socketFile(t *testing.T, dir string) *os.File {
