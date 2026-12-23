@@ -46,7 +46,7 @@
         "env": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Vendor CLI env vars that carry credentials (INSTABOX_API_KEY, ALTARE_TOKEN)."
+          "description": "Vendor env vars that carry credentials (INSTABOX_API_KEY, SANDSCALE_API_KEY)."
         },
         "login": {
           "type": "string",

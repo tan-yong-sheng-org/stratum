@@ -1,15 +1,40 @@
 # verbs/remote.sh - verb implementations for origins/instabox/origin.sh.
 # Sourced by origin.sh; not executable on its own.
 
+# sh_quote prints one argv word so a POSIX sh on the far side re-parses it
+# as the same word. printf %q is not portable: for control characters it
+# emits bash's $'...' ANSI-C quoting, which dash and other POSIX shells
+# pass through literally, so the remote shell would hand bash a different
+# word. Words made only of safe characters stay bare and anything else is
+# single-quoted with the '\'' escape. The stream form keeps a trailing
+# newline: command substitution would strip it from inside the quotes.
+sh_quote() {
+    case "$1" in
+        ''|*[!A-Za-z0-9_./:@%+=,-]*)
+            printf "'"; printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf "'"
+            ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 verb_exec() {
     need_py
     name="${1:?usage: exec <name> -- <cmd...>}"; shift
     [ "${1:-}" = "--" ] && shift
     [ $# -gt 0 ] || fail "exec needs a command after --"
-    # Join argv into one shell string for the API's `cmd` field.
-    cmd=""
-    for a in "$@"; do cmd="$cmd$(printf ' %q' "$a")"; done
-    cmd="${cmd# }"
+    # A leading @program@ means the next argument is already a complete
+    # shell program (the issue #109 loader-clearing shape) and is sent
+    # verbatim; anything else is joined into one shell string for the API's
+    # `cmd` field. sh_quote is POSIX-safe: the instance's shell may be dash,
+    # which does not understand bash's $'...' quoting.
+    if [ "$1" = "@program@" ]; then
+        [ $# -eq 2 ] || fail "@program@ takes exactly one program argument"
+        cmd="$2"
+    else
+        cmd=""
+        for a in "$@"; do cmd="$cmd $(sh_quote "$a")"; done
+        cmd="${cmd# }"
+    fi
     # Forward the STRATUM_* contract vars via the API's envs object.
     envs_json="$( { env | grep '^STRATUM_' || true; } | python3 -c '
 import sys, json

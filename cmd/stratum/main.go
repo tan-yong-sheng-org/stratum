@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -16,16 +17,39 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "stratum: "+err.Error())
+		// An empty message marks a status that is already reported on its
+		// own stream (a remote command's own stderr, for example), so
+		// nothing is added.
+		if msg := err.Error(); msg != "" {
+			fmt.Fprintln(os.Stderr, "stratum: "+msg)
+		}
 		os.Exit(exitCode(err))
 	}
 }
 
-// exitCode keeps client-preflight outcomes distinguishable: each maps to
-// its own code (see clientcheck), everything else stays exit 1.
+// exitStatus fails the process with a given code, printing msg (when it is
+// not empty) as the usual "stratum: ..." line.
+type exitStatus struct {
+	Code int
+	Msg  string
+}
+
+func (e exitStatus) Error() string { return e.Msg }
+
+// ExitCode lets exitCode read the code back through errors.As, so a
+// wrapped exitStatus still carries its code.
+func (e exitStatus) ExitCode() int { return e.Code }
+
+// exitCode keeps distinct outcomes distinguishable: client-preflight
+// codes first (see clientcheck), then any error that names its own exit
+// code (stratum exec passes the remote's through), everything else exit 1.
 func exitCode(err error) int {
 	if code, ok := clientcheck.ExitCode(err); ok {
 		return code
+	}
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
 	}
 	return 1
 }
@@ -69,6 +93,8 @@ func run(args []string) error {
 		return runStart(args[1:])
 	case "stop":
 		return runStop(args[1:])
+	case "exec":
+		return runExec(args[1:])
 	case "snapshot":
 		return runSnapshot(args[1:])
 	default:
@@ -131,11 +157,16 @@ Usage:
   stratum start [dir] --host NAME | --all
                                  power on existing machines
   stratum stop [dir] --host NAME | --all [--yes]
+                                 power off machines (asks first)
+  stratum exec [dir] --host NAME [--cwd DIR] [--timeout SECONDS] -- COMMAND [ARG...]
+                                 run a command on one machine over the origin's
+                                 exec verb and pass on its
+                                 stdout, stderr and exit code; exit 124 means
+                                 the command timed out
   stratum snapshot save|list [dir] --host NAME [snapshot-name]
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
-                                 power off machines (asks first)
   stratum version
 
 The config directory is the [dir] argument, then $STRATUM_CONFIG_DIR, then
