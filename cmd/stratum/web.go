@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/webui"
@@ -20,6 +21,7 @@ import (
 func runWeb(args []string) error {
 	dirArg, rest := splitDir(args)
 	addr := webui.DefaultAddr
+	ttl := time.Duration(0)
 	for i := 0; i < len(rest); i++ {
 		arg := rest[i]
 		switch {
@@ -28,11 +30,24 @@ func runWeb(args []string) error {
 			i++
 		case strings.HasPrefix(arg, "--addr="):
 			addr = strings.TrimPrefix(arg, "--addr=")
+		case arg == "--session-ttl" && i+1 < len(rest):
+			d, err := time.ParseDuration(rest[i+1])
+			if err != nil {
+				return fmt.Errorf("--session-ttl %q is not a duration: %w", rest[i+1], err)
+			}
+			ttl = d
+			i++
+		case strings.HasPrefix(arg, "--session-ttl="):
+			d, err := time.ParseDuration(strings.TrimPrefix(arg, "--session-ttl="))
+			if err != nil {
+				return fmt.Errorf("--session-ttl %q is not a duration: %w", strings.TrimPrefix(arg, "--session-ttl="), err)
+			}
+			ttl = d
 		default:
 			return fmt.Errorf("unexpected argument %q", arg)
 		}
 	}
-	srv, err := webui.New(config.Dir(dirArg))
+	srv, err := webui.New(config.Dir(dirArg), ttl)
 	if err != nil {
 		return err
 	}

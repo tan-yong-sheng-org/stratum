@@ -123,9 +123,10 @@ Usage:
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
                                  power off machines (asks first)
-  stratum web [dir] [--addr HOST:PORT]
+  stratum web [dir] [--addr HOST:PORT] [--session-ttl DURATION]
                                  serve the local web surface on 127.0.0.1 and
-                                 print the link with its one-time token
+                                 print the link with its one-time token;
+                                 a session lives for DURATION (default 15m)
   stratum version
 
 The config directory is --config, then $STRATUM_CONFIG_DIR, then

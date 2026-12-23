@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
 // fixture writes a fleet with one local origin and one machine on it. The
@@ -89,7 +91,7 @@ esac
 // test server and the token for this run.
 func newTest(t *testing.T) (*Server, *httptest.Server, string) {
 	t.Helper()
-	s, err := New(fixture(t))
+	s, err := New(fixture(t), 0)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -539,4 +541,31 @@ func wsHandshakeAccept(t *testing.T, ts *httptest.Server, token, origin, key, pa
 		}
 	}
 	return accept, status
+}
+
+// TestASessionEndsWhenItsTimeIsUp proves an ephemeral session closes on its
+// own and says why, so the surface can report that it ran out rather than
+// leave a session that looks alive.
+func TestASessionEndsWhenItsTimeIsUp(t *testing.T) {
+	doc, err := config.Load(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(doc, 100*time.Millisecond)
+	sess, err := mgr.Start(KindTerminal, "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, ok := mgr.Get(sess.ID)
+		if ok && got.State == StateEnded {
+			if !strings.Contains(got.EndedReason, "time limit") {
+				t.Errorf("ended reason = %q, want it to mention the time limit", got.EndedReason)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("the session was still running after its time was up")
 }

@@ -66,7 +66,10 @@ type Server struct {
 }
 
 // New reads the fleet and mints the token for this run.
-func New(dir string) (*Server, error) {
+//
+// The ttl is how long an ephemeral session lives before it ends on its own.
+// A ttl of zero means the default.
+func New(dir string, ttl time.Duration) (*Server, error) {
 	doc, err := config.Load(dir)
 	if err != nil {
 		return nil, err
@@ -78,7 +81,7 @@ func New(dir string) (*Server, error) {
 	return &Server{
 		dir:   dir,
 		token: token,
-		mgr:   NewManager(doc, 0),
+		mgr:   NewManager(doc, ttl),
 	}, nil
 }
 
