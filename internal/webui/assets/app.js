@@ -362,7 +362,7 @@ function renderMachines(d) {
 
   var h = pageHead("Machines", "The computers stratum knows about.");
   if (!d.machines.length) {
-    h += emptyBox("There are no machines in this fleet yet. Add one to config/config.toml, then reload this page.");
+    h += emptyBox("There are no machines in this fleet yet. Add one to the fleet's config.toml, then reload this page.");
     main.innerHTML = h;
     return;
   }
