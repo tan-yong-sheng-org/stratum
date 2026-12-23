@@ -681,8 +681,8 @@
       var nameInput = document.getElementById("mn");
       var name = (nameInput && nameInput.value.trim()) || "work-1";
       var keyInput = document.getElementById("k");
-      /* The key value is read once and dropped. It is never stored, never
-       * logged and never written into the page. */
+      /* The key value is never read into a variable. The field is cleared and
+       * the value is never stored, never logged, never written to the page. */
       if (keyInput) keyInput.value = "";
       var m = {
         name: name,
