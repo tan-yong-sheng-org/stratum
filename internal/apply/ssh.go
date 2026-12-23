@@ -11,7 +11,6 @@ package apply
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -64,14 +63,21 @@ func SSH(d *config.Doc, host string) (SSHBlock, error) {
 	if err != nil {
 		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
 	}
-	alias := sshConfigHost(safe)
-	if alias == "" {
-		return SSHBlock{}, fmt.Errorf("origin %s ssh-config printed no Host block", mc.name)
+	// A block that leaves the host key unverified is refused too: the
+	// session the operator opens would belong to whoever answers. The
+	// check runs on the block ssh will read, so it is the directives the
+	// kit kept that are read.
+	if err := sshHostKeysVerified(safe); err != nil {
+		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
 	}
-	if !sshHostAlias.MatchString(alias) {
-		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s named a Host alias %q that stratum will not connect to", mc.originType, host, alias)
+	// The alias is the name to connect to, and it is not always the
+	// machine name: the altare origin prints "altare-<name>", so the
+	// block is the source of truth rather than the name that was asked
+	// for. An alias ssh would read as an option is refused.
+	if err := sshHostAliasVerified(safe); err != nil {
+		return SSHBlock{}, fmt.Errorf("origin %s ssh-config for %s %w", mc.originType, host, err)
 	}
-	return SSHBlock{Block: safe, Host: alias}, nil
+	return SSHBlock{Block: safe, Host: sshConfigHost(safe)}, nil
 }
 
 // sshSafeDirectives are the ssh_config directives the kit is willing to
@@ -108,6 +114,9 @@ var sshCommandDirectives = map[string]bool{
 // willing to hand to ssh, and refuses a block that carries one it will
 // not. A directive the kit does not know is dropped, the way the client
 // link path drops it.
+//
+// The keyword is read the way ssh reads it, so "ProxyCommand=..." is
+// refused as the command it is.
 func sshSafeBlock(block string) (string, error) {
 	var kept []string
 	for _, line := range strings.Split(block, "\n") {
@@ -115,34 +124,17 @@ func sshSafeBlock(block string) (string, error) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		key := strings.ToLower(strings.Fields(trimmed)[0])
-		if sshCommandDirectives[key] {
-			return "", fmt.Errorf("carries %q, which stratum does not pass to the ssh client", key)
+		d, ok := sshParseLine(trimmed)
+		if !ok {
+			continue
 		}
-		if !sshSafeDirectives[key] {
+		if sshCommandDirectives[d.Keyword] {
+			return "", fmt.Errorf("carries %q, which stratum does not pass to the ssh client", d.Keyword)
+		}
+		if !sshSafeDirectives[d.Keyword] {
 			continue
 		}
 		kept = append(kept, trimmed)
 	}
 	return strings.Join(kept, "\n"), nil
-}
-
-// sshHostAlias is what an origin may name a host in an ssh_config block.
-// ssh reads the alias as an option when it starts with a dash, and a
-// pattern is not a host, so the alias is a plain name and nothing else.
-var sshHostAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
-// sshConfigHost returns the Host alias inside an ssh_config block. The
-// alias is the name to connect to, and it is not always the machine
-// name: the altare origin prints "altare-<name>", so the block is the
-// source of truth rather than the name that was asked for.
-func sshConfigHost(block string) string {
-	for _, line := range strings.Split(block, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[0], "host") {
-			continue
-		}
-		return fields[1]
-	}
-	return ""
 }

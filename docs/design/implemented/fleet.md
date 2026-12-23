@@ -521,6 +521,43 @@ refused, not trimmed: `ProxyCommand`, `ProxyJump`, `RemoteCommand`,
 `IdentityAgent`, `ForwardAgent`. The refusal names the origin, the
 machine and the directive.
 
+A block that turns the host key check off is refused the same way, and by
+name: `StrictHostKeyChecking` set to `no` (or `off`) accepts whatever host
+answers, and a known hosts file of `/dev/null` (or `none`) turns that
+source of keys off. The values that keep the check - `yes`, `ask`,
+`accept-new` - and a real known hosts path are kept, and no shipped origin
+sends anything else. Of those, `accept-new` is the trust-on-first-use one:
+it takes the host key the first time it meets a host and refuses a changed
+one after that, so the first connection to a host is the one nothing is
+checked against yet.
+
+The check runs on the block ssh will read - the directives the kit kept -
+and it reads the values the way ssh reads them. The tokenizer follows
+OpenSSH: quotes are stripped wherever they sit in a value, so
+`/dev/"null"` is the null device and `n"one"` is `none`; a `#` that
+starts a value starts a comment and the rest of the line is dropped, so
+`yes # the key is checked` is `yes`; a backslash escapes the next
+character; the `=` may sit anywhere between the keyword and the value;
+and the first occurrence of a directive is the one that counts because
+ssh ignores the later ones. Every spelling of a value is therefore read
+as the value ssh would read, not as the text the origin wrote.
+
+A known hosts path is resolved before it is judged, the way ssh resolves
+it. A leading `~` becomes the operator's home, `%d` becomes that home
+and `%%` becomes a `%`, a `~user` path and a `%` token the kit cannot
+resolve are refused, a path that walks up out of the directory it names
+is refused, and a path that cleans to the null device is refused. The
+rule on the value itself is blanket: a known hosts directive that names
+the null device or `none` is refused even though the other of the two
+files ssh reads would still be there, because the block is the only config
+ssh reads and the kit cannot know which source the operator's ssh would
+fall back to.
+
+Both paths that hand a block to ssh apply the same host-key rule, so a
+block one path refuses is refused by the other. The two paths do not
+keep the same directives: the client link path keeps a wider set, because
+a `ProxyCommand` is how the machine is reached.
+
 That refusal has a cost worth stating: `altare` and `sandscale` hand out
 a block whose `ProxyCommand` is how the machine is reached, so `stratum
 ssh` cannot open a session against those two origins. The operator uses
@@ -530,11 +567,15 @@ affected.
 
 The `Host` alias is validated as a plain name. ssh reads an alias that
 starts with a dash as an option, and a wildcard is a pattern and not a
-host, so an alias that is neither is refused by name.
+host, so an alias that is neither is refused by name. The client link
+path passes the alias on the ssh command line, where ssh reads a leading
+dash the same way, so the link path validates the alias the same way.
 
 Files: `cmd/stratum/ssh.go` (the flags, the ssh session and the exit
-code), `internal/apply/ssh.go` (the origin call, the allow-list and the
-alias), `internal/apply/transfer.go` (`machineCtx`, the resolution that
+code), `internal/apply/ssh.go` (the origin call and the allow-list),
+`internal/apply/sshconfig.go` (the ssh_config grammar, the host-key
+rule and the alias rule both paths share),
+`internal/apply/transfer.go` (`machineCtx`, the resolution that
 refuses an origin without the verb), `cmd/stratum/main.go` (the verb, the
 usage line and the `exitStatus` type that carries a code out of the CLI).
 Design: `docs/design/proposals/interactive-access.md`.
