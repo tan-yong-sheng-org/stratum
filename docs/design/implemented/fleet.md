@@ -435,22 +435,67 @@ What the CLI guarantees:
   bash sources the file they name before the script's first line. A
   startup file that reached the launch environment would run there, ahead
   of the adapter.
-- No stdin is forwarded. A command that needs input gets it from the
-  command line, a file, or a here-doc.
+- The command's input is forwarded when the origin can carry it. An origin
+  declares the `exec-stdin` capability in its manifest; the `local` and
+  `ssh` origins declare it, because `ssh` hands stdin to the remote
+  command unless it is told not to. The `ssh` adapter pins
+  `StdinNull=no` on its own command line, so a user ssh config that asks
+  for the null device cannot turn the forwarding off. The pin is only passed
+  to a client that knows the option: `StdinNull` arrived in OpenSSH 8.7, and
+  an older client refuses a command line it cannot parse. An older client
+  cannot carry `StdinNull` in its own config either, so it gets the input
+  without the pin rather than a failed exec. When the caller
+  gives a command some input and the origin does not declare the
+  capability, stratum refuses before the command runs and names the origin
+  and the machine: the bytes would be dropped and the operator would never
+  know.
+- The input is handed over as a file, not a reader. os/exec connects a
+  file to the child's descriptor directly, while any other reader is
+  copied by a goroutine that the wait blocks on until the reader reaches
+  its end. A reader that never ends would leave the command waiting
+  forever after it has already exited, so the contract takes a file.
+- The CLI forwards its own stdin only when there is input to forward: a
+  pipe, a socket, or a file with content. A terminal (where the operator
+  types), `/dev/null`, an empty file and a file already read to its end
+  carry none, so nothing is forwarded and an origin that cannot carry
+  input is not asked to. Every character device is left out, including a
+  data device such as `/dev/zero`: it has no end, so a command that
+  reads its input to the end would wait for one that never comes. A
+  command that reads its input to the end waits for the end of the pipe,
+  the way `ssh host cat` does: a stream that stays open keeps the command
+  waiting until the stream closes or the timeout fires.
+- Whether a file still has something to read is decided by the file, not
+  by its size: a procfs file such as `/proc/cpuinfo` reports a size of
+  zero and still reads as text. One byte is read and the position is put
+  back, so the remote command reads the file from where the operator
+  left it. An input that cannot be classified is handed over rather than
+  dropped on a guess: the origin decides whether it can carry it.
+- The MCP path is unchanged: it passes no input, so a plugin that read the
+  kit's stdin would not eat the JSON-RPC session.
 
-Files: `cmd/stratum/exec.go` (the flags and the exit codes),
-`internal/apply/exec.go` (the origin call, the caps and the timeout),
+Files: `cmd/stratum/exec.go` (the flags, the exit codes and the rule for
+what stdin is forwarded),
+`internal/apply/exec.go` (the origin call, the caps, the timeout and the
+`exec-stdin` check),
 `internal/apply/origin.go` (`runCaptureSplitTo`, the shared runner that
 splits the two streams), `cmd/stratum/main.go` (the verb, the usage line
 and the `exitStatus` type that carries a code out of the CLI).
 
 Verified: unit tests cover the flag parsing, the stream split, the exit
 codes (including a command with no exit status), the timeout, the
-per-stream caps and the refusals.
+per-stream caps, the refusals, the rule for what stdin is forwarded (a
+pipe, a socket and a file with content carry the input; `/dev/null`, an
+empty file, a file already read to its end and a procfs file whose size
+lies are each covered) and the `exec-stdin` refusal.
 `.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
-binary against the local origin in the harness fixture and checks the
-whole contract end to end (39 checks, including a byte-for-byte check of
-the truncated stream and a control proving that check can fail).
+binary against the local origin and the ssh origin in the harness fixture
+and checks the whole contract end to end (45 checks, including a
+byte-for-byte check of the truncated stream, a control proving that check
+can fail, a line piped into the CLI coming back out of the remote command
+over the local origin, the same line reaching a remote command over
+ssh while a user ssh config asks for the null device, and the same line
+reaching a remote command over an ssh client too old to know the option
+the adapter pins).
 
 ## `stratum ssh`: an interactive terminal (2026-12-23)
 

@@ -314,6 +314,72 @@ func TestExecRefusesUnusableInvocations(t *testing.T) {
 	}
 }
 
+// stdinFile returns a file holding the given input, positioned at its
+// start. The contract takes a file, not a reader, so the input is
+// handed over the way the CLI hands it over: a descriptor the child
+// reads to its end.
+func stdinFile(t *testing.T, content string) *os.File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "input")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write the input file: %v", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open the input file: %v", err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// TestExecRefusesAnOriginThatCannotCarryTheInput: an origin whose manifest
+// does not declare the exec-stdin capability is refused when the caller
+// gives the command some input. The refusal names the origin and the
+// machine, and the origin is not called at all.
+func TestExecRefusesAnOriginThatCannotCarryTheInput(t *testing.T) {
+	d, log := fakeExecDoc(t, "exists", "exec")
+
+	_, err := Exec(d, ExecOptions{
+		Host:    "box",
+		Command: []string{"cat"},
+		Stdin:   stdinFile(t, "a line of input\n"),
+	})
+	if err == nil {
+		t.Fatal("Exec succeeded, want a refusal: the origin cannot carry the input")
+	}
+	for _, want := range []string{"work1", "fake", "box", "exec-stdin"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to name %q", err.Error(), want)
+		}
+	}
+	if calls := readArgvLog(t, log); len(calls) != 0 {
+		t.Errorf("origin exec calls = %d, want 0: the command must not run", len(calls))
+	}
+}
+
+// TestExecForwardsTheInputToAnOriginThatCarriesIt: an origin that declares
+// the exec-stdin capability gets the input, and the remote command reads it
+// to its end the way ssh hands stdin to a remote command.
+func TestExecForwardsTheInputToAnOriginThatCarriesIt(t *testing.T) {
+	d, _ := fakeExecDoc(t, "exists", "exec")
+	d.Origins["fake"].Capabilities = []string{"exec-stdin"}
+
+	res, err := Exec(d, ExecOptions{
+		Host:    "box",
+		Command: []string{"cat"},
+		Stdin:   stdinFile(t, "a line of input\n"),
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, stderr = %q", res.ExitCode, res.Stderr)
+	}
+	if res.Stdout != "a line of input\n" {
+		t.Errorf("Stdout = %q, want the input read back by the command", res.Stdout)
+	}
+}
+
 // TestCappedBufferMarker checks the marker goes on its own line even when
 // the kept bytes do not end in a newline.
 func TestCappedBufferMarker(t *testing.T) {

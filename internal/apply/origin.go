@@ -226,7 +226,7 @@ func killProcessGroup(cmd *exec.Cmd) {
 // which merges the streams as before.
 func runCaptureSplit(script string, args []string, extraEnv map[string]string, timeout time.Duration) (stdout, stderr string, code int, err error) {
 	var outBuf, errBuf bytes.Buffer
-	code, err = runCaptureSplitTo(script, args, extraEnv, timeout, &outBuf, &errBuf)
+	code, err = runCaptureSplitTo(script, args, extraEnv, timeout, nil, &outBuf, &errBuf)
 	return outBuf.String(), errBuf.String(), code, err
 }
 
@@ -248,7 +248,16 @@ func (e *originStartedError) Unwrap() error { return e.err }
 // the reason runCaptureCleanEnv strips them: the loader acts before the
 // script's first instruction, so clearing them from inside the shell the
 // plugin runs would be too late.
-func runCaptureSplitTo(script string, args []string, extraEnv map[string]string, timeout time.Duration, stdoutW, stderrW io.Writer) (code int, err error) {
+//
+// stdin is the input the plugin reads. A nil stdin is the null device,
+// which is what every caller but Exec wants: a plugin that reads its
+// input must not take the operator's bytes by accident.
+//
+// A stdin that is a file is connected to the child's descriptor directly.
+// Any other reader would be copied by a goroutine that Wait blocks on
+// until the reader reaches its end, so a reader that never ends would
+// leave the wait hanging after the command has already exited.
+func runCaptureSplitTo(script string, args []string, extraEnv map[string]string, timeout time.Duration, stdin *os.File, stdoutW, stderrW io.Writer) (code int, err error) {
 	// The timeout path isolates the plugin in its own process group, so
 	// Ctrl+C no longer reaches it directly; tie the context to SIGINT
 	// so an interrupt still cancels the context and kills the group.
@@ -269,6 +278,11 @@ func runCaptureSplitTo(script string, args []string, extraEnv map[string]string,
 	cmd.Env = stripStartupEnv(cmd.Env)
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
+	// A nil *os.File must not be assigned: it becomes a non-nil io.Reader
+	// that hands the child a bad descriptor instead of the null device.
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
 	if timeout > 0 {
 		killProcessGroup(cmd)
 	}

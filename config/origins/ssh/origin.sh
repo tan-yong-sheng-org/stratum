@@ -105,7 +105,34 @@ case "$verb" in
       for a in "$@"; do cmd="$cmd $(sh_quote "$a")"; done
       cmd="${cmd# }"
     fi
-    ssh "${ssh_args[@]}" "$ssh_host" "$cmd"
+    # StdinNull=no: the input reaches the remote command because ssh
+    # forwards it, and ssh only forwards it when it is not told to
+    # replace it with the null device. A user ssh config that turns
+    # StdinNull on would otherwise swallow the input the kit promised
+    # to carry, so the command line says no. A command-line option wins
+    # over the config file, which is what makes this a pin rather than
+    # a request.
+    #
+    # The pin goes only to a client that knows the option. StdinNull
+    # arrived in OpenSSH 8.7, and an older client refuses a command
+    # line it cannot parse, which would turn the pin into "every exec
+    # fails". An older client cannot carry StdinNull in its own config
+    # either, so there is nothing there for the pin to overrule and
+    # nothing is lost by leaving it off. ssh -G prints the effective
+    # configuration and fails when it cannot parse an option, which is
+    # how the client is asked whether it understands this one.
+    #
+    # -T: exec is one-shot command execution, not an interactive session,
+    # and a pty on the remote would process the forwarded input as
+    # terminal bytes (CR becomes NL, 0x03 raises SIGINT). The adapter's
+    # own stdin is never a terminal, so the only way a pty appears is a
+    # user ssh config that forces one; -T says no regardless. The
+    # operator's own `stratum ssh` keeps the pty.
+    if ssh -G -o StdinNull=no "$ssh_host" >/dev/null 2>&1; then
+      ssh "${ssh_args[@]}" -T -o StdinNull=no "$ssh_host" "$cmd"
+    else
+      ssh "${ssh_args[@]}" -T "$ssh_host" "$cmd"
+    fi
     ;;
 
   push)

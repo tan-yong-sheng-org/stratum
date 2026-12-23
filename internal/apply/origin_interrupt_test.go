@@ -121,7 +121,7 @@ func TestAPluginThatLeavesAGrandchildHoldingStdoutDoesNotWedgeTheCaller(t *testi
 	}
 	done := make(chan result, 1)
 	go func() {
-		code, err := runCaptureSplitTo(script, nil, nil, 0, &stdout, &stderr)
+		code, err := runCaptureSplitTo(script, nil, nil, 0, nil, &stdout, &stderr)
 		done <- result{code: code, err: err}
 	}()
 
@@ -176,7 +176,7 @@ func TestATimeoutKillsTheGrandchildThePluginLeftBehind(t *testing.T) {
 	shrinkWaitDelay(t, 300*time.Millisecond)
 
 	var stdout, stderr bytes.Buffer
-	code, err := runCaptureSplitTo(script, nil, nil, 300*time.Millisecond, &stdout, &stderr)
+	code, err := runCaptureSplitTo(script, nil, nil, 300*time.Millisecond, nil, &stdout, &stderr)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want it to wrap context.DeadlineExceeded", err)
 	}

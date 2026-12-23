@@ -48,7 +48,7 @@ The four domains are the ones the product keeps apart:
 | Configure a component without installing | implemented | kind `configure`, `internal/apply/component.go` |
 | Sync files into an agent's own directories | implemented | `internal/apply/sync.go`; per-target sync paths |
 | Agent contract (config dir, skills, extensions, route) | implemented | `internal/config/agentcontract.go`, ADR-009 |
-| Declare what a component needs from the host | implemented | ADR-013 (component capabilities) |
+| Declare what a component offers the machine | implemented | `internal/config/componentcapabilities.go`, `internal/config/validate_component.go`, `internal/status/status.go`, ADR-013 |
 | Update a component to a new version | planned | `docs/design/proposals/component-update.md` |
 | Know what a host can satisfy | planned | `docs/design/open-questions.md` section 1 |
 | Remove a component and its files | implemented | `internal/apply/sync_uninstall.go`, `internal/apply/delete.go` |
@@ -61,10 +61,10 @@ The four domains are the ones the product keeps apart:
 | The remote exit code becomes the local exit code | implemented | `cmd/stratum/exec.go` |
 | A timeout is its own outcome, not a failure | implemented | `internal/apply/exec.go` (`ExecResult.TimedOut`) |
 | Bounded output per stream | implemented | `execOutputCap` in `internal/apply/exec.go` |
-| A command that reads input | unsupported | `internal/apply/exec.go`: no stdin is forwarded; input must come from the command line, a file or a here-doc |
+| A command that reads input | partial | `internal/apply/exec.go`: the input is forwarded as a file when the origin declares the `exec-stdin` capability (`config/origins/local`, `config/origins/ssh`); an origin without it is refused by name. The MCP path passes no input, and the API-backed origins cannot carry any |
 | An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); stratum owns no pty and no session - the terminal is the operator's ssh process; a block that carries a command is refused, so the `altare` and `sandscale` origins are not reachable through it; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused too |
 | A session that outlives the command that started it | unsupported | no session record, no attach, no detach |
-| A session an agent can open and keep | unsupported | the MCP server offers `exec_command` only (`internal/mcp/tools.go`) |
+| A session an agent can open and keep | unsupported | no session tool: the server offers `exec_command`, `read_file`, `write_file` and `list_machines`, plus `port_url`, `start_machine` and `stop_machine` where the machines in scope have the verbs (`internal/mcp/tools.go`) |
 | An isolated, temporary environment | partial | the sandscale origin is a sandbox with a lifetime (`config/origins/README.md`), but the sandbox lifecycle lives in the provider, not in stratum |
 | Save a snapshot of a machine | implemented | `stratum snapshot save`, `internal/apply/snapshot.go` |
 | List snapshots | implemented | `stratum snapshot list`, `internal/apply/snapshot.go` |

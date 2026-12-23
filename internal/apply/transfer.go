@@ -111,7 +111,7 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 	var stdout, stderr cappedBuffer
 	stdout.cap = execOutputCap
 	stderr.cap = execOutputCap
-	code, err := runCaptureSplitTo(c.script, []string{"url", c.name, port}, c.env, 0, &stdout, &stderr)
+	code, err := runCaptureSplitTo(c.script, []string{"url", c.name, port}, c.env, 0, nil, &stdout, &stderr)
 	if err != nil {
 		return "", err
 	}
