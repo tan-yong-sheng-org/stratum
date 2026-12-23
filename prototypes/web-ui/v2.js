@@ -63,8 +63,8 @@
     "magpie-agent-routing": "AI gateway setup",
     "magpie-hub-provider": "AI gateway setup",
     "pi-packages": "Agent extensions",
-    "t3": "Code server",
-    "t3-transport": "Code server",
+    "t3": "Web app",
+    "t3-transport": "Network",
     "herdr-core": "Developer tools",
     "tailscale": "Network"
   };
@@ -77,12 +77,12 @@
     "codex": "A second coding agent, also started by you in a terminal.",
     "agent-browser": "A headless browser, so an agent can drive web pages.",
     "magpie": "One endpoint for every AI provider, with keys, routing and quota.",
-    "magpie-agent-routing": "Points the coding agents at the gateway's routing group.",
+    "magpie-agent-routing": "Points the coding agents at one gateway route.",
     "magpie-hub-provider": "Registers the gateway as a provider inside magpie.",
     "pi-packages": "Extra packages the pi agent installs for you.",
-    "t3": "A code server you open in the browser.",
-    "t3-transport": "Makes the code server reachable from outside the machine.",
-    "herdr-core": "A command line tool and a headless server.",
+    "t3": "An app you open in the browser.",
+    "t3-transport": "Makes that app reachable from outside the machine.",
+    "herdr-core": "A command line tool that links a machine into a desktop app.",
     "tailscale": "Puts the machine on a private network you can reach from anywhere."
   };
 
@@ -95,6 +95,14 @@
   };
 
   var SESSION_KINDS = ["terminal", "browser", "device", "agent"];
+
+  /* A new session says what it opens, so the row is readable on its own. */
+  var SESSION_TITLES = {
+    terminal: "new terminal",
+    browser: "new browser",
+    device: "new device",
+    agent: "new coding agent"
+  };
 
   /* ------------------------------------------------------------ helpers */
 
@@ -705,7 +713,7 @@
       S.live[id] = {
         id: id,
         kind: S.sessionKind,
-        title: "New session",
+        title: SESSION_TITLES[S.sessionKind] || "new session",
         machine: sname,
         state: "running",
         started_at: MOCK.generated
