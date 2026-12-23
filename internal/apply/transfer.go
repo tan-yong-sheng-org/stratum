@@ -8,7 +8,9 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +18,12 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
-// MaxReadFileBytes bounds the file ReadFile will bring back. A file past
-// the limit is refused rather than truncated: half a file handed to a
-// caller as if it were whole is worse than no file.
+// MaxReadFileBytes bounds the file ReadFile will bring back.
+//
+// It is also the largest content write_file will send. A file past the
+// limit is not refused: the read hands back the first MaxReadFileBytes
+// bytes with the file's real size beside them, so the caller can trim the
+// answer and say how much was left out.
 const MaxReadFileBytes = 1 << 20
 
 // TransferOptions is one file transfer.
@@ -68,31 +73,50 @@ func WriteFile(d *config.Doc, host, remote string, content []byte) error {
 // ReadFile reads a file from a machine.
 //
 // The file lands in a temporary directory that is removed once the content
-// is in hand. A file over MaxReadFileBytes is refused: the caller can ask
-// for part of it with a command instead.
-func ReadFile(d *config.Doc, host, remote string) ([]byte, error) {
+// is in hand. A file over MaxReadFileBytes comes back as its first
+// MaxReadFileBytes bytes with the file's real size beside them, so a
+// caller can trim the answer and say how much was left out.
+func ReadFile(d *config.Doc, host, remote string) ([]byte, int64, error) {
 	dir, err := os.MkdirTemp("", "stratum-read-")
 	if err != nil {
-		return nil, fmt.Errorf("create temporary directory: %w", err)
+		return nil, 0, fmt.Errorf("create temporary directory: %w", err)
 	}
 	defer os.RemoveAll(dir)
 
 	local := filepath.Join(dir, "payload")
 	if err := Pull(d, TransferOptions{Host: host, Remote: remote, Local: local}); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	info, err := os.Stat(local)
 	if err != nil {
-		return nil, fmt.Errorf("read pulled file: %w", err)
+		return nil, 0, fmt.Errorf("read pulled file: %w", err)
 	}
-	if info.Size() > MaxReadFileBytes {
-		return nil, fmt.Errorf("file %s is %d bytes, over the %d byte read limit", remote, info.Size(), MaxReadFileBytes)
-	}
-	content, err := os.ReadFile(local)
+	content, err := readPrefix(local, info.Size(), MaxReadFileBytes)
 	if err != nil {
-		return nil, fmt.Errorf("read pulled file: %w", err)
+		return nil, 0, fmt.Errorf("read pulled file: %w", err)
 	}
-	return content, nil
+	return content, info.Size(), nil
+}
+
+// readPrefix reads the start of a file, at most limit bytes of it.
+//
+// The size is the one os.Stat reported, so the buffer is the smaller of the
+// file and the limit: a small file is not read into a big buffer.
+func readPrefix(path string, size, limit int64) ([]byte, error) {
+	if size > limit {
+		size = limit
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	buf := make([]byte, size)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return buf[:n], nil
 }
 
 // PortURL asks the origin for the public URL of one published port.
@@ -119,10 +143,13 @@ func PortURL(d *config.Doc, host, port string) (string, error) {
 	if code != 0 {
 		// The reason a url verb failed is what the origin said about it,
 		// and it says it on stderr. Stdout is the fallback for an origin
-		// that reports the failure there instead.
-		msg := strings.TrimSpace(stderr.text())
+		// that reports the failure there instead. The origin's own words
+		// can carry a credential, so they are scrubbed before they reach
+		// the error.
+		creds := c.originCredentials()
+		msg := scrubCredentials(strings.TrimSpace(stderr.text()), creds)
 		if msg == "" {
-			msg = strings.TrimSpace(out)
+			msg = scrubCredentials(strings.TrimSpace(out), creds)
 		}
 		if msg == "" {
 			return "", fmt.Errorf("origin url exited %d", code)

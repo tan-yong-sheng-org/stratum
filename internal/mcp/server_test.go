@@ -3,12 +3,14 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tan-yong-sheng/stratum/internal/apply"
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
@@ -437,6 +439,31 @@ func TestServeScopesToSeveralMachines(t *testing.T) {
 	}
 	if text := toolText(t, replies[0]); !strings.Contains(text, "outside") {
 		t.Errorf("the answer does not say the machine is out of scope: %q", text)
+	}
+}
+
+// TestServeTrimsAReadOverThePullLimit proves a file over the pull limit
+// comes back trimmed, not refused: the answer names the size of the file
+// it did not bring back.
+func TestServeTrimsAReadOverThePullLimit(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "push", "pull"}})
+	path := filepath.Join(t.TempDir(), "big.txt")
+	size := int64(apply.MaxReadFileBytes + 4096)
+	if err := os.WriteFile(path, []byte(strings.Repeat("a", int(size))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	replies := serve(t, doc, Options{},
+		toolCall("read_file", map[string]any{"host": "box", "path": path}))
+	if isError(t, replies[0]) {
+		t.Fatalf("the read failed: %s", toolText(t, replies[0]))
+	}
+	text := toolText(t, replies[0])
+	if len(text) > maxReadFileBytes {
+		t.Errorf("the answer is %d bytes, over the %d byte cap", len(text), maxReadFileBytes)
+	}
+	if !strings.Contains(text, fmt.Sprintf("file truncated at %d bytes", size)) {
+		t.Errorf("the answer does not name the size of the file it trimmed")
 	}
 }
 

@@ -93,7 +93,8 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		case 1:
 			return fmt.Errorf("machine %q does not exist on origin %s; run stratum apply first", t.name, t.instance)
 		default:
-			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code, strings.TrimSpace(out))
+			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code,
+				scrubCredentials(strings.TrimSpace(out), credentialValues(d, t.instance)))
 		}
 	}
 
@@ -104,7 +105,8 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		}
 		countInstanceVerb(d, t.instance, verb)
 		if code != 0 {
-			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code, strings.TrimSpace(out))
+			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code,
+				scrubCredentials(strings.TrimSpace(out), credentialValues(d, t.instance)))
 		}
 		fmt.Fprintf(w, "[ok] %s: %s on origin %s (%s)\n", t.name, verb, t.instance, t.typ)
 	}

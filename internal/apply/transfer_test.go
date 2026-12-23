@@ -174,31 +174,38 @@ func TestReadFileReturnsTheContent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	content, err := ReadFile(d, "box", remote)
+	content, size, err := ReadFile(d, "box", remote)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if string(content) != "hello" {
 		t.Fatalf("content: got %q, want %q", content, "hello")
 	}
+	if size != 5 {
+		t.Fatalf("size: got %d, want %d", size, 5)
+	}
 }
 
-// TestReadFileRefusesAnOversizedFile proves the read limit refuses a file
-// rather than handing back a truncated one.
-func TestReadFileRefusesAnOversizedFile(t *testing.T) {
+// TestReadFileTrimsAnOversizedFile proves a file over the read limit comes
+// back as its first bytes with the file's real size beside them, rather
+// than as a refusal.
+func TestReadFileTrimsAnOversizedFile(t *testing.T) {
 	d, _ := transferDoc(t, "push", "pull")
 	remote := filepath.Join(t.TempDir(), "payload")
-	big := make([]byte, MaxReadFileBytes+1)
+	big := make([]byte, MaxReadFileBytes+4096)
 	if err := os.WriteFile(remote, big, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := ReadFile(d, "box", remote)
-	if err == nil {
-		t.Fatal("want a refusal for an oversized file, got none")
+	content, size, err := ReadFile(d, "box", remote)
+	if err != nil {
+		t.Fatalf("read: %v", err)
 	}
-	if !strings.Contains(err.Error(), "read limit") {
-		t.Fatalf("error: got %q, want it to mention the read limit", err)
+	if int64(len(content)) != MaxReadFileBytes {
+		t.Fatalf("content: got %d bytes, want %d", len(content), MaxReadFileBytes)
+	}
+	if size != int64(len(big)) {
+		t.Fatalf("size: got %d, want %d", size, len(big))
 	}
 }
 

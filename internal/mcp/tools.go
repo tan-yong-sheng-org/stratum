@@ -324,7 +324,7 @@ func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcE
 	if !f.inScope(host) {
 		return outOfScope(host), true, nil
 	}
-	content, err := apply.ReadFile(f.doc, host, path)
+	content, size, err := apply.ReadFile(f.doc, host, path)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -335,11 +335,16 @@ func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcE
 	if !utf8.ValidString(text) {
 		return fmt.Sprintf("the file %s is not UTF-8 text", path), true, nil
 	}
-	if len(text) > maxReadFileBytes {
-		marker := fmt.Sprintf(readTruncatedMarker, len(text))
+	if size > maxReadFileBytes {
+		// The marker names the size of the file, not the size of the
+		// answer: the caller can say how much of the file it did not get.
+		marker := fmt.Sprintf(readTruncatedMarker, size)
 		keep := maxReadFileBytes - len(marker)
 		if keep < 0 {
 			keep = 0
+		}
+		if keep > len(text) {
+			keep = len(text)
 		}
 		trimmed := text[:keep]
 		// Cut on a rune boundary, so the trimmed answer is still text.

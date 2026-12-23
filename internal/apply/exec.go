@@ -166,9 +166,14 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	if originRan(splitErr) {
 		countInstanceVerb(d, instance, "exec")
 	}
+	// The origin's output is the command's output, and the origin's own
+	// diagnostics when the call failed. A credential value in either is
+	// replaced: this text lands in the agent transcript, and the agent has
+	// no business reading the operator's key.
+	creds := credentialValues(d, instance)
 	res := ExecResult{
-		Stdout:    stdout.text(),
-		Stderr:    stderr.text(),
+		Stdout:    scrubCredentials(stdout.text(), creds),
+		Stderr:    scrubCredentials(stderr.text(), creds),
 		ExitCode:  code,
 		Truncated: stdout.truncated || stderr.truncated,
 	}

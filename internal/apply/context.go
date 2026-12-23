@@ -160,7 +160,22 @@ func (c *ctx) captureOrigin(args []string) (string, int, error) {
 	if err != nil {
 		return "", code, err
 	}
-	return stdout.text() + stderr.text(), code, nil
+	// The origin's own words are kept, but a credential value in them is
+	// not: the words travel into the error an agent reads.
+	return scrubCredentials(stdout.text()+stderr.text(), c.originCredentials()), code, nil
+}
+
+// originCredentials returns the credential values this machine's origin was
+// handed.
+//
+// The values come from auth.json, which is where the origin's environment
+// gets them from, so they are exactly the values that could show up in what
+// the origin prints.
+func (c *ctx) originCredentials() []string {
+	if c.m.Origin == nil {
+		return nil
+	}
+	return credentialValues(c.d, *c.m.Origin)
 }
 
 // cooldownErr turns an origin's failed output into a cooldown when the
