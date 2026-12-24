@@ -13,6 +13,12 @@ The browser kind is built, on top of the screen one origin in the kit
 offers. The device kind is not: no origin offers a device screen to watch
 and type into, so the surface says so plainly instead of pretending.
 
+Amended on 2026-12-25: the read-only rule is retired. Round 10 of the
+boundary work retires it, and the surface now edits the fleet config. The
+rest of fleet admin stays out, and the full Round 10 answer is not in the
+repository, so the amendments below build the two writes that are named
+and mark the rest as blocked. The plan is `docs/plan/web-ui.md`.
+
 ## Context
 
 Issue #120 settles that stratum's human surface is local, read-only and
@@ -64,8 +70,15 @@ screen, was found in the origin plugin rather than in this tree.
 `apps`, `machines`, `sessions` - and a small JSON API that reads the same
 Go layer the CLI reads: `internal/status` for what is there, `internal/config`
 for what is declared, `internal/plan` for what a machine should have. The
-surface adds no second source of truth and no fleet-admin operation: there
-is no update, remove, apply or create button anywhere in it.
+surface adds no second source of truth and no fleet-admin operation: the
+only button that changes anything outside a live session is "Save" on the
+fleet config, and there is no apply, create or delete button anywhere in
+it.
+
+`apps` is one screen with three views - Apps, Setup and Code - over the
+component kinds the kit already has. An agent is an app, a codebase is a
+sync source, and a package is shown under the agent it targets. The split
+adds no schema field, no component kind and no top-level area.
 
 ### The session schema
 
@@ -211,12 +224,27 @@ API. A request from another site cannot read the fleet, because a browser
 will not add the token to a cross-site request and the listener would
 refuse the `Origin` anyway.
 
-### Fleet admin stays out
+### Fleet admin: the config edit only
 
-The surface is read-only with one exception, and the exception is scoped
-to a session that is already running: the operator may drive it. Nothing
-else changes state. No create, no delete, no update, no apply. An operator
-who wants those uses the CLI, where the plan-then-apply discipline lives.
+The surface edits the fleet config, and nothing else changes state outside
+a session that is already running.
+
+The config edit is a write with three rules:
+
+1. The operator edits the file's own text, so its comments survive.
+2. Nothing is written until the text has been checked. A text that does not
+   load never reaches the file.
+3. The check is against the file the operator was shown. If the file has
+   changed since, the save is refused. The operator never silently
+   overwrites somebody else's edit.
+
+The file is written atomically, in the same directory, with its mode kept.
+
+Everything else in fleet admin stays out: no apply, no create, no delete,
+no lifecycle, no secrets, no component overlay. Those need the full Round
+10 answer, which is not in this repository. Until it is given, the surface
+shows the CLI command for each of them instead of a button that does
+nothing.
 
 ## Consequences
 
@@ -238,6 +266,15 @@ who wants those uses the CLI, where the plan-then-apply discipline lives.
   is not, and no amount of surface work changes that.
 - The surface inherits the CLI's vocabulary. It says `machine`, `origin`,
   `component`, `session`; it does not say `host`, `plugin` or `node`.
+- The operator can edit the fleet config in the browser now. The file is the
+  CLI's file, in the CLI's format, with its comments intact, and the same
+  `config validate` rules decide whether a text is allowed to land. The
+  surface does not become a second place to declare a fleet: it edits the
+  one file the CLI reads, so the CLI and the page cannot disagree.
+- What the surface does not build is as much a decision as what it builds.
+  Apply, create, delete, lifecycle, secrets and component overlays stay in
+  the CLI until the full Round 10 answer says otherwise, and the page says
+  so with the command to run.
 - The token rules mean a restart invalidates bookmarked cookies. The cost
   is one copy and paste; the benefit is that no token sits on disk.
 - Two claims this ADR makes are proposed, not observed: the session schema

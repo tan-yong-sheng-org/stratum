@@ -143,6 +143,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/apps", s.apiApps)
 	mux.HandleFunc("GET /api/machines", s.apiMachines)
 	mux.HandleFunc("GET /api/machines/{name}", s.apiMachine)
+	mux.HandleFunc("GET /api/config", s.apiConfig)
+	mux.HandleFunc("POST /api/config/validate", s.apiConfigValidate)
+	mux.HandleFunc("POST /api/config/save", s.apiConfigSave)
 	mux.HandleFunc("GET /api/sessions", s.apiSessions)
 	mux.HandleFunc("POST /api/sessions", s.apiStartSession)
 	mux.HandleFunc("POST /api/sessions/{id}/input", s.apiSessionInput)
@@ -654,7 +657,13 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
+	writeJSONStatus(w, http.StatusOK, v)
+}
+
+// writeJSONStatus is writeJSON with a status code of its own.
+func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	enc.Encode(v)
