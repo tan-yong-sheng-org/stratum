@@ -411,6 +411,25 @@ async function sessionPass(cdp) {
   await sleep(1500);
   const body = await evaluate(cdp, "document.body.innerText");
   check("the session list names the terminal", /terminal/i.test(body), body.slice(0, 120).replace(/\n/g, " "));
+
+  // The session is opened and the live connection is opened again. The
+  // server sends what the session already said when a page connects, so
+  // the view must be emptied first, or the transcript shows up twice.
+  await click(cdp, `button[data-act="open"]`);
+  await sleep(1200);
+  const opened = await evaluate(cdp, `!!document.querySelector('#sheet .xterm')`);
+  check("the terminal view opens", opened, opened ? "" : "no terminal in the sheet");
+  const rows = `(() => { const t = live && live.term; if (!t || !t.buffer) return -1; return t.buffer.active.length; })()`;
+  const before = await evaluate(cdp, rows);
+  await click(cdp, `button[data-act="reconnect"]`);
+  await sleep(1800);
+  const after = await evaluate(cdp, rows);
+  check("reconnect brings the transcript back", before > 0 && after > 0, "before " + before + " after " + after);
+  // With the view emptied first, the replay rebuilds the same number of
+  // lines. Without it, the replay lands on top of the old lines.
+  check("reconnect does not print the transcript twice", before > 0 && after <= before + 6, "before " + before + " after " + after);
+  const errs = consoleErrors(cdp);
+  check("reconnect logs no console errors", errs.length === 0, errs.slice(0, 3).join(" | "));
 }
 
 async function devicePass(cdp) {

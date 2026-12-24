@@ -184,7 +184,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config1"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config4"
     },
     {
       "name": "save is off for broken text",
@@ -202,36 +202,56 @@
       "detail": "stratum Home Apps 15 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  "
     },
     {
+      "name": "the terminal view opens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reconnect brings the transcript back",
+      "ok": true,
+      "detail": "before 24 after 24"
+    },
+    {
+      "name": "reconnect does not print the transcript twice",
+      "ok": true,
+      "detail": "before 24 after 24"
+    },
+    {
+      "name": "reconnect logs no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "device sessions are blocked, not mocked",
       "ok": true,
       "detail": "stratum Home Apps 15 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  A shell on one machine. You type into it"
     }
   ],
   "screenshots": [
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-home.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-machines.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-apps.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-sessions.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-home.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-machines.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-apps.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-sessions.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-home.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-machines.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-apps.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-sessions.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-home.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-machines.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-apps.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-sessions.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-home.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-machines.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-apps.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-sessions.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-home.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-machines.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-apps.png",
-    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-sessions.png"
+    "docs/verification/shots/e2e-360-light-home.png",
+    "docs/verification/shots/e2e-360-light-machines.png",
+    "docs/verification/shots/e2e-360-light-apps.png",
+    "docs/verification/shots/e2e-360-light-sessions.png",
+    "docs/verification/shots/e2e-360-dark-home.png",
+    "docs/verification/shots/e2e-360-dark-machines.png",
+    "docs/verification/shots/e2e-360-dark-apps.png",
+    "docs/verification/shots/e2e-360-dark-sessions.png",
+    "docs/verification/shots/e2e-768-light-home.png",
+    "docs/verification/shots/e2e-768-light-machines.png",
+    "docs/verification/shots/e2e-768-light-apps.png",
+    "docs/verification/shots/e2e-768-light-sessions.png",
+    "docs/verification/shots/e2e-768-dark-home.png",
+    "docs/verification/shots/e2e-768-dark-machines.png",
+    "docs/verification/shots/e2e-768-dark-apps.png",
+    "docs/verification/shots/e2e-768-dark-sessions.png",
+    "docs/verification/shots/e2e-1280-light-home.png",
+    "docs/verification/shots/e2e-1280-light-machines.png",
+    "docs/verification/shots/e2e-1280-light-apps.png",
+    "docs/verification/shots/e2e-1280-light-sessions.png",
+    "docs/verification/shots/e2e-1280-dark-home.png",
+    "docs/verification/shots/e2e-1280-dark-machines.png",
+    "docs/verification/shots/e2e-1280-dark-apps.png",
+    "docs/verification/shots/e2e-1280-dark-sessions.png"
   ],
   "console": [],
   "failures": []
