@@ -27,6 +27,20 @@ func (fakeRunner) turnLine(sessionID, message string) string {
 		`"content":[{"type":"text","text":"OK"}]}}'`
 }
 
+// toolRunner answers with one tool call, what the tool printed, and then
+// the answer, so the transcript can be checked end to end.
+type toolRunner struct{ piRunner }
+
+func (toolRunner) turnLine(sessionID, message string) string {
+	return `printf '%s\n' ` +
+		`'{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash",` +
+		`"args":{"command":"echo stratum-tool-probe"}}' ` +
+		`'{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash",` +
+		`"result":{"content":[{"type":"text","text":"stratum-tool-probe\n"}]},"isError":false}' ` +
+		`'{"type":"message_end","message":{"role":"assistant",` +
+		`"content":[{"type":"text","text":"OK"}]}}'`
+}
+
 // agentFixture writes a fleet whose machine carries one agent, so a
 // session of kind agent can be opened against it.
 func agentFixture(t *testing.T) string {
@@ -286,4 +300,59 @@ func TestOneTurnAtATime(t *testing.T) {
 		t.Fatal("a second message while the agent is answering must be refused")
 	}
 	waitFor(t, s, "reply")
+}
+
+// TestTheTranscriptShowsTheToolCalls: the operator must see which tool
+// the agent ran and what the tool printed, not only the answer.
+func TestTheTranscriptShowsTheToolCalls(t *testing.T) {
+	agentRunners["fake"] = toolRunner{}
+	defer delete(agentRunners, "fake")
+
+	m := newAgentManager(t)
+	snap, err := m.Start(KindAgent, "laptop")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	s := m.sessions[snap.ID]
+	if err := s.write("run the probe\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	events := waitFor(t, s, "tool_output")
+
+	var call, out string
+	for _, e := range events {
+		switch e.Type {
+		case "tool_call":
+			call = e.Text
+		case "tool_output":
+			out = e.Text
+		}
+	}
+	if !strings.Contains(call, "bash") || !strings.Contains(call, "stratum-tool-probe") {
+		t.Errorf("the tool call is %q, want the tool name and its arguments", call)
+	}
+	if !strings.Contains(out, "stratum-tool-probe") {
+		t.Errorf("the tool output is %q, want what the tool printed", out)
+	}
+}
+
+// TestAFailedToolCallSaysSo: a tool that failed must not look like one
+// that worked.
+func TestAFailedToolCallSaysSo(t *testing.T) {
+	call, ok := piRunner{}.tool([]byte(`{"type":"tool_execution_end","toolName":"bash",` +
+		`"result":{"content":[{"type":"text","text":"boom"}]},"isError":true}`))
+	if !ok {
+		t.Fatal("a tool_execution_end line must be read as a tool call")
+	}
+	if !call.Failed {
+		t.Error("the tool call must be marked as failed")
+	}
+	kind, text := toolEvent(call)
+	if kind != "tool_output" {
+		t.Errorf("event kind = %q, want %q", kind, "tool_output")
+	}
+	if !strings.Contains(text, "failed") {
+		t.Errorf("the output is %q, want it to say the tool failed", text)
+	}
 }

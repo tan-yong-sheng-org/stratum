@@ -14,6 +14,7 @@ package webui
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -30,6 +31,9 @@ type agentRunner interface {
 	// reply pulls the agent's plain text out of one line of output.
 	// It reports false when the line carries no answer.
 	reply(line []byte) (string, bool)
+	// tool pulls one tool call out of one line of output. It reports
+	// false when the line carries no tool call.
+	tool(line []byte) (toolCall, bool)
 }
 
 // agentRunners are the agent CLIs the surface can talk to.
@@ -104,6 +108,123 @@ func (piRunner) reply(line []byte) (string, bool) {
 	return text, true
 }
 
+// The two halves of one tool call. The agent announces the tool and what
+// it was given, then reports what the tool printed.
+const (
+	toolStart = "start"
+	toolEnd   = "end"
+)
+
+// toolCall is one tool the agent ran on the machine.
+type toolCall struct {
+	// Phase is toolStart or toolEnd.
+	Phase string
+	// Name is the tool the agent called, for example bash.
+	Name string
+	// Args is what the tool was given, as the agent wrote it.
+	Args string
+	// Output is what the tool printed.
+	Output string
+	// Failed says the tool reported an error.
+	Failed bool
+}
+
+// tool reads one tool call out of one line of pi's output.
+//
+// pi announces a tool with tool_execution_start, which carries the tool
+// name and its arguments, and closes the call with tool_execution_end,
+// which carries what the tool printed and whether it failed. The two
+// halves are separate lines, so each line is read on its own.
+func (piRunner) tool(line []byte) (toolCall, bool) {
+	var ev struct {
+		Type     string          `json:"type"`
+		ToolName string          `json:"toolName"`
+		Args     json.RawMessage `json:"args"`
+		Result   struct {
+			Content []toolContent `json:"content"`
+		} `json:"result"`
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(line, &ev); err != nil {
+		return toolCall{}, false
+	}
+	switch ev.Type {
+	case "tool_execution_start":
+		if ev.ToolName == "" {
+			return toolCall{}, false
+		}
+		return toolCall{Phase: toolStart, Name: ev.ToolName, Args: compactArgs(ev.Args)}, true
+	case "tool_execution_end":
+		return toolCall{Phase: toolEnd, Name: ev.ToolName, Output: toolOutput(ev.Result.Content), Failed: ev.IsError}, true
+	}
+	return toolCall{}, false
+}
+
+// compactArgs renders the arguments of a tool call as one line of JSON.
+// The agent can pass any shape, so the bytes are kept as they came.
+func compactArgs(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		return string(raw)
+	}
+	return buf.String()
+}
+
+// toolContent is one piece of what a tool printed.
+type toolContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// toolOutput joins the text the tool printed.
+func toolOutput(content []toolContent) string {
+	var b strings.Builder
+	for _, c := range content {
+		if c.Type != "text" {
+			continue
+		}
+		b.WriteString(c.Text)
+	}
+	return b.String()
+}
+
+// turnEvent is one thing an agent turn produced: the answer, or a tool
+// call and what it printed.
+type turnEvent struct {
+	kind string
+	text string
+}
+
+// toolEvent turns one tool call into the line the operator reads.
+func toolEvent(call toolCall) (string, string) {
+	switch call.Phase {
+	case toolStart:
+		if call.Args == "" {
+			return "tool_call", call.Name
+		}
+		return "tool_call", call.Name + " " + call.Args
+	case toolEnd:
+		body := strings.TrimRight(call.Output, "\n")
+		if body == "" {
+			body = "no output"
+		}
+		if call.Failed {
+			if call.Name == "" {
+				return "tool_output", "failed: " + body
+			}
+			return "tool_output", call.Name + " failed: " + body
+		}
+		if call.Name == "" {
+			return "tool_output", body
+		}
+		return "tool_output", call.Name + ": " + body
+	}
+	return "", ""
+}
+
 // runAgentTurn sends one message to the agent on the machine and puts the
 // answer in the transcript.
 //
@@ -140,14 +261,21 @@ func (m *Manager) runAgentTurn(s *session, runner agentRunner, message string) {
 		return
 	}
 
-	replies := make(chan string, 32)
+	events := make(chan turnEvent, 32)
 	go func() {
-		defer close(replies)
+		defer close(events)
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 		for sc.Scan() {
+			if call, ok := runner.tool(sc.Bytes()); ok {
+				kind, text := toolEvent(call)
+				if text != "" {
+					events <- turnEvent{kind: kind, text: text}
+				}
+				continue
+			}
 			if text, ok := runner.reply(sc.Bytes()); ok {
-				replies <- text
+				events <- turnEvent{kind: "reply", text: text}
 			}
 		}
 	}()
@@ -180,9 +308,11 @@ func (m *Manager) runAgentTurn(s *session, runner agentRunner, message string) {
 	}()
 
 	said := false
-	for text := range replies {
-		said = true
-		s.emit("reply", text)
+	for ev := range events {
+		if ev.kind == "reply" {
+			said = true
+		}
+		s.emit(ev.kind, ev.text)
 	}
 	waitErr := cmd.Wait()
 

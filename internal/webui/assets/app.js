@@ -957,6 +957,7 @@ function openSession(id) {
     '<p class="full-sub" id="s-sub"></p></div>' +
     '<div class="sess-actions"><span class="chip" id="s-control"></span>' +
     '<span class="chip" id="s-time"></span>' +
+    '<button type="button" class="btn small" data-act="reconnect">Reconnect</button>' +
     '<button type="button" class="btn small" data-act="close">Close</button></div></div>' +
     '<p class="full-note" id="s-note"></p>' +
     '<div class="term-screen" id="s-out"></div>' +
@@ -1245,9 +1246,44 @@ function openSocket(id) {
   };
   sock.onclose = function () {
     if (live && live.sock === sock) {
-      document.getElementById("s-note").textContent = "The live connection closed.";
+      live.sock = null;
+      document.getElementById("s-note").textContent =
+        "The live connection closed. Press Reconnect to open it again.";
     }
   };
+}
+
+// reconnect opens the live connection again.
+//
+// The server replays what the session has already said when a page
+// connects, so the transcript comes back with the connection. The view
+// is emptied first, so the replay replaces the text that is already
+// there instead of printing it a second time.
+function reconnect() {
+  if (!live) return;
+  var old = live.sock;
+  live.sock = null;
+  if (old) {
+    try { old.close(); } catch (e) { /* the socket was already gone */ }
+  }
+  clearLiveView();
+  openSocket(live.id);
+  document.getElementById("s-note").textContent = "Reconnecting to the live session.";
+}
+
+// clearLiveView empties what the session has shown so far, so the
+// replay the server sends on connect does not land on top of it.
+function clearLiveView() {
+  if (!live) return;
+  if (live.term) {
+    live.term.reset();
+    return;
+  }
+  var log = document.getElementById("s-log");
+  if (log) {
+    log.textContent = "";
+    log.scrollTop = 0;
+  }
 }
 
 function handleEvent(ev) {
@@ -1266,6 +1302,10 @@ function handleEvent(ev) {
     appendLog("you: " + ev.text + "\n");
   } else if (ev.type === "reply") {
     appendLog("agent: " + ev.text + "\n");
+  } else if (ev.type === "tool_call") {
+    appendLog("tool: " + ev.text + "\n");
+  } else if (ev.type === "tool_output") {
+    appendLog(ev.text + "\n");
   } else if (ev.type === "note") {
     appendLog(ev.text + "\n");
   } else if (ev.type === "picture") {
@@ -1443,6 +1483,8 @@ document.addEventListener("click", function (ev) {
     startSession(el.getAttribute("data-kind"));
   } else if (act === "open") {
     openSession(el.getAttribute("data-id"));
+  } else if (act === "reconnect") {
+    reconnect();
   } else if (act === "stop") {
     // Ending a session cannot be undone, so the row asks first.
     pendingEnd = el.getAttribute("data-id");
