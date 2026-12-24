@@ -172,8 +172,9 @@ it is one exec invocation the provider metered and the tally carries it too.
 
 `stratum status` carries the counters as `origin_usage` in its JSON and
 prints them as an "origin usage" section, one line per origin instance.
-`stratum live` carries them the same way. The orphan report drops them: an
-orphan scan is about stray machines, and the tally is fleet-wide.
+`stratum status --live` carries them the same way. The orphan report
+(`stratum inventory --orphans`) drops them: an orphan scan is about
+stray machines, and the tally is fleet-wide.
 
 `docs/process/partners.md` now also records how a vendor submits an
 adapter, and names these counters as the basis an upkeep arrangement is
