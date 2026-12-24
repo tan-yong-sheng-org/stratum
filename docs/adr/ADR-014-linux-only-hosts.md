@@ -45,9 +45,12 @@ none. That is the pattern the `orca` component follows.
 Two things this decision does not say:
 
 - The secret `when` predicate language still accepts other platform
-  names (`macos:>=15`, `!linux:nixos`). A predicate is a filter on
-  where a value applies, not a claim that stratum supports that
-  platform. stratum's own configs do not use the other names.
+  names (`macos:>=15`, `!linux:nixos`). The field is parsed and
+  carried, but stratum does not evaluate it yet: a secret with a
+  `when` is delivered to every machine, like one without. The
+  predicate names where a value is meant to apply, not a platform
+  stratum supports, and stratum's own configs do not use the other
+  names.
 - An Android device reached over adb is not a host. The device is what
   the Linux host controls; the host is where the agents run and where
   the kit installs.
@@ -68,6 +71,9 @@ Two things this decision does not say:
   evidence of support.
 - A non-Linux host fails somewhere in a script rather than at the front
   door. The kit does not yet refuse a non-Linux host by name.
+- A secret's `when` predicate does not gate delivery today. The schema
+  and `config/README.md` describe it as a filter; the code carries the
+  field and never reads it. Closing that gap is its own change.
 
 ## Alternatives considered
 
