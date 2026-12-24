@@ -492,7 +492,7 @@ esac
 // the machine, polls the operation it was handed, then reads the
 // machine back. It logs every request as "METHOD URL DATA".
 const instaboxCreateShim = `#!/usr/bin/env bash
-out=""
+` + curlVersionProbe + `out=""
 method="GET"
 data=""
 url=""
