@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -113,20 +112,6 @@ func applySyncTo(mc *ctx, c *config.Component, runDir, target string, paths sync
 	return nil
 }
 
-// targetFieldNames lists the agent-contract fields a sync path may name
-// with {target.<field>}. A name outside this list is a typo and is an error
-// for every target. A name inside it that the target agent does not declare
-// means the agent cannot host the component.
-var targetFieldNames = []string{
-	"config_dir",
-	"config_path",
-	"dotfiles_dir",
-	"extensions_dir",
-	"route",
-	"route_probe",
-	"skills_dir",
-}
-
 // targetCannotHostError marks a target agent that cannot host the
 // component: the agent does not declare the agent-contract field a sync
 // path names.
@@ -149,27 +134,6 @@ func cannotHost(err error) (field string, ok bool) {
 	return "", false
 }
 
-// targetFieldValues maps the agent-contract field names a sync path may use
-// to the values this agent declares. A field the agent leaves empty is
-// absent from the map.
-func targetFieldValues(a *config.AgentContract) map[string]string {
-	fields := map[string]string{}
-	for field, value := range map[string]string{
-		"config_dir":     a.ConfigDir,
-		"config_path":    a.ConfigPath,
-		"dotfiles_dir":   a.DotfilesDir,
-		"extensions_dir": a.ExtensionsDir,
-		"route":          a.Route,
-		"route_probe":    a.RouteProbe,
-		"skills_dir":     a.SkillsDir,
-	} {
-		if value != "" {
-			fields[field] = value
-		}
-	}
-	return fields
-}
-
 // expandTargetPath expands the {target.<field>} placeholders in a sync
 // path against the agent named in targetName. An empty target name leaves
 // the path as written.
@@ -179,34 +143,13 @@ func targetFieldValues(a *config.AgentContract) map[string]string {
 // declare means the agent cannot host the component: the error names the
 // field so the caller can skip that agent.
 func expandTargetPath(label string, d *config.Doc, targetName, path string) (string, error) {
-	if targetName == "" {
-		return path, nil
-	}
-	target := d.Components[targetName]
-	if target == nil || target.Agent == nil {
-		return "", fmt.Errorf("sync target %q is not an agent component", targetName)
-	}
-	fields := targetFieldValues(target.Agent)
-	out := path
-	for {
-		start := strings.Index(out, "{target.")
-		if start < 0 {
-			break
+	out, err := config.ExpandSyncPath(label, d, targetName, path)
+	if err != nil {
+		var lacks *config.AgentLacksFieldError
+		if errors.As(err, &lacks) {
+			return "", &targetCannotHostError{target: lacks.Target, field: lacks.Field}
 		}
-		end := strings.Index(out[start:], "}")
-		if end < 0 {
-			return "", fmt.Errorf("%s %q has an unclosed {target. placeholder", label, path)
-		}
-		end += start
-		field := out[start+len("{target.") : end]
-		value, ok := fields[field]
-		if !ok {
-			if !slices.Contains(targetFieldNames, field) {
-				return "", fmt.Errorf("%s %q references unknown target field %q", label, path, field)
-			}
-			return "", &targetCannotHostError{target: targetName, field: field}
-		}
-		out = out[:start] + value + out[end+1:]
+		return "", err
 	}
 	return out, nil
 }
@@ -221,11 +164,40 @@ func expandTargetPath(label string, d *config.Doc, targetName, path string) (str
 // files the kit displaced. The uninstall deletes the receipt, so a
 // receipt on the agent's configuration file would take that file with it.
 //
-// The check is on the raw manifest value: once the placeholder has been
-// expanded there is no way to tell that the path was the agent's
-// configuration file.
+// The check above is on the raw manifest value, which catches the
+// spelling "{target.config_path}". refuseAgentConfigPath catches the
+// other ways of naming the same file, once the path is expanded.
 func configPathRefusal(role, path, reason, advice string) error {
 	return fmt.Errorf("sync %s %q uses %q, %s; %s", role, path, "config_path", reason, advice)
+}
+
+// refuseAgentConfigPath refuses a sync path that resolves to the agent's
+// own configuration file.
+//
+// The kit writes to all three of a sync component's paths, so none of
+// them may be the file an agent keeps its own configuration in: the
+// destination is made into a directory, the receipt is overwritten with
+// the list of files the kit wrote, and the backup is filled with the
+// files the kit displaced. The uninstall deletes the receipt, so a
+// receipt on the agent's configuration file would take that file with it.
+//
+// The manifest check catches the spelling "{target.config_path}". This
+// one catches every other way of naming the same file: a path built from
+// the agent's config_dir, a path that spells the home directory
+// differently, a path that spells the file out in full.
+func refuseAgentConfigPath(role, raw, resolved string, d *config.Doc, targetName, advice string) error {
+	if targetName == "" {
+		return nil
+	}
+	target := d.Components[targetName]
+	if target == nil || target.Agent == nil || target.Agent.ConfigPath == "" {
+		return nil
+	}
+	if !config.SamePath(resolved, target.Agent.ConfigPath) {
+		return nil
+	}
+	return fmt.Errorf("sync %s %q resolves to %q, which is the agent's own configuration file; %s",
+		role, raw, resolved, advice)
 }
 
 // syncDestination resolves {target.<field>} placeholders against the agent
@@ -241,7 +213,15 @@ func syncDestination(d *config.Doc, c *config.Component, targetName string) (str
 		return "", configPathRefusal("destination", c.Destination, "which is a file",
 			"the destination must be a directory (use config_dir, or a path under it)")
 	}
-	return expandTargetPath("sync destination", d, targetName, c.Destination)
+	out, err := expandTargetPath("sync destination", d, targetName, c.Destination)
+	if err != nil {
+		return "", err
+	}
+	if err := refuseAgentConfigPath("destination", c.Destination, out, d, targetName,
+		"the destination must be a directory (use config_dir, or a path under it)"); err != nil {
+		return "", err
+	}
+	return out, nil
 }
 
 // syncReceiptPath resolves the receipt path of a copy-mode sync component
@@ -257,7 +237,15 @@ func syncReceiptPath(d *config.Doc, c *config.Component, targetName string) (str
 		return "", configPathRefusal("receipt", c.Receipt, "which is the agent's own configuration file",
 			"the receipt must be a file of its own (use a path under config_dir)")
 	}
-	return expandTargetPath("sync receipt", d, targetName, c.Receipt)
+	out, err := expandTargetPath("sync receipt", d, targetName, c.Receipt)
+	if err != nil {
+		return "", err
+	}
+	if err := refuseAgentConfigPath("receipt", c.Receipt, out, d, targetName,
+		"the receipt must be a file of its own (use a path under config_dir)"); err != nil {
+		return "", err
+	}
+	return out, nil
 }
 
 // syncBackupPath resolves the backup directory of a copy-mode sync
@@ -271,7 +259,15 @@ func syncBackupPath(d *config.Doc, c *config.Component, targetName string) (stri
 		return "", configPathRefusal("backup", c.Backup, "which is a file",
 			"the backup must be a directory (use config_dir, or a path under it)")
 	}
-	return expandTargetPath("sync backup", d, targetName, c.Backup)
+	out, err := expandTargetPath("sync backup", d, targetName, c.Backup)
+	if err != nil {
+		return "", err
+	}
+	if err := refuseAgentConfigPath("backup", c.Backup, out, d, targetName,
+		"the backup must be a directory (use config_dir, or a path under it)"); err != nil {
+		return "", err
+	}
+	return out, nil
 }
 
 // syncPaths holds the resolved paths of a sync component for one target.

@@ -148,6 +148,40 @@ func (d *Doc) componentRefs() []Problem {
 						fmt.Sprintf("targets = %q is a %q component, not an agent", c.Targets, t.Kind)})
 				}
 			}
+			// A sync path that does not spell out "{target.config_path}" can
+			// still name the same file: "{target.config_dir}/config.json"
+			// is the agent's own configuration file for every agent whose
+			// config_path is written that way. The checks above catch the
+			// spelling; these catch the resolved path.
+			//
+			// A named target is resolved here, because the agent is known.
+			// The wildcard resolves to the agents installed on the machine
+			// at apply time, so it is checked here against every agent in
+			// the doc, and again at apply time against the agent on the
+			// machine.
+			for _, path := range []struct{ role, value string }{
+				{"destination", c.Destination},
+				{"receipt", c.Receipt},
+				{"backup", c.Backup},
+			} {
+				if path.value == "" {
+					continue
+				}
+				for _, agent := range SyncTargetAgents(d, c.Targets) {
+					resolved, err := ExpandSyncPath("sync "+path.role, d, agent, path.value)
+					if err != nil {
+						continue
+					}
+					cfg := d.Components[agent].Agent.ConfigPath
+					if cfg == "" || !SamePath(resolved, cfg) {
+						continue
+					}
+					problems = append(problems, Problem{at,
+						fmt.Sprintf("sync %s %q resolves to %q for agent %q, which is that agent's own configuration file; "+
+							"use a path of its own (a path under {target.config_dir})",
+							path.role, path.value, resolved, agent)})
+				}
+			}
 		case KindConfigure:
 			if c.Update != "" {
 				problems = append(problems, Problem{at,

@@ -124,6 +124,64 @@ func TestSyncPathsAcceptConfigPathWithoutATarget(t *testing.T) {
 	}
 }
 
+// A sync path does not have to spell out "{target.config_path}" to land on
+// the agent's own configuration file: that file usually sits in the agent's
+// config directory, so "{target.config_dir}/config.json" names it, and so
+// does the same path written with "$HOME" instead of "~".
+//
+// The kit writes to all three of a sync component's paths - the
+// destination is made into a directory, the receipt is overwritten with the
+// list of files the kit wrote, and the backup is filled with the files the
+// kit displaced - so none of them may resolve to that file.
+func TestSyncPathsRefuseTheAgentsConfigFile(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{
+			ConfigDir:  "~/.pi/agent",
+			ConfigPath: "~/.pi/agent/config.json",
+		}},
+	}}
+	for _, tc := range []struct {
+		name string
+		set  func(c *config.Component)
+	}{
+		{"destination", func(c *config.Component) { c.Destination = "{target.config_dir}/config.json" }},
+		{"receipt", func(c *config.Component) { c.Receipt = "{target.config_dir}/config.json" }},
+		{"backup", func(c *config.Component) { c.Backup = "{target.config_dir}/config.json" }},
+		{"destination written with $HOME", func(c *config.Component) { c.Destination = "$HOME/.pi/agent/config.json" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &config.Component{Name: "bundle", Targets: "pi"}
+			tc.set(c)
+			_, err := resolveSyncPaths(d, c, "pi")
+			if err == nil {
+				t.Fatalf("a sync %s that lands on the agent's own configuration file was accepted", tc.name)
+			}
+			if !strings.Contains(err.Error(), "the agent's own configuration file") {
+				t.Errorf("error = %v, want it to say the path is the agent's own configuration file", err)
+			}
+		})
+	}
+}
+
+// The control: a path under the agent's config directory that is not the
+// agent's configuration file is still a valid destination.
+func TestSyncDestinationAcceptsAPathUnderTheConfigDirectory(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Agent: &config.AgentContract{
+			ConfigDir:  "~/.pi/agent",
+			ConfigPath: "~/.pi/agent/config.json",
+		}},
+	}}
+	c := &config.Component{Name: "bundle", Targets: "pi", Destination: "{target.config_dir}/skills"}
+	got, err := syncDestination(d, c, "pi")
+	if err != nil {
+		t.Fatalf("a destination under the agent's config directory was refused: %v", err)
+	}
+	if got != "~/.pi/agent/skills" {
+		t.Errorf("got %q, want ~/.pi/agent/skills", got)
+	}
+}
+
 // A config_dir destination is the directory an agent's files live in, so
 // it is a valid sync destination, and so is a path under it.
 //
