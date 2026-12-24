@@ -1,7 +1,8 @@
 # Verification: the `stratum web` surface
 
 Commit under test: `3d617ba` (branch `feat/web-ui`, base `develop`, pull request
-#182, not merged).
+#182, not merged). `3d617ba` is the last commit that changes code; this
+document and the evidence it points at were added in `2ae900c`.
 
 Everything below was observed on this commit. Where a check did not run, the
 row says so and says why. Nothing here is a plan or an intention.
@@ -57,8 +58,8 @@ What the checks covered:
 | Check | Result |
 | --- | --- |
 | the surface loads with the token | passed |
-| no overflow at 360, 768, 1280 in light and dark, on Home, Machines, Apps and Sessions | passed (18 checks, `scrollWidth` equals `innerWidth` at every width) |
-| no console errors at every width and theme | passed |
+| no overflow at 360, 768, 1280 in light and dark, on Home, Machines, Apps and Sessions | passed, 24 checks, `scrollWidth` equals `innerWidth` at every width |
+| no console errors at every width and theme | passed, 6 checks, 0 console entries |
 | the keyboard reaches the controls | passed, 13 stops |
 | the focus ring is visible | passed, 13 of 13 stops |
 | a valid config edit passes the checks | passed |
@@ -167,7 +168,7 @@ inventories, is in `docs/verification/live-mcp.md`.
 | 6 | Browser: live screen, click, type | partly. The screen and the holder control are live-verified; clicking and typing into the framed picture are not confirmed end to end. |
 | 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
 | 8 | Live sessions show the holder, Take and Release, ignore non-holder input, keep the last frame and the end reason | done for the holder, Take, Release, the last frame and the end reason. Non-holder input is ignored while the agent holds the session. |
-| 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests, and no link or key is written into a page script or a log line. |
+| 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests. The token is minted per run and kept in memory. It is printed once on the operator's own terminal when the surface starts, because that line is the link the operator opens. It is not written into the page, into any asset, or into any log file: the first load moves it into an HttpOnly cookie and redirects to a clean URL. |
 | 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 41 checks and 0 failures. |
 | 11 | `gofmt -l`, `go vet`, `go test -race` pass; assets served by the binary, no CDN | done, see the build checks above. |
 | 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The edit was made against a copy of the fleet config, never the repo's own file. |
@@ -177,7 +178,9 @@ inventories, is in `docs/verification/live-mcp.md`.
 
 These are open, not fixed:
 
-- The home screen's next-action count says 15 while the nav bar counts 14.
+- The Home screen's Apps count says 15 while the nav bar on the Apps screen says
+  14. Checked live against a scratch fleet: the Home payload reports
+  `apps: 15` and the Apps list holds 14 entries.
 - A validation error quotes the shadow path of the file rather than a path the
   operator typed.
 - The diff view can show one empty line with a `+` on it.
