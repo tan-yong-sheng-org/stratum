@@ -151,7 +151,7 @@ order.
 
 ## Not covered here
 
-- Real hosts: the `instabox` and `altare` origins, the hosts the `ssh`
+- Real hosts: the `instabox` and `sandscale` origins, the hosts the `ssh`
   origin points at, and the components that install real software. Those
   need credentials and a provider account, so they are not part of the
   local pass.

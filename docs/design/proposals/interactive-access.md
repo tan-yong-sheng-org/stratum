@@ -1,7 +1,7 @@
 # Interactive access to a machine
 
 Design proposal. `stratum ssh` hands the operator an interactive terminal
-on a machine stratum manages, using the `ssh-config` verb four origins
+on a machine stratum manages, using the `ssh-config` verb three origins
 already implement.
 
 ## The gap
@@ -22,8 +22,8 @@ the right boundary for the agent-facing surface - an agent wants a command
 and its output, not a terminal - but it leaves the operator with no path to
 a machine the fleet manages.
 
-The pieces are already there. Four origins declare the `ssh-config` verb
-(altare, instabox, sandscale, ssh) and the kit already calls it, for
+The pieces are already there. Three origins declare the `ssh-config` verb
+(instabox, sandscale, ssh) and the kit already calls it, for
 client linking: `internal/apply/clienthash.go` asks the origin for the
 block and hands it to a client plugin. The block is exactly the operator's
 entry point into the machine. Nothing reads it for a human.
@@ -97,9 +97,9 @@ stratum ssh [dir] --host NAME [--print] [-- SSH ARG...]
 - The block is the origin's control-plane answer, and ssh runs a
   `ProxyCommand` through the shell, so the kit rebuilds the block from an
   allow-list and refuses a block that carries a command. The cost is that
-  `altare` and `sandscale`, whose blocks depend on a `ProxyCommand`, are
-  not reachable through this verb: the operator uses the origin's own
-  client, or passes their own `-o ProxyCommand=...` after `--`.
+  `sandscale`, whose block depends on a `ProxyCommand`, is not reachable
+  through this verb: the operator uses the origin's own client, or passes
+  their own `-o ProxyCommand=...` after `--`.
 - The kit does not check that the machine is reachable. ssh does that, and
   its message is the useful one.
 - Nothing here makes a session survive the command that opened it. That is

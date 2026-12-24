@@ -11,7 +11,7 @@ One member of the fleet, named in the config. It is reached through its **Origin
 _Avoid_: Host, node, server, instance
 
 **Origin**:
-Where a **Machine** lives, such as an instabox or altare account. An origin is named by instance, not by plugin: the instance is the account, the machine is the role it plays. Its lifecycle says whether stratum owns the machines it makes or adopts the ones that already exist.
+Where a **Machine** lives, such as an instabox or sandscale account. An origin is named by instance, not by plugin: the instance is the account, the machine is the role it plays. Its lifecycle says whether stratum owns the machines it makes or adopts the ones that already exist.
 _Avoid_: Provider, backend, platform
 
 **Component**:

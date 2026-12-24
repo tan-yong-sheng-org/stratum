@@ -506,9 +506,9 @@ link, writes that block to a file of its own, and runs the system `ssh`
 against it with the operator's own stdin, stdout and stderr.
 
 The shape is the origin contract the kit already had. `ssh-config` is a
-verb four origins already declare (`altare`, `instabox`, `sandscale`,
-`ssh`), so no origin gains a verb, no plugin axis appears and no config
-format changes. A machine whose origin does not declare `ssh-config` is
+verb three origins already declare (`instabox`, `sandscale`, `ssh`), so
+no origin gains a verb, no plugin axis appears and no config format
+changes. A machine whose origin does not declare `ssh-config` is
 refused with the origin's name in the message, the same way `stratum exec`
 refuses an origin without `exec`; the `local` origin is one of those, and
 the refusal names it.
@@ -603,11 +603,11 @@ block one path refuses is refused by the other. The two paths do not
 keep the same directives: the client link path keeps a wider set, because
 a `ProxyCommand` is how the machine is reached.
 
-That refusal has a cost worth stating: `altare` and `sandscale` hand out
-a block whose `ProxyCommand` is how the machine is reached, so `stratum
-ssh` cannot open a session against those two origins. The operator uses
-the origin's own client, or passes their own `-o ProxyCommand=...` after
-`--`. The `ssh` and `instabox` origins hand out a plain block and are not
+That refusal has a cost worth stating: `sandscale` hands out a block
+whose `ProxyCommand` is how the machine is reached, so `stratum ssh`
+cannot open a session against that origin. The operator uses the origin's
+own client, or passes their own `-o ProxyCommand=...` after `--`. The
+`ssh` and `instabox` origins hand out a plain block and are not
 affected.
 
 The `Host` alias is validated as a plain name. ssh reads an alias that

@@ -96,8 +96,8 @@ Recipe (`scripts/verify-ssh.sh`):
   not to the name that was asked for.
 - The block is rebuilt from an allow-list of the directives a plain
   terminal needs. A block that carries a directive which runs a command
-  or loads another config is refused, not trimmed, so the `altare` and
-  `sandscale` origins are not reachable through this verb.
+  or loads another config is refused, not trimmed, so the `sandscale`
+  origin is not reachable through this verb.
 - The kit does not check that the machine is reachable. ssh does that,
   and ssh's exit code is what stratum reports.
 - No real host is reached in this pass. The `ssh` origin's `ssh-config`

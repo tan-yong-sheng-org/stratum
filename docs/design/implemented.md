@@ -85,19 +85,22 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 
 ## What ships now
 
-17 built-in plugins in three axes (4 origins, 11 components, 2 clients),
+23 built-in plugins in three axes (4 origins, 16 components, 3 clients),
 plus a user plugin home:
 
-- **origins** - `instabox` (owned machines), `ssh` (adopted), `local`
-  (`here`), `altare`.
-- **components** - `pi`, `codex`, `t3`, `t3-transport`, `herdr-core`,
-  `tailscale`, `magpie`, `magpie-agent-routing`, `magpie-hub-provider`,
-  `pi-packages`, `agent-browser`.
-- **clients** - `t3`, `herdr-app`.
+- **origins** - `instabox` (owned machines), `sandscale` (owned machines),
+  `ssh` (adopted), `local` (`here`).
+- **components** - `pi`, `codex`, `t3`, `t3-transport`, `t3-mcp-endpoint`,
+  `herdr-core`, `tailscale`, `magpie`, `magpie-agent-routing`,
+  `magpie-hub-provider`, `magpie-routing`, `orca`, `pi-packages`,
+  `agent-browser`, `agent-context`, `agent-device`.
+- **clients** - `t3`, `herdr-app`, `orca`.
 
-Commands: `config validate|show`, `kit status|sync`, `plugin
-list|eject|diff|reset`, `plan`, `apply [--force]`, `update`, `delete`,
-`graph`, `status [--live]`, `doctor`.
+Commands: `version`, `config validate|show`, `kit status|sync|budget`,
+`plugin list|eject|diff|reset`, `plan`, `apply [--force]`, `update`,
+`delete`, `graph`, `status [--live]`, `inventory`, `doctor`, `start`,
+`stop`, `exec`, `session open|list|show|input|watch|take|release|close`,
+`ssh`, `mcp`, `snapshot save|list`.
 
 State: `<config-dir>/locks/<machine>.toml` records what was applied
 (ADR-003); `apply` skips a component whose recorded config hash still

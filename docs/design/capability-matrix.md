@@ -24,7 +24,7 @@ The four domains are the ones the product keeps apart:
 
 | Capability | Status | Where it lives |
 |---|---|---|
-| Provision a machine on a cloud provider | implemented | origin verbs `create`; `config/origins/instabox`, `config/origins/altare`, `config/origins/sandscale`; apply can only create through an origin that declares `exists`, `exec` and `push` as well as `create` (`internal/apply/machine.go`), so of the shipped plugins that is `instabox` and `sandscale` - the `altare` origin's create is not reachable from apply |
+| Provision a machine on a cloud provider | implemented | origin verbs `create`; `config/origins/instabox`, `config/origins/sandscale`; apply can only create through an origin that declares `exists`, `exec` and `push` as well as `create` (`internal/apply/machine.go`), so of the shipped plugins that is `instabox` and `sandscale` |
 | Adopt an existing remote host | implemented | `config/origins/ssh` (exec, push, pull, ssh-config) |
 | Run against the local machine | implemented | `config/origins/local` |
 | Machine lifecycle (start, stop, delete) | partial | `internal/apply/lifecycle.go`; the local and ssh origins have no lifecycle verbs, so a machine there is only ever created once |
@@ -62,14 +62,14 @@ The four domains are the ones the product keeps apart:
 | A timeout is its own outcome, not a failure | implemented | `internal/apply/exec.go` (`ExecResult.TimedOut`) |
 | Bounded output per stream | implemented | `execOutputCap` in `internal/apply/exec.go` |
 | A command that reads input | partial | `internal/apply/exec.go`: the input is forwarded as a file when the origin declares the `exec-stdin` capability (`config/origins/local`, `config/origins/ssh`); an origin without it is refused by name. The MCP path passes no input, and the API-backed origins cannot carry any |
-| An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); stratum owns no pty and no session - the terminal is the operator's ssh process; a block that carries a command is refused, so the `altare` and `sandscale` origins are not reachable through it; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused too |
+| An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); stratum owns no pty and no session - the terminal is the operator's ssh process; a block that carries a command is refused, so the `sandscale` origin is not reachable through it; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused too |
 | A session that outlives the command that started it | unsupported | no session record, no attach, no detach |
 | A session an agent can open and keep | unsupported | no session tool: the server offers `exec_command`, `read_file`, `write_file` and `list_machines`, plus `port_url`, `start_machine` and `stop_machine` where the machines in scope have the verbs (`internal/mcp/tools.go`) |
 | An isolated, temporary environment | partial | the sandscale origin is a sandbox with a lifetime (`config/origins/README.md`), but the sandbox lifecycle lives in the provider, not in stratum |
 | Save a snapshot of a machine | implemented | `stratum snapshot save`, `internal/apply/snapshot.go` |
 | List snapshots | implemented | `stratum snapshot list`, `internal/apply/snapshot.go` |
-| Create a machine from a snapshot | partial | `origin_settings.snapshot` reaches the origin's create as `--snapshot` (`internal/apply/machine.go`); the two origins apply can create through both carry it - `instabox` sends `snapshotId` (`config/origins/instabox/verbs/lifecycle.sh`) and `sandscale` sends `snapshot_id` - but the `altare` origin's create refuses the flag, and apply cannot reach that create anyway |
-| Restore a snapshot | unsupported | by design (`internal/apply/snapshot.go`): a machine from a snapshot is created declaratively, and the vendors' restore means different things - `sandscale` restores into a new sandbox, `altare` replaces the workspace of a running one - so one kit-level restore could not mean one thing |
+| Create a machine from a snapshot | partial | `origin_settings.snapshot` reaches the origin's create as `--snapshot` (`internal/apply/machine.go`); the two origins apply can create through both carry it - `instabox` sends `snapshotId` (`config/origins/instabox/verbs/lifecycle.sh`) and `sandscale` sends `snapshot_id` |
+| Restore a snapshot | unsupported | by design (`internal/apply/snapshot.go`): a machine from a snapshot is created declaratively, and the vendors' restore means different things - `sandscale` restores into a new sandbox - so one kit-level restore could not mean one thing |
 | Reuse a template as a new machine | partial | `origin_settings.template` reaches the origin's create as `--template` (`internal/apply/machine.go`) and the two origins apply can create through take it, but nothing lists or names templates: the origin contract has no template verb |
 | Resource limits and isolation per execution | unsupported | the exec timeout bounds time only |
 
@@ -84,7 +84,7 @@ The four domains are the ones the product keeps apart:
 | A local tool linked to a machine | implemented | `internal/apply/clientlink.go`, `docs/design/implemented/client-links.md` |
 | A browser an agent drives | implemented | `config/components/agent-browser` (headless Chromium over CDP plus the browser MCP server) |
 | A remote browser a human can watch | partial | the t3 components publish one (`config/components/t3`, `config/components/t3-mcp-endpoint`, `docs/design/implemented/t3-browser-host-setup.md`); it is one provider's feature, not a stratum capability |
-| An interactive terminal a human can type into | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`); the terminal is the operator's ssh process, so stratum keeps no session of its own; the `altare` and `sandscale` origins are not reachable through it, because their block carries the `ProxyCommand` that reaches the machine; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused |
+| An interactive terminal a human can type into | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`); the terminal is the operator's ssh process, so stratum keeps no session of its own; the `sandscale` origin is not reachable through it, because its block carries the `ProxyCommand` that reaches the machine; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused |
 | Authentication for a remote MCP endpoint | partial | the t3 endpoint authenticates through the vendor's own OAuth (`docs/design/t3-mcp-endpoint.md`); the local `stratum mcp` server is a stdio process with no authentication of its own |
 | Access control beyond the vendor's | unsupported | no role, group or capability model over who may reach a machine |
 
@@ -94,14 +94,13 @@ The three product outcomes, read off the matrix:
 
 1. **Cloud environments** - the strongest area. Provisioning, lifecycle,
    idempotency, preflight and diagnostics are implemented across the two
-   providers apply can create through (`instabox`, `sandscale`). Two ends
-   stay open: the `altare` origin's create is out of apply's reach, and a
-   failed create is not recovered.
+   providers apply can create through (`instabox`, `sandscale`). One end
+   stays open: a failed create is not recovered.
 2. **Remote access** - one-shot command, file transfer and agent-driven
    browser work are implemented. Interactive human access is now a
    session the operator's own ssh client runs (`stratum ssh`), but
    stratum still owns no session: no pty, no session record, no attach
-   or detach. Two origins stay outside it: their block carries the
+   or detach. One origin stays outside it: its block carries the
    `ProxyCommand` that reaches the machine, and stratum refuses a block
    that carries a command.
 3. **Ephemeral execution** - the weakest area. The provider's own sandbox

@@ -19,8 +19,8 @@ to create a machine.
 
 The vendors disagree about what a restore is, and that is the reason.
 `sandscale` restores a snapshot into a *new* sandbox, so its restore is
-really a second way to create a machine. `altare` restores a snapshot
-onto a *running* server, so its restore replaces what is there. One
+really a second way to create a machine. `instabox` restores a snapshot
+onto a *named* machine, so its restore replaces what is there. One
 kit-level verb over those two would mean one thing to the operator and
 another to the vendor, so the kit leaves restore to the origin and keeps
 create as the single door into a machine.
@@ -52,7 +52,6 @@ origin to declare `exists`, `exec` and `push` before it creates anything
 |---|---|---|
 | `instabox` | yes | yes - it becomes the provider's `snapshotId` (`config/origins/instabox/verbs/lifecycle.sh`) |
 | `sandscale` | yes | yes - it becomes the provider's `snapshot_id` (`config/origins/sandscale/verbs/lifecycle.sh`) |
-| `altare` | no - it declares no `push` verb | no - its create accepts only `--template`, `--location`, `--cpu`, `--memory` and `--disk`, and refuses the rest (`config/origins/altare/origin.sh`) |
 | `local`, `ssh` | no - they declare no `create` verb | n/a - no create |
 
 So "create a machine from a snapshot" is true for both origins apply can

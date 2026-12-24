@@ -241,7 +241,7 @@ Every run starts from a fresh fixture. Nothing carries over.
 
 ## What this skill does not cover
 
-Real hosts (`instabox`, `altare`, and the hosts the `ssh` origin points
+Real hosts (`instabox`, `sandscale`, and the hosts the `ssh` origin points
 at), the components that install real software, the client axis (`t3`,
 `herdr-app`), and `stratum delete`.
 Those need credentials, a provider account or a prompt, so they are not

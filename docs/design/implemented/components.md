@@ -7,7 +7,7 @@ each grow without the other.
 ## 2. Ported baseline components are untested
 
 `references/` (the bash baseline) had 3 scripts that were not components
-in early v1. All three are now ported, so v1 ships 11 components:
+in early v1. All three are now ported, so v1 ships 16 components:
 
 | Baseline script | Lines | Now | Tested? |
 |---|---|---|---|
