@@ -18,7 +18,8 @@
 # Verified against the instabox OpenAPI spec (api.instabox.sh/v1/openapi.json)
 # and live calls on 2026-12-02.
 #
-# Exit codes: 0 ok, 1 "no" (exists only), 2 error/unknown.
+# Exit codes: 0 ok, 1 "no" (exists only) or "rejected" (auth-check),
+# 2 error/unknown.
 
 set -euo pipefail
 
@@ -29,16 +30,61 @@ fail() { echo "    [FAIL] $*" >&2; exit 2; }
 need_cli() { command -v "$CLI" >/dev/null 2>&1 || fail "$CLI is not on PATH (see origin.toml)"; }
 need_py() { command -v python3 >/dev/null 2>&1 || fail "python3 is required to parse the instabox API"; }
 
+# api_run METHOD PATH BODY_FILE [curl args...]
+# Runs an authenticated request, writes the body to BODY_FILE and sets
+# API_CODE (HTTP status) and API_RC (curl's exit code).
+#
+# The Authorization header travels on curl's standard input, never in
+# the command line: a credential in argv is readable by every other
+# process on the machine and shows up in process listings. It is not
+# written to a file either, so nothing is left behind when the kit
+# stops the script on a timeout.
+#
+# stdin carries the header, so a request body must be a file (--data
+# @file), never piped in.
+api_run() {
+  local method="$1" path="$2" body="$3"; shift 3
+  case "${INSTABOX_API_KEY:-}" in
+    *[$'\n\r']*) fail "INSTABOX_API_KEY must be a single line" ;;
+  esac
+  need_curl_header_stdin
+  local rc=0
+  API_CODE="$(curl -sS -o "$body" -w '%{http_code}' -X "$method" \
+    -H @- "$@" "$API_BASE$path" \
+    < <(printf 'Authorization: Bearer %s\n' "${INSTABOX_API_KEY:-}"))" || rc=$?
+  API_RC="$rc"
+  [ "$rc" -eq 0 ]
+}
+
+# need_curl_header_stdin checks that curl can read headers from stdin
+# (-H @-), which needs curl 7.55.0 (2017). An older curl would take
+# "@-" for a literal header name and answer unauthenticated, so the
+# check has to come before the request, not after it.
+need_curl_header_stdin() {
+  local v
+  v="$(curl --version 2>/dev/null | head -1 | awk '{print $2}')"
+  [ -n "$v" ] || fail "curl --version did not answer; cannot send the API key safely"
+  # Compare the version numerically: `sort -V` is a GNU extension and is
+  # missing on macOS and BSD, where this adapter also runs.
+  awk -v v="$v" 'BEGIN {
+    split(v, a, ".");
+    major = a[1] + 0;
+    minor = (a[2] == "") ? 0 : a[2] + 0;
+    if (major > 7 || (major == 7 && minor >= 55)) exit 0;
+    exit 1;
+  }' || fail "curl $v is too old; 7.55.0 or newer is needed to send the API key without putting it on the command line"
+}
+
 # api METHOD PATH [curl args...]
 # Sets API_CODE (HTTP status) and API_BODY_FILE (temp file with the body).
 api() {
   [ -n "${INSTABOX_API_KEY:-}" ] || fail "INSTABOX_API_KEY is not set (auth.json origins.<instance>.api_key)"
   local method="$1" path="$2"; shift 2
   API_BODY_FILE="$(mktemp)"
-  local rc=0
-  API_CODE="$(curl -sS -o "$API_BODY_FILE" -w '%{http_code}' -X "$method" \
-    -H "Authorization: Bearer $INSTABOX_API_KEY" "$@" "$API_BASE$path")" || rc=$?
-  [ "$rc" -eq 0 ] || { rm -f "$API_BODY_FILE"; fail "curl failed (exit $rc) calling $method $path"; }
+  api_run "$method" "$path" "$API_BODY_FILE" "$@" || {
+    rm -f "$API_BODY_FILE"
+    fail "curl failed (exit $API_RC) calling $method $path"
+  }
 }
 
 # api_body prints the response body and cleans up the temp file.
@@ -195,6 +241,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/verbs/remote.sh"
 . "$SCRIPT_DIR/verbs/cli.sh"
 . "$SCRIPT_DIR/verbs/usage.sh"
+. "$SCRIPT_DIR/verbs/auth.sh"
 
 case "$verb" in
 
@@ -209,6 +256,7 @@ case "$verb" in
   pull)              verb_pull "$@" ;;
   url)               verb_url "$@" ;;
   usage)             verb_usage "$@" ;;
+  auth-check)        verb_auth_check "$@" ;;
   ssh-config|snapshot|secrets) verb_ssh_config_snapshot_secrets "$@" ;;
   *)
     fail "unknown verb '$verb' (see origins/instabox/origin.toml)"
