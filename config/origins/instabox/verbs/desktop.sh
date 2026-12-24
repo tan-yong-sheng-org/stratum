@@ -95,9 +95,17 @@ desk_ensure() {
 #
 # The link is a capability: it carries a token the provider signed for
 # this machine, it expires, and it never carries the account key.
+#
+# VIEW is 1 or 0, and the provider wants a JSON boolean, not a number:
+# it rejects a number with "field viewOnly must be true or false".
 desk_stream() {
+    local view
+    case "$3" in
+      1|true) view=true ;;
+      *) view=false ;;
+    esac
     api POST "/machines/$1/desktop/stream" -H 'Content-Type: application/json' \
-        -d "{\"ttlSeconds\":$2,\"viewOnly\":$3}"
+        -d "{\"ttlSeconds\":$2,\"viewOnly\":$view}"
     [ "$API_CODE" = "200" ] || api_fail "mint a viewing link"
     local out
     if ! out="$(python3 - "$API_BODY_FILE" <<'PY'
