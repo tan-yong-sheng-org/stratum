@@ -33,6 +33,7 @@ changes nothing about how components are deployed.
 | `exec <name> -- <cmd...>` | run a command |
 | `push` / `pull <name> <path> [path]` | file transfer |
 | `ssh-config <name>` | print a `~/.ssh/config` Host block |
+| `url <name> <port>` | public URL of a published port, publishing it first when missing (idempotent) |
 | `snapshot save\|restore\|list` | optional capability |
 | `secrets select <name> ...` | optional: origin-side secret delivery |
 

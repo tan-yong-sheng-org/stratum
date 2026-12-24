@@ -65,7 +65,7 @@ func (p *OriginPlugin) Key() string {
 
 // Component is components/<name>/component.toml.
 //
-// One manifest shape covers all four kinds. The kind decides which fields are
+// One manifest shape covers all five kinds. The kind decides which fields are
 // meaningful; the schema and the validator reject the rest, so a configure
 // component can never silently carry an install version.
 type Component struct {
