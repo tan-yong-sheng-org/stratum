@@ -873,3 +873,181 @@ code, .mono { font-family: var(--mono); }
 
 /* The next action on the home screen leads with its title. */
 .step-body h2 { margin: 0; font-size: 16px; font-weight: 600; }
+
+/* ---------- the apps screen: three views on one screen ---------- */
+
+/* The view switcher. One screen holds three views, so the switcher has to
+ * read as a switcher and not as three more nav buttons. */
+.viewtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 22px;
+  padding: 4px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.viewtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 560;
+}
+.viewtab:hover { color: var(--fg); }
+.viewtab.on {
+  background: var(--panel);
+  border-color: var(--line2);
+  color: var(--fg);
+}
+.viewtab .vcount {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--panel2);
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 560;
+  text-align: center;
+}
+.viewtab.on .vcount { background: var(--accent-soft); color: var(--accent); }
+
+/* The packages that hang under an agent. They are not apps on their own,
+ * so they sit inside the agent card rather than in the list beside it. */
+.pkgs {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pkgs-title {
+  margin-bottom: 8px;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.pkg {
+  padding: 8px 10px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pkg + .pkg { margin-top: 6px; }
+.pkg h4 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.pkg p { margin: 3px 0 0; color: var(--dim); font-size: 13px; }
+
+/* ---------- the fleet config editor ---------- */
+
+.cfgtext {
+  display: block;
+  width: 100%;
+  min-height: 320px;
+  padding: 12px 14px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--panel);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+  tab-size: 2;
+}
+.cfgtext:focus { border-color: var(--accent); }
+
+.cfgbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.cfgresult { margin-top: 16px; }
+/* The result box takes focus after a check, so it has to show a ring of
+ * its own. The global focus rule does not reach a container that is not
+ * a control. */
+.cfgresult:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.cfgtitle {
+  margin: 18px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+/* The answer to a check. One colour per meaning, and the words carry the
+ * meaning too, so the colour is not the only signal. */
+.cfgmsg {
+  margin: 0 0 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+  color: var(--dim);
+  font-size: 13.5px;
+}
+.cfgmsg.ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.cfgmsg.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+.cfgmsg.bad { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+
+/* The list of problems the check found. */
+.probs { margin: 0 0 12px; padding-left: 18px; }
+.probs li {
+  margin: 0 0 4px;
+  color: var(--bad);
+  font-size: 13.5px;
+  list-style: disc;
+}
+
+/* What would change. The sign sits in its own column so the lines line up. */
+.diff {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow-x: auto;
+}
+.diffline {
+  display: flex;
+  gap: 8px;
+  padding: 2px 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.diffline .sign { flex: 0 0 12px; color: var(--faint); }
+.diffline .dtext { flex: 1 1 auto; min-width: 0; }
+.diffline.add { background: var(--ok-soft); }
+.diffline.add .sign, .diffline.add .dtext { color: var(--ok); }
+.diffline.remove { background: var(--bad-soft); }
+.diffline.remove .sign, .diffline.remove .dtext { color: var(--bad); }
+
+/* ---------- the machine page: what to do next ---------- */
+
+/* The next step is the line the operator came for, so it gets its own
+ * weight rather than sitting in the run of small notes. */
+.nextstep {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: 14.5px;
+}
+
+/* A plan step can belong to more than one owner. */
+.owners {
+  margin: 3px 0 0;
+  color: var(--faint);
+  font-size: 12.5px;
+}

@@ -46,6 +46,9 @@ function api(path, opts) {
         var msg = body && body.error ? body.error : "the server answered " + res.status;
         var err = new Error(msg);
         err.status = res.status;
+        // The body comes along so a caller can read the details the server
+        // sent with the refusal, such as the list of problems.
+        err.body = body;
         throw err;
       }
       return emptyLists(body);
@@ -101,6 +104,19 @@ var live = null; // the session currently open in the overlay
 var picked = {}; // the machine the operator chose for each kind of session
 var appMachine = ""; // the machine whose apps the Apps screen is showing
 var pendingEnd = ""; // the session whose end the operator is confirming
+var appView = "apps"; // which view of the Apps screen is open
+
+// The fleet config editor. The text stays here, not in the box, so a redraw
+// does not throw away what the operator typed.
+var cfg = {
+  payload: null, // the file the editor was opened on
+  text: "", // the text in the editor
+  hash: "", // the hash of the file the text was loaded from
+  checked: null, // the last answer from the checker
+  checkedText: "", // the text that answer was about
+  error: "", // the last thing the server refused
+  saved: false
+};
 
 // ------------------------------------------------------------------ wording
 
@@ -133,6 +149,15 @@ function reachDot(reach) {
   if (reach === "gone") return "bad";
   if (reach === "no_answer" || reach === "unknown") return "warn";
   if (reach === "running" || reach === "local") return "ok";
+  return "";
+}
+
+// doctorDot turns a doctor state into the same three dots the rest of the
+// UI uses: ok, warn or bad.
+function doctorDot(state) {
+  if (state === "ok" || state === "observed") return "ok";
+  if (state === "drift" || state === "skipped" || state === "not_probed") return "warn";
+  if (state === "blocked" || state === "missing" || state === "fail") return "bad";
   return "";
 }
 
@@ -283,7 +308,13 @@ function render() {
     return function (d) { if (seq !== renderSeq) return; fn(d); };
   }
   if (s === "home") {
-    p = api("/api/home").then(newest(renderHome));
+    // The Home screen carries the fleet config editor too, so the config
+    // comes along with the fleet facts. A config that cannot be read does
+    // not take the screen down with it.
+    p = api("/api/home").then(function (d) {
+      return api("/api/config").then(function (c) { d.config = c; return d; },
+        function () { d.config = null; return d; });
+    }).then(newest(renderHome));
   } else if (s === "apps") {
     p = api("/api/apps").then(newest(renderApps));
   } else if (s === "machines") {
@@ -321,6 +352,9 @@ function renderHome(d) {
     navRow("Sessions", d.sessions ? d.sessions + " running now" : "none running now", "sessions") +
     "</div></div>";
 
+  h += '<div class="block"><div class="block-title">Fleet config</div><div id="cfg-block">' +
+    configBlock(d.config) + "</div></div>";
+
   if (d.issues && d.issues.length) {
     h += '<div class="block"><div class="block-title">Needs a look</div><div class="issues">' +
       d.issues.map(function (i) {
@@ -329,18 +363,252 @@ function renderHome(d) {
       }).join("") + "</div></div>";
   }
 
+  // The editor is opened once. After that the text on the page belongs to
+  // the operator, so a redraw must not put the file back.
+  if (d.config && !cfg.payload) {
+    cfg.payload = d.config;
+    cfg.text = d.config.text;
+    cfg.hash = d.config.hash;
+  }
+
   main.innerHTML = h;
+
+  wireCfgText();
+  cfgPaint();
+}
+
+// ------------------------------------------------------- the config editor
+
+// configBlock draws the editor. The text of the file is put in the box by
+// code and not by markup, so the quotes in the file stay the quotes in the
+// file.
+function configBlock(c) {
+  if (!c) {
+    return '<div class="empty">The fleet config could not be read. Check that the server ' +
+      "was started with a config directory that has a config.toml in it.</div>";
+  }
+  return '<p class="block-hint">This is <code>' + esc(c.file) + "</code>. Change it, check it, " +
+    "then save it. Saving never overwrites a file that changed while you were editing.</p>" +
+    '<textarea id="cfg-text" class="cfgtext" spellcheck="false" ' +
+    'aria-label="Fleet config text"></textarea>' +
+    '<div class="cfgbar">' +
+    '<button type="button" class="btn" data-act="cfg-check">Check</button>' +
+    '<button type="button" class="btn primary" id="cfg-save" data-act="cfg-save">Save</button>' +
+    '<button type="button" class="btn small" data-act="cfg-reload">Reload</button>' +
+    "</div>" +
+    '<div id="cfg-result" class="cfgresult" tabindex="-1"></div>';
+}
+
+// wireCfgText puts the text into the box and keeps it in the state, so a
+// redraw never throws away what the operator typed.
+function wireCfgText() {
+  var box = document.getElementById("cfg-text");
+  if (!box) return;
+  box.value = cfg.text;
+  box.addEventListener("input", function () {
+    cfg.text = box.value;
+    cfg.saved = false;
+    cfgPaint();
+  });
+}
+
+// cfgCanSave says whether Save is allowed. It is allowed only when the last
+// check was about the text that is on the page now, that text passed the
+// checks, and the file on disk is still the one the operator was shown.
+function cfgCanSave() {
+  if (!cfg.checked || !cfg.checked.ok) return false;
+  if (cfg.checked.hash !== cfg.hash) return false;
+  if (cfg.checkedText !== cfg.text) return false;
+  if (cfg.error) return false;
+  return true;
+}
+
+// cfgResult is what the checker said, in the order a person needs it: what
+// is wrong with the text, then what the text would change.
+function cfgResult() {
+  var h = "";
+  if (cfg.error) h += '<div class="cfgmsg bad">' + esc(cfg.error) + "</div>";
+  if (cfg.saved && !cfg.error) {
+    h += '<div class="cfgmsg ok">Saved. The file on disk holds this text now.</div>';
+  }
+  if (cfg.checked) {
+    var stale = cfg.checkedText !== cfg.text;
+    if (stale) {
+      h += '<div class="cfgmsg warn">This check is about the text before your last ' +
+        "change. Check it again.</div>";
+    }
+    if (!cfg.checked.ok) {
+      h += '<div class="cfgmsg bad">This text does not pass the checks.</div>';
+      var probs = cfg.checked.problems || [];
+      if (probs.length) {
+        h += '<ul class="probs">' + probs.map(function (p) {
+          return "<li>" + esc(p) + "</li>";
+        }).join("") + "</ul>";
+      }
+    } else {
+      h += '<div class="cfgmsg ok">This text passes the checks.</div>';
+    }
+    if (cfg.checked.hash !== cfg.hash) {
+      h += '<div class="cfgmsg warn">The file on disk changed since you opened it. ' +
+        "Load it again before you save.</div>";
+    }
+    if (!stale) {
+      var changed = (cfg.checked.diff || []).filter(function (l) {
+        return l.kind !== "same";
+      });
+      h += '<div class="cfgtitle">What would change</div>';
+      if (changed.length) {
+        h += '<div class="diff">' + changed.map(function (l) {
+          var sign = l.kind === "add" ? "+" : l.kind === "remove" ? "-" : " ";
+          return '<div class="diffline ' + l.kind + '"><span class="sign">' + sign +
+            '</span><span class="dtext">' + esc(l.text) + "</span></div>";
+        }).join("") + "</div>";
+      } else {
+        h += '<p class="count-note">Nothing. The text is the same as the file.</p>';
+      }
+    }
+  }
+  return h;
+}
+
+// cfgPaint puts the answer on the page and lets Save go only when the answer
+// is about the text that is on the page now.
+function cfgPaint(focus) {
+  var res = document.getElementById("cfg-result");
+  if (res) {
+    res.innerHTML = cfgResult();
+    if (focus) res.focus();
+  }
+  var save = document.getElementById("cfg-save");
+  if (!save) return;
+  if (cfgCanSave()) save.removeAttribute("disabled");
+  else save.setAttribute("disabled", "disabled");
+}
+
+// checkConfig asks the server whether the text passes and what it changes.
+function checkConfig() {
+  var box = document.getElementById("cfg-text");
+  if (box) cfg.text = box.value;
+  api("/api/config/validate", { method: "POST", body: { text: cfg.text, hash: cfg.hash } })
+    .then(function (check) {
+      cfg.checked = check;
+      cfg.checkedText = cfg.text;
+      cfg.error = "";
+      cfg.saved = false;
+      cfgPaint(true);
+    })
+    .catch(function (err) {
+      cfg.error = err.message;
+      cfgPaint(true);
+    });
+}
+
+// saveConfig writes the text to the file. The server refuses to write a file
+// that changed since it was shown, and refuses text that fails the checks.
+function saveConfig() {
+  var box = document.getElementById("cfg-text");
+  if (box) cfg.text = box.value;
+  api("/api/config/save", { method: "POST", body: { text: cfg.text, hash: cfg.hash } })
+    .then(function (res) {
+      cfg.hash = res.hash;
+      cfg.checked = null;
+      cfg.checkedText = "";
+      cfg.error = "";
+      cfg.saved = true;
+      if (cfg.payload) {
+        cfg.payload.text = cfg.text;
+        cfg.payload.hash = res.hash;
+      }
+      cfgPaint();
+    })
+    .catch(function (err) {
+      cfg.error = err.message;
+      if (err.status === 409) {
+        // The file moved under the operator. The old check is about nothing
+        // now, so Save stays closed until the file is loaded again.
+        cfg.checked = null;
+        cfg.checkedText = "";
+      }
+      if (err.status === 422 && err.body && err.body.check) {
+        cfg.checked = err.body.check;
+        cfg.checkedText = cfg.text;
+      }
+      cfgPaint(true);
+    });
+}
+
+// reloadConfig throws away the text on the page and puts the file back.
+function reloadConfig() {
+  api("/api/config").then(function (c) {
+    cfg.payload = c;
+    cfg.text = c.text;
+    cfg.hash = c.hash;
+    cfg.checked = null;
+    cfg.checkedText = "";
+    cfg.error = "";
+    cfg.saved = false;
+    var host = document.getElementById("cfg-block");
+    if (host) {
+      host.innerHTML = configBlock(c);
+      wireCfgText();
+    }
+    cfgPaint();
+  }).catch(function (err) {
+    cfg.error = err.message;
+    cfgPaint(true);
+  });
 }
 
 // -------------------------------------------------------------------- apps
+
+// The Apps screen has three views. A view is a way of looking at the same
+// catalog, not a new place: an install and an agent are apps, a setting is
+// setup, a codebase is code.
+var APP_VIEWS = [
+  { id: "apps", label: "Apps" },
+  { id: "setup", label: "Setup" },
+  { id: "code", label: "Code" }
+];
+
+var VIEW_COPY = {
+  apps: {
+    title: "Apps",
+    lede: "Apps are the things stratum puts on a machine. A program and a coding agent are both apps.",
+    hint: "Each app names the machines it goes on. The packages an agent brings along sit under that agent.",
+    empty: "No apps are defined in this config yet."
+  },
+  setup: {
+    title: "Setup",
+    lede: "Setup holds the settings a machine needs before an app can run.",
+    hint: "A setting is not an app of its own. It is part of the app it sets up.",
+    empty: "No settings are defined in this config yet."
+  },
+  code: {
+    title: "Code",
+    lede: "Code holds the codebases stratum keeps in step with a machine.",
+    hint: "A codebase is a source of files, so it does not appear in the Apps list.",
+    empty: "No codebases are defined in this config yet."
+  }
+};
 
 function renderApps(d) {
   counts.apps = d.apps.length;
   renderNav();
   var main = document.getElementById("main");
 
-  var h = pageHead("Apps", "Apps are the things stratum puts on a machine: a coding agent, " +
-    "a set of files, a setting, or a library.");
+  var copy = VIEW_COPY[appView] || VIEW_COPY.apps;
+  var h = pageHead("Apps", copy.lede);
+
+  h += '<div class="viewtabs" role="group" aria-label="Apps views">';
+  APP_VIEWS.forEach(function (v) {
+    var n = d.apps.filter(function (a) { return (a.view || "apps") === v.id; }).length;
+    h += '<button type="button" class="viewtab' + (appView === v.id ? " on" : "") +
+      '" data-act="app-view" data-view="' + v.id + '"' +
+      ' aria-pressed="' + (appView === v.id ? "true" : "false") + '">' + v.label +
+      ' <span class="vcount">' + n + "</span></button>";
+  });
+  h += "</div>";
+
   if (!d.machines.length) {
     h += emptyBox("There are no machines yet, so there is nowhere to put an app. Add one first.");
     main.innerHTML = h;
@@ -355,22 +623,24 @@ function renderApps(d) {
         '" data-act="app-machine" data-machine="' + esc(name) + '">' + esc(name) + "</button>";
     }).join("") + "</div></div>";
 
-  if (!d.apps.length) {
-    h += '<div class="block"><div class="block-title">Apps</div>' +
-      emptyBox("No apps are defined in this config yet.") + "</div>";
+  var shown = d.apps.filter(function (a) { return (a.view || "apps") === appView; });
+  if (!shown.length) {
+    h += '<div class="block"><div class="block-title">' + copy.title + "</div>" +
+      emptyBox(copy.empty) + "</div>";
     main.innerHTML = h;
     return;
   }
 
-  h += '<div class="block"><div class="block-title">Apps</div>' +
-    '<p class="block-hint">Each app says what it is: a program, a coding agent, a set of files, a setting, or a package the agent installs.</p>' +
-    '<input class="search" id="app-search" type="search" placeholder="Search apps" aria-label="Search apps">' +
-    '<div class="cards" id="app-cards">' + appCards(d.apps) + "</div></div>";
+  h += '<div class="block"><div class="block-title">' + copy.title + "</div>" +
+    '<p class="block-hint">' + copy.hint + "</p>" +
+    '<input class="search" id="app-search" type="search" placeholder="Search ' +
+    copy.title.toLowerCase() + '" aria-label="Search ' + copy.title.toLowerCase() + '">' +
+    '<div class="cards" id="app-cards">' + appCards(shown) + "</div></div>";
 
   main.innerHTML = h;
   var search = document.getElementById("app-search");
   search.addEventListener("input", function () {
-    document.getElementById("app-cards").innerHTML = appCards(d.apps, search.value);
+    document.getElementById("app-cards").innerHTML = appCards(shown, search.value);
   });
 }
 
@@ -394,10 +664,26 @@ function appCards(apps, filter) {
             esc(m) + '">' + esc(m) + "</button>";
         }).join("")
       : '<span class="fact">not on any machine</span>';
+    if (a.requires && a.requires.length) {
+      facts += '<span class="fact">needs: ' + esc(a.requires.join(", ")) + "</span>";
+    }
+    if (a.execution === "daemon") {
+      facts += '<span class="fact">runs in the background</span>';
+    }
+    var pkgs = "";
+    if (a.packages && a.packages.length) {
+      // A package belongs to the agent it extends, so it sits under that
+      // agent instead of standing in the list on its own.
+      pkgs = '<div class="pkgs"><div class="pkgs-title">Packages</div>' +
+        a.packages.map(function (p) {
+          return '<div class="pkg"><h4>' + esc(p.name) + "</h4>" +
+            (p.description ? "<p>" + esc(p.description) + "</p>" : "") + "</div>";
+        }).join("") + "</div>";
+    }
     return '<div class="card"><div class="card-top"><h3>' + esc(a.name) + "</h3>" +
       '<span class="cat">' + esc(a.group) + "</span></div>" +
       (a.description ? '<p class="card-desc">' + esc(a.description) + "</p>" : "") +
-      '<div class="facts">' + facts + "</div></div>";
+      '<div class="facts">' + facts + "</div>" + pkgs + "</div>";
   }).join("");
 }
 
@@ -451,6 +737,13 @@ function renderMachine(d) {
       ? ""
       : "<p>" + esc(observedSentence(d.observed)) + "</p>") + "</span></div></div>";
 
+  // The next step goes near the top because it is the one line the operator
+  // came for. The server decides what it says.
+  if (d.next) {
+    h += '<div class="block"><div class="block-title">Next step</div>' +
+      '<p class="nextstep">' + esc(d.next) + "</p></div>";
+  }
+
   if (d.gone) {
     // A short line, not an empty box. The status above already says the
     // machine is gone, and a big empty box pushed the list of secrets the
@@ -478,8 +771,39 @@ function renderMachine(d) {
       }).join("") + "</div></div>";
   }
 
+  if (d.plan && d.plan.length) {
+    h += '<div class="block"><div class="block-title">Plan</div>' +
+      '<p class="block-hint">What stratum would do to bring this machine in line with the config.</p>' +
+      '<div class="plist">' +
+      d.plan.map(function (p) {
+        return '<div class="prow"><span class="mrow-main"><h3>' + esc(p.target) + "</h3><p>" +
+          esc(p.action) + (p.detail ? " - " + esc(p.detail) : "") + "</p>" +
+          (p.owners && p.owners.length
+            ? '<p class="owners">belongs to ' + esc(p.owners.join(", ")) + "</p>"
+            : "") +
+          "</span></div>";
+      }).join("") + "</div></div>";
+  }
+
+  if (d.doctor && d.doctor.length) {
+    h += '<div class="block"><div class="block-title">Doctor</div>' +
+      '<p class="block-hint">Each check the doctor ran on this machine.</p>' +
+      '<div class="plist">' +
+      d.doctor.map(function (c) {
+        return '<div class="prow"><span class="dot ' + doctorDot(c.state) + '"></span>' +
+          '<span class="mrow-main"><h3>' + esc(c.subject) + "</h3><p>" + esc(c.summary) + "</p>" +
+          (c.details && c.details.length
+            ? "<ul class=\"probs\">" + c.details.map(function (x) {
+                return "<li>" + esc(x) + "</li>";
+              }).join("") + "</ul>"
+            : "") +
+          "</span></div>";
+      }).join("") + "</div></div>";
+  }
+
   if (d.probes && d.probes.length) {
-    h += '<div class="block"><div class="block-title">Checks</div><div class="plist">' +
+    h += '<div class="block"><div class="block-title">Answers</div>' +
+      '<p class="block-hint">Whether each app on this machine answered.</p><div class="plist">' +
       d.probes.map(function (p) {
         return '<div class="prow"><span class="dot ' + (p.ok ? "ok" : "warn") + '"></span>' +
           '<span class="mrow-main"><h3>' + esc(p.component) + "</h3><p>" +
@@ -1106,6 +1430,15 @@ document.addEventListener("click", function (ev) {
     var pickedMachine = el.getAttribute("data-machine");
     appMachine = appMachine === pickedMachine ? "" : pickedMachine;
     render();
+  } else if (act === "app-view") {
+    appView = el.getAttribute("data-view");
+    render();
+  } else if (act === "cfg-check") {
+    checkConfig();
+  } else if (act === "cfg-save") {
+    saveConfig();
+  } else if (act === "cfg-reload") {
+    reloadConfig();
   } else if (act === "start") {
     startSession(el.getAttribute("data-kind"));
   } else if (act === "open") {
