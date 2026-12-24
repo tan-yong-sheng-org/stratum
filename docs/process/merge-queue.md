@@ -12,14 +12,13 @@ steps to run after the transfer.
   until the transfer; it is there so the queue has a check to wait on the
   day it is enabled. The trigger lands on `develop` with this change, and
   `main` gets it when `develop` is promoted.
-- The merge gate is a pair of repository level rulesets, one for `develop`
+- The merge gate is live: two repository level rulesets, one for `develop`
   and one for `main`. Each requires the `test` check to pass before any
   pull request merges into that branch, and requires every change to
   arrive as a pull request. Rulesets are server side settings and are not
   committed to this repo, so the payloads are recorded below, to be
-  applied and to be recreated after a transfer. The gate is not live yet:
-  `gh api repos/tan-yong-sheng/stratum/rulesets` returned an empty list
-  when this file was written.
+  recreated after a transfer. Read them back with
+  `gh api repos/tan-yong-sheng/stratum/rulesets`.
 
 The rulesets close a real gap. The Go checks only started running on
 `main` on 2026-12-22 and on `develop` on 2026-12-23. Of the 19 pull
@@ -80,11 +79,16 @@ For `develop`:
 For `main`: the same payload with `"name": "require-test-on-main"` and
 `"include": ["refs/heads/main"]`.
 
-Apply one with:
+Recreate one with:
 
 ```
 gh api --method POST repos/tan-yong-sheng/stratum/rulesets --input ruleset.json
 ```
+
+As of 2026-12-24 the two rulesets are live: `require-test-on-develop` is
+ruleset 30411638 and `require-test-on-main` is 30411642, both with
+`enforcement: active`. The API fills in what the payload leaves out: all
+three merge methods stay allowed, and no reviewer is required.
 
 `integration_id` 15368 is the GitHub Actions app, so the check has to come
 from a workflow run rather than from a status posted by a script. It does
