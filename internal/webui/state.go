@@ -138,7 +138,21 @@ func homePayload(d *config.Doc, inv *status.Report, sessions []Session) HomePayl
 		ObservedAt: time.Now(),
 	}
 	p.Next = nextAction(d, inv, sessions)
+	p.Issues = withoutTitle(p.Issues, p.Next.Title)
 	return p
+}
+
+// withoutTitle drops the issue the next action already says, so the first
+// screen does not tell the operator the same thing twice.
+func withoutTitle(issues []Issue, title string) []Issue {
+	out := make([]Issue, 0, len(issues))
+	for _, i := range issues {
+		if title != "" && i.Title == title {
+			continue
+		}
+		out = append(out, i)
+	}
+	return out
 }
 
 // liveSessions counts the sessions that are still running. A session that
@@ -311,30 +325,62 @@ func plainProblem(p string) Issue {
 
 // plainNote rewrites one internal status note into a sentence the operator
 // can act on. The raw note names the internal origin key, which is not a
-// word an operator uses.
-func plainNote(n string) string {
+// word an operator uses. A note that reports nothing wrong is dropped: the
+// block says what needs attention, not what is fine.
+//
+// The second return value says whether the note belongs on the page at all.
+func plainNote(n string) (string, bool) {
 	switch {
 	case strings.HasPrefix(n, "origin ") && strings.HasSuffix(n, " could not be listed"):
 		inst := strings.TrimSuffix(strings.TrimPrefix(n, "origin "), " could not be listed")
-		return "The origin " + originName(inst) + " did not answer, so this machine's state is unknown."
+		return "The origin " + originName(inst) + " did not answer, so this machine's state is unknown.", true
 	case strings.HasPrefix(n, "origin ") && strings.HasSuffix(n, " is not declared; remote state unknown"):
-		return "The config names an origin it does not define, so this machine's state is unknown."
+		return "The config names an origin it does not define, so this machine's state is unknown.", true
 	case strings.HasPrefix(n, "origin plugin ") && strings.HasSuffix(n, " manifest missing; remote state unknown"):
 		kind := strings.TrimSuffix(strings.TrimPrefix(n, "origin plugin "), " manifest missing; remote state unknown")
-		return "The kit has no " + kind + " plugin in it, so this machine's state is unknown."
+		return "The kit has no " + kind + " plugin in it, so this machine's state is unknown.", true
+	case n == "live skipped: no origin (ssh machines are not probed)":
+		return "Stratum did not check whether it is live: it is reached directly, so there is no origin to ask.", true
+	case strings.HasPrefix(n, "live: unreachable: origin exec exited "):
+		code := strings.TrimPrefix(n, "live: unreachable: origin exec exited ")
+		return "Stratum asked its origin to check the machine, and the answer was an error (code " + code + ").", true
+	case strings.HasPrefix(n, "live: "):
+		return "Stratum asked its origin to check the machine, and it did not answer.", true
+	case strings.HasPrefix(n, "agent "):
+		// The status layer writes "agent <name> <state>: <path>", where the
+		// state is match, drift or missing.
+		rest := strings.TrimPrefix(n, "agent ")
+		if i := strings.Index(rest, ": "); i > 0 {
+			who, path := rest[:i], rest[i+2:]
+			name, state := who, ""
+			if j := strings.LastIndex(who, " "); j > 0 {
+				name, state = who[:j], who[j+1:]
+			}
+			switch state {
+			case "match":
+				// Nothing is wrong here. The row says what needs attention.
+				return "", false
+			case "missing":
+				return "The agent " + name + " is not set up on this machine yet: " + path + " is missing.", true
+			case "drift":
+				return "The agent " + name + " does not match the rest of the fleet: " + path + " is different here.", true
+			}
+		}
 	}
-	return n
+	return n, true
 }
 
 // plainNotes rewrites a list of notes, so the surface never shows the
 // internal wording of the status layer.
 func plainNotes(notes []string) []string {
-	if len(notes) == 0 {
-		return nil
-	}
 	out := make([]string, 0, len(notes))
 	for _, n := range notes {
-		out = append(out, plainNote(n))
+		if s, keep := plainNote(n); keep {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -655,7 +701,11 @@ func machineDetail(inv *status.Report, live *status.Report, name string) (Machin
 // sessionsPayload builds the Sessions screen. Every kind is listed, even the
 // ones this tree cannot open yet, so the operator is told why.
 func sessionsPayload(d *config.Doc, inv *status.Report, sessions []Session) SessionsPayload {
-	p := SessionsPayload{Sessions: sessions, Kinds: []KindInfo{}, ObservedAt: time.Now()}
+	// A list the page reads must never come back as null. The screen that
+	// reads it would break on the length of a field that is not there, so
+	// an empty fleet has to answer with an empty list, not a missing one.
+	p := SessionsPayload{Sessions: []Session{}, Kinds: []KindInfo{}, Machines: []MachineRef{}, ObservedAt: time.Now()}
+	p.Sessions = append(p.Sessions, sessions...)
 	names := make([]string, 0, len(d.Config.Machines))
 	for name := range d.Config.Machines {
 		names = append(names, name)

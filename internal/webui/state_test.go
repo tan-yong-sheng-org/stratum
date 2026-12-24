@@ -16,6 +16,7 @@ package webui
 // (agent or operator), the machine, and time left for ephemeral sessions".
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -107,6 +108,30 @@ func TestSessionsPayloadWithoutMachines(t *testing.T) {
 	}
 }
 
+// TestEmptyPayloadsAnswerWithEmptyLists checks that a fleet with nothing in
+// it answers with empty lists, not with null. The page reads those lists by
+// their length, so a null list breaks the screen that reads it. This is the
+// empty fleet the operator sees on a first run.
+func TestEmptyPayloadsAnswerWithEmptyLists(t *testing.T) {
+	doc := &config.Doc{Config: &config.Config{
+		Origins:  map[string]config.Origin{},
+		Machines: map[string]config.Machine{},
+	}}
+	payloads := map[string]interface{}{
+		"sessions": sessionsPayload(doc, nil, nil),
+		"home":     homePayload(doc, nil, nil),
+	}
+	for name, payload := range payloads {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("%s payload: marshal: %v", name, err)
+		}
+		if strings.Contains(string(b), "null") {
+			t.Errorf("%s payload %s: want no null in it, a null list breaks the page that reads it", name, b)
+		}
+	}
+}
+
 // TestReachKeepsGoneApartFromNoAnswer checks the distinction issue #130
 // asks for: a machine the provider no longer lists is not the same as a
 // provider that did not answer. The two must never merge into one word.
@@ -177,6 +202,32 @@ func TestNextActionTellsGoneApartFromQuietOrigin(t *testing.T) {
 	}
 }
 
+// TestHomeSaysTheNextActionOnlyOnce checks that the first screen does not
+// say the same thing twice: the next action and the list of things that
+// need attention must not carry the same title.
+func TestHomeSaysTheNextActionOnlyOnce(t *testing.T) {
+	doc := &config.Doc{Config: &config.Config{
+		Origins:  map[string]config.Origin{"instabox": {Type: "ssh"}},
+		Machines: map[string]config.Machine{"build-runner": {Origin: strPtr("instabox")}},
+	}}
+	inv := &status.Report{
+		Machines: []status.MachineRow{{
+			Name:   "build-runner",
+			Origin: "instabox",
+			State:  status.StateMissing,
+			Remote: "missing",
+		}},
+		Problems: []string{"machine build-runner is missing on origin instabox"},
+	}
+
+	home := homePayload(doc, inv, nil)
+	for _, issue := range home.Issues {
+		if issue.Title == home.Next.Title {
+			t.Errorf("issue %q repeats the next action", issue.Title)
+		}
+	}
+}
+
 // strPtr is a pointer to a string, for the config structs that take one.
 func strPtr(s string) *string { return &s }
 
@@ -225,13 +276,64 @@ func TestPlainProblemExplainsTheExitCode(t *testing.T) {
 // before it reaches the operator. The note names the internal origin key,
 // which is not a word the operator uses.
 func TestPlainNoteNamesTheOrigin(t *testing.T) {
-	got := plainNote("origin work could not be listed")
+	got, keep := plainNote("origin work could not be listed")
 	want := "The origin 'work' did not answer, so this machine's state is unknown."
+	if !keep {
+		t.Fatal("the note should be kept")
+	}
 	if got != want {
 		t.Errorf("note: got %q, want %q", got, want)
 	}
-	if raw := plainNote("something else entirely"); raw != "something else entirely" {
+	raw, keep := plainNote("something else entirely")
+	if !keep || raw != "something else entirely" {
 		t.Errorf("unrelated note should pass through: got %q", raw)
+	}
+}
+
+// TestPlainNoteExplainsTheMachineNotes checks that the raw notes of the
+// status layer reach the operator as sentences. A line of plumbing next to
+// the Checks block reads as a second verdict on the same thing, and it
+// contradicts the Checks when it does not.
+func TestPlainNoteExplainsTheMachineNotes(t *testing.T) {
+	cases := []struct {
+		in, want string
+		keep     bool
+	}{
+		{
+			in:   "live: unreachable: origin exec exited 2",
+			want: "Stratum asked its origin to check the machine, and the answer was an error (code 2).",
+			keep: true,
+		},
+		{
+			in:   "live skipped: no origin (ssh machines are not probed)",
+			want: "Stratum did not check whether it is live: it is reached directly, so there is no origin to ask.",
+			keep: true,
+		},
+		{
+			in:   "agent pi missing: config.json",
+			want: "The agent pi is not set up on this machine yet: config.json is missing.",
+			keep: true,
+		},
+		{
+			in:   "agent pi drift: config.json",
+			want: "The agent pi does not match the rest of the fleet: config.json is different here.",
+			keep: true,
+		},
+		{
+			in:   "agent pi match: config.json",
+			want: "",
+			keep: false,
+		},
+	}
+	for _, c := range cases {
+		got, keep := plainNote(c.in)
+		if keep != c.keep {
+			t.Errorf("%q: kept %v, want %v", c.in, keep, c.keep)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%q: got %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 
