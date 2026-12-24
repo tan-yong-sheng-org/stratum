@@ -1,0 +1,200 @@
+# Verification: the `stratum web` surface
+
+Commit under test: `3d617ba` (branch `feat/web-ui`, base `develop`, pull request
+#182, not merged).
+
+Everything below was observed on this commit. Where a check did not run, the
+row says so and says why. Nothing here is a plan or an intention.
+
+## How to run it
+
+```sh
+go build -o /tmp/stratum ./cmd/stratum
+/tmp/stratum web <fleet-dir> --addr 127.0.0.1:8790
+```
+
+The fleet directory is the first positional argument. The server prints one URL
+with a token in it; the token is minted per run and never written to disk. The
+first load sets an HttpOnly cookie and redirects to `/`, so the token stays out
+of the page and out of the browser history after that.
+
+## Build checks
+
+```
+== gofmt ==
+(no files listed)
+== vet ==
+vet ok
+== test -race ==
+Go test: 55 passed in 1 packages
+```
+
+`gofmt -l ./cmd ./internal ./config` printed nothing, `go vet
+./internal/webui/... ./cmd/stratum/...` was clean, and `go test -race
+./internal/webui/...` passed 55 tests in one package.
+
+Assets are embedded: `internal/webui/webui.go` has `//go:embed assets`, and
+`internal/webui/assets/` holds `index.html`, `app.js`, `app.css`, `xterm.js`
+and `xterm.css`. A grep for `http://` or `https://` in the assets found
+nothing, so no file is fetched from a CDN and the binary serves the whole page.
+
+## Browser check (end to end)
+
+The harness is `internal/webui/e2e/webui_e2e.mjs` (Node, no npm packages),
+driven by `internal/webui/e2e_test.go`, which runs only when `STRATUM_E2E=1`.
+It starts the real binary against a scratch fleet, opens Chrome over the
+DevTools protocol, and checks the surface at three widths (360, 768, 1280) in
+both themes.
+
+Result written to `docs/verification/e2e-report.json`:
+
+- 41 checks, 0 failures
+- 24 screenshots in `docs/verification/shots/`
+- 0 console messages of any kind
+
+What the checks covered:
+
+| Check | Result |
+| --- | --- |
+| the surface loads with the token | passed |
+| no overflow at 360, 768, 1280 in light and dark, on Home, Machines, Apps and Sessions | passed (18 checks, `scrollWidth` equals `innerWidth` at every width) |
+| no console errors at every width and theme | passed |
+| the keyboard reaches the controls | passed, 13 stops |
+| the focus ring is visible | passed, 13 of 13 stops |
+| a valid config edit passes the checks | passed |
+| a valid config edit shows a diff | passed, 1 diff line |
+| broken config text is refused | passed |
+| save is closed for broken text | passed, the button is disabled |
+| a terminal session can be started | passed |
+| the session list names the terminal | passed |
+| a device session is blocked, not mocked | passed |
+
+Screenshots were read by eye as well: `docs/verification/shots/e2e-360-light-home.png`,
+`docs/verification/shots/e2e-360-dark-apps.png` and
+`docs/verification/shots/e2e-768-dark-machines.png` show the light and dark
+layout at 360 and 768 pixels with no overflow, the Apps screen with its
+Apps/Setup/Code views, and a machine card with its state dot.
+
+## Live checks against a real machine
+
+These ran on the host against the repo's own `local` origin, with a scratch
+fleet that has one machine (`laptop`, origin `here`, component `pi`). The
+token was never printed; only its length was.
+
+Terminal session on the local origin:
+
+```
+start status: 200
+write file status: 200
+read file status: 200
+marker seen in terminal output: true
+event types: ["output","output","output","output","output","output"]
+terminal tail: "bash-5.2$ \nprintf live-marker-9f3c > /tmp/stratum-live-marker-9f3c\r\n\nbash-5.2$ \ncat /tmp/stratum-live-marker-9f3c\r\n\nlive-marker-9f3c\nbash-5.2$ "
+```
+
+The typed command ran on the machine, the file it wrote was read back through
+the same terminal, and the marker text came back over the websocket. The file
+was removed afterwards.
+
+Agent conversation with the `pi` agent on the same machine:
+
+```
+agent start status: 200
+message status: 200 {"ok":"sent"}
+answered: true
+event types: ["note","say","reply"]
+all events:
+  [note] "This is a conversation with the pi agent on laptop. Send a message to begin."
+  [say] "Reply with the single word PONG and nothing else."
+  [reply] "PONG"
+```
+
+The operator's message comes back as `say`, the agent's answer as `reply`, and
+the agent answered `PONG`. (A first probe of this looked for the marker text
+anywhere in the transcript and was fooled by the operator's own message, which
+contained the marker. This probe waits for a `reply` event instead.)
+
+Kinds the fleet cannot serve, asked for over the same API:
+
+```
+device: 501 {"error":"No origin in this fleet offers a device screen to watch and type into, so a device session has nothing to show. The browser kind works where the origin plugin offers a screen."}
+browser: 400 {"error":"the origin of \"laptop\" cannot show a screen"}
+```
+
+Both are refused in plain words. Neither fakes a screen.
+
+Security, against the same running server:
+
+| Request | Answer |
+| --- | --- |
+| no token | 401, "This surface needs the token from the link it was started with." |
+| a foreign `Host` header | 403, "This surface only answers on 127.0.0.1." |
+| a foreign `Origin` header | 403, "This request did not come from the local page." |
+| the right token | 200 |
+
+The browser session was also live-checked earlier in this session against the
+InstaBox `dev-box` desktop, which is not a machine this work created:
+
+```
+session f121f42f49e6 on dev-box
+Take   -> {"controller":"human","yours":true}
+Release-> {"controller":"agent","yours":false}
+```
+
+## Evidence table
+
+One row per capability, with the reason for the state.
+
+| Capability | State | Reason |
+| --- | --- | --- |
+| Cloud agent | live-verified | The `pi` agent on the local origin answered a message (`reply` event, text `PONG`), through the same conversation view the browser uses. |
+| Remote device | blocked | No origin in the kit offers a device screen, so the device kind answers 501 with that reason. The InstaBox free tier allows one machine and the slot holds a pre-existing suspended `dev-box`, and Sandscale has no Android template. |
+| Remote browser | live-verified (partly) | The browser kind started on the InstaBox `dev-box` desktop and Take/Release moved the holder. The `agent-device --platform web` route is blocked: the `@agent-device/web` plugin is not installed, so `agent-device web setup` and `agent-device web doctor` both exit 1. Clicking and typing into the framed picture were not confirmed end to end in this round. |
+| Ephemeral bash | blocked | No Daytona or Upstash Box origin plugin exists in the repo, and Sandscale reports `terminal: false`. The terminal kind itself is live-verified on the local origin, but that machine is adopted, not ephemeral. |
+
+The vendor side of this table, with the exact reasons and the machine
+inventories, is in `docs/verification/live-mcp.md`.
+
+## The done conditions, one by one
+
+| # | Condition | State |
+| --- | --- | --- |
+| 1 | `docs/plan/web-ui.md` lists the screens, states, API calls and source pull requests | done |
+| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. Adding a machine is not built: the full Round 10 answer is not in the repository, so that write stays blocked. |
+| 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
+| 4 | Terminal: xterm, resize, paste, reconnect, time left | partly. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. There is no reconnect control: when the socket closes the page says "The live connection closed." and the operator opens the session again, which replays the history. |
+| 5 | Cloud agent: conversation view, send a message, tool calls and output | partly. The conversation view, the send and the answer are live-verified. Tool calls are not surfaced: the runner lifts only the assistant's text out of the agent's output, so a tool call is not shown in the conversation. |
+| 6 | Browser: live screen, click, type | partly. The screen and the holder control are live-verified; clicking and typing into the framed picture are not confirmed end to end. |
+| 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
+| 8 | Live sessions show the holder, Take and Release, ignore non-holder input, keep the last frame and the end reason | done for the holder, Take, Release, the last frame and the end reason. Non-holder input is ignored while the agent holds the session. |
+| 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests, and no link or key is written into a page script or a log line. |
+| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 41 checks and 0 failures. |
+| 11 | `gofmt -l`, `go vet`, `go test -race` pass; assets served by the binary, no CDN | done, see the build checks above. |
+| 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The edit was made against a copy of the fleet config, never the repo's own file. |
+| 13 | Evidence table with one row per capability | done, see above. |
+
+## Known defects
+
+These are open, not fixed:
+
+- The home screen's next-action count says 15 while the nav bar counts 14.
+- A validation error quotes the shadow path of the file rather than a path the
+  operator typed.
+- The diff view can show one empty line with a `+` on it.
+- The deliberate stale-edit test ends in a 409 that is logged in the browser
+  console, which reads as an error even though it is the correct answer.
+- Tool calls are not surfaced in the agent conversation.
+- The first load of a screen probes the origins and takes 7.6 to 8.6 seconds
+  when an origin does not answer. `/api/apps` is 130 ms in the same run.
+
+## What was not done, and why
+
+- The write scope is the one Round 10 names: the operator-edited fleet config,
+  plus the control of a live session. Apply, create, delete, lifecycle and
+  secrets are not built, because the full Round 10 answer is not in the
+  repository. `docs/adr/ADR-015-web-surface-and-operator-sessions.md` records
+  this.
+- The first-time-user repeat by a fresh subagent was not run: it needs paid
+  model usage, which was not authorised.
+- No `goal-test-*` machine was created, touched or deleted in any vendor.
+  Inventories before and after are in `docs/verification/live-mcp.md`.

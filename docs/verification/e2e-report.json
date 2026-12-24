@@ -1,0 +1,238 @@
+{
+  "repoRoot": "/home/tys203831/Documents/Coding/stratum/.worktrees/web-ui",
+  "checks": [
+    {
+      "name": "the surface loads with the token",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "360-light no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "360-dark no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "768-light no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "768-dark no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1280-light no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1280-dark no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "keyboard keyboard reaches controls",
+      "ok": true,
+      "detail": "13 stops"
+    },
+    {
+      "name": "keyboard focus is visible",
+      "ok": true,
+      "detail": "13 of 13 stops showed a focus ring"
+    },
+    {
+      "name": "config editor shows the file",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype ="
+    },
+    {
+      "name": "config check accepts a valid edit",
+      "ok": true,
+      "detail": "This text passes the checks.\nWHAT WOULD CHANGE\n+\n# added by the e2e check"
+    },
+    {
+      "name": "config check shows a diff",
+      "ok": true,
+      "detail": "1 diff lines"
+    },
+    {
+      "name": "config check refuses broken text",
+      "ok": true,
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config1"
+    },
+    {
+      "name": "save is off for broken text",
+      "ok": true,
+      "detail": "disabled=true"
+    },
+    {
+      "name": "a terminal session can be started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the session list names the terminal",
+      "ok": true,
+      "detail": "stratum Home Apps 15 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  "
+    },
+    {
+      "name": "device sessions are blocked, not mocked",
+      "ok": true,
+      "detail": "stratum Home Apps 15 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  A shell on one machine. You type into it"
+    }
+  ],
+  "screenshots": [
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-home.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-machines.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-apps.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-light-sessions.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-home.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-machines.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-apps.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-360-dark-sessions.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-home.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-machines.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-apps.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-light-sessions.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-home.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-machines.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-apps.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-768-dark-sessions.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-home.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-machines.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-apps.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-light-sessions.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-home.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-machines.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-apps.png",
+    "../../../../../../../tmp/e2e-shots-host/e2e-1280-dark-sessions.png"
+  ],
+  "console": [],
+  "failures": []
+}
