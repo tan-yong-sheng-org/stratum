@@ -88,6 +88,30 @@ All of them are behind the same guard: loopback host only, the per-run token
 | Check a config | `POST /api/config/validate` | the problems in a proposed text; nothing is written |
 | Save a config | `POST /api/config/save` | saves a checked text; a stale hash is refused |
 
+### `GET /api/machines/{name}`
+
+The machine page answers in one document, so the operator does not have to
+wait for a second answer before the plan, the checks and the next step
+appear together.
+
+| Field | What it holds |
+| --- | --- |
+| `name` | the machine |
+| `origin`, `origin_name` | the origin key, and the same place said the way the operator says it |
+| `runtime` | the runtime the machine runs under |
+| `state` | `ok`, `drift`, `blocked`, `missing`, `skipped` or `fail` |
+| `observed` | `not_probed`, `observed`, `unreachable` or `probe_failed` |
+| `reach` | how well the origin answers: `local`, `running`, `stopped`, `gone`, `no_answer` or `unknown` |
+| `components` | how many components the machine carries |
+| `missing`, `notes` | what is not on the machine, and what the origin said |
+| `sessions` | how many sessions are running on it |
+| `gone` | true when the provider does not have the machine |
+| `probes` | one row per component probe: `component` and `ok` |
+| `plan` | the plan steps for this machine: `kind`, `target`, `action`, `detail`, `owners` |
+| `doctor` | the checks: `subject`, `state`, `summary`, `details` |
+| `next` | the one thing to do about this machine, as a sentence |
+| `observed_at` | when the page was answered |
+
 ## Approved writes
 
 Round 10 retires the read-only rule and allows the operator to edit the fleet

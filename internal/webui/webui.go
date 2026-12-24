@@ -402,6 +402,7 @@ func (s *Server) apiMachine(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "no machine named "+name+" in this fleet")
 			return
 		}
+		fillMachine(&detail, doc, s.dir, name)
 		writeJSON(w, detail)
 		return
 	}
@@ -410,7 +411,15 @@ func (s *Server) apiMachine(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no machine named "+name+" in this fleet")
 		return
 	}
+	fillMachine(&detail, doc, s.dir, name)
 	writeJSON(w, detail)
+}
+
+// fillMachine adds the plan, the checks and the next step to one machine.
+func fillMachine(d *MachineDetail, doc *config.Doc, dir, name string) {
+	d.Plan = planItems(doc, name)
+	d.Doctor = doctorItems(dir, name)
+	d.Next = machineNext(*d)
 }
 
 func (s *Server) apiSessions(w http.ResponseWriter, r *http.Request) {

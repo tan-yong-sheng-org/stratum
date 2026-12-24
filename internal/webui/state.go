@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
 	"github.com/tan-yong-sheng/stratum/internal/status"
 )
 
@@ -51,9 +52,22 @@ type AppItem struct {
 	Homepage    string   `json:"homepage,omitempty"`
 	Group       string   `json:"group"`
 	On          []string `json:"on"`
+	// View says which of the three Apps views this belongs to: "apps",
+	// "setup" or "code".
+	View string `json:"view"`
+	// Target names the agent a package extends. Only packages have one.
+	Target string `json:"target,omitempty"`
+	// Requires lists the components this one needs before it works.
+	Requires []string `json:"requires,omitempty"`
+	// Execution says how the component runs: "daemon" or "foreground".
+	// It is a property of the component, not a kind of its own.
+	Execution string `json:"execution,omitempty"`
+	// Packages are the components that extend an agent. They sit under
+	// the agent they belong to instead of standing on their own.
+	Packages []AppItem `json:"packages,omitempty"`
 }
 
-// AppsPayload is the Apps screen.
+// AppsPayload is the Apps screen: one screen, three views.
 type AppsPayload struct {
 	Apps       []AppItem `json:"apps"`
 	Machines   []string  `json:"machines"`
@@ -88,8 +102,31 @@ type MachinesPayload struct {
 // MachineDetail is one machine, opened.
 type MachineDetail struct {
 	MachineItem
-	Probes     []ProbeItem `json:"probes,omitempty"`
-	ObservedAt time.Time   `json:"observed_at"`
+	Probes []ProbeItem `json:"probes,omitempty"`
+	// Plan is what the fleet would do for this machine, in order.
+	Plan []PlanItem `json:"plan"`
+	// Doctor is what the checks said about this machine.
+	Doctor []DoctorItem `json:"doctor"`
+	// Next is the one thing to do about this machine.
+	Next       string    `json:"next,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+// PlanItem is one step of the plan for a machine.
+type PlanItem struct {
+	Kind   string   `json:"kind"`
+	Target string   `json:"target"`
+	Action string   `json:"action"`
+	Detail string   `json:"detail,omitempty"`
+	Owners []string `json:"owners,omitempty"`
+}
+
+// DoctorItem is one check the doctor ran.
+type DoctorItem struct {
+	Subject string   `json:"subject"`
+	State   string   `json:"state"`
+	Summary string   `json:"summary"`
+	Details []string `json:"details,omitempty"`
 }
 
 // ProbeItem is one component probe on a machine.
@@ -524,8 +561,14 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// appsPayload builds the Apps screen: the component catalog, and where each
-// one is installed.
+// appsPayload builds the Apps screen: one screen with three views.
+//
+//   - "apps" holds the installs and the agents. An agent is an App.
+//   - "setup" holds the configure components.
+//   - "code" holds the sync components: the code sources and codebases.
+//
+// A package extends one agent, so it hangs under that agent instead of
+// standing on its own in the Apps list.
 func appsPayload(d *config.Doc) AppsPayload {
 	p := AppsPayload{Apps: []AppItem{}, Machines: []string{}, ObservedAt: time.Now()}
 	for name := range d.Config.Machines {
@@ -553,22 +596,106 @@ func appsPayload(d *config.Doc) AppsPayload {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+
+	// Packages are collected first so they can be attached to the agent
+	// they extend.
+	packages := map[string][]AppItem{}
 	for _, name := range names {
 		c := d.Components[name]
-		if c == nil {
+		if c == nil || c.Kind != config.KindPackage {
 			continue
 		}
-		machines := on[c.Name]
-		sort.Strings(machines)
-		p.Apps = append(p.Apps, AppItem{
-			Name:        c.Name,
-			Description: c.Description,
-			Homepage:    c.Homepage,
-			Group:       appGroup(c),
-			On:          machines,
-		})
+		item := appItem(c, on)
+		item.View = "apps"
+		for _, target := range packageTargets(d, c) {
+			// Each copy says which agent it hangs under, so the card
+			// can name it.
+			entry := item
+			entry.Target = target
+			packages[target] = append(packages[target], entry)
+		}
+	}
+
+	for _, name := range names {
+		c := d.Components[name]
+		if c == nil || c.Kind == config.KindPackage {
+			continue
+		}
+		item := appItem(c, on)
+		item.View = appView(c.Kind)
+		item.Packages = packages[c.Name]
+		p.Apps = append(p.Apps, item)
 	}
 	return p
+}
+
+// appItem is one component, with where it is installed.
+func appItem(c *config.Component, on map[string][]string) AppItem {
+	machines := on[c.Name]
+	sort.Strings(machines)
+	item := AppItem{
+		Name:        c.Name,
+		Description: c.Description,
+		Homepage:    c.Homepage,
+		Group:       appGroup(c),
+		On:          machines,
+	}
+	if len(c.Requires) > 0 {
+		item.Requires = append([]string{}, c.Requires...)
+		sort.Strings(item.Requires)
+	}
+	if c.Daemon {
+		item.Execution = "daemon"
+	} else {
+		item.Execution = "foreground"
+	}
+	return item
+}
+
+// appView says which of the three Apps views a component belongs to.
+func appView(kind string) string {
+	switch kind {
+	case config.KindConfigure:
+		return "setup"
+	case config.KindSync:
+		return "code"
+	default:
+		return "apps"
+	}
+}
+
+// packageTargets says which agents a package extends. The wildcard means
+// every agent in the kit. A package that names no agent has no home in the
+// Apps view, so it is left out of the list rather than shown as an App of
+// its own.
+func packageTargets(d *config.Doc, c *config.Component) []string {
+	if c.Targets == "" {
+		return nil
+	}
+	if c.Targets == config.TargetAllAgents {
+		var out []string
+		for name, comp := range d.Components {
+			if comp != nil && comp.Kind == config.KindAgent {
+				out = append(out, name)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	if t, ok := d.Components[c.Targets]; ok && t != nil && t.Kind == config.KindAgent {
+		return []string{c.Targets}
+	}
+	var out []string
+	for _, name := range strings.Split(c.Targets, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if t, ok := d.Components[name]; ok && t != nil && t.Kind == config.KindAgent {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // appGroup names a component the way the surface talks about it. The
@@ -655,7 +782,7 @@ func reachOf(row status.MachineRow) string {
 // machineDetail builds one machine, opened: the list fact (is it still on
 // the provider) plus the probe fact (did it answer).
 func machineDetail(inv *status.Report, live *status.Report, name string) (MachineDetail, bool) {
-	d := MachineDetail{Probes: []ProbeItem{}, ObservedAt: time.Now()}
+	d := MachineDetail{Probes: []ProbeItem{}, Plan: []PlanItem{}, Doctor: []DoctorItem{}, ObservedAt: time.Now()}
 	found := false
 	if inv != nil {
 		for _, row := range inv.Machines {
@@ -696,6 +823,71 @@ func machineDetail(inv *status.Report, live *status.Report, name string) (Machin
 		d.Observed = status.ObservedNotProbed
 	}
 	return d, true
+}
+
+// planItems is the plan for one machine: what the fleet would do for it,
+// in order. It comes from the same plan the CLI prints.
+func planItems(d *config.Doc, name string) []PlanItem {
+	out := []PlanItem{}
+	if d == nil {
+		return out
+	}
+	steps, err := plan.Build(d, plan.Options{Host: name})
+	if err != nil {
+		return out
+	}
+	for _, s := range steps {
+		out = append(out, PlanItem{
+			Kind:   string(s.Kind),
+			Target: s.Target,
+			Action: s.Action,
+			Detail: s.Detail,
+			Owners: s.Owners,
+		})
+	}
+	return out
+}
+
+// doctorItems is what the checks said about one machine. The doctor reads
+// the disk only, so this is fast and never blocks on an origin.
+func doctorItems(dir, name string) []DoctorItem {
+	out := []DoctorItem{}
+	rep, err := status.Doctor(dir, name)
+	if err != nil {
+		return out
+	}
+	for _, c := range rep.Checks {
+		out = append(out, DoctorItem{
+			Subject: c.Subject,
+			State:   string(c.State),
+			Summary: c.Summary,
+			Details: c.Details,
+		})
+	}
+	return out
+}
+
+// machineNext says the one thing to do about a machine. The four ways a
+// machine can be unwell each get their own sentence, and every action the
+// surface cannot take itself names the CLI command instead.
+func machineNext(d MachineDetail) string {
+	switch {
+	case d.Gone:
+		return "The provider does not have this machine. Run: stratum apply"
+	case d.Observed == status.ObservedUnreachable:
+		return "The provider did not answer. Check that it is running, then open the machine again."
+	case d.Observed == status.ObservedProbeFailed:
+		return "The machine answered but a check failed. Run: stratum doctor"
+	case d.State == string(status.StateMissing):
+		return "This machine is not installed. Run: stratum apply"
+	case d.State == string(status.StateDrift):
+		return "This machine is behind the config. Run: stratum plan"
+	case d.State == string(status.StateBlocked):
+		return "Something is in the way. Run: stratum doctor"
+	case d.Observed == status.ObservedNotProbed:
+		return "Nothing has asked this machine yet. Open a session on it, or run: stratum status"
+	}
+	return "This machine is ready. Open a session on it."
 }
 
 // sessionsPayload builds the Sessions screen. Every kind is listed, even the
