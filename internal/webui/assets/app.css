@@ -170,7 +170,7 @@ code, .mono { font-family: var(--mono); }
 .btn.danger:hover { background: var(--bad); color: var(--bg); border-color: var(--bad); }
 .btn[disabled] { opacity: 0.5; cursor: default; }
 
-/* ---------- the three steps ---------- */
+/* ---------- the next action ---------- */
 
 .steps { display: flex; flex-direction: column; gap: 10px; margin-bottom: 34px; }
 
@@ -185,22 +185,6 @@ code, .mono { font-family: var(--mono); }
 }
 .step[data-state="next"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .step[data-state="done"] { background: var(--panel2); }
-
-.step-n {
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-weight: 620;
-  background: var(--panel2);
-  color: var(--faint);
-  border: 1px solid var(--line2);
-}
-.step[data-state="done"] .step-n { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
-.step[data-state="next"] .step-n { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
 
 .step-body { flex: 1 1 auto; min-width: 0; }
 .step-body h2 { font-size: 16px; margin-bottom: 3px; }
@@ -759,6 +743,13 @@ code, .mono { font-family: var(--mono); }
 .row-act > span { font-size: 13px; color: var(--dim); }
 .mrow, .srow { align-items: flex-start; }
 .mrow-main p, .srow-main p { overflow-wrap: anywhere; }
+
+/* A machine row keeps its button in one place. The button used to drop
+   under the text on the rows whose text was long, so it jumped from row
+   to row and the operator had to hunt for it. The text column now takes
+   what is left and the button stays on the right, at every width. */
+.mrow.machine { flex-wrap: nowrap; }
+.mrow.machine .mrow-main { flex: 1 1 0; min-width: 0; }
 
 /* A machine picker that is not inside a sheet. */
 .picker {

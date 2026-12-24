@@ -17,6 +17,20 @@ function esc(s) {
     .replace(/'/g, "&#39;");
 }
 
+// A list the server has nothing for comes back as null. The screens read
+// those lists by their length, so a null list arrives here as an empty one
+// and the screen still draws instead of breaking.
+var LIST_FIELDS = ["apps", "issues", "kinds", "machines", "sessions"];
+
+function emptyLists(body) {
+  if (!body || typeof body !== "object") return body;
+  for (var i = 0; i < LIST_FIELDS.length; i++) {
+    var k = LIST_FIELDS[i];
+    if (body[k] === null) body[k] = [];
+  }
+  return body;
+}
+
 function api(path, opts) {
   var o = opts || {};
   return fetch(path, {
@@ -34,7 +48,7 @@ function api(path, opts) {
         err.status = res.status;
         throw err;
       }
-      return body;
+      return emptyLists(body);
     });
   });
 }
@@ -183,9 +197,21 @@ function emptyBox(text) {
 }
 
 function navRow(title, sub, screen) {
+  // The action names the screen it opens. A bare "Open" left the operator
+  // guessing what was about to open.
   return '<button type="button" class="mrow" data-act="nav" data-screen="' + esc(screen) + '">' +
     '<span class="mrow-main"><h3>' + esc(title) + "</h3><p>" + esc(sub) + "</p></span>" +
-    '<span class="row-act">Open</span></button>';
+    '<span class="row-act">Open ' + esc(title) + "</span></button>";
+}
+
+// nextLabel names where the next action takes the operator. "Go there"
+// did not say what "there" was.
+function nextLabel(next) {
+  if (next.machine) return "Open " + next.machine;
+  for (var i = 0; i < SCREENS.length; i++) {
+    if (SCREENS[i].id === next.screen) return "Open " + SCREENS[i].label;
+  }
+  return "Open";
 }
 
 // -------------------------------------------------------------------- router
@@ -221,6 +247,16 @@ function loading(main) {
 }
 
 function failed(main, err) {
+  // A 401 means the token in the page is not the one the server holds. The
+  // token is minted per run, so a page left open across a restart cannot
+  // recover by trying again. The operator has to open the launch link
+  // again, and the page has to say so.
+  if (err && err.status === 401) {
+    main.innerHTML = pageHead("This page is out of date", "") +
+      '<div class="empty"><p>Stratum prints a new link every time it starts, and this page still holds the old one. ' +
+      "Open the link stratum printed when it started and the page will work.</p></div>";
+    return;
+  }
   main.innerHTML = pageHead("Something went wrong", "") +
     '<div class="empty"><p>' + esc(err && err.message ? err.message : String(err)) + "</p>" +
     '<button type="button" class="btn" data-act="reload">Try again</button></div>';
@@ -260,17 +296,15 @@ function renderHome(d) {
   var h = pageHead("Home", "Stratum sets up coding agents on your own computers. " +
     "This is where you watch them, talk to them, and open a shell.");
   h += '<div class="steps"><div class="step" data-state="next">' +
-    '<span class="step-n">1</span>' +
     '<div class="step-body"><h2>' + esc(d.next.title) + "</h2>" +
     '<p class="step-note">' + esc(d.next.body) + "</p></div>" +
     '<div class="step-action"><button type="button" class="btn primary" data-act="nav" data-screen="' +
     esc(d.next.screen) + '"' + (d.next.machine ? ' data-machine="' + esc(d.next.machine) + '"' : "") +
-    ">Go there</button></div></div></div>";
-
+    ">" + esc(nextLabel(d.next)) + "</button></div></div></div>";
   h += '<div class="block"><div class="block-title">This fleet</div><div class="mlist">' +
-    navRow("Machines", plural(d.machines, "machine", "machines"), "machines") +
-    navRow("Apps", plural(d.apps, "app", "apps"), "apps") +
-    navRow("Sessions", plural(d.sessions, "live session", "live sessions"), "sessions") +
+    navRow("Machines", d.machines ? d.machines + " in this fleet" : "none in this fleet yet", "machines") +
+    navRow("Apps", d.apps ? d.apps + " you can put on a machine" : "none defined yet", "apps") +
+    navRow("Sessions", d.sessions ? d.sessions + " running now" : "none running now", "sessions") +
     "</div></div>";
 
   if (d.issues && d.issues.length) {
@@ -316,6 +350,7 @@ function renderApps(d) {
   }
 
   h += '<div class="block"><div class="block-title">Apps</div>' +
+    '<p class="block-hint">Each app says what it is: a program, a coding agent, a set of files, a setting, or a package the agent installs.</p>' +
     '<input class="search" id="app-search" type="search" placeholder="Search apps" aria-label="Search apps">' +
     '<div class="cards" id="app-cards">' + appCards(d.apps) + "</div></div>";
 
@@ -366,16 +401,20 @@ function renderMachines(d) {
     main.innerHTML = h;
     return;
   }
-  h += '<p class="legend">A green dot means the machine answered. An amber dot means its origin did not answer, ' +
+  h += '<p class="legend">An origin is where a machine lives: this computer, a cloud box, or a remote host. ' +
+    "A green dot means the machine answered. An amber dot means its origin did not answer, " +
     "so nobody knows whether it is there. A red dot means the origin does not list it any more, so the machine is gone.</p>";
   h += '<div class="mlist">' + d.machines.map(machineRow).join("") + "</div>";
   main.innerHTML = h;
 }
 
 function machineRow(m) {
+  // The missing values are secret names. Saying so is the difference
+  // between a list the operator can act on and a list of jargon.
   var missing = (m.missing && m.missing.length)
-    ? " - missing " + m.missing.join(", ") : "";
-  return '<div class="mrow"><span class="dot ' + reachDot(m.reach) + '"></span>' +
+    ? " - waiting on " + m.missing.length + " secret" + (m.missing.length === 1 ? "" : "s") +
+      " (" + m.missing.join(", ") + ")" : "";
+  return '<div class="mrow machine"><span class="dot ' + reachDot(m.reach) + '"></span>' +
     '<span class="mrow-main"><h3>' + esc(m.name) + "</h3>" +
     "<p>" + esc(reachSentence(m)) + "</p>" +
     "<p>" + esc((m.origin_name || "no origin") + " - " +
@@ -400,7 +439,10 @@ function renderMachine(d) {
       : "<p>" + esc(observedSentence(d.observed)) + "</p>") + "</span></div></div>";
 
   if (d.gone) {
-    h += '<div class="block">' + emptyBox("This machine is gone. Its origin does not list it any more.") + "</div>";
+    // A short line, not an empty box. The status above already says the
+    // machine is gone, and a big empty box pushed the list of secrets the
+    // operator can act on below the fold.
+    h += '<p class="count-note">This machine is gone. Remove it from the fleet config, or turn it on again.</p>';
   }
 
   if (d.missing && d.missing.length) {
@@ -413,7 +455,11 @@ function renderMachine(d) {
   }
 
   if (d.notes && d.notes.length) {
-    h += '<div class="block"><div class="block-title">Notes</div><div class="plist">' +
+    // The block is labelled, because a line here and a line under Checks
+    // read alike when neither says what it is.
+    h += '<div class="block"><div class="block-title">From the machine</div>' +
+      '<p class="block-hint">What the machine reported about itself. The Checks below say whether each app answered.</p>' +
+      '<div class="plist">' +
       d.notes.map(function (n) {
         return '<div class="prow"><span class="mrow-main"><p>' + esc(n) + "</p></span></div>";
       }).join("") + "</div></div>";
@@ -450,24 +496,34 @@ function renderSessions(d) {
   h += '<div class="flash" id="flash" role="status" aria-live="polite"></div>';
 
   h += '<div class="block"><div class="block-title">Start a session</div>';
+  // A machine that is gone cannot take a session. It is not offered as a
+  // choice and it never comes up preselected, because starting on it
+  // would fail with a message the operator can do nothing about.
+  var usable = d.machines.filter(function (m) { return m.reach !== "gone"; });
   if (!d.machines.length) {
     h += emptyBox("There are no machines to start a session on yet.");
+  } else if (!usable.length) {
+    h += emptyBox("Every machine in this fleet is gone. Bring one back, then reload this page.");
   } else {
     h += '<div class="mlist">' + d.kinds.map(function (k) {
       if (!k.available) {
         return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
           "<p>" + esc(k.note) + "</p></span></div>";
       }
+      var on = picked[k.kind] || d.preferred;
+      if (!usable.some(function (m) { return m.name === on; })) {
+        on = usable[0].name;
+      }
       var opts = d.machines.map(function (m) {
-        var on = picked[k.kind] || d.preferred;
+        var gone = m.reach === "gone";
         // A machine that will not answer is marked before it is picked,
         // so the operator finds out here and not after waiting.
         var mark = "";
-        if (m.reach === "gone") mark = " - gone";
+        if (gone) mark = " - gone";
         else if (m.reach === "no_answer") mark = " - did not answer";
         else if (m.reach === "unknown") mark = " - state unknown";
-        return '<option value="' + esc(m.name) + '"' + (m.name === on ? " selected" : "") + ">" +
-          esc(m.name + mark) + "</option>";
+        return '<option value="' + esc(m.name) + '"' + (m.name === on ? " selected" : "") +
+          (gone ? " disabled" : "") + ">" + esc(m.name + mark) + "</option>";
       }).join("");
       return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
         "<p>" + esc(k.describe || "on one machine") + "</p></span>" +
@@ -477,6 +533,9 @@ function renderSessions(d) {
         '">Start</button></span></div>';
     }).join("") + "</div>";
   }
+  // The error sits under the Start buttons, not at the top of the page, so
+  // it is read where the operator pressed Start.
+  h += '<p class="flash err" id="start-err" role="status" aria-live="polite"></p>';
   h += "</div>";
 
   var live = lastSessions.filter(isLive);
@@ -656,7 +715,54 @@ function mountTerminal(s) {
   });
   term.open(host);
   live.term = term;
+  fitTerm(term, host);
+  // The session view fills the window, so a window resize changes how wide
+  // the terminal is. The columns are worked out again on every resize.
+  var pending = null;
+  var onResize = function () {
+    if (pending) clearTimeout(pending);
+    pending = setTimeout(function () {
+      pending = null;
+      if (live && live.term === term) fitTerm(term, host);
+    }, 120);
+  };
+  window.addEventListener("resize", onResize);
+  live.offResize = function () {
+    window.removeEventListener("resize", onResize);
+    if (pending) { clearTimeout(pending); pending = null; }
+  };
   term.onData(function (data) { sendFrame({ type: "input", text: data }); });
+}
+
+// fitTerm makes the terminal use the width it is given. The vendored
+// xterm has no fit addon, so the column count is worked out here from the
+// width of the box and the width of one character. A phone is 390 pixels
+// wide: at the default 80 columns the terminal scrolls sideways and the
+// operator cannot see the line they typed.
+function fitTerm(term, host) {
+  var style = window.getComputedStyle(host);
+  var width = host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  var cell = cellWidth(term);
+  if (!width || !cell) return;
+  var cols = Math.floor((width - 2) / cell);
+  if (cols < 20) cols = 20;
+  if (cols !== term.cols) term.resize(cols, term.rows);
+}
+
+// cellWidth measures one character the way the terminal draws it.
+function cellWidth(term) {
+  var opts = term.options || {};
+  var probe = document.createElement("span");
+  probe.style.position = "absolute";
+  probe.style.visibility = "hidden";
+  probe.style.whiteSpace = "pre";
+  probe.style.fontFamily = opts.fontFamily || "courier-new, courier, monospace";
+  probe.style.fontSize = (opts.fontSize || 13) + "px";
+  probe.textContent = "M";
+  document.body.appendChild(probe);
+  var w = probe.getBoundingClientRect().width;
+  probe.remove();
+  return w;
 }
 
 function mountMessageBox(s) {
@@ -759,6 +865,7 @@ function closeSheet() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
   var back = null;
   if (live) {
+    if (live.offResize) live.offResize();
     if (live.sock) { try { live.sock.close(); } catch (e) { /* already closed */ } }
     if (live.term) { try { live.term.dispose(); } catch (e) { /* already gone */ } }
     // The list behind the sheet may have been redrawn, so the button that
@@ -800,8 +907,8 @@ function sendFrame(frame) {
 function startSession(kind) {
   var pick = document.getElementById("pick-" + kind);
   var machine = pick ? pick.value : "";
-  var flash = document.getElementById("flash");
-  if (flash) { flash.textContent = ""; flash.className = "flash"; }
+  var flash = document.getElementById("start-err");
+  if (flash) { flash.textContent = ""; flash.className = "flash err"; }
   api("/api/sessions", { method: "POST", body: { kind: kind, machine: machine } })
     .then(function (s) {
       return api("/api/sessions").then(function (d) {
@@ -810,7 +917,7 @@ function startSession(kind) {
       });
     })
     .catch(function (err) {
-      var f = document.getElementById("flash");
+      var f = document.getElementById("start-err");
       if (f) {
         f.textContent = err.message;
         f.className = "flash err";
