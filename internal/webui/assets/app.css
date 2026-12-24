@@ -413,7 +413,9 @@ code, .mono { font-family: var(--mono); }
 .block-note { margin: 0 0 12px; font-size: 13.5px; color: var(--dim); }
 
 .search {
-  flex: 0 1 260px;
+  display: block;
+  width: 100%;
+  max-width: 320px;
   padding: 9px 12px;
   border: 1px solid var(--line2);
   border-radius: 8px;
@@ -487,6 +489,27 @@ code, .mono { font-family: var(--mono); }
 .fact.link:hover { border-color: var(--accent); }
 .where { margin: 12px 0 0; font-size: 13px; color: var(--faint); }
 .card .btn { margin-top: 14px; align-self: flex-start; }
+
+/* The machine filter on the apps screen is a row of pills, not a list of
+ * rows. A list pushed every app card off the bottom of a phone screen. */
+.chiprow { display: flex; flex-wrap: wrap; gap: 6px; }
+.mchip {
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--dim);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 11px;
+}
+.mchip:hover { border-color: var(--line2); color: var(--fg); }
+.mchip.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
 
 /* ---------- the add-a-machine sheet ---------- */
 
@@ -721,6 +744,7 @@ code, .mono { font-family: var(--mono); }
   .step { flex-direction: column; align-items: flex-start; }
   .step-action { align-self: flex-start; }
   .mrow, .srow { flex-wrap: wrap; }
+  .search { max-width: none; }
   .sheet.full { padding: 16px 14px; gap: 12px; }
   .sheet .full-head { flex-direction: column; gap: 10px; }
   .sheet .term-screen { min-height: 160px; }
