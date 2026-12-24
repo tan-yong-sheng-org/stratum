@@ -184,7 +184,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config4"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config3"
     },
     {
       "name": "save is off for broken text",
@@ -199,7 +199,7 @@
     {
       "name": "the session list names the terminal",
       "ok": true,
-      "detail": "stratum Home Apps 15 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  "
+      "detail": "stratum Home Apps 9 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  A"
     },
     {
       "name": "the terminal view opens",
@@ -224,7 +224,7 @@
     {
       "name": "device sessions are blocked, not mocked",
       "ok": true,
-      "detail": "stratum Home Apps 15 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  A shell on one machine. You type into it"
+      "detail": "stratum Home Apps 9 Machines 1 Sessions 1 Dark Sessions  Talk to a machine while you watch.  START A SESSION Terminal  A shell on one machine. You type into it "
     }
   ],
   "screenshots": [

@@ -1,8 +1,10 @@
 # Verification: the `stratum web` surface
 
-Commit under test: `3d617ba` (branch `feat/web-ui`, base `develop`, pull request
-#182, not merged). `3d617ba` is the last commit that changes code; this
-document and the evidence it points at were added in `2ae900c`.
+Commit under test: `a7977d9` (branch `feat/web-ui`, base `develop`, pull request
+#182, not merged). `a7977d9` is the last commit that changes code; this
+document and the evidence it points at are in the commit that follows it. The
+pull request's own `test` check passed on the branch head `87b38e0` (GitHub
+Actions run 51669576931, 2m43s).
 
 Everything below was observed on this commit. Where a check did not run, the
 row says so and says why. Nothing here is a plan or an intention.
@@ -27,12 +29,12 @@ of the page and out of the browser history after that.
 == vet ==
 vet ok
 == test -race ==
-Go test: 55 passed in 1 packages
+Go test: 63 passed in 1 packages
 ```
 
 `gofmt -l ./cmd ./internal ./config` printed nothing, `go vet
 ./internal/webui/... ./cmd/stratum/...` was clean, and `go test -race
-./internal/webui/...` passed 55 tests in one package.
+./internal/webui/...` passed 63 tests in one package.
 
 Assets are embedded: `internal/webui/webui.go` has `//go:embed assets`, and
 `internal/webui/assets/` holds `index.html`, `app.js`, `app.css`, `xterm.js`
@@ -49,7 +51,7 @@ both themes.
 
 Result written to `docs/verification/e2e-report.json`:
 
-- 41 checks, 0 failures
+- 45 checks, 0 failures
 - 24 screenshots in `docs/verification/shots/`
 - 0 console messages of any kind
 
@@ -68,6 +70,10 @@ What the checks covered:
 | save is closed for broken text | passed, the button is disabled |
 | a terminal session can be started | passed |
 | the session list names the terminal | passed |
+| the terminal view opens | passed |
+| reconnect brings the transcript back | passed, 24 lines before and 24 lines after |
+| reconnect does not print the transcript twice | passed, the replay replaces the view instead of landing on it |
+| reconnect logs no console errors | passed |
 | a device session is blocked, not mocked | passed |
 
 Screenshots were read by eye as well: `docs/verification/shots/e2e-360-light-home.png`,
@@ -163,13 +169,13 @@ inventories, is in `docs/verification/live-mcp.md`.
 | 1 | `docs/plan/web-ui.md` lists the screens, states, API calls and source pull requests | done |
 | 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. Adding a machine is not built: the full Round 10 answer is not in the repository, so that write stays blocked. |
 | 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
-| 4 | Terminal: xterm, resize, paste, reconnect, time left | partly. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. There is no reconnect control: when the socket closes the page says "The live connection closed." and the operator opens the session again, which replays the history. |
-| 5 | Cloud agent: conversation view, send a message, tool calls and output | partly. The conversation view, the send and the answer are live-verified. Tool calls are not surfaced: the runner lifts only the assistant's text out of the agent's output, so a tool call is not shown in the conversation. |
+| 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it empties the view, opens the live connection again, and the server replays the session history into the fresh view. The browser check confirms the transcript comes back (24 lines before, 24 lines after) and that the replay does not print on top of the old lines. |
+| 5 | Cloud agent: conversation view, send a message, tool calls and output | done, with the tool-call part covered by a test double. The conversation view, the send and the answer are live-verified. The runner reads the tool events the agent CLI already prints (the tool name, what it was given, what it printed, and whether it failed) and the conversation shows them as they happen. That part is proved by unit tests against a fake runner, because a live run needs paid model usage that was not authorised; the parser follows the event shape a real run of the agent CLI was observed to print. |
 | 6 | Browser: live screen, click, type | partly. The screen and the holder control are live-verified; clicking and typing into the framed picture are not confirmed end to end. |
 | 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
 | 8 | Live sessions show the holder, Take and Release, ignore non-holder input, keep the last frame and the end reason | done for the holder, Take, Release, the last frame and the end reason. Non-holder input is ignored while the agent holds the session. |
 | 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests. The token is minted per run and kept in memory. It is printed once on the operator's own terminal when the surface starts, because that line is the link the operator opens. It is not written into the page, into any asset, or into any log file: the first load moves it into an HttpOnly cookie and redirects to a clean URL. |
-| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 41 checks and 0 failures. |
+| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 45 checks and 0 failures. |
 | 11 | `gofmt -l`, `go vet`, `go test -race` pass; assets served by the binary, no CDN | done, see the build checks above. |
 | 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The edit was made against a copy of the fleet config, never the repo's own file. |
 | 13 | Evidence table with one row per capability | done, see above. |
@@ -178,15 +184,11 @@ inventories, is in `docs/verification/live-mcp.md`.
 
 These are open, not fixed:
 
-- The Home screen's Apps count says 15 while the nav bar on the Apps screen says
-  14. Checked live against a scratch fleet: the Home payload reports
-  `apps: 15` and the Apps list holds 14 entries.
 - A validation error quotes the shadow path of the file rather than a path the
   operator typed.
 - The diff view can show one empty line with a `+` on it.
 - The deliberate stale-edit test ends in a 409 that is logged in the browser
   console, which reads as an error even though it is the correct answer.
-- Tool calls are not surfaced in the agent conversation.
 - The first load of a screen probes the origins and takes 7.6 to 8.6 seconds
   when an origin does not answer. `/api/apps` is 130 ms in the same run.
 
@@ -197,7 +199,23 @@ These are open, not fixed:
   secrets are not built, because the full Round 10 answer is not in the
   repository. `docs/adr/ADR-015-web-surface-and-operator-sessions.md` records
   this.
-- The first-time-user repeat by a fresh subagent was not run: it needs paid
-  model usage, which was not authorised.
+- The first-time-user repeat by a fresh subagent was run. It could not open a
+  page, because Chrome would not start under its sandbox and the run had no
+  permission to turn the sandbox off, so its screen quotes come from the page
+  source and from the JSON bodies the API returned. It found five things. Four
+  are fixed; the fifth is half fixed, and the reason is stated.
+
+  | # | What it found | State |
+  | --- | --- | --- |
+  | B1 | The README never mentions `stratum web`. | fixed. The README now lists the verb and says what it prints. |
+  | B2 | The origin's own credential (`origins.work.api_key`) was never named on the surface, only the four `secrets.*` names were, so a fleet with all four set still failed at the origin. | partly fixed. The surface now names the key, the file and the place in it, and how to get the value, without printing the value. There is no editor for `auth.json`, because secrets are outside the write scope. |
+  | B3 | Home's next step offered a terminal on `build-runner`, a machine the origin could not reach, so the step failed. | fixed. The next step is now picked from the machine's reach. |
+  | B4 | The first session on the working machine died with `400 {"error":"auth.json: open .../auth.json: no such file or directory"}`, a raw path and no next step. | fixed. The failure now names the key and the place to put it. |
+  | B5 | The machine page said the provider did not answer and pointed at `stratum doctor`, which does not ask the origin. | fixed. The wording now says to check the origin, and the doctor block says that its checks are local. |
+
+  It also reported that `stratum web --help` answers `unexpected argument
+  "--help"`. That is the whole CLI, not this surface: `plan`, `status`,
+  `apply`, `doctor` and `exec` answer the same way.
+
 - No `goal-test-*` machine was created, touched or deleted in any vendor.
   Inventories before and after are in `docs/verification/live-mcp.md`.
