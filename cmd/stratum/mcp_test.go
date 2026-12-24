@@ -27,6 +27,18 @@ func TestParseMCPArgs(t *testing.T) {
 		{name: "the host flag taking the next flag, inline", args: []string{"config", "--host=--cwd"}, wantErr: "--host needs a machine name"},
 		{name: "an unknown flag", args: []string{"config", "--verbose"}, wantErr: "unexpected argument"},
 		{name: "two config dirs", args: []string{"one", "two"}, wantErr: "unexpected argument"},
+		{
+			name:  "the host flag twice",
+			args:  []string{"config", "--host", "box", "--host", "tower"},
+			dir:   "config",
+			hosts: []string{"box", "tower"},
+		},
+		{
+			name:  "the same host twice",
+			args:  []string{"config", "--host", "box", "--host", "box"},
+			dir:   "config",
+			hosts: []string{"box"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,7 +59,7 @@ func TestParseMCPArgs(t *testing.T) {
 				t.Errorf("dir = %q, want %q", a.Dir, tc.dir)
 			}
 			if strings.Join(a.Hosts, ",") != strings.Join(tc.hosts, ",") {
-				t.Errorf("hosts = %q, want %q", a.Hosts, tc.hosts)
+				t.Errorf("hosts = %v, want %v", a.Hosts, tc.hosts)
 			}
 		})
 	}

@@ -13,36 +13,96 @@ import (
 	"github.com/tan-yong-sheng/stratum/internal/config"
 )
 
+// maxReadFileBytes is how much of a file read_file hands back.
+//
+// Spec 119 caps the answer at 256 KiB. The file is fetched whole and
+// trimmed here, so the origin verbs stay as they are.
+const maxReadFileBytes = 256 << 10
+
+// readTruncatedMarker tells the caller the answer is a prefix of the file.
+const readTruncatedMarker = "\n[stratum: file truncated at %d bytes]\n"
+
 // tool is one tool the server can offer.
 type tool struct {
 	name        string
 	description string
 	// verb is the origin verb the tool needs. An empty verb means the tool
 	// needs no origin, and is offered whatever the fleet looks like.
-	verb   string
+	verb string
+	// annotations tell a client what the tool does before it calls it. A
+	// read is not a power-off, and a call that reaches a machine reaches a
+	// world this server does not control, so every hint is stated: the
+	// protocol reads an absent hint as the risky value.
+	annotations map[string]any
+	// schema is the input shape, output the shape of the typed answer.
 	schema map[string]any
-	run    func(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError)
+	output map[string]any
+	run    func(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError)
+}
+
+// toolAnswer is what one tool call hands back.
+//
+// The text is the rendering a client shows, the structured map is the typed
+// form a client reads. A failure carries isError and no structured content:
+// there is no typed answer to give.
+type toolAnswer struct {
+	text       string
+	structured map[string]any
+	isError    bool
+}
+
+// ok is an answer that worked.
+func ok(text string, structured map[string]any) toolAnswer {
+	return toolAnswer{text: text, structured: structured}
+}
+
+// failed is an answer that did not.
+func failed(text string) toolAnswer {
+	return toolAnswer{text: text, isError: true}
 }
 
 // toolDef is a tool as tools/list describes it.
 type toolDef struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description"`
+	InputSchema  map[string]any `json:"inputSchema"`
+	OutputSchema map[string]any `json:"outputSchema,omitempty"`
+	Annotations  map[string]any `json:"annotations,omitempty"`
 }
 
 // allTools is every tool the server knows, in the order it offers them.
 var allTools = []tool{
 	{
 		name:        "list_machines",
-		description: "List the machines stratum manages, with the origin each one comes from.",
+		description: "List the machines stratum manages, with the origin each one comes from and the verbs that origin supports.",
+		annotations: annotations(true, false, false),
 		schema:      objectSchema(map[string]any{}, nil),
-		run:         runListMachines,
+		output: objectSchema(map[string]any{
+			"machines": map[string]any{
+				"type":        "array",
+				"description": "The machines in scope, in name order.",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"name":    stringField("The machine name."),
+						"origin":  stringField("The origin instance and type the machine comes from."),
+						"address": stringField("The address the machine is reached at."),
+						"verbs": map[string]any{
+							"type":        "array",
+							"description": "The verbs the machine's origin supports.",
+							"items":       map[string]any{"type": "string"},
+						},
+					},
+				},
+			},
+		}, []string{"machines"}),
+		run: runListMachines,
 	},
 	{
 		name:        "exec_command",
-		description: "Run a command on one machine and return its stdout, its stderr and its exit code.",
+		description: "Run a command on one machine and return its stdout, its stderr and its exit code. The command runs through a login shell, so a tool a component installed is on PATH.",
 		verb:        "exec",
+		annotations: annotations(false, true, true),
 		schema: objectSchema(map[string]any{
 			"host": stringProperty("The machine to run the command on."),
 			"command": map[string]any{
@@ -58,60 +118,109 @@ var allTools = []tool{
 				"description": "How long the command may run, in seconds. It defaults to 120 and is capped at 600.",
 			},
 		}, []string{"host", "command"}),
+		output: objectSchema(map[string]any{
+			"stdout":    stringField("The command's standard output."),
+			"stderr":    stringField("The command's standard error."),
+			"exit_code": integerField("The command's exit code."),
+			"timed_out": booleanField("Whether the command ran out of time."),
+			"truncated": booleanField("Whether either stream was cut short."),
+		}, []string{"stdout", "stderr", "exit_code", "timed_out", "truncated"}),
 		run: runExecCommand,
 	},
 	{
 		name:        "read_file",
 		description: "Read a text file from one machine. The answer holds at most 256 KiB of the file and says so when it trims it. A binary file is refused.",
 		verb:        "pull",
+		annotations: annotations(true, false, true),
 		schema: objectSchema(map[string]any{
 			"host": stringProperty("The machine to read the file from."),
 			"path": stringProperty("The path of the file on the machine."),
 		}, []string{"host", "path"}),
+		output: objectSchema(map[string]any{
+			"path":      stringField("The path of the file that was read."),
+			"content":   stringField("The text of the file, trimmed to the read limit."),
+			"bytes":     integerField("How many bytes the file holds."),
+			"truncated": booleanField("Whether the file was longer than the read limit."),
+		}, []string{"path", "content", "bytes", "truncated"}),
 		run: runReadFile,
 	},
 	{
 		name:        "write_file",
-		description: "Write a text file on one machine. The file mode is not preserved: a file that has to be executable needs a chmod through exec_command.",
+		description: "Write a text file on one machine. The file is written without the executable bit: a file that has to run is written by a command, not by this tool.",
 		verb:        "push",
+		annotations: annotations(false, true, true),
 		schema: objectSchema(map[string]any{
 			"host":    stringProperty("The machine to write the file on."),
 			"path":    stringProperty("The path of the file on the machine."),
 			"content": stringProperty("The text to write. It must be UTF-8."),
 		}, []string{"host", "path", "content"}),
+		output: objectSchema(map[string]any{
+			"path":          stringField("The path of the file that was written."),
+			"host":          stringField("The machine the file was written on."),
+			"bytes_written": integerField("How many bytes were written."),
+		}, []string{"path", "host", "bytes_written"}),
 		run: runWriteFile,
 	},
 	{
 		name:        "port_url",
 		description: "Give the public URL of one published port on a machine.",
 		verb:        "url",
+		annotations: annotations(false, false, true),
 		schema: objectSchema(map[string]any{
 			"host": stringProperty("The machine the port is published on."),
 			"port": stringProperty("The port to publish."),
 		}, []string{"host", "port"}),
+		output: objectSchema(map[string]any{
+			"host": stringField("The machine the port is published on."),
+			"url":  stringField("The public URL of the port."),
+		}, []string{"host", "url"}),
 		run: runPortURL,
 	},
 	{
 		name:        "start_machine",
-		description: "Start the machines in scope, or the one named by the host argument.",
+		description: "Start one machine. The machine is named: a call that reached the whole fleet would change machines the client never picked.",
 		verb:        "start",
+		annotations: annotations(false, false, true),
 		schema: objectSchema(map[string]any{
-			"host": stringProperty("The one machine to start. Leave it out to start every machine in scope."),
-		}, nil),
+			"host": stringProperty("The one machine to start."),
+		}, []string{"host"}),
+		output: objectSchema(map[string]any{
+			"host":   stringField("The machine the start was asked for."),
+			"status": stringField("What the start did."),
+		}, []string{"host", "status"}),
 		run: runStartMachine,
 	},
 	{
 		name:        "stop_machine",
-		description: "Stop the machines in scope, or the one named by the host argument.",
+		description: "Stop one machine. The machine is named: a call that reached the whole fleet would change machines the client never picked.",
 		verb:        "stop",
+		annotations: annotations(false, true, true),
 		schema: objectSchema(map[string]any{
-			"host": stringProperty("The one machine to stop. Leave it out to stop every machine in scope."),
-		}, nil),
+			"host": stringProperty("The one machine to stop."),
+		}, []string{"host"}),
+		output: objectSchema(map[string]any{
+			"host":   stringField("The machine the stop was asked for."),
+			"status": stringField("What the stop did."),
+		}, []string{"host", "status"}),
 		run: runStopMachine,
 	},
 }
 
-// objectSchema builds a tool input schema.
+// annotations builds the hints a client reads before it calls.
+//
+// Every hint is stated, not left out. The protocol reads an absent hint as
+// the risky value, and a stated false is a claim of its own: a false
+// destructiveHint says the tool only adds, so a tool that overwrites what
+// was there, or that runs an arbitrary command, says true.
+func annotations(readOnly, destructive, openWorld bool) map[string]any {
+	return map[string]any{
+		"readOnlyHint":    readOnly,
+		"destructiveHint": destructive,
+		"openWorldHint":   openWorld,
+	}
+}
+
+// objectSchema builds a schema for an object.
 func objectSchema(properties map[string]any, required []string) map[string]any {
 	schema := map[string]any{"type": "object", "properties": properties}
 	if len(required) > 0 {
@@ -123,6 +232,21 @@ func objectSchema(properties map[string]any, required []string) map[string]any {
 // stringProperty describes one string argument.
 func stringProperty(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
+}
+
+// stringField describes one string field of a typed answer.
+func stringField(description string) map[string]any {
+	return map[string]any{"type": "string", "description": description}
+}
+
+// integerField describes one integer field of a typed answer.
+func integerField(description string) map[string]any {
+	return map[string]any{"type": "integer", "description": description}
+}
+
+// booleanField describes one boolean field of a typed answer.
+func booleanField(description string) map[string]any {
+	return map[string]any{"type": "boolean", "description": description}
 }
 
 // fleet is the set of machines the server exposes.
@@ -137,21 +261,58 @@ type machine struct {
 	cfg  config.Machine
 }
 
+// scope returns the machine names the server was given, in name order and
+// without repeats.
+//
+// A name given twice is one machine, not two: the server must not list a
+// machine twice, nor reach its origin twice for one call.
+func (f *fleet) scope() []string {
+	if len(f.opts.Hosts) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(f.opts.Hosts))
+	out := make([]string, 0, len(f.opts.Hosts))
+	for _, name := range f.opts.Hosts {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// allowed returns the machines the server serves.
+//
+// A server given a scope serves those machines; a server given none serves
+// every machine the config holds.
+func (f *fleet) allowed() []string {
+	if scope := f.scope(); len(scope) > 0 {
+		return scope
+	}
+	out := make([]string, 0, len(f.doc.Config.Machines))
+	for name := range f.doc.Config.Machines {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // machines returns the machines in scope, by name.
 //
 // The order is the name order, so what the client sees does not change
 // from one call to the next.
 func (f *fleet) machines() []machine {
-	if len(f.opts.Hosts) > 0 {
-		out := make([]machine, 0, len(f.opts.Hosts))
-		for _, name := range f.opts.Hosts {
+	if scope := f.scope(); len(scope) > 0 {
+		out := make([]machine, 0, len(scope))
+		for _, name := range scope {
 			cfg, ok := f.doc.Config.Machines[name]
 			if !ok {
 				continue
 			}
 			out = append(out, machine{name: name, cfg: cfg})
 		}
-		sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 		return out
 	}
 	out := make([]machine, 0, len(f.doc.Config.Machines))
@@ -205,7 +366,7 @@ func (f *fleet) unavailable(t tool) string {
 	for _, m := range f.participating() {
 		plugin := f.doc.MachineOriginPlugin(m.cfg)
 		if !plugin.HasVerb(t.verb) {
-			lacking = append(lacking, fmt.Sprintf("%s (origin %s)", m.name, plugin.Name))
+			lacking = append(lacking, fmt.Sprintf("%s (origin %s)", m.name, m.originLabel(f.doc)))
 		}
 	}
 	if len(lacking) == 0 {
@@ -216,8 +377,8 @@ func (f *fleet) unavailable(t tool) string {
 
 // inScope reports whether a machine is inside the server's scope.
 func (f *fleet) inScope(host string) bool {
-	if len(f.opts.Hosts) > 0 {
-		for _, name := range f.opts.Hosts {
+	if scope := f.scope(); len(scope) > 0 {
+		for _, name := range scope {
 			if name == host {
 				return true
 			}
@@ -229,17 +390,57 @@ func (f *fleet) inScope(host string) bool {
 }
 
 // outOfScope is the answer for a machine the server does not serve.
-func outOfScope(host string) string {
-	return fmt.Sprintf("machine %q is outside this server's scope", host)
+//
+// The allowed machines are named, so a client that asked for the wrong one
+// knows what it can use.
+func (f *fleet) outOfScope(host string) string {
+	allowed := f.allowed()
+	if len(allowed) == 0 {
+		return fmt.Sprintf("machine %q is outside this server's scope", host)
+	}
+	return fmt.Sprintf("machine %q is outside this server's scope (allowed: %s)", host, strings.Join(allowed, ", "))
+}
+
+// originLabel names the origin a machine comes from.
+//
+// The label is the instance the config gives the machine, and the type that
+// instance points at. The two are often different strings ("here" is a
+// local origin), and a message that names only one of them leaves the
+// reader guessing which origin the machine actually comes from.
+func (m machine) originLabel(doc *config.Doc) string {
+	if m.cfg.Origin == nil {
+		return "none"
+	}
+	instance := *m.cfg.Origin
+	typ := instance
+	if inst, ok := doc.Config.Origins[instance]; ok {
+		typ = inst.Type
+	}
+	if typ == instance {
+		return instance
+	}
+	return instance + ", type " + typ
+}
+
+// originVerbs returns the verbs the machine's origin supports.
+func (m machine) originVerbs(doc *config.Doc) []string {
+	plugin := doc.MachineOriginPlugin(m.cfg)
+	if plugin == nil {
+		return nil
+	}
+	verbs := append([]string(nil), plugin.Verbs...)
+	sort.Strings(verbs)
+	return verbs
 }
 
 // runListMachines lists the machines in scope.
-func runListMachines(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
+func runListMachines(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError) {
 	machines := f.machines()
 	if len(machines) == 0 {
-		return "no machines", false, nil
+		return ok("no machines", map[string]any{"machines": []any{}}), nil
 	}
 	var b strings.Builder
+	listed := make([]any, 0, len(machines))
 	for _, m := range machines {
 		origin := "none"
 		if m.cfg.Origin != nil {
@@ -253,39 +454,47 @@ func runListMachines(f *fleet, args map[string]json.RawMessage) (string, bool, *
 			address = "-"
 		}
 		fmt.Fprintf(&b, "%s: origin %s, address %s\n", m.name, origin, address)
+		listed = append(listed, map[string]any{
+			"name":    m.name,
+			"origin":  origin,
+			"address": address,
+			"verbs":   m.originVerbs(f.doc),
+		})
 	}
-	return b.String(), false, nil
+	return ok(b.String(), map[string]any{"machines": listed}), nil
 }
 
 // runExecCommand runs a command on one machine.
-func runExecCommand(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
+func runExecCommand(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError) {
 	host, rerr := argRequiredString(args, "host", "exec_command")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	command, rerr := argCommand(args)
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	cwd, rerr := argOptionalString(args, "cwd")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	timeout, clamp, rerr := argTimeout(args)
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	if !f.inScope(host) {
-		return outOfScope(host), true, nil
+		return failed(f.outOfScope(host)), nil
 	}
 	result, err := apply.Exec(f.doc, apply.ExecOptions{
 		Host:    host,
 		Cwd:     cwd,
 		Timeout: timeout,
 		Command: command,
+		// A login shell, so a tool a component installed is on PATH.
+		LoginShell: true,
 	})
 	if err != nil {
-		return err.Error(), true, nil
+		return failed(err.Error()), nil
 	}
 	var b strings.Builder
 	if clamp != "" {
@@ -299,40 +508,44 @@ func runExecCommand(f *fleet, args map[string]json.RawMessage) (string, bool, *r
 	writeStream(&b, result.Stdout)
 	b.WriteString("stderr:\n")
 	writeStream(&b, result.Stderr)
-	return b.String(), result.ExitCode != 0 || result.TimedOut, nil
+	structured := map[string]any{
+		"stdout":    result.Stdout,
+		"stderr":    result.Stderr,
+		"exit_code": result.ExitCode,
+		"timed_out": result.TimedOut,
+		"truncated": result.Truncated,
+	}
+	return toolAnswer{text: b.String(), structured: structured, isError: result.ExitCode != 0 || result.TimedOut}, nil
 }
 
-// maxReadFileBytes is how much of a file read_file hands back.
-//
-// Spec 119 caps the answer at 256 KiB. The file is fetched whole and
-// trimmed here, so the origin verbs stay as they are.
-const maxReadFileBytes = 256 << 10
-
-// readTruncatedMarker tells the caller the answer is a prefix of the file.
-const readTruncatedMarker = "\n[stratum: file truncated at %d bytes]\n"
-
 // runReadFile reads a text file from one machine.
-func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
+//
+// The answer holds at most maxReadFileBytes of the file. A longer file
+// comes back trimmed with a marker that names the file's real size, so the
+// caller knows it is holding part of a file.
+func runReadFile(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError) {
 	host, rerr := argRequiredString(args, "host", "read_file")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	path, rerr := argRequiredString(args, "path", "read_file")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	if !f.inScope(host) {
-		return outOfScope(host), true, nil
+		return failed(f.outOfScope(host)), nil
 	}
 	content, size, err := apply.ReadFile(f.doc, host, path)
 	if err != nil {
-		return err.Error(), true, nil
+		return failed(err.Error()), nil
 	}
 	text := string(content)
+	// The size is the file's own size, not the length of the bytes that came
+	// back: the pull stops at its own cap, so a short answer can mean a
+	// short file or a stopped pull.
+	truncated := size > maxReadFileBytes
 	marker := ""
-	if size > maxReadFileBytes {
-		// The marker names the size of the file, not the size of the
-		// answer: the caller can say how much of the file it did not get.
+	if truncated {
 		marker = fmt.Sprintf(readTruncatedMarker, size)
 		keep := maxReadFileBytes - len(marker)
 		if keep < 0 {
@@ -352,137 +565,129 @@ func runReadFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcE
 	// text where the answer stops and binary after it is still a text file
 	// to the caller, and refusing it would throw away the text it did get.
 	if strings.IndexByte(text, 0) >= 0 {
-		return fmt.Sprintf("the file %s is binary content, not text", path), true, nil
+		return failed(fmt.Sprintf("the file %s is binary content, not text", path)), nil
 	}
 	if !utf8.ValidString(text) {
-		return fmt.Sprintf("the file %s is not UTF-8 text", path), true, nil
+		return failed(fmt.Sprintf("the file %s is not UTF-8 text", path)), nil
 	}
-	return text + marker, false, nil
+	answer := text + marker
+	structured := map[string]any{
+		"path":      path,
+		"content":   answer,
+		"bytes":     size,
+		"truncated": truncated,
+	}
+	return ok(answer, structured), nil
 }
 
 // runWriteFile writes a text file on one machine.
-func runWriteFile(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
+func runWriteFile(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError) {
 	host, rerr := argRequiredString(args, "host", "write_file")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	path, rerr := argRequiredString(args, "path", "write_file")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	content, rerr := argRequiredText(args, "content", "write_file")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
-	if len(content) > apply.MaxReadFileBytes {
-		return fmt.Sprintf("the content is %d bytes, over the %d byte limit", len(content), apply.MaxReadFileBytes), true, nil
+	// The scope is checked first: a call for a machine this server does not
+	// serve is refused for that reason, whatever the body holds.
+	if !f.inScope(host) {
+		return failed(f.outOfScope(host)), nil
+	}
+	if len(content) > apply.MaxWriteFileBytes {
+		return failed(fmt.Sprintf("the content is %d bytes, over the %d byte limit", len(content), apply.MaxWriteFileBytes)), nil
 	}
 	if !utf8.ValidString(content) {
-		return "the content is not UTF-8 text", true, nil
-	}
-	if !f.inScope(host) {
-		return outOfScope(host), true, nil
+		return failed("the content is not UTF-8 text"), nil
 	}
 	if err := apply.WriteFile(f.doc, host, path, []byte(content)); err != nil {
-		return err.Error(), true, nil
+		return failed(err.Error()), nil
 	}
-	return fmt.Sprintf("wrote %d bytes to %s on %s (the file mode is not preserved; chmod through exec_command if it has to be executable)",
-		len(content), path, host), false, nil
+	text := fmt.Sprintf("wrote %d bytes to %s on %s (mode 0600, not executable)", len(content), path, host)
+	structured := map[string]any{
+		"path":          path,
+		"host":          host,
+		"bytes_written": len(content),
+	}
+	return ok(text, structured), nil
 }
 
 // runPortURL gives the public URL of one published port.
-func runPortURL(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
+func runPortURL(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError) {
 	host, rerr := argRequiredString(args, "host", "port_url")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	port, rerr := argRequiredString(args, "port", "port_url")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	if !f.inScope(host) {
-		return outOfScope(host), true, nil
+		return failed(f.outOfScope(host)), nil
 	}
 	url, err := apply.PortURL(f.doc, host, port)
 	if err != nil {
-		return err.Error(), true, nil
+		return failed(err.Error()), nil
 	}
-	return url, false, nil
+	return ok(url, map[string]any{"host": host, "url": url}), nil
 }
 
-// runStartMachine starts the machines in scope.
-func runStartMachine(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
-	host, rerr := argOptionalString(args, "host")
+// runStartMachine starts one machine.
+func runStartMachine(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError) {
+	host, rerr := argRequiredString(args, "host", "start_machine")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	return f.lifecycle("start", host)
 }
 
-// runStopMachine stops the machines in scope.
-func runStopMachine(f *fleet, args map[string]json.RawMessage) (string, bool, *rpcError) {
-	host, rerr := argOptionalString(args, "host")
+// runStopMachine stops one machine.
+func runStopMachine(f *fleet, args map[string]json.RawMessage) (toolAnswer, *rpcError) {
+	host, rerr := argRequiredString(args, "host", "stop_machine")
 	if rerr != nil {
-		return "", false, rerr
+		return toolAnswer{}, rerr
 	}
 	return f.lifecycle("stop", host)
 }
 
-// lifecycle starts or stops the machines in scope.
+// lifecycle starts or stops one machine.
 //
 // The progress lines the CLI prints on stdout are collected here and
 // returned as the answer, so the JSON-RPC stream on stdout stays clean.
 // The stop confirmation is answered with yes: an agent cannot answer a
 // prompt, and the caller asked for the stop.
-func (f *fleet) lifecycle(verb, host string) (string, bool, *rpcError) {
-	if host != "" && !f.inScope(host) {
-		return outOfScope(host), true, nil
+//
+// The machine is named, never implied. A call that reached every machine in
+// the config would change machines the client never picked, and the
+// confirmation that guards a stop cannot be answered by an agent.
+func (f *fleet) lifecycle(verb, host string) (toolAnswer, *rpcError) {
+	if !f.inScope(host) {
+		return failed(f.outOfScope(host)), nil
 	}
 	var buf bytes.Buffer
-	opts := apply.LifecycleOptions{Yes: true, Writer: &buf}
-	var targets []string
-	switch {
-	case host != "":
-		targets = []string{host}
-	case len(f.opts.Hosts) > 0:
-		// The server was scoped, so a call that names no machine acts on
-		// the scoped machines and on nothing else.
-		targets = f.opts.Hosts
-	default:
-		opts.All = true
-	}
-	var errs []string
-	run := func() {
-		var err error
-		if verb == "start" {
-			err = apply.Start(f.doc, opts)
-		} else {
-			err = apply.Stop(f.doc, opts)
-		}
-		if err != nil {
-			errs = append(errs, err.Error())
-		}
-	}
-	if opts.All {
-		run()
+	opts := apply.LifecycleOptions{Host: host, Yes: true, Writer: &buf}
+	var err error
+	if verb == "start" {
+		err = apply.Start(f.doc, opts)
 	} else {
-		for _, name := range targets {
-			opts.Host = name
-			run()
-		}
+		err = apply.Stop(f.doc, opts)
 	}
 	text := strings.TrimRight(buf.String(), "\n")
-	if len(errs) > 0 {
-		joined := strings.Join(errs, "\n")
+	if err != nil {
 		if text == "" {
-			return joined, true, nil
+			return failed(err.Error()), nil
 		}
-		return text + "\n" + joined, true, nil
+		return failed(text + "\n" + err.Error()), nil
 	}
 	if text == "" {
 		text = "nothing to do"
 	}
-	return text, false, nil
+	return ok(text, map[string]any{"host": host, "status": text}), nil
 }
 
 // argRequiredString reads a string argument that must be there and must

@@ -26,6 +26,11 @@ import (
 // answer and say how much was left out.
 const MaxReadFileBytes = 1 << 20
 
+// MaxWriteFileBytes bounds the content WriteFile will send. Content past
+// the limit is refused before the origin is called, so an oversized body
+// never costs a round trip.
+const MaxWriteFileBytes = 1 << 20
+
 // TransferOptions is one file transfer.
 type TransferOptions struct {
 	Host   string // machine name; required

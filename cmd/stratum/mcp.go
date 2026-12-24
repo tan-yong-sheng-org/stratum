@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
@@ -23,7 +24,9 @@ type mcpArgs struct {
 // cannot quietly mean the whole fleet.
 //
 // The flag repeats: "--host a --host b" scopes the server to those two
-// machines, so one project sees the hosts it owns and nothing else.
+// machines, so one project sees the hosts it owns and nothing else. The
+// same machine named twice is one machine: serving it twice would list it
+// twice and reach its origin twice for one call.
 func parseMCPArgs(args []string) (mcpArgs, error) {
 	var a mcpArgs
 	for i := 0; i < len(args); i++ {
@@ -53,7 +56,29 @@ func parseMCPArgs(args []string) (mcpArgs, error) {
 			a.Dir = args[i]
 		}
 	}
+	a.Hosts = dedupeHosts(a.Hosts)
 	return a, nil
+}
+
+// dedupeHosts drops repeated machine names.
+//
+// The same machine named twice is one machine: serving it twice would list
+// it twice and reach its origin twice for one call.
+func dedupeHosts(hosts []string) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(hosts))
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // checkMCPHosts refuses a machine name that the config does not hold.

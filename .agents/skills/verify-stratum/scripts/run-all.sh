@@ -15,6 +15,7 @@ FEATURES=(
   plugins-kit
   exec
   ssh
+  mcp
   origin-verbs
   probe
   probe-portability
