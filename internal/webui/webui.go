@@ -148,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/input", s.apiSessionInput)
 	mux.HandleFunc("POST /api/sessions/{id}/control", s.apiSessionControl)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.apiStopSession)
+	mux.HandleFunc("GET /api/sessions/{id}/picture", s.apiSessionPicture)
 	mux.HandleFunc("GET /ws/sessions/{id}", s.wsSession)
 	return s.guard(mux)
 }
@@ -287,7 +288,9 @@ func securityHeaders(w http.ResponseWriter) {
 			"img-src 'self' data:; "+
 			"font-src 'self'; "+
 			"connect-src 'self' ws://127.0.0.1:* ws://localhost:*; "+
-			"frame-src 'none'; "+
+			// The page frames the picture document, which is served
+			// from this same origin. Nothing else may be framed.
+			"frame-src 'self'; "+
 			"object-src 'none'; "+
 			"base-uri 'none'; "+
 			"form-action 'none'")
@@ -517,6 +520,35 @@ func (s *Server) apiStopSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"ok": "stopped"})
+}
+
+// apiSessionPicture serves the document that frames a machine's screen.
+//
+// The document is served from this origin, so the operator's page can frame
+// it and the token cookie comes with it. It carries a policy that names only
+// the provider's origin, and the signed link stays inside the document: the
+// page's own JavaScript never sees it.
+func (s *Server) apiSessionPicture(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.mgr.session(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "that session has ended")
+		return
+	}
+	pic := sess.pictureNow()
+	frame := "'none'"
+	if pic != nil {
+		frame = pic.origin
+	}
+	h := w.Header()
+	h.Set("Content-Security-Policy",
+		"default-src 'none'; "+
+			"style-src 'unsafe-inline'; "+
+			"frame-src "+frame+"; "+
+			"frame-ancestors 'self'")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, pictureBody(pic))
 }
 
 // wsSession streams one session to one page and takes the operator's

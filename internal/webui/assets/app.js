@@ -608,7 +608,7 @@ function openSession(id) {
     '<div class="msg-row" id="s-input"></div>' +
     '<p class="full-hint" id="s-hint"></p></div>';
 
-  live = { id: id, term: null, sock: null, kind: "terminal", lastFocus: document.activeElement };
+  live = { id: id, term: null, sock: null, kind: "terminal", session: null, lastFocus: document.activeElement };
 
   api("/api/sessions").then(function (d) {
     lastSessions = d.sessions || [];
@@ -618,9 +618,12 @@ function openSession(id) {
       return;
     }
     live.kind = s.kind;
+    live.session = s;
     paintSession(s);
     if (s.kind === "terminal") {
       mountTerminal(s);
+    } else if (s.kind === "browser") {
+      mountPicture(s);
     } else {
       document.getElementById("s-out").innerHTML = '<pre class="out" id="s-log"></pre>';
       mountMessageBox(s);
@@ -640,6 +643,8 @@ function focusInSheet() {
   if (live && live.term) { live.term.focus(); return; }
   var input = document.getElementById("s-msg");
   if (input) { input.focus(); return; }
+  var hold = document.getElementById("s-hold");
+  if (hold) { hold.focus(); return; }
   var btn = document.querySelector("#sheet button");
   if (btn) btn.focus();
 }
@@ -688,6 +693,9 @@ function paintSession(s) {
     ctl.className = "chip";
     time.textContent = s.ended_reason || "It has ended.";
   }
+  if (s.kind === "browser" && isLive(s)) {
+    ctl.textContent = s.control === "operator" ? "You have the screen" : "The agent has the screen";
+  }
   var hint = isLive(s)
     ? "Escape closes this view. The session keeps running."
     : "Escape closes this view.";
@@ -695,7 +703,88 @@ function paintSession(s) {
   if (s.kind === "agent") {
     hint = "A message takes control for that turn. " + hint;
   }
+  if (s.kind === "browser") {
+    hint = "Shift+Tab returns to the buttons. " +
+      "Click the picture to click and type into the machine. " +
+      "The Close button leaves this view.";
+  }
   document.getElementById("s-hint").textContent = hint;
+  if (s.kind === "browser") {
+    paintHold(s);
+  }
+}
+
+// mountPicture shows the screen of a machine.
+//
+// The picture is served from this origin, so the browser sends the token
+// with it. The provider's signed link stays inside that document: the
+// page's own script never sees it.
+function mountPicture(s) {
+  var host = document.getElementById("s-out");
+  var row = document.getElementById("s-input");
+  host.className = "pic-stage";
+  host.innerHTML =
+    '<iframe class="pic-frame" id="s-pic" tabindex="0" title="The screen of ' + esc(s.machine) +
+    '" src="' + pictureURL(s.id) + '"></iframe>';
+  row.className = "pic-actions";
+  row.innerHTML =
+    '<button type="button" class="btn primary" id="s-hold"></button>' +
+    '<span class="pic-note" id="s-hold-note"></span>';
+  // The buttons move above the picture so the tab order and the eye agree:
+  // the operator takes the screen before reaching for the screen.
+  host.parentNode.insertBefore(row, host);
+  document.getElementById("s-hold").addEventListener("click", takeScreen);
+  paintHold(s);
+}
+
+// pictureURL is where the picture of a session is served from.
+//
+// The counter is there so a new picture is asked for, not the one the
+// browser kept from before.
+function pictureURL(id) {
+  return "/api/sessions/" + encodeURIComponent(id) + "/picture?t=" + Date.now();
+}
+
+// paintHold says who holds the screen and what the button will do next.
+function paintHold(s) {
+  var btn = document.getElementById("s-hold");
+  var note = document.getElementById("s-hold-note");
+  if (!btn || !note) return;
+  var mine = s.control === "operator";
+  btn.textContent = mine ? "Give the screen back" : "Take the screen";
+  btn.disabled = !isLive(s);
+  note.textContent = mine
+    ? "You have the screen. The machine takes it back on its own after a while."
+    : "The agent has the screen. Take it to click and type into the machine.";
+}
+
+// takeScreen hands the screen to the operator, or gives it back.
+//
+// The hold belongs to the machine: it ends on its own, so what the machine
+// answered, not what was asked for, decides what the button says next.
+function takeScreen() {
+  if (!live || !live.session) return;
+  var want = live.session.control === "operator" ? "agent" : "operator";
+  api("/api/sessions/" + encodeURIComponent(live.id) + "/control", {
+    method: "POST",
+    body: { control: want }
+  }).then(function (sess) {
+    if (!sess || !sess.id) return;
+    live.session = sess;
+    paintHold(sess);
+    paintSession(sess);
+    reloadPicture();
+  }).catch(function (err) {
+    var note = document.getElementById("s-note");
+    if (note) note.textContent = err.message;
+  });
+}
+
+// reloadPicture asks for the picture again. The signed link changes when
+// the screen changes hands, so the frame is loaded anew.
+function reloadPicture() {
+  var frame = document.getElementById("s-pic");
+  if (frame) frame.src = pictureURL(live.id);
 }
 
 function mountTerminal(s) {
@@ -824,8 +913,11 @@ function handleEvent(ev) {
     appendLog("agent: " + ev.text + "\n");
   } else if (ev.type === "note") {
     appendLog(ev.text + "\n");
+  } else if (ev.type === "picture") {
+    reloadPicture();
   } else if (ev.type === "state" || ev.type === "control") {
     if (ev.text) document.getElementById("s-note").textContent = ev.text;
+    if (live.kind === "browser") reloadPicture();
     refreshSession();
   } else if (ev.type === "error") {
     document.getElementById("s-note").textContent = ev.text;

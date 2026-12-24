@@ -31,6 +31,22 @@ import (
 // tests talk to the same code path the real fleet does.
 func fixture(t *testing.T) string {
 	t.Helper()
+	return fleet(t, false)
+}
+
+// screenFixture writes the same fleet, with an origin that also answers the
+// desktop verb. Its screen is a file on disk: the script writes who holds
+// it and what it was asked for, so a test can check what the machine was
+// actually told.
+func screenFixture(t *testing.T) string {
+	t.Helper()
+	return fleet(t, true)
+}
+
+// fleet writes the test fleet. With a screen, the origin answers the
+// desktop verb the way an origin with a machine screen does.
+func fleet(t *testing.T, screen bool) string {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("STRATUM_KIT_DIR", "")
 	t.Setenv("STRATUM_USER_HOME", t.TempDir())
@@ -60,14 +76,48 @@ origin = "here"
 
 	write("auth.json", `{"origins":{}}`)
 
+	verbs := `["exists", "list", "exec", "info"]`
+	if screen {
+		verbs = `["exists", "list", "exec", "info", "desktop"]`
+	}
 	write("origins/local/origin.toml", `
 name = "local"
 description = "The operator's own machine."
 version = "1.0.0"
 min_kit_version = 1
 cli = "none"
-verbs = ["exists", "list", "exec", "info"]
+verbs = `+verbs+`
 `)
+
+	arm := ""
+	if screen {
+		arm = `
+  desktop)
+    action="${1:-}"; shift || true
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    case "$action" in
+      ensure|status)
+        cat "$here/screen.state"
+        ;;
+      takeover)
+        printf '%s\n' '{"installed":true,"installing":false,"running":true,"failed":false,"controller":"human"}' > "$here/screen.state"
+        cat "$here/screen.state"
+        ;;
+      handback)
+        printf '%s\n' '{"installed":true,"installing":false,"running":true,"failed":false,"controller":"agent"}' > "$here/screen.state"
+        cat "$here/screen.state"
+        ;;
+      stream)
+        printf 'stream %s\n' "${3:-}" >> "$here/screen.log"
+        printf '%s\n' '{"url":"https://viewer.example/desktop/laptop#token=signed","expires_at":"2030-01-01T00:00:00Z"}'
+        ;;
+      revoke)
+        printf 'revoke\n' >> "$here/screen.log"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;`
+	}
 
 	write("origins/local/origin.sh", `#!/usr/bin/env bash
 set -euo pipefail
@@ -80,10 +130,14 @@ case "$verb" in
     shift || true
     [ "${1:-}" = "--" ] && shift || true
     exec "$@"
-    ;;
+    ;;`+arm+`
   *) exit 2 ;;
 esac
 `)
+	if screen {
+		write("origins/local/screen.state",
+			`{"installed":true,"installing":false,"running":true,"failed":false,"controller":"agent"}`)
+	}
 	return dir
 }
 
@@ -246,29 +300,209 @@ func TestMissingMachineIsNotFound(t *testing.T) {
 	}
 }
 
-// TestBrowserSessionIsRefused pins that the two kinds with no picture source
-// say so plainly instead of pretending.
-func TestBrowserSessionIsRefused(t *testing.T) {
+// TestDeviceSessionIsRefused pins that the kind with no frame source says
+// so plainly instead of pretending.
+func TestDeviceSessionIsRefused(t *testing.T) {
 	_, ts, token := newTest(t)
-	for _, kind := range []string{"browser", "device"} {
-		resp, err := ts.Client().Post(ts.URL+"/api/sessions?token="+token, "application/json",
-			strings.NewReader(`{"kind":"`+kind+`","machine":"laptop"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var body map[string]any
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotImplemented {
-			t.Errorf("%s session: got %d, want 501", kind, resp.StatusCode)
-		}
-		msg, _ := body["error"].(string)
-		if !strings.Contains(msg, "no picture or input source") {
-			t.Errorf("%s session: the reason is %q, want the note about the missing picture and input source", kind, msg)
-		}
+	resp, err := ts.Client().Post(ts.URL+"/api/sessions?token="+token, "application/json",
+		strings.NewReader(`{"kind":"device","machine":"laptop"}`))
+	if err != nil {
+		t.Fatal(err)
 	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Errorf("device session: got %d, want 501", resp.StatusCode)
+	}
+	msg, _ := body["error"].(string)
+	if !strings.Contains(msg, "device screen") {
+		t.Errorf("device session: the reason is %q, want the note about the missing device screen", msg)
+	}
+}
+
+// TestBrowserSessionShowsTheMachineScreen pins the whole path of a browser
+// session: the screen comes up, the picture frames the provider's signed
+// link, the link stays out of the session JSON, and taking the screen is
+// told to the machine.
+func TestBrowserSessionShowsTheMachineScreen(t *testing.T) {
+	_, ts, token, dir := newScreenTest(t)
+
+	resp, err := ts.Client().Post(ts.URL+"/api/sessions?token="+token, "application/json",
+		strings.NewReader(`{"kind":"browser","machine":"laptop"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sess Session
+	if err := json.NewDecoder(resp.Body).Decode(&sess); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browser session: got %d, want 200", resp.StatusCode)
+	}
+	if sess.ID == "" {
+		t.Fatal("browser session: the answer carries no id")
+	}
+
+	waitRunning(t, ts, token, sess.ID)
+
+	// The picture document frames the provider's signed link, and its policy
+	// names the provider and nothing else.
+	pic := get(t, ts, "/api/sessions/"+sess.ID+"/picture?token="+token, nil)
+	if pic.StatusCode != http.StatusOK {
+		t.Fatalf("the picture: got %d, want 200", pic.StatusCode)
+	}
+	page, err := io.ReadAll(pic.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), "https://viewer.example/desktop/laptop") {
+		t.Errorf("the picture document does not carry the provider's link")
+	}
+	csp := pic.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-src https://viewer.example") {
+		t.Errorf("the picture policy is %q, want the provider's origin in frame-src", csp)
+	}
+	if !strings.Contains(csp, "frame-ancestors 'self'") {
+		t.Errorf("the picture policy is %q, want frame-ancestors 'self'", csp)
+	}
+	if got := pic.Header.Get("X-Frame-Options"); got != "SAMEORIGIN" {
+		t.Errorf("the picture's frame options are %q, want SAMEORIGIN", got)
+	}
+
+	// The signed link is a capability. It stays in the picture document and
+	// out of every API answer the page reads.
+	list := get(t, ts, "/api/sessions?token="+token, nil)
+	listed, err := io.ReadAll(list.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(listed), "token=signed") {
+		t.Errorf("the signed link leaked into the session list")
+	}
+
+	// The first link is a watch-only one: the agent holds the screen.
+	if got := screenLog(t, dir); !strings.Contains(got, "stream 1") {
+		t.Errorf("the origin was asked for %q, want a watch-only link (stream 1)", got)
+	}
+
+	// Taking the screen is told to the machine, and the new link is not a
+	// watch-only one.
+	held, err := ts.Client().Post(ts.URL+"/api/sessions/"+sess.ID+"/control?token="+token,
+		"application/json", strings.NewReader(`{"control":"operator"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after Session
+	if err := json.NewDecoder(held.Body).Decode(&after); err != nil {
+		t.Fatal(err)
+	}
+	held.Body.Close()
+	if held.StatusCode != http.StatusOK {
+		t.Fatalf("taking the screen: got %d, want 200", held.StatusCode)
+	}
+	if after.Control != ControlOperator {
+		t.Errorf("after taking the screen the holder is %q, want %q", after.Control, ControlOperator)
+	}
+	state := readFile(t, filepath.Join(dir, "origins/local/screen.state"))
+	if !strings.Contains(state, `"controller":"human"`) {
+		t.Errorf("the machine was told %q, want the screen held by a human", strings.TrimSpace(state))
+	}
+	if got := screenLog(t, dir); !strings.Contains(got, "stream 0") {
+		t.Errorf("the origin was asked for %q, want a link the operator can type into (stream 0)", got)
+	}
+
+	// Stopping the session gives the link back. The machine is told in
+	// the background, so the check waits for it.
+	req, err := http.NewRequest(http.MethodDelete, ts.URL+"/api/sessions/"+sess.ID+"?token="+token, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped.Body.Close()
+	if stopped.StatusCode != http.StatusOK {
+		t.Fatalf("stopping: got %d, want 200", stopped.StatusCode)
+	}
+	waitLogged(t, dir, "revoke")
+}
+
+// newScreenTest starts the surface over a fleet whose origin has a screen.
+func newScreenTest(t *testing.T) (*Server, *httptest.Server, string, string) {
+	t.Helper()
+	dir := screenFixture(t)
+	s, err := New(dir, 0)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	s.addr = strings.TrimPrefix(ts.URL, "http://")
+	return s, ts, s.token, dir
+}
+
+// waitRunning waits for a session to come up.
+//
+// The screen takes a moment to come up, and the test must not decide that
+// it never will.
+func waitRunning(t *testing.T, ts *httptest.Server, token, id string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		resp := get(t, ts, "/api/sessions?token="+token, nil)
+		var payload SessionsPayload
+		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range payload.Sessions {
+			if s.ID != id {
+				continue
+			}
+			switch s.State {
+			case StateRunning:
+				return
+			case StateFailed, StateEnded:
+				t.Fatalf("the session %s is %s", id, s.State)
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the session %s never came up", id)
+}
+
+// screenLog is what the fake origin was asked for.
+func screenLog(t *testing.T, dir string) string {
+	t.Helper()
+	return readFile(t, filepath.Join(dir, "origins/local/screen.log"))
+}
+
+// waitLogged waits for the fake origin's log to name something.
+func waitLogged(t *testing.T, dir, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(screenLog(t, dir), want) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Errorf("the origin was asked for %q, want it to name %q", screenLog(t, dir), want)
+}
+
+// readFile reads a file the fake origin wrote, or an empty string when it
+// wrote none.
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // TestTerminalSessionStartsAndTakesInput pins the whole path of a terminal

@@ -725,10 +725,16 @@ func sessionsPayload(d *config.Doc, inv *status.Report, sessions []Session) Sess
 			info.Describe = "A shell on one machine. You type into it and see what comes back."
 		case KindAgent:
 			info.Describe = "A coding agent on one machine. You send it a message and read the answer. Each message runs a model, so it costs money."
-		case KindBrowser, KindDevice:
+		case KindBrowser:
+			info.Describe = "A live picture of a machine's screen. You watch it, take the screen, and click or type into it."
+			if !anyDesktop(d) {
+				info.Available = false
+				info.Note = "No origin in this fleet offers a machine screen to watch yet."
+			}
+		case KindDevice:
 			info.Available = false
-			info.Describe = "A live picture of a browser or a device that you can click and type into."
-			info.Note = "This build cannot open a browser or a device session yet."
+			info.Describe = "A live picture of a phone or tablet that you can click and type into."
+			info.Note = "No origin in this fleet offers a device screen to watch and type into yet."
 		}
 		p.Kinds = append(p.Kinds, info)
 	}

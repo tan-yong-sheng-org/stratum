@@ -615,6 +615,32 @@ code, .mono { font-family: var(--mono); }
 }
 .sheet .term-input::placeholder { color: var(--faint); }
 
+/* the picture of a machine's screen */
+.sheet .pic-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 260px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+}
+.sheet .pic-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.sheet .pic-frame:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sheet .pic-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pic-note { font-size: 13px; color: var(--faint); }
+
 /* the replay */
 .sheet .watch-stage { flex: 0 0 auto; }
 .sheet .watch-act { margin: 0 0 10px; font-size: 15px; font-weight: 560; color: var(--fg); }
@@ -698,6 +724,7 @@ code, .mono { font-family: var(--mono); }
   .sheet.full { padding: 16px 14px; gap: 12px; }
   .sheet .full-head { flex-direction: column; gap: 10px; }
   .sheet .term-screen { min-height: 160px; }
+  .sheet .pic-stage { min-height: 200px; }
 }
 
 

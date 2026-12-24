@@ -195,6 +195,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/verbs/remote.sh"
 . "$SCRIPT_DIR/verbs/cli.sh"
 . "$SCRIPT_DIR/verbs/usage.sh"
+. "$SCRIPT_DIR/verbs/desktop.sh"
 
 case "$verb" in
 
@@ -209,6 +210,7 @@ case "$verb" in
   pull)              verb_pull "$@" ;;
   url)               verb_url "$@" ;;
   usage)             verb_usage "$@" ;;
+  desktop)           verb_desktop "$@" ;;
   ssh-config|snapshot|secrets) verb_ssh_config_snapshot_secrets "$@" ;;
   *)
     fail "unknown verb '$verb' (see origins/instabox/origin.toml)"

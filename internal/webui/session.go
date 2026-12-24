@@ -24,9 +24,10 @@ import (
 // The session kinds the surface knows about.
 //
 // terminal and agent are backed by a real process on a real machine.
-// browser and device are declared by the schema (ADR-015) but have no
-// picture source in the tree yet: that work sits in unmerged stacked pull
-// requests. The surface says so instead of pretending.
+// browser is backed by the origin plugin's screen: the plugin brings the
+// screen up, says who holds it, and mints a link to watch it. device is
+// declared by the schema (ADR-015) but no origin in the tree offers a
+// device frame, so the surface says so instead of pretending.
 const (
 	KindTerminal = "terminal"
 	KindAgent    = "agent"
@@ -148,6 +149,10 @@ type session struct {
 	// turnCmd is the agent turn in flight. Ending the session ends the
 	// turn, so a stopped session does not keep talking to the machine.
 	turnCmd *exec.Cmd
+	// pic is the current link to a machine's screen, for a screen
+	// session. It is unexported on purpose: the signed link never
+	// reaches the session JSON.
+	pic *picture
 }
 
 // UseDoc points the manager at a freshly loaded config.
@@ -161,16 +166,27 @@ func (m *Manager) UseDoc(doc *config.Doc) {
 	m.mu.Unlock()
 }
 
+// currentDoc returns the config the manager is pointing at.
+//
+// A long-lived session reads it again rather than holding on to one copy:
+// the operator may have changed the fleet on disk since the session
+// started.
+func (m *Manager) currentDoc() *config.Doc {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.doc
+}
+
 // Start opens a session on a machine.
 func (m *Manager) Start(kind, machine string) (*Session, error) {
 	kind = strings.TrimSpace(kind)
 	machine = strings.TrimSpace(machine)
 	switch kind {
-	case KindTerminal, KindAgent:
-	case KindBrowser, KindDevice:
+	case KindTerminal, KindAgent, KindBrowser:
+	case KindDevice:
 		return nil, &UnsupportedKindError{
 			Kind:   kind,
-			Detail: "There is no picture or input source for this kind of session on this machine in this build yet.",
+			Detail: "No origin in this fleet offers a device screen to watch and type into, so a device session has nothing to show. The browser kind works where the origin plugin offers a screen.",
 		}
 	default:
 		return nil, fmt.Errorf("unknown session kind %q", kind)
@@ -183,6 +199,9 @@ func (m *Manager) Start(kind, machine string) (*Session, error) {
 	}
 	if kind == KindAgent {
 		return m.startAgent(doc, machine)
+	}
+	if kind == KindBrowser {
+		return m.startBrowser(doc, machine)
 	}
 	line, err := commandFor(doc, kind, machine)
 	if err != nil {
@@ -499,6 +518,9 @@ func (s *session) write(data string) error {
 	if s.Kind == KindAgent {
 		return s.sendMessage(data)
 	}
+	if s.Kind == KindBrowser {
+		return fmt.Errorf("a screen session takes its typing in the picture, not in a text box")
+	}
 	// One writer at a time, so two pages watching the same session
 	// cannot interleave their typing.
 	s.writeMu.Lock()
@@ -574,13 +596,17 @@ func (s *session) endTurn() {
 //
 // Control follows the conversation: the agent holds an agent session until
 // the operator sends a message, and a terminal always belongs to the
-// operator. There is nothing to hand over, so this says so.
+// operator. A screen session hands the screen over at the provider, which
+// is the one that decides when the hold lapses.
 func (s *session) setControl(control string) error {
 	if control != ControlAgent && control != ControlOperator {
 		return fmt.Errorf("control is %q or %q", ControlAgent, ControlOperator)
 	}
 	if s.Kind == KindAgent {
 		return fmt.Errorf("control of an agent session follows the conversation: the agent holds it until you send a message")
+	}
+	if s.Kind == KindBrowser {
+		return s.takeScreen(control)
 	}
 	return fmt.Errorf("a terminal session always belongs to the operator")
 }
@@ -646,8 +672,11 @@ func agentCLI(doc *config.Doc, machine string) (string, error) {
 
 // titleFor names a session the way the surface shows it.
 func titleFor(kind, machine string, doc *config.Doc) string {
-	if kind == KindTerminal {
+	switch kind {
+	case KindTerminal:
 		return "Terminal on " + machine
+	case KindBrowser:
+		return "Screen on " + machine
 	}
 	cli, err := agentCLI(doc, machine)
 	if err != nil {
@@ -658,9 +687,10 @@ func titleFor(kind, machine string, doc *config.Doc) string {
 
 // controlFor says who holds a new session. A terminal belongs to the
 // operator; an agent session belongs to the agent until the operator takes
-// over.
+// over; a screen session starts with the agent holding the screen.
 func controlFor(kind string) string {
-	if kind == KindAgent {
+	switch kind {
+	case KindAgent, KindBrowser:
 		return ControlAgent
 	}
 	return ControlOperator

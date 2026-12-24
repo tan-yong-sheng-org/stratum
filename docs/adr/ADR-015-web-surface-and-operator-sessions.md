@@ -9,9 +9,9 @@ local surface of issue #120 with one thing: an operator may drive a live
 session. It decides the open questions in issue #130 (where the surface's
 state comes from) and issue #131 (the token's lifecycle).
 
-Two kinds are not built yet: browser and device sessions. They are in
-pull requests that have not been merged, so the surface says so plainly
-instead of pretending.
+The browser kind is built, on top of the screen one origin in the kit
+offers. The device kind is not: no origin offers a device screen to watch
+and type into, so the surface says so plainly instead of pretending.
 
 ## Context
 
@@ -50,9 +50,11 @@ the repository finds none of it. What exists is:
   to the origins that can carry it. That is the substrate for operator
   input, and it is not merged.
 
-There is no session type, no event envelope, no frame source and no
-lifetime anywhere in the tree. So this ADR defines the schema, and it says
-so: the shape below is proposed here, not read from the CLI or MCP work.
+There is no session type, no event envelope and no lifetime anywhere in
+the tree, and no device frame source either. So this ADR defines the
+schema, and it says so: the shape below is proposed here, not read from
+the CLI or MCP work. The one frame source that does exist, an origin's own
+screen, was found in the origin plugin rather than in this tree.
 
 ## Decision
 
@@ -111,17 +113,50 @@ Three rules hold the schema together:
 | --- | --- | --- |
 | terminal | type; the keystrokes go to the shell's stdin | `origin exec` with a pipe |
 | agent | send a message; the message goes to the agent's stdin | `origin exec` with a pipe |
-| browser | click, type, swipe, take and release control | a frame source |
+| browser | click, type, take and release control | the origin's `desktop` verb and its signed viewer |
 | device | click, type, swipe, take and release control | a frame source |
 
 `internal/remoteexec` and the origin `exec` verb are the substrate for the
-first two. The last two need a frame source - a protocol that carries
-pictures of a browser or a device and accepts input against them. The
-repository has no such protocol: the device-use and browser work (PR #154,
-`feat/agent-browser-mcp`) is a component and an MCP tool set, not a frame
-stream, and it is unmerged and stacked. **The browser and device kinds are
-therefore declared in the schema and not built.** The surface says so
-plainly instead of offering a button that does nothing.
+first two. The browser kind is built on the `desktop` verb that one origin
+in the kit (instabox) offers: it reports whether a machine has a screen
+running, takes and releases that screen for a person, and mints a signed
+link to a viewer that shows the screen and carries clicks and typing back
+to it. The device kind has no such substrate. The device-use and browser
+work in the repository (PR #154, `feat/agent-browser-mcp`) is a component
+and an MCP tool set, not a frame stream, and it is unmerged and stacked.
+**The device kind is therefore declared in the schema and not built.** The
+surface says so plainly, on the kind's own row, instead of offering a
+button that does nothing.
+
+### The picture of a screen
+
+The browser kind is served as a nested same-origin document. The page's
+iframe points at `GET /api/sessions/{id}/picture`, which is this origin;
+that document holds an inner iframe whose source is the provider's signed
+viewer URL. Three things follow from that shape.
+
+- **The signed link never reaches the page's script.** The Go layer writes
+  it into the picture document's HTML. The page's own JavaScript never
+  reads it, and it is not in the session JSON, so it is not in the DOM,
+  the console, or the browser's history. The account's API key never
+  leaves the Go layer either: it is read from the origin's `auth.json`
+  and used by the plugin script, so no secret is ever in a response body.
+- **The picture document is pinned to one origin.** Its
+  Content-Security-Policy names exactly the provider's origin in
+  `frame-src` and nothing else, and it sets `X-Frame-Options: SAMEORIGIN`
+  so only this surface may frame it. The main page may frame only its own
+  origin (`frame-src 'self'`).
+- **The token gets there the ordinary way.** The picture document is
+  same-origin, so the browser sends the `stratum_token` cookie with it
+  and the listener's guard accepts it.
+
+Who holds the screen is the machine's answer, not the surface's guess. The
+listener polls the origin's `status` verb and reads the controller from
+it; the hold lapses on its own after roughly half a minute, so the
+surface re-reads it, and mints a new link when the holder changes or the
+old link is close to expiry. The link is short-lived and bound to one
+machine. Asking for it again is what the surface does whenever the
+picture needs to be reloaded.
 
 ### Where the state comes from (#130)
 
@@ -190,17 +225,23 @@ who wants those uses the CLI, where the plan-then-apply discipline lives.
   components the kit ships with the kinds hidden behind plain categories,
   `machines` shows the declared machines and, when probed, whether they
   answered, and `sessions` shows the live sessions and nothing else.
-- The operator can drive a shell and a coding agent on a machine. This is
-  new capability, and it is the first thing stratum allows that a second
-  actor could want. It is bounded by the control rule: the surface shows
-  who holds the session at all times, and taking control is explicit.
-- Browser and device sessions stay BLOCKED until a frame protocol exists.
-  The schema is ready for them; the substrate is not.
+- The operator can drive a shell, a coding agent and a screen on a machine.
+  This is new capability, and it is the first thing stratum allows that a
+  second actor could want. It is bounded by the control rule: the surface
+  shows who holds the session at all times, and taking control is explicit.
+- A browser session is a real screen of a real machine, not a picture of
+  one. The operator clicks and types into the machine's own desktop, and
+  the effect lands there. Whether the machine's own agent also drives that
+  screen is the machine's business, not the surface's; the surface only
+  shows who holds it.
+- A device session stays BLOCKED. The schema is ready for it; the substrate
+  is not, and no amount of surface work changes that.
 - The surface inherits the CLI's vocabulary. It says `machine`, `origin`,
   `component`, `session`; it does not say `host`, `plugin` or `node`.
 - The token rules mean a restart invalidates bookmarked cookies. The cost
   is one copy and paste; the benefit is that no token sits on disk.
 - Two claims this ADR makes are proposed, not observed: the session schema
-  (it does not exist in the CLI or MCP work) and the frame source (it does
-  not exist at all). Both are marked as such in the code that implements
-  them.
+  (it does not exist in the CLI or MCP work) and the device frame source
+  (it does not exist at all). Both are marked as such in the code that
+  implements them. The browser frame source is the opposite: it was
+  observed against a live origin before anything was written to the page.
