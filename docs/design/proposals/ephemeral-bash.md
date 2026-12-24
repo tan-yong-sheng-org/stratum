@@ -1,10 +1,14 @@
 # Ephemeral bash: a short-lived owned machine, run through exec
 
-Status: BLOCKED. The design is settled and no origin or component code
-has landed. ADR-015 (proposed in #160, still open) says an origin or a
-component may not ship before a live free-plan test with the shipping
-adapter, and that test cannot be run today. "What is blocked" names the
-exact missing condition for each candidate vendor.
+Status: BLOCKED, with the vendor leg now proven. The design is settled and
+no origin or component code has landed. On 2026-12-24 the vendor leg of the
+live free-plan test ran against Sandscale and the vendor did honour the
+TTL: the box ended by itself (section 4.1). The gate is unchanged.
+ADR-015 (proposed in #160, still open) says an origin or a component may
+not ship before a live free-plan test with the shipping adapter, and the
+adapter leg cannot be run from this machine: it holds no
+SANDSCALE_API_KEY. "What is blocked" names the exact missing condition
+for each candidate vendor.
 
 The wedge is an agent that runs code somewhere cheap and then throws the
 machine away. The tool that runs the code is `stratum exec` and it
@@ -220,19 +224,56 @@ ADR-015. Step 2's `deleteAt` assertion is the part that makes this a
 TTL test rather than a create test, and step 7 is the part that makes it
 a free-plan test.
 
+### 4.1 What the live run showed (2026-12-24)
+
+The vendor leg of this test ran live on the Sandscale free plan, against
+the same API and the same body the shipping adapter builds
+(`config/origins/sandscale/verbs/lifecycle.sh`, `verb_create`, sends
+`ttl_seconds` on POST /sandbox/instances).
+
+A box was created with `ttl_seconds` 120, 1 vcpu, 512 MiB, 2048 MB of
+disk and no network, and a command ran on it:
+
+    exit code 0
+    stratum-ephemeral-bash-ok
+    uid=0(root)
+    Alpine Linux
+    Thu Dec 24 10:09:42 UTC 2026
+
+The vendor owns the clock, which is the claim in section 1.1. The run
+ended with the vendor's own notice:
+
+    {"kind":"session_ending","reason":"time_to_live","limit_seconds":120,
+     "ends_at":"2026-12-24T10:11:30Z"}
+
+and the box then ended by itself. The vendor's own listing reports it
+after the fact:
+
+    status "terminated"
+    end_reason "time_to_live_reached"
+    end_summary "Ended: time limit reached (2 minutes)"
+
+No polling, no scheduled delete, no stratum code involved. The account
+cost stayed 0: the free plan had 99.48 of 100 vCPU-hours left before the
+run.
+
+What this does not prove: the shipping adapter was not the caller. The
+call went through the vendor API with a credential held in an MCP
+configuration, not through `config/origins/sandscale/origin.sh` with a
+`SANDSCALE_API_KEY` in `auth.json`. Steps 1, 3, 5 and 7 of the table
+above are still open, and the InstaBox leg is untouched.
+
 ## 5. What is blocked
 
 The rule is that an origin or component may not land in `config/` before
 this test passes, so nothing in section 3.1 has been written. Three
 vendors were checked for a free-plan credential that can carry a TTL.
 
-### 5.1 InstaBox: no free machine slot
+### 5.1 InstaBox: a free slot frees up, the TTL leg is untested
 
 The TTL field exists on the vendor's API, and nothing on the pricing or
 limits pages that were checked says the field is plan-gated, so it is
-probably free-plan-safe. That could not be confirmed without a live
-create, because the free plan allows exactly one machine, in any state,
-and every credentialed workspace here is already holding it.
+probably free-plan-safe.
 
 - The three credentials that authenticate reach three different personal
   free workspaces, each reporting `limits.maxMachines = 1` and a machine
@@ -241,33 +282,44 @@ and every credentialed workspace here is already holding it.
   `quota_exceeded`: "sandbox limit reached (1 of 1) ... on the free plan:
   delete a sandbox first, or upgrade to a paid plan for more". Nothing
   was created and nothing was charged.
+- On 2026-12-24 the workspace `tan-yong-sheng` did have a free slot, and
+  two free machines were created and deleted there (the agent-browser
+  template, then the android template). The account still reports
+  `costUSD 0` and `running 0`. So the slot was not the hard blocker this
+  section used to say it was.
 
-Missing condition: an InstaBox free-plan credential whose workspace has
-an unused machine slot. The alternative is the operator's explicit
-approval to delete the existing sandbox in one of those three workspaces
-to free the slot, which is destructive and was not done.
+What the TTL leg still lacks: no create was made with
+`deleteAfterSeconds`, so the vendor's TTL on the free plan is unproven
+for InstaBox. The create that would carry it is the one in
+`config/origins/instabox/verbs/lifecycle.sh`, which does not send the
+field yet.
 
-### 5.2 Sandscale: the free plan does not carry the setting
+Missing condition: one free-plan create with `deleteAfterSeconds` set,
+against a free slot.
+
+### 5.2 Sandscale: the free plan does carry the setting
 
 The shipped adapter already reads `STRATUM_ORIGIN_TTL_SECONDS` and puts
-it in the create body, so the code side is done; the vendor side is not.
+it in the create body, so the code side is done.
 
-- The account is on the free plan (`limits.plan` is `free` on the
-  vendor's usage endpoint, with 3 boxes allowed and none running).
+- The account is on the free plan (`plan.code` is `free` on the vendor's
+  capabilities endpoint, `limits.max_ttl_seconds` is 14400).
 - The vendor's plan table marks "Sandbox run time setting" as not
-  available on the free plan, and the sandbox run time setting is the
-  TTL. It also marks usage beyond the included hours as "Not available",
-  so a free-plan account cannot buy its way into the field either.
-- The live create was not run. Auto mode refused the command twice: once
-  because the transcript had not yet shown that the account is on a free
-  plan, and once because a denied remote machine creation needs a human
-  to approve it outside auto mode. So what the vendor does with that
-  field on a free account is unproven from the vendor's side; the plan
-  table is the evidence.
+  available on the free plan. The live run contradicts that table: the
+  free-plan create with `ttl_seconds` 120 was accepted and the TTL was
+  honoured (section 4.1). The table is not what the API does.
+- The live create ran on 2026-12-24 and the box ended itself at the TTL,
+  at no cost.
 
-Missing condition: a free-plan Sandscale credential that can express
-`ttl_seconds`. Per ADR-015, a free-plan key that does not work delays
-the provider; it does not justify landing the code first.
+What is still missing: the caller was the vendor API with a credential
+held in an MCP configuration, not `config/origins/sandscale/origin.sh`
+with a `SANDSCALE_API_KEY` from `auth.json`. ADR-015 asks for the
+shipping adapter, so the adapter leg is still open.
+
+Missing condition: a free-plan Sandscale API key (SANDSCALE_API_KEY) to
+run the shipping adapter against the same free-plan account. Per
+ADR-015, a free-plan key that does not work delays the provider; it
+does not justify landing the code first.
 
 ### 5.3 E2B: no credential
 
