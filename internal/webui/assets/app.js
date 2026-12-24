@@ -146,7 +146,9 @@ function timeLeft(sess) {
 }
 
 function controlLabel(sess) {
-  if (!isLive(sess)) return "Ended";
+  // A session that broke is not the same as one that finished. Saying
+  // "Ended" over a failure hides the reason the operator needs.
+  if (!isLive(sess)) return sess.state === "failed" ? "Failed" : "Ended";
   return sess.control === "agent" ? "The agent has control" : "You have control";
 }
 
@@ -262,26 +264,38 @@ function failed(main, err) {
     '<button type="button" class="btn" data-act="reload">Try again</button></div>';
 }
 
+// The screens do not all answer at the same speed. Reading the fleet takes
+// seconds, the app list does not, so a slow answer can land after the
+// operator has already moved on. Every render takes a number, and only the
+// newest one is allowed to paint.
+var renderSeq = 0;
+
 function render() {
+  var seq = ++renderSeq;
   renderNav();
   var main = document.getElementById("main");
   loading(main);
   var s = screenFromHash();
   var p;
+  // A late answer paints nothing, so it cannot cover the screen the
+  // operator is on now.
+  function newest(fn) {
+    return function (d) { if (seq !== renderSeq) return; fn(d); };
+  }
   if (s === "home") {
-    p = api("/api/home").then(renderHome);
+    p = api("/api/home").then(newest(renderHome));
   } else if (s === "apps") {
-    p = api("/api/apps").then(renderApps);
+    p = api("/api/apps").then(newest(renderApps));
   } else if (s === "machines") {
     var m = machineFromHash();
-    p = m ? api("/api/machines/" + encodeURIComponent(m)).then(renderMachine).catch(function (err) {
-      if (err.status === 404) { location.hash = "#machines"; return; }
+    p = m ? api("/api/machines/" + encodeURIComponent(m)).then(newest(renderMachine)).catch(function (err) {
+      if (err.status === 404) { if (seq === renderSeq) location.hash = "#machines"; return; }
       throw err;
-    }) : api("/api/machines").then(renderMachines);
+    }) : api("/api/machines").then(newest(renderMachines));
   } else {
-    p = api("/api/sessions").then(renderSessions);
+    p = api("/api/sessions").then(newest(renderSessions));
   }
-  p.catch(function (err) { failed(main, err); });
+  p.catch(function (err) { if (seq === renderSeq) failed(main, err); });
 }
 
 // -------------------------------------------------------------------- home
@@ -333,13 +347,12 @@ function renderApps(d) {
     return;
   }
   h += '<div class="block"><div class="block-title">Machines</div>' +
-    '<p class="block-hint">Pick a machine to see only the apps that go on it. Pick it again to see them all.</p>' +
-    '<div class="mlist">' +
+    '<p class="block-hint">Pick a machine to see only the apps that go on it. Pick it again to show all.</p>' +
+    '<div class="chiprow">' +
+    '<button type="button" class="mchip' + (appMachine ? "" : " on") + '" data-act="app-machine" data-machine="">All</button>' +
     d.machines.map(function (name) {
-      var on = name === appMachine;
-      return '<button type="button" class="mrow' + (on ? " on" : "") + '" data-act="app-machine" data-machine="' + esc(name) + '">' +
-        '<span class="mrow-main"><h3>' + esc(name) + "</h3></span>" +
-        '<span class="row-act"><span class="fact">' + (on ? "showing its apps" : "show its apps") + "</span></span></button>";
+      return '<button type="button" class="mchip' + (name === appMachine ? " on" : "") +
+        '" data-act="app-machine" data-machine="' + esc(name) + '">' + esc(name) + "</button>";
     }).join("") + "</div></div>";
 
   if (!d.apps.length) {
@@ -538,14 +551,23 @@ function renderSessions(d) {
   h += '<p class="flash err" id="start-err" role="status" aria-live="polite"></p>';
   h += "</div>";
 
-  var live = lastSessions.filter(isLive);
+  h += '<div id="sess-lists">' + sessionsBlocks() + "</div>";
+
+  main.innerHTML = h;
+}
+
+// sessionsBlocks draws the Running and Finished lists. It lives apart from
+// renderSessions so the list can be redrawn on its own when a session ends
+// while its view is open.
+function sessionsBlocks() {
+  var running = lastSessions.filter(isLive);
   var done = lastSessions.filter(function (s) { return !isLive(s); });
 
-  h += '<div class="block"><div class="block-title">Running</div>';
-  if (!live.length) {
+  var h = '<div class="block"><div class="block-title">Running</div>';
+  if (!running.length) {
     h += emptyBox("No session is running right now.");
   } else {
-    h += '<div class="slist">' + live.map(sessionRow).join("") + "</div>";
+    h += '<div class="slist">' + running.map(sessionRow).join("") + "</div>";
   }
   h += "</div>";
 
@@ -553,8 +575,17 @@ function renderSessions(d) {
     h += '<div class="block"><div class="block-title">Finished</div>' +
       '<div class="slist">' + done.map(sessionRow).join("") + "</div></div>";
   }
+  return h;
+}
 
-  main.innerHTML = h;
+// repaintSessionList redraws the session lists and the sidebar count. A
+// session that ended while its view was open is history, not a running
+// session, so the list behind that view must say so.
+function repaintSessionList() {
+  counts.sessions = lastSessions.filter(function (s) { return isLive(s); }).length;
+  renderNav();
+  var box = document.getElementById("sess-lists");
+  if (box) box.innerHTML = sessionsBlocks();
 }
 
 function sessionRow(s) {
@@ -689,7 +720,7 @@ function paintSession(s) {
   } else {
     // A finished session has no controller and no time left, so the chips
     // say what happened instead of saying it twice.
-    ctl.textContent = "Ended";
+    ctl.textContent = controlLabel(s);
     ctl.className = "chip";
     time.textContent = s.ended_reason || "It has ended.";
   }
@@ -938,8 +969,13 @@ function refreshSession() {
   api("/api/sessions").then(function (d) {
     if (!live || live.id !== id) return;
     lastSessions = d.sessions || [];
+    var was = live.session;
     var s = lastSessions.filter(function (x) { return x.id === id; })[0];
     if (s) paintSession(s);
+    live.session = s;
+    // The list behind the open view has to follow the session. A session
+    // that ended is history, not a running session.
+    if (was && isLive(was) && (!s || !isLive(s))) repaintSessionList();
   }).catch(function () { /* the next event will try again */ });
 }
 
