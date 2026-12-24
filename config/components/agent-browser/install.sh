@@ -2,8 +2,7 @@
 # services/agent-browser/install.sh - bare-metal install.
 #
 # npm global package + `agent-browser install` fetches the Chrome
-# binaries into ~/.agent-browser. Container runtimes never call this -
-# they pull and run the [container] recipe themselves.
+# binaries into ~/.agent-browser.
 #
 # The browser is a stdio MCP server, so an agent can only reach it if the
 # agent is told to start it: the registration below runs whenever this

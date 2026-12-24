@@ -27,9 +27,6 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 	if runtime == "" {
 		runtime = mc.d.Config.Kit.DefaultRuntime
 	}
-	if runtime == "podman" || runtime == "docker" {
-		return applyContainer(mc, c, runtime)
-	}
 	if runtime != "bare" {
 		return fmt.Errorf("runtime %q is not supported by apply", runtime)
 	}

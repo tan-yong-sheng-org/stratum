@@ -291,15 +291,6 @@ type Binding struct {
 	File string `toml:"file"`
 }
 
-// Container is the container recipe a podman/docker runtime reads.
-type Container struct {
-	Image       string            `toml:"image"`
-	Command     []string          `toml:"command"`
-	Volumes     []string          `toml:"volumes"`
-	Ports       []any             `toml:"ports"`
-	Environment map[string]string `toml:"environment"`
-}
-
 // Doc is a fully loaded configuration directory.
 type Doc struct {
 	Dir        string

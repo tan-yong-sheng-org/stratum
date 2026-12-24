@@ -165,13 +165,13 @@ func TestSyncMirrorsTheSource(t *testing.T) {
 func TestSyncCopiesNestedFiles(t *testing.T) {
 	src := t.TempDir()
 	writeFile(t, src, "components/pi/install.sh", "#!/bin/sh\n")
-	writeFile(t, src, "components/pi/runtimes/podman/recipe.toml", "image = \"x\"\n")
+	writeFile(t, src, "components/pi/runtimes/bare/recipe.toml", "image = \"x\"\n")
 
 	installed := t.TempDir()
 	if _, err := Sync(src, installed); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(installed, "components", "pi", "runtimes", "podman", "recipe.toml"))
+	got, err := os.ReadFile(filepath.Join(installed, "components", "pi", "runtimes", "bare", "recipe.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ type = "instabox"
 
 [machines.box]
 origin = "work"
-runtime = "podman"
+runtime = "bare"
 components = ["pi", "magpie", "routing"]
 clients = ["t3"]
 
@@ -159,8 +159,8 @@ func TestStatusReportsSecretsWithoutValues(t *testing.T) {
 		t.Fatalf("machines = %d, want 1", len(r.Machines))
 	}
 	m := r.Machines[0]
-	if m.Runtime != "podman" {
-		t.Errorf("runtime = %q, want podman", m.Runtime)
+	if m.Runtime != "bare" {
+		t.Errorf("runtime = %q, want bare", m.Runtime)
 	}
 	if m.Components != 3 {
 		t.Errorf("components = %d, want 3", m.Components)

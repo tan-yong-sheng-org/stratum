@@ -27,12 +27,10 @@
     "default_runtime": {
      "type": "string",
      "enum": [
-      "bare",
-      "podman",
-      "docker"
+      "bare"
      ],
      "default": "bare",
-     "description": "Floor for runtime selection. A component's runtime wins, then the machine's."
+     "description": "Runtime floor. Bare is the only runtime stratum runs (ADR-016)."
     },
     "origin_sources": {
      "type": "array",
@@ -246,11 +244,9 @@
     "runtime": {
      "type": "string",
      "enum": [
-      "bare",
-      "podman",
-      "docker"
+      "bare"
      ],
-     "description": "Used when a component does not declare its own runtime; [kit].default_runtime is the floor."
+     "description": "Runtime used when a component does not declare its own; [kit].default_runtime is the floor. Bare is the only runtime stratum runs (ADR-016)."
     },
     "components": {
      "type": "array",

@@ -275,17 +275,8 @@ func uninstallComponents(mc *ctx, d *config.Doc, m config.Machine, purge bool) e
 		if runtime == "" {
 			runtime = d.Config.Kit.DefaultRuntime
 		}
-		if runtime == "podman" || runtime == "docker" {
-			containerName := "stratum-" + c.Name
-			script := "set -e\n" +
-				"rt=" + shellQuote(runtime) + "\n" +
-				"if command -v \"$rt\" >/dev/null 2>&1; then \"$rt\" rm -f " + shellQuote(containerName) + " >/dev/null 2>&1 || true; fi\n" +
-				"echo \"[ok] container " + containerName + " removed\"\n"
-			if err := mc.exec(script, nil); err != nil {
-				return fmt.Errorf("uninstall container %s: %w", c.Name, err)
-			}
-			fmt.Printf("[ok] component %s container removed\n", c.Name)
-			continue
+		if runtime != "bare" {
+			return fmt.Errorf("runtime %q is not supported by delete", runtime)
 		}
 		if c.Kind == config.KindSync {
 			if err := uninstallSync(mc, c); err != nil {

@@ -32,7 +32,7 @@
 
 [kit]
 version = 1
-default_runtime = "bare"        # bare | podman | docker
+default_runtime = "bare"
 # No global coding agent. Each machine may install several agent-kind
 # components (pi, codex, ...), and a machine may name one of them as its
 # default with `default_agent`. See [machines.<name>].default_agent.
@@ -132,7 +132,6 @@ lifecycle = "adopted"
 
 [machines.dev-box]
 origin = "work"
-runtime = "podman"
 components = [
   "tailscale",
   "magpie",
