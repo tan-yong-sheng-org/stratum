@@ -36,6 +36,7 @@ changes nothing about how components are deployed.
 | `url <name> <port>` | public URL of a published port, publishing it first when missing (idempotent) |
 | `snapshot save\|restore\|list` | optional capability |
 | `secrets select <name> ...` | optional: origin-side secret delivery |
+| `usage [--json]` | optional: the account's current usage, for the quota preflight |
 
 A plugin lists the verbs it implements in `origin.toml`. The kit
 refuses a verb that is absent rather than calling a script that fails.

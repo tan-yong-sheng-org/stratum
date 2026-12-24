@@ -101,6 +101,7 @@ Components shipped in this drop:
 | `t3-transport` | install | Host-preserving reverse proxy that publishes a loopback-bound `t3 serve` |
 | `herdr-core` | install | Installs the herdr-core CLI (`hc`) and its headless server |
 | `agent-browser` | install | Headless Chromium + browser MCP (container recipe) |
+| `agent-device` | install | Installs the agent-device CLI for driving a phone, tablet or TV |
 
 Clients shipped in this drop (`clients/<name>/`):
 
@@ -165,6 +166,10 @@ Clients shipped in this drop (`clients/<name>/`):
    | `env://VAR` | an environment variable on the kit host |
    | `file:///abs/path` | a file on the kit host |
 
+   `when = "linux"`, `"macos:>=15"`, `"!linux:nixos"` gates a secret to
+   a platform. `required = false` downgrades a missing value to a
+   warning.
+
    Secrets reach install.sh as staged files under `$STRATUM_SECRETS_DIR`, at
    the path the binding names, mode 0600, never in argv or logs. Where a
    provider has a `secrets` capability (instabox does, the others do not),
@@ -204,16 +209,41 @@ Clients shipped in this drop (`clients/<name>/`):
    `[container]` and own pull/run/stop/remove - install.sh is only
    the bare fallback.
 
-7. **Plain env is recorded, not applied.**
-   `[machines.<name>.env]` holds plain values only (never secrets). The
-   kit records them and shows the names in `stratum status --wide`; it
-   does not pass them to the machine or to the origin adapter.
+7. **Environment is filtered, not inherited blindly.**
+   `[machines.<name>.env]` holds plain values only. `env_policy` has
+   `allow` (when non-empty, ONLY matching vars pass) and `deny` (always
+   stripped). Both use glob patterns. The kit always strips reserved
+   names (`PATH`, `HOME`, `SHELL`, `LD_PRELOAD`, `NONO_*`) regardless.
 
-8. **Provenance is derived, not declared.** A plugin's origin is
+8. **Output is redacted.** `[kit].redact_env` lists env var name
+   patterns whose values are replaced with `[redacted]` in kit output.
+   This is output hygiene, not enforcement: it changes what the kit
+   prints, never what the process can read.
+
+   The origin environment is redacted on the same rule, because an
+   adapter that prints its environment on a bad request would
+   otherwise put the operator's key into the agent transcript. The
+   rule holds on the path where the call worked too: the transcript
+   is the durable copy, and the operator never asked for a setting
+   to be written down. Every value of the origin environment is
+   replaced wherever it appears - a credential from `auth.json`, a
+   setting, and a host variable exported under a name that says it
+   holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`,
+   `CREDENTIAL`).
+
+   What the name does not decide is how short a value may be. A
+   credential is replaced from three characters on. An ordinary
+   setting - a region, a port - is replaced from eight characters on,
+   because a shorter one is an ordinary word often enough ("auto",
+   "us-iad", "22") that replacing it would rewrite the text around it.
+   Name it in `[kit].redact_env` to have it replaced however short it
+   is.
+
+9. **Provenance is derived, not declared.** A plugin's origin is
    whichever source resolved its name - built-in or a named entry in
    `*_sources`. Nothing in a manifest claims an author it didn't earn.
 
-9. **Plugins declare their own floor.** Every manifest carries
+10. **Plugins declare their own floor.** Every manifest carries
     `version` and `min_kit_version`. The kit refuses a plugin whose
     `min_kit_version` is newer than the kit itself, instead of failing
     halfway through a deploy.
@@ -246,7 +276,7 @@ fails (not installed or unhealthy - run `apply` first).
 - `$1` = verb, remaining args verb-specific
 - `STRATUM_ORIGIN_<KEY>` env = instance settings, with the machine's
   `origin_settings` merged over them
-- Credentials via the vendor's own env vars (e.g. `INSTABOX_API_KEY`)
+- Credentials via the vendor CLI's own env vars (e.g. `INSTABOX_API_KEY`)
 - stdout = result, stderr = diagnostics, exit 0 = ok
 - `exists` returns **2** when the API failed, distinct from 1 (absent) -
   the kit must never create a duplicate because a network blinked.
@@ -309,6 +339,9 @@ has to carry secrets safely:
 | `env_credentials` maps a secret to an env var | `[secrets.<n>]` registry + `[secret_bindings]` |
 | `source` URIs (`env://`, `file://`) | `secrets.<n>.source` - the same URI set |
 | `env_var` must be explicit when a URI cannot be uppercased into a name | `secret_bindings.<n>.env` is always explicit |
+| `when` platform predicates (`macos:>=15`, `!linux:nixos`) | `secrets.<n>.when` |
+| `environment.allow_vars` / `deny_vars` glob filtering | `machines.<n>.env_policy.allow` / `.deny` |
+| `redaction.extra_env_vars` glob patterns | `[kit].redact_env` |
 | `min_nono_version` gating | `min_kit_version` on every manifest |
 | JSON Schema as the source of truth, generated from the types | `schema/*.json` + `validate.py` |
 | `packs` at `packages/<namespace>/<name>/` with a lockfile | `origins/` and `components/` dirs (lockfile lands with `*_sources`) |
@@ -338,6 +371,7 @@ key lives in.
 | `kit.version` | config.toml | Config format version |
 | `kit.default_runtime` | config.toml | Runtime floor: bare/podman/docker |
 | `kit.origin_sources` / `component_sources` / `client_sources` | config.toml | Named plugin sources (`source/name`) |
+| `kit.redact_env` | config.toml | Env patterns redacted in output |
 | `origins.<i>.type` | config.toml | Which plugin this instance uses |
 | `origins.<i>.lifecycle` | config.toml | `owned` (default) or `adopted`. Adopted machines are never deleted without `--force` |
 | `origins.<i>.<setting>` | config.toml | Instance settings -> `STRATUM_ORIGIN_<KEY>` |
@@ -351,18 +385,22 @@ key lives in.
 | `machines.<m>.secrets` | config.toml | Extra machine-wide secrets |
 | `machines.<m>.secret_env` | config.toml | Env var name -> `[secrets]` name, landed as `~/.config/stratum/machine.env` |
 | `machines.<m>.env` | config.toml | Plain env values (never secrets) |
+| `machines.<m>.env_policy` | config.toml | `allow` / `deny` env filters |
 | `machines.<m>.overrides.<name>` | config.toml | Per-machine component settings |
 | `secrets.<n>.source` | config.toml | Where the value comes from |
+| `secrets.<n>.when` | config.toml | Platform predicate |
+| `secrets.<n>.required` | config.toml | Missing value = error or warning |
 | `name` / `description` | both manifests | Identity |
 | `version` / `min_kit_version` | both manifests | Plugin version + kit compatibility floor |
 | `cli` / `verbs` / `capabilities` | origin.toml | What the adapter can do |
-| `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings |
+| `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings, signup URL |
 | `runtime` / `per_machine` | component.toml | Runtime default, overridable keys |
 | `install` / `uninstall` / `install_version` / `update` | component.toml | Bare-runtime scripts + upstream version + optional upgrade path |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |
-| `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, receipt+backup |
+| `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, per-target receipt+backup |
 | `targets` / `source` | component.toml | Package components: the agent that installs it, and the spec it installs |
 | `program` / `agent` | component.toml | Configure program and agent contract |
+| `capabilities` | component.toml | What the component offers a machine; free-form names (ADR-013) |
 | `config` | component.toml | Setting defaults |
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
 | `container` | component.toml | Image, command, volumes, ports, env |

@@ -80,6 +80,16 @@ type Component struct {
 	Daemon        bool     `toml:"daemon"`
 	Probe         string   `toml:"probe"`
 
+	// Capabilities names what this component offers a machine. It is the
+	// component-side counterpart to the agent contract's capabilities
+	// (ADR-009): a component declares what it brings, another component
+	// asks for it by name instead of naming a program.
+	//
+	// The names are free-form. The kit knows the ones its own components
+	// use and carries any other name through unchanged, so a plugin can
+	// add its own without a kit change.
+	Capabilities []string `toml:"capabilities"`
+
 	// ServiceUnit names the systemd user unit this component owns.
 	//
 	// A component that installs a user service declares the unit here,

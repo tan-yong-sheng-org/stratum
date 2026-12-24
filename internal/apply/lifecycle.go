@@ -24,6 +24,11 @@ type LifecycleOptions struct {
 	All  bool   // every machine the config declares
 	Yes  bool   // skip the stop confirmation
 
+	// Writer receives the progress lines. nil means os.Stdout. A caller that
+	// speaks a protocol on stdout passes its own writer, so the lines do not
+	// corrupt the stream.
+	Writer io.Writer
+
 	// stdin answers the stop confirmation; nil means os.Stdin. Tests inject
 	// answers here so the prompt is exercised without a terminal.
 	stdin io.Reader
@@ -37,6 +42,11 @@ func Start(d *config.Doc, opts LifecycleOptions) error { return lifecycle(d, opt
 func Stop(d *config.Doc, opts LifecycleOptions) error { return lifecycle(d, opts, "stop") }
 
 func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
+	w := opts.Writer
+	if w == nil {
+		w = os.Stdout
+	}
+
 	machines, err := lifecycleMachines(d, opts)
 	if err != nil {
 		return err
@@ -49,11 +59,11 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		return err
 	}
 	for _, s := range skipped {
-		fmt.Printf("[skip] %s: origin %s (%s) has no %s verb\n", s.name, s.instance, s.typ, verb)
+		fmt.Fprintf(w, "[skip] %s: origin %s (%s) has no %s verb\n", s.name, s.instance, s.typ, verb)
 	}
 
 	if verb == "stop" && !opts.Yes {
-		fmt.Printf("Stop %d machine(s)? [y/N] ", len(targets))
+		fmt.Fprintf(w, "Stop %d machine(s)? [y/N] ", len(targets))
 		stdin := opts.stdin
 		if stdin == nil {
 			stdin = os.Stdin
@@ -83,7 +93,12 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		case 1:
 			return fmt.Errorf("machine %q does not exist on origin %s; run stratum apply first", t.name, t.instance)
 		default:
-			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code, strings.TrimSpace(out))
+			// The origin's own words are error text, so every value from
+			// its environment is replaced in them. The scrub comes before
+			// the trim: a value at the edge of the message would not match
+			// once the space around it was gone.
+			return fmt.Errorf("%s: origin exists exited %d: %s", t.name, code,
+				strings.TrimSpace(originScrubSet(d, t.env).scrub(out)))
 		}
 	}
 
@@ -92,16 +107,18 @@ func lifecycle(d *config.Doc, opts LifecycleOptions, verb string) error {
 		if err != nil {
 			return fmt.Errorf("%s: origin %s: %w", t.name, verb, err)
 		}
+		countInstanceVerb(d, t.instance, verb)
 		if code != 0 {
-			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code, strings.TrimSpace(out))
+			return fmt.Errorf("%s: origin %s exited %d: %s", t.name, verb, code,
+				strings.TrimSpace(originScrubSet(d, t.env).scrub(out)))
 		}
-		fmt.Printf("[ok] %s: %s on origin %s (%s)\n", t.name, verb, t.instance, t.typ)
+		fmt.Fprintf(w, "[ok] %s: %s on origin %s (%s)\n", t.name, verb, t.instance, t.typ)
 	}
 
 	if len(skipped) > 0 {
-		fmt.Printf("%d machine(s) %s, %d skipped.\n", len(targets), verb, len(skipped))
+		fmt.Fprintf(w, "%d machine(s) %s, %d skipped.\n", len(targets), verb, len(skipped))
 	} else {
-		fmt.Printf("%d machine(s) %s.\n", len(targets), verb)
+		fmt.Fprintf(w, "%d machine(s) %s.\n", len(targets), verb)
 	}
 	return nil
 }

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strconv"
@@ -39,6 +41,7 @@ func runExec(args []string) error {
 		Cwd:     a.Cwd,
 		Timeout: a.Timeout,
 		Command: a.Command,
+		Stdin:   execStdin(),
 	})
 	if err != nil {
 		return err
@@ -63,6 +66,70 @@ func runExec(args []string) error {
 		}
 	}
 	return execOutcome(a.Host, a.Timeout, res)
+}
+
+// execStdin returns the operator's input when there is input to forward.
+//
+// No character device is forwarded. A terminal is where the operator
+// types, and a remote command must not read it. /dev/null is the empty
+// end of a pipe. A data device such as /dev/zero is left out for the
+// same reason: it has no end, so a command that reads to its end would
+// wait for one that never comes. So an origin that cannot carry input
+// is never asked to.
+//
+// A regular file that has already been read to its end carries none
+// either. Forwarding it would refuse an origin that cannot carry input
+// for bytes that are not there.
+//
+// The file itself is the test for that, not its size: a procfs file
+// such as /proc/cpuinfo reports a size of zero and still reads as
+// text, so a size of zero proves nothing. One byte is read and the
+// position is put back, and a read that finds nothing means the file
+// is empty or spent.
+//
+// A read that fails says nothing about whether the file has bytes
+// left, so it is not read as emptiness: the input is handed over
+// instead. The same holds for a position that could not be put back,
+// which costs the one byte already read and nothing more.
+//
+// A pipe, a socket or a file with content is forwarded, and the remote
+// command reads it to its end the way ssh reads it.
+//
+// An input that cannot be classified is not dropped on a guess: it is
+// handed over and the origin decides whether it can carry it.
+func execStdin() *os.File {
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return os.Stdin
+	}
+	if info.Mode()&os.ModeCharDevice != 0 {
+		return nil
+	}
+	if info.Mode().IsRegular() {
+		offset, err := os.Stdin.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return os.Stdin
+		}
+		var one [1]byte
+		n, err := os.Stdin.Read(one[:])
+		if err != nil && !errors.Is(err, io.EOF) {
+			// The read failed, which says nothing about whether the
+			// file has bytes left: hand the input over rather than
+			// drop it on a guess. The end of the file is not a
+			// failure, it is the answer.
+			return os.Stdin
+		}
+		if n == 0 {
+			return nil
+		}
+		if _, err := os.Stdin.Seek(offset, io.SeekStart); err != nil {
+			// The position could not be put back, so the input is
+			// handed over from where the file now stands: the one
+			// byte read is lost and the rest is not.
+			return os.Stdin
+		}
+	}
+	return os.Stdin
 }
 
 // execOutcome maps a finished command to the CLI's error. A zero exit is

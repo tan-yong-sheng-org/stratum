@@ -135,6 +135,7 @@ func statusReport(d *config.Doc, host string, includeLiveLinks bool) (*Report, e
 	}
 	r.Problems = append(r.Problems, problems...)
 	r.Machines = rows
+	attachOriginUsage(r, d)
 	r.Summary, r.Next = statusSummary(rows)
 	return r, nil
 }
@@ -157,11 +158,15 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	// snapshot-capable and plain origins is visible in one report.
 	if plugin := d.MachineOriginPlugin(m); plugin != nil {
 		row.OriginCapabilities = append(row.OriginCapabilities, plugin.Capabilities...)
+		row.OriginVersion = plugin.Version
 	}
 
 	row.Clients = append(row.Clients, m.Clients...)
 	for _, c := range d.AgentCapabilities(m) {
 		row.Capabilities = append(row.Capabilities, c.Capability+":"+strings.Join(c.Providers, ","))
+	}
+	for _, c := range d.ComponentCapabilities(m) {
+		row.ComponentCapabilities = append(row.ComponentCapabilities, c.Capability+":"+strings.Join(c.Providers, ","))
 	}
 	row.Env = sortedKeys(m.Env)
 	for _, k := range sortedKeys(m.SecretEnv) {

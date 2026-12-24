@@ -37,6 +37,7 @@ func OrphanReport(r *Report) {
 	r.Machines = nil
 	r.Graph = nil
 	r.Checks = nil
+	r.OriginUsage = nil
 	kept := r.Problems[:0]
 	for _, p := range r.Problems {
 		if !MissingMachineProblem(p) {
@@ -202,6 +203,7 @@ func Inventory(d *config.Doc, host string) (*Report, error) {
 	sortOrphans(r.Orphans)
 
 	r.Machines = rows
+	attachOriginUsage(r, d)
 	r.Summary, r.Next = inventorySummary(rows, r.Orphans)
 	return r, nil
 }

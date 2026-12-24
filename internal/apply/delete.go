@@ -142,6 +142,7 @@ func Delete(d *config.Doc, opts DeleteOptions) error {
 	if err != nil {
 		return fmt.Errorf("origin delete: %w", err)
 	}
+	mc.countVerb("delete")
 	if code != 0 {
 		return fmt.Errorf("origin delete exited %d", code)
 	}

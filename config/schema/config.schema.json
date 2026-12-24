@@ -68,7 +68,7 @@
       "$ref": "#/$defs/env_pattern"
      },
      "default": [],
-     "description": "Env var name patterns whose values are replaced with [REDACTED] in kit output. Output hygiene, not enforcement."
+     "description": "Env var name patterns whose values are replaced with [redacted] in kit output. Output hygiene, not enforcement."
     }
    }
   },
@@ -356,7 +356,7 @@
     "source": {
      "type": "string",
      "minLength": 1,
-     "description": "Where the value comes from: auth.json://path, env://VAR, file:///abs/path, op://vault/item/field, bw://item-id[/field], apple-password://server/account, keychain://account. Default: auth.json://secrets.<name>."
+     "description": "Where the value comes from: auth.json://path, env://VAR, file:///abs/path. Default: auth.json://secrets.<name>."
     },
     "when": {
      "type": [

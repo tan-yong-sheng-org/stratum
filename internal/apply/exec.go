@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -27,12 +28,30 @@ import (
 // shrink it, as clientcheck does for its probe caps.
 var execOutputCap = 64 * 1024
 
+// execStdinCapability is the name an origin declares when its exec verb
+// can carry the command's input. The name is free-form, like every other
+// capability in the kit; this one is the kit's to read.
+const execStdinCapability = "exec-stdin"
+
 // ExecOptions is one remote command.
 type ExecOptions struct {
 	Host    string        // machine name; required
 	Cwd     string        // working directory on the machine; empty keeps the origin's
 	Timeout time.Duration // wall-clock limit; zero means no limit
 	Command []string      // argv: the program first, then its arguments
+
+	// Stdin is the input the remote command reads. Nil means no input is
+	// forwarded, which is what the MCP path wants: its own stdin is the
+	// JSON-RPC protocol, and a plugin that read it would eat the session.
+	//
+	// It is a file, not a reader, because a file is the only shape
+	// os/exec can hand to a child without a copy goroutine. A reader is
+	// copied by a goroutine that Wait blocks on until the reader reaches
+	// its end, so a reader that never ends leaves the command waiting
+	// forever after it has already exited. A file is connected to the
+	// child's descriptor directly, and the child reads it to its end on
+	// its own.
+	Stdin *os.File
 
 	// stdoutCap and stderrCap override execOutputCap for this call (a nil
 	// pointer means the package default).
@@ -42,8 +61,8 @@ type ExecOptions struct {
 // ExecResult is what the remote command produced. Stdout and Stderr hold
 // the captured streams (each bounded by the caps), ExitCode the remote
 // process's status (-1 when no status exists: a timeout or a signal), and
-// TimedOut a timeout. No stdin is forwarded: commands that need input get
-// it from the command line, a file, or a here-doc.
+// TimedOut a timeout. The input the command read is not in the result:
+// it went to the command, not back from it.
 type ExecResult struct {
 	Stdout    string
 	Stderr    string
@@ -83,6 +102,15 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	if !hasVerb(plugin.Verbs, "exec") {
 		return ExecResult{}, fmt.Errorf("origin %s (%s) does not support the %q verb", instance, inst.Type, "exec")
 	}
+	// An origin that cannot carry the input must not be told to: the bytes
+	// would be dropped and the operator would never know. The origin
+	// declares the trait it has in its manifest, so the kit can refuse
+	// before the command runs.
+	if opts.Stdin != nil && !plugin.HasCapability(execStdinCapability) {
+		return ExecResult{}, fmt.Errorf(
+			"origin %s (%s) cannot carry the input of a command on machine %q: it does not declare the %q capability",
+			instance, inst.Type, opts.Host, execStdinCapability)
+	}
 	script, err := originScript(d, inst.Type)
 	if err != nil {
 		return ExecResult{}, err
@@ -91,6 +119,10 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	if err != nil {
 		return ExecResult{}, err
 	}
+	// The values the origin was handed are the ones that must not travel
+	// back in an answer: an adapter that prints its environment would
+	// otherwise put a credential in the agent's transcript.
+	set := originScrubSet(d, env)
 	// An API-backed origin (instabox, sandscale) cuts a command off at its
 	// own default unless STRATUM_ORIGIN_EXEC_TIMEOUT says otherwise. Pass the
 	// caller's limit through so the adapter never cuts a command the caller
@@ -129,14 +161,27 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	}
 	var stdout, stderr cappedBuffer
 	stdout.cap = outCap
+	stdout.overlap = set.overlap()
 	stderr.cap = errCap
+	stderr.overlap = set.overlap()
 
-	code, splitErr := runCaptureSplitTo(script, argv, env, opts.Timeout, &stdout, &stderr)
+	code, splitErr := runCaptureSplitTo(script, argv, env, opts.Timeout, opts.Stdin, &stdout, &stderr)
+	// The script ran, so the origin saw the call: count it even when the
+	// command timed out or was interrupted. A spawn failure never reached
+	// the origin.
+	if originRan(splitErr) {
+		countInstanceVerb(d, instance, "exec")
+	}
+	// The origin's output is the command's output, and the origin's own
+	// diagnostics. A value from the origin's environment in either is
+	// replaced: this text lands in the agent transcript, and the agent has no
+	// business reading the operator's key. The transcript is the durable copy,
+	// so the rule holds whether the command worked or failed.
 	res := ExecResult{
-		Stdout:    stdout.text(),
-		Stderr:    stderr.text(),
+		Stdout:    stdout.answer(set),
+		Stderr:    stderr.answer(set),
 		ExitCode:  code,
-		Truncated: stdout.truncated || stderr.truncated,
+		Truncated: stdout.truncated || stderr.truncated || stdout.cut || stderr.cut,
 	}
 	if splitErr != nil {
 		if errors.Is(splitErr, context.DeadlineExceeded) {
@@ -163,32 +208,77 @@ func remoteCwd(dir string) string {
 // cappedBuffer keeps at most cap bytes and remembers whether anything was
 // dropped. Bytes past the cap are discarded as they arrive rather than
 // buffered and cut later, so a runaway command cannot exhaust local memory.
+//
+// The last overlap bytes past the cap are kept as well. The scrub runs
+// before the cap is applied, so a value that straddles the cap has to be
+// whole in the text the scrub sees.
 type cappedBuffer struct {
 	buf       bytes.Buffer
+	tail      []byte
 	cap       int
+	overlap   int
 	truncated bool
+	cut       bool
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
 	room := c.cap - c.buf.Len()
 	if room <= 0 {
 		c.truncated = true
+		c.keepTail(p)
 		return len(p), nil
 	}
 	if len(p) > room {
 		c.buf.Write(p[:room])
 		c.truncated = true
+		c.keepTail(p[room:])
 		return len(p), nil
 	}
 	c.buf.Write(p)
 	return len(p), nil
 }
 
-// text returns the kept bytes followed by the truncation marker when the
-// stream overflowed.
-func (c *cappedBuffer) text() string {
-	if !c.truncated {
-		return c.buf.String()
+// keepTail holds on to the last overlap bytes that came past the cap.
+func (c *cappedBuffer) keepTail(p []byte) {
+	if c.overlap <= 0 {
+		return
 	}
-	return c.buf.String() + "\n[stratum: output truncated at " + fmt.Sprint(c.cap) + " bytes]\n"
+	c.tail = append(c.tail, p...)
+	if len(c.tail) > c.overlap {
+		c.tail = c.tail[len(c.tail)-c.overlap:]
+	}
+}
+
+// text returns the bytes the capture kept, the overlap included.
+func (c *cappedBuffer) text() string {
+	return c.buf.String() + string(c.tail)
+}
+
+// answer returns the text of the stream with the values that must not reach
+// an agent replaced.
+//
+// The scrub runs before the cap is applied, so a value that straddles the
+// cap is still whole and is replaced whole; the result is cut to the cap
+// afterwards, so replacing a value can never grow the answer past it.
+func (c *cappedBuffer) answer(set scrubSet) string {
+	text := set.scrub(c.text())
+	if len(text) > c.cap {
+		text = trimPartialReplacement(text[:c.cap])
+		c.cut = true
+	}
+	if c.truncated || c.cut {
+		text += fmt.Sprintf("\n[stratum: output truncated at %d bytes]\n", c.cap)
+	}
+	return text
+}
+
+// trimPartialReplacement drops the half of a replacement marker that a cut
+// left at the end of the text.
+func trimPartialReplacement(text string) string {
+	for i := 1; i < len(redactedValue); i++ {
+		if strings.HasSuffix(text, redactedValue[:i]) {
+			return text[:len(text)-i]
+		}
+	}
+	return text
 }

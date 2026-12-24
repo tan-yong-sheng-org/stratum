@@ -257,10 +257,6 @@ default_agent = "pi"
 #   auth.json://secrets.<name>   the kit's own store (default)
 #   env://VAR                    an environment variable on the KIT host
 #   file:///abs/path             a file on the kit host
-#   op://vault/item/field        1Password
-#   bw://item-id[/field]         Bitwarden
-#   apple-password://server/acct macOS Keychain
-#   keychain://account           system keystore
 #
 # A secret listed in [secret_bindings] but missing here is a config error.
 

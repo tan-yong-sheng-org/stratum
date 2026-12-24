@@ -337,7 +337,7 @@ func TestResolveKey(t *testing.T) {
 		{name: "a repo key", schema: repo, path: "kit.version", want: true},
 		{name: "a repo key with a placeholder", schema: repo, path: "machines.<m>.secret_env", want: true},
 		{name: "a repo setting under one open property", schema: repo, path: "origins.<i>.<setting>", want: true},
-		{name: "a repo key the schema does not have", schema: repo, path: "kit.redact_env", want: false},
+		{name: "a repo key the schema does not have", schema: repo, path: "kit.no_such_setting", want: false},
 		{name: "a repo key under a typed map value", schema: repo, path: "machines.<m>.secret_env.<var>", want: true},
 		{name: "a repo key past a typed map value", schema: repo, path: "machines.<m>.secret_env.<var>.source", want: false},
 		{name: "a key under a union that allows objects", schema: fixture, path: "union.<k>.deep", want: true},

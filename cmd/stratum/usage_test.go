@@ -586,6 +586,10 @@ func flagGroups(fd *ast.FuncDecl) [][]string {
 				}
 				group := flagLiterals(cc.List)
 				if node.Tag != nil {
+					// A tagged switch names the flag in the case value
+					// itself ("switch name { case "--host": }"), so the
+					// values are read as flags as well.
+					group = append(group, flagNames(cc.List)...)
 					for _, stmt := range cc.Body {
 						group = append(group, flagLiteralsIn(stmt)...)
 					}
@@ -607,6 +611,21 @@ func flagLiterals(exprs []ast.Expr) []string {
 	var out []string
 	for _, e := range exprs {
 		out = append(out, flagLiteralsIn(e)...)
+	}
+	return out
+}
+
+// flagNames returns the flags a list of plain string values names.
+func flagNames(exprs []ast.Expr) []string {
+	var out []string
+	for _, e := range exprs {
+		lit, ok := e.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			continue
+		}
+		if name, ok := flagName(lit.Value); ok {
+			out = append(out, name)
+		}
 	}
 	return out
 }

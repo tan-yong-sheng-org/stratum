@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
 	"github.com/tan-yong-sheng/stratum/internal/status"
+	// Aliased because this package already has a `usage` function in main.go.
+	usagetally "github.com/tan-yong-sheng/stratum/internal/usage"
 )
 
 type renderOptions struct {
@@ -208,6 +211,9 @@ func printReport(w io.Writer, r *status.Report, opts renderOptions) error {
 	if len(r.Checks) > 0 {
 		printChecks(w, r.Checks, opts)
 	}
+	if len(r.OriginUsage) > 0 {
+		printOriginUsage(w, r.OriginUsage)
+	}
 	if len(r.Problems) > 0 {
 		fmt.Fprintln(w, "problems")
 		for _, p := range r.Problems {
@@ -389,6 +395,9 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		out = append(out, fact{"note", n})
 	}
 	if wide {
+		if m.OriginVersion != "" {
+			out = append(out, fact{"origin_version", m.OriginVersion})
+		}
 		if len(m.OriginCapabilities) > 0 {
 			out = append(out, fact{"origin_caps", strings.Join(m.OriginCapabilities, ", ")})
 		}
@@ -397,6 +406,9 @@ func machineFacts(m status.MachineRow, wide bool) []fact {
 		}
 		if len(m.Capabilities) > 0 {
 			out = append(out, fact{"capabilities", strings.Join(m.Capabilities, " ")})
+		}
+		if len(m.ComponentCapabilities) > 0 {
+			out = append(out, fact{"component_caps", strings.Join(m.ComponentCapabilities, " ")})
 		}
 		if len(m.Env) > 0 {
 			out = append(out, fact{"env", strings.Join(m.Env, ", ")})
@@ -483,6 +495,20 @@ func printChecks(w io.Writer, checks []status.Check, opts renderOptions) {
 		for _, d := range c.Details {
 			fmt.Fprintf(w, "%s  %s  %s\n", pad("", subjectWidth), pad("", stateWidth), d)
 		}
+	}
+	fmt.Fprintln(w)
+}
+
+// printOriginUsage prints the origin verb counts, one line per instance.
+func printOriginUsage(w io.Writer, tallies []usagetally.Tally) {
+	fmt.Fprintln(w, "origin usage (verb invocations per origin instance)")
+	for _, t := range tallies {
+		verbs := make([]string, 0, len(t.Verbs))
+		for v, n := range t.Verbs {
+			verbs = append(verbs, fmt.Sprintf("%s %d", v, n))
+		}
+		sort.Strings(verbs)
+		fmt.Fprintf(w, "  %-20s %s\n", t.Instance, strings.Join(verbs, ", "))
 	}
 	fmt.Fprintln(w)
 }

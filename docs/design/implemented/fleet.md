@@ -435,19 +435,259 @@ What the CLI guarantees:
   bash sources the file they name before the script's first line. A
   startup file that reached the launch environment would run there, ahead
   of the adapter.
-- No stdin is forwarded. A command that needs input gets it from the
-  command line, a file, or a here-doc.
+- The command's input is forwarded when the origin can carry it. An origin
+  declares the `exec-stdin` capability in its manifest; the `local` and
+  `ssh` origins declare it, because `ssh` hands stdin to the remote
+  command unless it is told not to. The `ssh` adapter pins
+  `StdinNull=no` on its own command line, so a user ssh config that asks
+  for the null device cannot turn the forwarding off. The pin is only passed
+  to a client that knows the option: `StdinNull` arrived in OpenSSH 8.7, and
+  an older client refuses a command line it cannot parse. An older client
+  cannot carry `StdinNull` in its own config either, so it gets the input
+  without the pin rather than a failed exec. When the caller
+  gives a command some input and the origin does not declare the
+  capability, stratum refuses before the command runs and names the origin
+  and the machine: the bytes would be dropped and the operator would never
+  know.
+- The input is handed over as a file, not a reader. os/exec connects a
+  file to the child's descriptor directly, while any other reader is
+  copied by a goroutine that the wait blocks on until the reader reaches
+  its end. A reader that never ends would leave the command waiting
+  forever after it has already exited, so the contract takes a file.
+- The CLI forwards its own stdin only when there is input to forward: a
+  pipe, a socket, or a file with content. A terminal (where the operator
+  types), `/dev/null`, an empty file and a file already read to its end
+  carry none, so nothing is forwarded and an origin that cannot carry
+  input is not asked to. Every character device is left out, including a
+  data device such as `/dev/zero`: it has no end, so a command that
+  reads its input to the end would wait for one that never comes. A
+  command that reads its input to the end waits for the end of the pipe,
+  the way `ssh host cat` does: a stream that stays open keeps the command
+  waiting until the stream closes or the timeout fires.
+- Whether a file still has something to read is decided by the file, not
+  by its size: a procfs file such as `/proc/cpuinfo` reports a size of
+  zero and still reads as text. One byte is read and the position is put
+  back, so the remote command reads the file from where the operator
+  left it. An input that cannot be classified is handed over rather than
+  dropped on a guess: the origin decides whether it can carry it.
+- The MCP path is unchanged: it passes no input, so a plugin that read the
+  kit's stdin would not eat the JSON-RPC session.
 
-Files: `cmd/stratum/exec.go` (the flags and the exit codes),
-`internal/apply/exec.go` (the origin call, the caps and the timeout),
+Files: `cmd/stratum/exec.go` (the flags, the exit codes and the rule for
+what stdin is forwarded),
+`internal/apply/exec.go` (the origin call, the caps, the timeout and the
+`exec-stdin` check),
 `internal/apply/origin.go` (`runCaptureSplitTo`, the shared runner that
 splits the two streams), `cmd/stratum/main.go` (the verb, the usage line
 and the `exitStatus` type that carries a code out of the CLI).
 
 Verified: unit tests cover the flag parsing, the stream split, the exit
 codes (including a command with no exit status), the timeout, the
-per-stream caps and the refusals.
+per-stream caps, the refusals, the rule for what stdin is forwarded (a
+pipe, a socket and a file with content carry the input; `/dev/null`, an
+empty file, a file already read to its end and a procfs file whose size
+lies are each covered) and the `exec-stdin` refusal.
 `.agents/skills/verify-stratum/scripts/verify-exec.sh` drives the built
-binary against the local origin in the harness fixture and checks the
-whole contract end to end (39 checks, including a byte-for-byte check of
-the truncated stream and a control proving that check can fail).
+binary against the local origin and the ssh origin in the harness fixture
+and checks the whole contract end to end (45 checks, including a
+byte-for-byte check of the truncated stream, a control proving that check
+can fail, a line piped into the CLI coming back out of the remote command
+over the local origin, the same line reaching a remote command over
+ssh while a user ssh config asks for the null device, and the same line
+reaching a remote command over an ssh client too old to know the option
+the adapter pins).
+
+## `stratum ssh`: an interactive terminal (2026-12-23)
+
+`stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]` opens a session
+on one machine with the operator's own ssh client. The kit asks the
+machine's origin for the ssh_config block it already hands out to a client
+link, writes that block to a file of its own, and runs the system `ssh`
+against it with the operator's own stdin, stdout and stderr.
+
+The shape is the origin contract the kit already had. `ssh-config` is a
+verb four origins already declare (`altare`, `instabox`, `sandscale`,
+`ssh`), so no origin gains a verb, no plugin axis appears and no config
+format changes. A machine whose origin does not declare `ssh-config` is
+refused with the origin's name in the message, the same way `stratum exec`
+refuses an origin without `exec`; the `local` origin is one of those, and
+the refusal names it.
+
+What the CLI guarantees:
+
+- The terminal is the operator's ssh process. Stratum owns no pty, no
+  termios, no session record and no attach or detach: the session ends
+  when ssh ends, and stratum keeps nothing about it.
+- `--print` writes the block to stdout instead of connecting. It is the
+  escape hatch for an operator who wants the block in their own
+  `~/.ssh/config`: that block is what `-F` would have fed ssh.
+- ssh's exit code is stratum's exit code. A session that ends with ssh
+  exiting 255 exits 255 here too, and a session killed by a signal exits
+  128 plus the signal number.
+- ssh's own stderr is the operator's stderr, so ssh says why it ended.
+  Stratum adds no line of its own to a session that failed.
+- The options after `--` go to ssh unchanged, and they are placed BEFORE
+  the destination, because that is where ssh reads its own options from.
+  The same word after the destination would be a remote command, and a
+  remote command is `stratum exec`'s job. A bare word after `--` is
+  refused: ssh would read it as the destination, and the machine would
+  become a remote command.
+- The block is written 0600 into a temporary directory, and that
+  directory is removed when ssh exits. A signal that reaches stratum is
+  passed on to ssh and waited for, so the file is removed however the
+  session ends.
+- The alias inside the block is not always the machine name - an origin
+  may prefix it - so the session connects to the `Host` the block names,
+  not to the name that was asked for.
+- The kit does not check that the machine is reachable. ssh does that,
+  and ssh's exit code is what stratum reports.
+- One-shot commands stay one-shot: `stratum exec` is unchanged, and this
+  verb runs no remote command of its own.
+
+What the kit does with the block:
+
+The block comes from the origin's control plane, and the block is written
+into a file ssh reads. ssh runs a `ProxyCommand` through the shell, so a
+block that carries a command is a command on the operator's machine. The
+kit therefore rebuilds the block from an allow-list of the directives a
+plain terminal needs - `Host`, `HostName`, `User`, `Port`,
+`IdentityFile`, `CertificateFile`, `IdentitiesOnly`, `UserKnownHostsFile`,
+`GlobalKnownHostsFile`, `StrictHostKeyChecking`, `UpdateHostKeys`,
+`PubkeyAuthentication`, `PasswordAuthentication`,
+`PreferredAuthentications`, `BatchMode`, `ConnectTimeout`,
+`ServerAliveInterval`, `ServerAliveCountMax`, `Compression`, `LogLevel` -
+and drops a directive it does not know.
+
+A block that carries a directive that runs a command, loads another
+config, opens a tunnel or hands the environment to the far side is
+refused, not trimmed: `ProxyCommand`, `ProxyJump`, `RemoteCommand`,
+`LocalCommand`, `PermitLocalCommand`, `Match`, `Include`, `SetEnv`,
+`SendEnv`, `LocalForward`, `RemoteForward`, `DynamicForward`,
+`IdentityAgent`, `ForwardAgent`. The refusal names the origin, the
+machine and the directive.
+
+A block that turns the host key check off is refused the same way, and by
+name: `StrictHostKeyChecking` set to `no` (or `off`) accepts whatever host
+answers, and a known hosts file of `/dev/null` (or `none`) turns that
+source of keys off. The values that keep the check - `yes`, `ask`,
+`accept-new` - and a real known hosts path are kept, and no shipped origin
+sends anything else. Of those, `accept-new` is the trust-on-first-use one:
+it takes the host key the first time it meets a host and refuses a changed
+one after that, so the first connection to a host is the one nothing is
+checked against yet.
+
+The check runs on the block ssh will read - the directives the kit kept -
+and it reads the values the way ssh reads them. The tokenizer follows
+OpenSSH: quotes are stripped wherever they sit in a value, so
+`/dev/"null"` is the null device and `n"one"` is `none`; a `#` that
+starts a value starts a comment and the rest of the line is dropped, so
+`yes # the key is checked` is `yes`; a backslash escapes the next
+character; the `=` may sit anywhere between the keyword and the value;
+and the first occurrence of a directive is the one that counts because
+ssh ignores the later ones. Every spelling of a value is therefore read
+as the value ssh would read, not as the text the origin wrote.
+
+A known hosts path is resolved before it is judged, the way ssh resolves
+it. A leading `~` becomes the operator's home, `%d` becomes that home
+and `%%` becomes a `%`, a `~user` path and a `%` token the kit cannot
+resolve are refused, a path that walks up out of the directory it names
+is refused, and a path that cleans to the null device is refused. The
+rule on the value itself is blanket: a known hosts directive that names
+the null device or `none` is refused even though the other of the two
+files ssh reads would still be there, because the block is the only config
+ssh reads and the kit cannot know which source the operator's ssh would
+fall back to.
+
+Both paths that hand a block to ssh apply the same host-key rule, so a
+block one path refuses is refused by the other. The two paths do not
+keep the same directives: the client link path keeps a wider set, because
+a `ProxyCommand` is how the machine is reached.
+
+That refusal has a cost worth stating: `altare` and `sandscale` hand out
+a block whose `ProxyCommand` is how the machine is reached, so `stratum
+ssh` cannot open a session against those two origins. The operator uses
+the origin's own client, or passes their own `-o ProxyCommand=...` after
+`--`. The `ssh` and `instabox` origins hand out a plain block and are not
+affected.
+
+The `Host` alias is validated as a plain name. ssh reads an alias that
+starts with a dash as an option, and a wildcard is a pattern and not a
+host, so an alias that is neither is refused by name. The client link
+path passes the alias on the ssh command line, where ssh reads a leading
+dash the same way, so the link path validates the alias the same way.
+
+Files: `cmd/stratum/ssh.go` (the flags, the ssh session and the exit
+code), `internal/apply/ssh.go` (the origin call and the allow-list),
+`internal/apply/sshconfig.go` (the ssh_config grammar, the host-key
+rule and the alias rule both paths share),
+`internal/apply/transfer.go` (`machineCtx`, the resolution that
+refuses an origin without the verb), `cmd/stratum/main.go` (the verb, the
+usage line and the `exitStatus` type that carries a code out of the CLI).
+Design: `docs/design/proposals/interactive-access.md`.
+
+Verified: unit tests cover the flag parsing, the option order, the block
+and its alias, the refusals and the failure messages.
+`.agents/skills/verify-stratum/scripts/verify-ssh.sh` drives the built
+binary against the ssh origin in the harness fixture and checks the whole
+contract end to end (26 checks): the printed block, the refusal of an
+origin without the verb, the refusal of a machine that is not in the
+fleet, the refusal of a block that carries a command, the refusal of a
+bare word after the separator, and a session against a fake ssh client
+that records the command line, the mode of the config file and its
+removal, and exits with a code of its own.
+
+## `stratum mcp`: the machine tools over stdio (2026-12-22)
+
+`stratum mcp [dir] [--host NAME]` serves stratum's machine work to an MCP
+client over stdio. It speaks newline-delimited JSON-RPC 2.0 on stdin and
+stdout, and it is hand-rolled: the official MCP Go SDK asks for go 1.26.0
+and this repository targets go 1.24.0, so the server carries no new
+dependency.
+
+stdout is the protocol channel and nothing else. Every diagnostic, a
+config the server refuses to serve included, goes to stderr, so a client
+that reads stdout as JSON-RPC never meets a stray line.
+
+The seven tools are the fleet's machine use, and each one is backed by an
+origin verb that already exists: `list_machines` (no verb), `exec_command`
+(`exec`), `read_file` (`pull`), `write_file` (`push`), `port_url` (`url`),
+`start_machine` (`start`) and `stop_machine` (`stop`).
+
+The tool list is filtered by the scope. A tool is offered only when every
+machine in scope that takes part declares the verb it needs, so a client
+never sees a tool the fleet cannot run. A machine with no origin, or one
+whose origin plugin is not loaded, does not take part: stratum cannot
+reach it, so it decides nothing. With `--host NAME` the scope is one
+machine; without it, the scope is every machine in the config document.
+
+What the tools promise:
+
+- stdout, stderr and the remote exit code stay apart, and a command that
+  fails or times out comes back as a tool result with `isError` set, not
+  as a protocol error. A tool the scope cannot run is the same kind of
+  answer: a result that names the missing verb.
+- A timeout is its own outcome: the answer says the command timed out
+  after its limit, and the exit code line reads -1.
+- Output is bounded at 64 KiB per stream, with the same truncation marker
+  the CLI writes.
+- `write_file` and `read_file` carry text only, and refuse content that
+  is not UTF-8 or is over 1 MiB.
+
+Files: `cmd/stratum/mcp.go` (the flags and the config it serves),
+`internal/mcp/server.go` (the JSON-RPC loop, the handshake and the
+errors), `internal/mcp/tools.go` (the seven tools and the scope rules),
+`internal/apply/transfer.go` (the push and pull helpers the file tools
+use).
+
+Verified: `internal/mcp/server_test.go` drives the server over an
+in-memory config and a fake origin, and checks the handshake, the
+notification rule, the malformed-message path, the tool filter, the scope
+refusal, the exec round trip and the file round trip. The live check is
+the repo's own config: `stratum mcp config` answers the handshake and
+lists four of the seven tools, `list_machines`, `exec_command`,
+`read_file` and `write_file`. The three that are missing need a verb the
+fleet does not have in common: `dev-box` and `build-runner` run on the
+instabox origin, which declares `url`, `start` and `stop`, but `laptop`
+runs on the local origin, which declares `exec`, `push` and `pull` and
+not those three. A tool is offered only when every machine in scope
+declares the verb, so the laptop is what drops them.

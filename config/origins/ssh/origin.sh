@@ -8,9 +8,10 @@
 #
 # Contract: identical to origins/instabox/origin.sh.
 #
-# The target comes from STRATUM_MACHINE_ADDRESS (set by the kit from
-# [machines.<name>] address = "user@host[:port]"), falling back to $1
-# for standalone use.
+# The target is the machine name the kit passes as the first argument
+# (origin.sh <verb> <machine> ...), so SSH resolves it the way the
+# operator's ssh config resolves any other host. STRATUM_MACHINE_ADDRESS
+# overrides it, for a run of this script on its own.
 
 set -euo pipefail
 
@@ -34,7 +35,7 @@ sh_quote() {
 
 verb="${1:-}"; shift || true
 target="${STRATUM_MACHINE_ADDRESS:-${1:-}}"
-[ -n "$target" ] || fail "no target: set [machines.<name>] address or pass one"
+[ -n "$target" ] || fail "no target: pass the machine name"
 
 # Split user@host[:port] the way ssh does. Port may also come from
 # STRATUM_ORIGIN_PORT / the provider settings.
@@ -55,9 +56,19 @@ case "$ssh_host" in
     ;;
 esac
 
-ssh_args=(-p "$ssh_port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
-[ -n "$ssh_user" ] && ssh_host="$ssh_user@$ssh_host"
-[ -n "${STRATUM_ORIGIN_IDENTITY_FILE:-}" ] && ssh_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+# ssh and scp spell the port differently: ssh takes -p, scp takes -P.
+# In scp, lowercase -p means "preserve times and modes", so handing scp
+# an ssh flag list turns the port into an extra source operand and the
+# transfer breaks on the default port while a custom port is silently
+# dropped. Keep the two lists apart.
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+ssh_args=(-p "$ssh_port" "${ssh_opts[@]}")
+scp_args=(-P "$ssh_port" "${ssh_opts[@]}")
+if [ -n "$ssh_user" ]; then ssh_host="$ssh_user@$ssh_host"; fi
+if [ -n "${STRATUM_ORIGIN_IDENTITY_FILE:-}" ]; then
+  ssh_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+  scp_args+=(-i "$STRATUM_ORIGIN_IDENTITY_FILE")
+fi
 
 case "$verb" in
 
@@ -94,17 +105,50 @@ case "$verb" in
       for a in "$@"; do cmd="$cmd $(sh_quote "$a")"; done
       cmd="${cmd# }"
     fi
-    ssh "${ssh_args[@]}" "$ssh_host" "$cmd"
+    # StdinNull=no: the input reaches the remote command because ssh
+    # forwards it, and ssh only forwards it when it is not told to
+    # replace it with the null device. A user ssh config that turns
+    # StdinNull on would otherwise swallow the input the kit promised
+    # to carry, so the command line says no. A command-line option wins
+    # over the config file, which is what makes this a pin rather than
+    # a request.
+    #
+    # The pin goes only to a client that knows the option. StdinNull
+    # arrived in OpenSSH 8.7, and an older client refuses a command
+    # line it cannot parse, which would turn the pin into "every exec
+    # fails". An older client cannot carry StdinNull in its own config
+    # either, so there is nothing there for the pin to overrule and
+    # nothing is lost by leaving it off. ssh -G prints the effective
+    # configuration and fails when it cannot parse an option, which is
+    # how the client is asked whether it understands this one.
+    #
+    # -T: exec is one-shot command execution, not an interactive session,
+    # and a pty on the remote would process the forwarded input as
+    # terminal bytes (CR becomes NL, 0x03 raises SIGINT). The adapter's
+    # own stdin is never a terminal, so the only way a pty appears is a
+    # user ssh config that forces one; -T says no regardless. The
+    # operator's own `stratum ssh` keeps the pty.
+    if ssh -G -o StdinNull=no "$ssh_host" >/dev/null 2>&1; then
+      ssh "${ssh_args[@]}" -T -o StdinNull=no "$ssh_host" "$cmd"
+    else
+      ssh "${ssh_args[@]}" -T "$ssh_host" "$cmd"
+    fi
     ;;
 
   push)
-    src="${1:?usage: push <local> <remote>}"; dst="${2:?}"
-    scp "${ssh_args[@]}" -r "$src" "$ssh_host:$dst"
+    # The kit calls: push <name> <local> <remote>
+    name="${1:?usage: push <name> <local> <remote>}"; shift
+    src="${1:?usage: push <name> <local> <remote>}"; shift
+    dst="${1:?usage: push <name> <local> <remote>}"
+    scp "${scp_args[@]}" -r "$src" "$ssh_host:$dst"
     ;;
 
   pull)
-    src="${1:?usage: pull <remote> <local>}"; dst="${2:?}"
-    scp "${ssh_args[@]}" -r "$ssh_host:$src" "$dst"
+    # The kit calls: pull <name> <remote> <local>
+    name="${1:?usage: pull <name> <remote> <local>}"; shift
+    src="${1:?usage: pull <name> <remote> <local>}"; shift
+    dst="${1:?usage: pull <name> <remote> <local>}"
+    scp "${scp_args[@]}" -r "$ssh_host:$src" "$dst"
     ;;
 
   ssh-config)
