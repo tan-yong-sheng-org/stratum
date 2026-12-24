@@ -8,6 +8,10 @@ PR has to clear to land. Every defect that lands anyway gets one line in
 
 Run all of it, cheapest first, and paste the output in the PR.
 
+The server checks one of these too: the `test` check has to be green
+before a pull request can merge into `develop` or `main`
+(`docs/process/merge-queue.md`).
+
 1. `gofmt -l . && go build ./... && go vet ./... && go test ./...` - clean
    on the branch, not on `main`. `gofmt -l` PRINTS the unformatted files and
    exits 0, so it does not stop the `&&` chain on its own: check that its
