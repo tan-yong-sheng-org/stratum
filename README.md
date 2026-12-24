@@ -52,7 +52,13 @@ stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
 stratum start [dir] --host NAME | --all   power on existing machines
 stratum stop [dir] --host NAME | --all    power off machines (asks first)
 stratum exec [dir] --host NAME -- COMMAND [ARG...]  run a command on one machine
+stratum web [dir] [--addr ADDR] [--session-ttl DUR]  open the local web surface
 ```
+
+`web` serves the local surface on `127.0.0.1:8790` and prints the URL once,
+with a token that is minted for that run and dies with the process. It only
+listens on the loopback address. Open the URL it prints, and the first screen
+says the one thing to do next.
 
 `exec` also takes `--cwd DIR` (the working directory on the machine) and
 `--timeout SECONDS` (the wall-clock limit; exit 124 means the command was

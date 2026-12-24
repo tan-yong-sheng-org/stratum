@@ -592,7 +592,7 @@ var VIEW_COPY = {
 };
 
 function renderApps(d) {
-  counts.apps = d.apps.length;
+  counts.apps = d.apps.filter(function (a) { return (a.view || "apps") === "apps"; }).length;
   renderNav();
   var main = document.getElementById("main");
 
@@ -787,7 +787,7 @@ function renderMachine(d) {
 
   if (d.doctor && d.doctor.length) {
     h += '<div class="block"><div class="block-title">Doctor</div>' +
-      '<p class="block-hint">Each check the doctor ran on this machine.</p>' +
+      '<p class="block-hint">Each check the doctor ran on this computer\'s files. These checks do not ask the origin.</p>' +
       '<div class="plist">' +
       d.doctor.map(function (c) {
         return '<div class="prow"><span class="dot ' + doctorDot(c.state) + '"></span>' +

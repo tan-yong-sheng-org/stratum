@@ -476,7 +476,7 @@ func (s *Server) apiStartSession(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotImplemented, unsupported.Detail)
 			return
 		}
-		writeError(w, http.StatusBadRequest, startFailure(err))
+		writeError(w, http.StatusBadRequest, startFailure(err, doc, req.Machine))
 		return
 	}
 	writeJSON(w, sess)

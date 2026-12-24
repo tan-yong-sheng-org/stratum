@@ -8,6 +8,7 @@ package webui
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -169,14 +170,32 @@ func homePayload(d *config.Doc, inv *status.Report, sessions []Session) HomePayl
 	p := HomePayload{
 		Dir:        d.Dir,
 		Machines:   len(d.Config.Machines),
-		Apps:       len(d.Components),
+		Apps:       appCount(d),
 		Sessions:   liveSessions(sessions),
-		Issues:     issuesOf(inv),
+		Issues:     issuesOf(d, inv),
 		ObservedAt: time.Now(),
 	}
 	p.Next = nextAction(d, inv, sessions)
 	p.Issues = withoutTitle(p.Issues, p.Next.Title)
 	return p
+}
+
+// appCount is how many Apps the operator can put on a machine. An App is
+// something to install or an agent to run. A package extends an agent, so it
+// hangs under that agent instead of standing on its own, and a setup step or
+// a code source is not an App. Counting all of them would say one number
+// here and another on the Apps screen.
+func appCount(d *config.Doc) int {
+	n := 0
+	for _, c := range d.Components {
+		if c == nil || c.Kind == config.KindPackage {
+			continue
+		}
+		if appView(c.Kind) == "apps" {
+			n++
+		}
+	}
+	return n
 }
 
 // withoutTitle drops the issue the next action already says, so the first
@@ -208,6 +227,9 @@ func liveSessions(sessions []Session) int {
 // nextAction picks the one thing to do next, in the order that unblocks the
 // operator fastest.
 func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextAction {
+	if inv == nil {
+		inv = &status.Report{}
+	}
 	if len(d.Config.Machines) == 0 {
 		return NextAction{
 			Title:  "Add your first machine",
@@ -267,6 +289,19 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 			Machine: needs[0].machine,
 		}
 	}
+	// An origin that did not answer is in the way of everything else, so it
+	// comes before the advice to apply or to open a terminal.
+	for _, p := range inv.Problems {
+		if !strings.HasPrefix(p, "origin ") {
+			continue
+		}
+		issue := plainProblem(d, p)
+		return NextAction{
+			Title:  issue.Title,
+			Body:   issue.Body,
+			Screen: "machines",
+		}
+	}
 	for _, row := range inv.Machines {
 		if len(row.Unapplied) > 0 {
 			return NextAction{
@@ -284,26 +319,62 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 			Screen: "sessions",
 		}
 	}
-	name := ""
-	for _, row := range inv.Machines {
-		name = row.Name
-		break
+	// Nothing needs fixing. Point at a machine that can actually take a
+	// session, so the operator is not told to open a terminal on a machine
+	// that is off or that did not answer.
+	if name := sessionMachine(inv); name != "" {
+		return NextAction{
+			Title:   "Open a terminal",
+			Body:    "Nothing needs fixing. Start a terminal on " + name + ".",
+			Screen:  "sessions",
+			Machine: name,
+		}
+	}
+	if name := stoppedMachine(inv); name != "" {
+		return NextAction{
+			Title:   "Turn on " + name,
+			Body:    "Nothing needs fixing, but " + name + " is off. Run: stratum start --host " + name,
+			Screen:  "machines",
+			Machine: name,
+		}
 	}
 	return NextAction{
-		Title:  "Open a terminal",
-		Body:   "Nothing needs fixing. Start a terminal on " + name + ".",
-		Screen: "sessions",
+		Title:  "No machine can take a session yet",
+		Body:   "No machine in this fleet answers right now. Open the Machines screen to see what each one is waiting for.",
+		Screen: "machines",
 	}
 }
 
+// sessionMachine names a machine that is up and can take a session. A machine
+// that is off, gone, or whose origin did not answer cannot.
+func sessionMachine(inv *status.Report) string {
+	for _, row := range inv.Machines {
+		switch reachOf(row) {
+		case "local", "running":
+			return row.Name
+		}
+	}
+	return ""
+}
+
+// stoppedMachine names a machine that is switched off.
+func stoppedMachine(inv *status.Report) string {
+	for _, row := range inv.Machines {
+		if reachOf(row) == "stopped" {
+			return row.Name
+		}
+	}
+	return ""
+}
+
 // issuesOf collects the things the operator should know about.
-func issuesOf(inv *status.Report) []Issue {
+func issuesOf(d *config.Doc, inv *status.Report) []Issue {
 	out := []Issue{}
 	if inv == nil {
 		return out
 	}
 	for _, p := range inv.Problems {
-		out = append(out, plainProblem(p))
+		out = append(out, plainProblem(d, p))
 	}
 	return out
 }
@@ -311,7 +382,7 @@ func issuesOf(inv *status.Report) []Issue {
 // plainProblem rewrites one internal status problem into a sentence the
 // operator can act on. An origin that did not answer stays a different
 // thing from a machine that is gone.
-func plainProblem(p string) Issue {
+func plainProblem(d *config.Doc, p string) Issue {
 	switch {
 	case strings.HasPrefix(p, "machine ") && strings.Contains(p, " is missing on origin "):
 		rest := strings.TrimPrefix(p, "machine ")
@@ -336,13 +407,13 @@ func plainProblem(p string) Issue {
 		inst, detail, _ := strings.Cut(strings.TrimPrefix(p, "origin "), ": list output: ")
 		return Issue{
 			Title: "The origin " + originName(inst) + " did not answer",
-			Body:  listFailure(detail),
+			Body:  listFailure(detail) + credentialTail(d, inst),
 		}
 	case strings.HasPrefix(p, "origin ") && strings.Contains(p, ": "):
 		inst, detail, _ := strings.Cut(strings.TrimPrefix(p, "origin "), ": ")
 		return Issue{
 			Title: "The origin " + originName(inst) + " did not answer",
-			Body:  listFailure(detail),
+			Body:  listFailure(detail) + credentialTail(d, inst),
 		}
 	case strings.HasPrefix(p, "agent config drift: "):
 		return Issue{
@@ -438,7 +509,7 @@ func originName(origin string) string {
 // startFailure turns a raw plugin error into a sentence the operator can
 // act on. The plugin prints the file and the key path; the operator needs
 // the name of the value and where to put it.
-func startFailure(err error) string {
+func startFailure(err error, d *config.Doc, machine string) string {
 	msg := err.Error()
 	if i := strings.Index(msg, " is not set"); i > 0 {
 		name := strings.TrimSpace(msg[:i])
@@ -451,6 +522,19 @@ func startFailure(err error) string {
 			return "This machine cannot run yet: the value " + name +
 				" is not set. The Home screen says where to set it."
 		}
+	}
+	// A missing auth.json used to reach the operator as a raw file path.
+	// Say which value is missing and where it goes instead.
+	if strings.HasPrefix(msg, "auth.json:") {
+		if hint := originCredentialHint(d, machineOrigin(d, machine)); hint != "" {
+			return "This machine cannot run yet: " + hint
+		}
+		dir := ""
+		if d != nil {
+			dir = d.Dir
+		}
+		return "This machine cannot run yet: this fleet has no auth.json file. " +
+			"Create " + filepath.Join(dir, "auth.json") + " first."
 	}
 	return msg
 }
@@ -873,9 +957,14 @@ func doctorItems(dir, name string) []DoctorItem {
 func machineNext(d MachineDetail) string {
 	switch {
 	case d.Gone:
-		return "The provider does not have this machine. Run: stratum apply"
+		return "The origin does not have this machine. Run: stratum apply"
+	case d.Reach == "no_answer":
+		// The origin did not answer, so nobody knows anything about this
+		// machine. The doctor reads the files on this computer, so it would
+		// not find the problem.
+		return "The origin did not answer, so this machine's state is unknown. Check the origin, then open the machine again."
 	case d.Observed == status.ObservedUnreachable:
-		return "The provider did not answer. Check that it is running, then open the machine again."
+		return "This machine did not answer. Check that it is running, then open the machine again."
 	case d.Observed == status.ObservedProbeFailed:
 		return "The machine answered but a check failed. Run: stratum doctor"
 	case d.State == string(status.StateMissing):

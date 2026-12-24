@@ -258,7 +258,7 @@ func TestSecretPlacesNamesOnePlaceOnce(t *testing.T) {
 // answer reads as a sentence. Instance names are often plain English
 // words, and an unquoted name reads as a broken sentence.
 func TestPlainProblemNamesTheProvider(t *testing.T) {
-	got := plainProblem("origin work: list output: list exited 2")
+	got := plainProblem(nil, "origin work: list output: list exited 2")
 	want := "The origin 'work' did not answer"
 	if got.Title != want {
 		t.Errorf("title: got %q, want %q", got.Title, want)
@@ -269,7 +269,7 @@ func TestPlainProblemNamesTheProvider(t *testing.T) {
 // listing reads as a sentence. A raw "list exited 2" tells a first-time
 // operator nothing about what stopped.
 func TestPlainProblemExplainsTheExitCode(t *testing.T) {
-	got := plainProblem("origin work: list exited 2")
+	got := plainProblem(nil, "origin work: list exited 2")
 	want := "Stratum asked that origin which machines it has, and the answer was an error (code 2)."
 	if got.Body != want {
 		t.Errorf("body: got %q, want %q", got.Body, want)
@@ -379,7 +379,7 @@ func TestMachineReachFindsTheMachine(t *testing.T) {
 // TestStartFailureNamesTheMissingValue checks that a plugin error about a
 // missing value reaches the operator as a sentence, not as a raw log line.
 func TestStartFailureNamesTheMissingValue(t *testing.T) {
-	got := startFailure(errors.New("[FAIL] INSTABOX_API_KEY is not set (auth.json origins.<instance>.api_key)"))
+	got := startFailure(errors.New("[FAIL] INSTABOX_API_KEY is not set (auth.json origins.<instance>.api_key)"), nil, "")
 	if !strings.Contains(got, "INSTABOX_API_KEY") {
 		t.Errorf("should name the value: got %q", got)
 	}

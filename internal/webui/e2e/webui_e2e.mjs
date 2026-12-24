@@ -514,7 +514,11 @@ async function main() {
 
   report.failures = failures;
   mkdirSync(shotsDir, { recursive: true });
-  writeFileSync(path.join(shotsDir, "e2e-report.json"), JSON.stringify(report, null, 2));
+  // The report lives beside the document that quotes it, not among the shots.
+  // One path, so the copy in the repository is always the fresh one.
+  const reportDir = path.join(repoRoot, "docs", "verification");
+  mkdirSync(reportDir, { recursive: true });
+  writeFileSync(path.join(reportDir, "e2e-report.json"), JSON.stringify(report, null, 2));
 
   cdp.child.kill("SIGTERM");
   child.kill("SIGTERM");
