@@ -249,7 +249,7 @@ an ADR.
 | `gofmt -l .` | clean |
 | `go vet ./...` | clean |
 | `go test ./internal/mcp/...` | 41 passed |
-| `go test ./cmd/stratum/...` | 174 passed |
+| `go test ./cmd/stratum/...` | 176 passed |
 | `go test -race ./...` | 1906 passed in 17 packages, exit 0 (the 13 failures the command sandbox caused are gone with the sandbox disabled; the develop baseline at `23bb937` reported the same 13, so they were never a code defect) |
 | Branch commits | `integration/merges`: the phase PRs, the ADR work, the evidence commits and the CI fix, on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The last commit that changes code is `f3ea466` ("fix: take a trailing --json back out of the session input words"); every commit after it touches only this file and `docs/verification/cli-mcp.md` |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |
@@ -257,3 +257,5 @@ an ADR.
 | Issue 180 | fixed in this branch by `2efa0f1` ("fix: honour an agent CLI name in default_agent at apply time"), carried by PR #184, not yet on `develop`; `go test ./internal/apply/... -run DefaultAgent` -> 3 passed. The issue stays open until the PR merges; closing it is the owner's call |
 | Second fresh rerun | an independent subagent re-ran the session leg on the local origin and passed every step it ran; it declined `apply` because its brief forbade running any agent CLI, which the earlier run covers. It found one real defect: a `--json` after the input words was passed to the command instead of being read as the flag. Fixed in this branch and verified live |
 | Session input flag | `cmd/stratum/session.go` takes a trailing `--json` back out of the input words; `cmd/stratum/session_test.go` covers the flag after the words and the flag after `--`; `go test ./cmd/stratum/... -run Session` -> 46 passed |
+| CI on PR #184 | run `51784860280` on head `b87c272` is green (`test:success`); the code-carrying head `f612641` was green on run `51784277572` |
+| End state | the final sweep of the four vendor MCPs (Sandscale, Daytona, Upstash Box, InstaBox) shows no `goal-test-*` machine left on any of them; the only rows are the vendor's terminated TTL probe and the operator's own `hermes` and `dev-box`, none of them touched. The scratch files outside the repository are removed and the worktree is clean |

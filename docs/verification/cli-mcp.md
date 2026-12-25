@@ -732,10 +732,11 @@ The script now works the directory out with bash alone, the way the
 again.
 
 CI on PR #184: run `51774575025` on head `7157e17` was green (`test`
-pass, 2m16s), run `51775262020` on head `5847fe8` was green too, and run
-`51784277572` on head `f612641` was green as well (`test` pass). The first
-two heads are the same code - `5847fe8` differs from `7157e17` only in
-these two documents - and the third carries the `session input` fix, so the
+pass, 2m16s), run `51775262020` on head `5847fe8` was green too, run
+`51784277572` on head `f612641` was green as well (`test` pass), and run
+`51784860280` on head `b87c272` is green (`test:success`). The first two
+heads are the same code - `5847fe8` differs from `7157e17` only in these
+two documents - and the third carries the `session input` fix, so the
 green runs tested the code above. The commit that carries this sentence
 touches only this file and the plan, so it cannot change the code either.
 
@@ -778,6 +779,48 @@ touches only this file and the plan, so it cannot change the code either.
    takes a trailing `--json` back out of the words, and
    `cmd/stratum/session_test.go` covers the flag after the words and the
    flag after `--`. The fix is verified live above.
+
+## The end state
+
+The last sweep, after every check above was recorded, asked each of the four
+vendor MCPs what it still holds. Nothing named `goal-test-*` is left on any
+of them:
+
+```
+$ sandscale sandbox_list --status all
+{"has_more":false,"sandboxes":[{"id":"f1722526-ed1d-4bae-b5c3-16c073eef8c2",
+ "status":"terminated","end_reason":"time_to_live_reached",
+ "end_summary":"Ended: time limit reached (2 minutes)"}]}
+$ daytona sandbox_list
+{"sandboxes":[],"total":0}
+$ upstash box_manage list --status active
+[{"id":"summary-gator-23038","name":"hermes","status":"paused", ...}]
+$ instabox list_machines
+{"machines":[{"id":"m_agrkq2nwugiehxjiq336mfnzei","name":"dev-box",
+ "state":"suspended","template":{"id":"agent-browser"}}]}
+```
+
+The one Sandscale row is the TTL probe this work created and deleted; the
+vendor keeps the terminated record and nothing runs. `hermes` and `dev-box`
+are the operator's own machines and were never touched. On the stratum side
+the same sweep shows no `goal-test-*` machine in the inventory, only the
+pre-existing ones:
+
+```
+$ ./stratum inventory --json
+"name":"laptop"   origin local/here (adopted)   state missing
+"name":"work1"    origin instabox/work1          state missing
+"name":"work2"    origin instabox/work2          state ok
+... work3 .. work7 ...
+"origin":"here"   name local                    state present
+"origin":"work1"  name dev-box                  state stopped
+```
+
+The scratch files this run made outside the repository are gone as well: the
+throwaway CLI build, the scratch config dir that held the four local-origin
+sessions (all of them closed before the dir was removed), the two proof
+scripts for the `--json` fix and the commit-message files. The repository
+worktree is clean.
 
 ## Owner asks
 
