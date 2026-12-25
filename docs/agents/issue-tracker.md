@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues in `tan-yong-sheng/stratum`. Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues in `tan-yong-sheng-org/stratum`. Use the `gh` CLI for all operations.
 
 ## Conventions
 
@@ -16,7 +16,7 @@ Issues and specs for this repo live as GitHub issues in `tan-yong-sheng/stratum`
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
-File issues only into this repo. It belongs to the user of this session, so `gh issue create` targets `tan-yong-sheng/stratum`. `gh` infers the repo from the clone, but `GH_REPO` overrides that inference, so pass `--repo tan-yong-sheng/stratum` on writes when the environment may set it. Note that `gh repo view` does not honour `GH_REPO`; read the clone's remote with `git remote -v` instead.
+File issues only into this repo. It belongs to the user of this session, so `gh issue create` targets `tan-yong-sheng-org/stratum`. `gh` infers the repo from the clone, but `GH_REPO` overrides that inference, so pass `--repo tan-yong-sheng-org/stratum` on writes when the environment may set it. Note that `gh repo view` does not honour `GH_REPO`; read the clone's remote with `git remote -v` instead.
 
 ## Pull requests as a triage surface
 
