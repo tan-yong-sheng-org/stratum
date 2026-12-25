@@ -286,15 +286,37 @@ func (d authDoc) withSecret(name, value string) ([]byte, error) {
 // secret is not in the file yet: a secret that is already there keeps the
 // source it has.
 func composeSecretTable(text, name, source string) (string, bool) {
-	lines := strings.Split(text, "\n")
-	for _, line := range lines {
-		if tableName(line) == "[secrets."+name+"]" {
-			return text, false
-		}
+	if secretDeclared(text, name) {
+		return text, false
 	}
+	lines := strings.Split(text, "\n")
 	block := []string{"[secrets." + name + "]", "source = " + tomlString(source)}
 	out := insertTable(lines, sectionInsertAt(lines, secretHeader), block)
 	return strings.Join(out, "\n"), true
+}
+
+// secretDeclared says whether the fleet config already declares a secret by
+// that name.
+//
+// A declaration can take more than one shape: a table of its own
+// ([secrets.NAME]), a key inside the [secrets] table, or a dotted key. The
+// file is parsed so every shape is found. A file that does not parse falls
+// back to the line scan, because a broken file must not get a second
+// table either.
+func secretDeclared(text, name string) bool {
+	var doc struct {
+		Secrets map[string]any `toml:"secrets"`
+	}
+	if err := toml.Unmarshal([]byte(text), &doc); err != nil {
+		for _, line := range strings.Split(text, "\n") {
+			if tableName(line) == "[secrets."+name+"]" {
+				return true
+			}
+		}
+		return false
+	}
+	_, ok := doc.Secrets[name]
+	return ok
 }
 
 // secretHeader says whether a line opens a secret's own table.
@@ -512,22 +534,44 @@ func (s *Server) apiGatewaySet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Everything passed. The fleet config goes first, the component's own
-	// config next, and the value last: a failure halfway leaves the value
-	// unwritten, which is the one thing the operator cannot see.
-	if fleetChanged {
-		if err := writeFileAtomic(fleetPath, []byte(fleetText), fileMode(fleetPath)); err != nil {
-			writeError(w, http.StatusInternalServerError, "the fleet config could not be saved: "+err.Error())
+	// Everything passed. The value goes first, the component's own config
+	// next, and the fleet config last.
+	//
+	// The order matters: a value in auth.json that no fleet config
+	// declares is a credential nobody reads, while a fleet config that
+	// declares a secret with no value behind it is a fleet that cannot
+	// deploy. And when a write fails, the files already written are put
+	// back, so a failure halfway leaves nothing half done.
+	var writes trackedWriter
+	fail := func(what string, err error) {
+		msg := what + " could not be saved: " + err.Error()
+		if left := writes.undo(); len(left) > 0 {
+			msg += ". These files were left changed: " + strings.Join(left, ", ")
+		} else {
+			msg += ". Nothing was left half done."
+		}
+		writeError(w, http.StatusInternalServerError, msg)
+	}
+	if authText != nil {
+		authPath := filepath.Join(s.dir, authFileName)
+		if err := writes.write(authPath, func() error {
+			return writeFileAtomic(authPath, authText, 0o600)
+		}); err != nil {
+			fail("the auth.json file", err)
 			return
 		}
 	}
-	if err := writeOverlayFile(overlayPath, []byte(overlayText)); err != nil {
-		writeError(w, http.StatusInternalServerError, "the component config could not be saved: "+err.Error())
+	if err := writes.write(overlayPath, func() error {
+		return writeOverlayFile(overlayPath, []byte(overlayText))
+	}); err != nil {
+		fail("the component config", err)
 		return
 	}
-	if authText != nil {
-		if err := writeFileAtomic(filepath.Join(s.dir, authFileName), authText, 0o600); err != nil {
-			writeError(w, http.StatusInternalServerError, "the auth.json file could not be saved: "+err.Error())
+	if fleetChanged {
+		if err := writes.write(fleetPath, func() error {
+			return writeFileAtomic(fleetPath, []byte(fleetText), fileMode(fleetPath))
+		}); err != nil {
+			fail("the fleet config", err)
 			return
 		}
 	}
@@ -537,6 +581,84 @@ func (s *Server) apiGatewaySet(w http.ResponseWriter, r *http.Request) {
 		"source": source,
 		"file":   overlayFileName,
 	})
+}
+
+// trackedWriter writes the files of one change and remembers what each one
+// held before, so a failure halfway through can put them back.
+//
+// A gateway change lands in three files, and a failure between them must
+// not leave the fleet half changed. Every write goes through here.
+type trackedWriter struct {
+	written []fileRollback
+}
+
+// write writes one file through the given writer and remembers what was
+// there before.
+func (t *trackedWriter) write(path string, put func() error) error {
+	fb, err := rememberFile(path)
+	if err != nil {
+		return err
+	}
+	if err := put(); err != nil {
+		return err
+	}
+	t.written = append(t.written, fb)
+	return nil
+}
+
+// undo puts every file written so far back the way it was. It returns the
+// paths of the files it could not put back.
+func (t *trackedWriter) undo() []string {
+	var left []string
+	for i := len(t.written) - 1; i >= 0; i-- {
+		if err := t.written[i].undo(); err != nil {
+			left = append(left, t.written[i].path)
+		}
+	}
+	return left
+}
+
+// fileRollback is what a file held before it was written.
+type fileRollback struct {
+	path string
+	// before is the file's content, when it had one.
+	before []byte
+	// existed says whether the file was there at all.
+	existed bool
+	// mode is the file's permission bits.
+	mode os.FileMode
+}
+
+// rememberFile reads what a file holds now, so a later write can be undone.
+func rememberFile(path string) (fileRollback, error) {
+	fb := fileRollback{path: path}
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fb, nil
+		}
+		return fb, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fb, err
+	}
+	fb.existed = true
+	fb.before = data
+	fb.mode = info.Mode().Perm()
+	return fb, nil
+}
+
+// undo puts a file back the way it was.
+func (fb fileRollback) undo() error {
+	if !fb.existed {
+		err := os.Remove(fb.path)
+		if err != nil && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return writeFileAtomic(fb.path, fb.before, fb.mode)
 }
 
 // writeOverlayFile writes a component's own config.

@@ -506,9 +506,13 @@ func TestFleetEndpointsProposeAndWriteNothing(t *testing.T) {
 	}
 	assertProposal(t, body, []string{"stratum plan", "stratum apply new-box"})
 
-	status, body = postConfig(t, ts, token, "/api/fleet/app", map[string]string{
+	// dev-box is not the operator's own laptop, so the app needs the
+	// confirm before the surface composes it. The confirm only opens the
+	// proposal; nothing is written either way.
+	status, body = postConfig(t, ts, token, "/api/fleet/app", map[string]any{
 		"machine":   "dev-box",
 		"component": "orca",
+		"confirm":   true,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("POST /api/fleet/app: got %d, want 200 (%v)", status, body)
@@ -656,4 +660,77 @@ func TestFleetMachineWithAnUnknownOriginStillFails(t *testing.T) {
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("POST /api/fleet/machine: got %d, want 422 (%v)", status, body)
 	}
+}
+
+// TestFleetAppWarnsBeforeAnAppOnAMachineThatIsNotTheLaptop pins the guard
+// on an app that goes onto a machine which does not live on the operator's
+// own laptop.
+//
+// The app form composes a change to the fleet config, and a change can
+// carry a secret binding. A secret must never land on a cloud VM, so the
+// app on a cloud machine asks first, exactly like the machine itself does.
+// Nothing is composed, and nothing is written, until the confirm comes.
+func TestFleetAppWarnsBeforeAnAppOnAMachineThatIsNotTheLaptop(t *testing.T) {
+	ts, token, dir := newConfigTest(t)
+	before := fleetText(t, dir)
+
+	status, body := postConfig(t, ts, token, "/api/fleet/app", map[string]any{
+		"machine":   "dev-box",
+		"component": "codex",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST /api/fleet/app: got %d, want 200 (%v)", status, body)
+	}
+	if ok, _ := body["ok"].(bool); ok {
+		t.Fatal("the app was composed without a confirm")
+	}
+	warning, _ := body["warning"].(string)
+	if warning == "" {
+		t.Fatalf("the answer carries no warning: %v", body)
+	}
+	if text, _ := body["text"].(string); text != "" {
+		t.Fatalf("the answer carries composed text before the confirm: %q", text)
+	}
+	if commands, _ := body["commands"].([]any); len(commands) != 0 {
+		t.Fatalf("the answer carries commands before the confirm: %v", commands)
+	}
+	if after := fleetText(t, dir); after != before {
+		t.Fatal("the fleet config changed before the confirm")
+	}
+
+	// The confirm composes the change.
+	status, body = postConfig(t, ts, token, "/api/fleet/app", map[string]any{
+		"machine":   "dev-box",
+		"component": "codex",
+		"confirm":   true,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST /api/fleet/app with a confirm: got %d, want 200 (%v)", status, body)
+	}
+	if warning, _ := body["warning"].(string); warning != "" {
+		t.Fatalf("the confirmed answer still carries a warning: %q", warning)
+	}
+	assertProposal(t, body, []string{"stratum plan", "stratum apply dev-box"})
+	if after := fleetText(t, dir); after != before {
+		t.Fatal("the fleet config changed while a proposal was made")
+	}
+}
+
+// TestFleetAppOnTheLaptopNeedsNoConfirm pins that the guard is about where
+// the machine lives, not about apps in general: an app on the operator's
+// own laptop is composed straight away.
+func TestFleetAppOnTheLaptopNeedsNoConfirm(t *testing.T) {
+	ts, token, _ := newConfigTest(t)
+
+	status, body := postConfig(t, ts, token, "/api/fleet/app", map[string]any{
+		"machine":   "laptop",
+		"component": "magpie",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST /api/fleet/app: got %d, want 200 (%v)", status, body)
+	}
+	if warning, _ := body["warning"].(string); warning != "" {
+		t.Fatalf("an app on the laptop carries a warning: %q", warning)
+	}
+	assertProposal(t, body, []string{"stratum plan", "stratum apply laptop"})
 }

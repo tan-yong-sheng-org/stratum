@@ -68,6 +68,9 @@ type appRequest struct {
 	Machine string `json:"machine"`
 	// Component is the name of the app to put on it.
 	Component string `json:"component"`
+	// Confirm says the operator has read the warning about a machine that
+	// does not live on their own laptop.
+	Confirm bool `json:"confirm"`
 }
 
 // fleetEdit is a change to the fleet config: the text, and what to say
@@ -163,6 +166,20 @@ func (s *Server) apiFleetApp(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// An app on a machine that does not live on the operator's own laptop
+	// gets the same warning and the same confirm as the machine itself: an
+	// app can carry a secret binding, and a secret must never land on a
+	// cloud VM.
+	if !req.Confirm {
+		if warning := notLaptopWarning(doc, machineOrigin(doc, req.Machine)); warning != "" {
+			writeJSON(w, FleetProposal{
+				OK:      false,
+				Note:    "This app needs a confirm before it is put on the machine.",
+				Warning: warning,
+			})
+			return
+		}
 	}
 	edit, err := composeApp(string(raw), doc, req)
 	if err != nil {

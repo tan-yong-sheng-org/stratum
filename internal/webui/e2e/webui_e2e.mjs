@@ -588,6 +588,15 @@ async function gatewayPass(cdp) {
       return "no form"; })()`,
   );
   check("the server reports the key as saved and the form closed", state === "set/false", state);
+  // The shot has to show the slot that changed, so bring it into view
+  // first: the gateway slot sits below the fold on the apps screen.
+  await evaluate(
+    cdp,
+    `(() => { const el = document.querySelector('form.gwblock[data-gw="magpie"]')
+      || document.querySelector('.cfgslot[data-gwslot="magpie"]');
+      if (el) el.scrollIntoView({ block: "center" }); return !!el; })()`,
+  );
+  await sleep(400);
   await shot(cdp, "e2e-gateway-form.png");
 }
 

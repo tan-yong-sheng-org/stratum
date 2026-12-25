@@ -150,7 +150,8 @@ var form = {
   fmOrigin: "", // the origin it goes on
   fmAgent: "", // the agent it starts with
   faMachine: "", // the machine an app goes on
-  faApp: "" // the app being added
+  faApp: "", // the app being added
+  fleetPending: "" // which guided form a warning belongs to: "machine" or "app"
 };
 
 // ------------------------------------------------------------------ wording
@@ -1004,9 +1005,13 @@ function fleetResult() {
     // A warning is not a failed check. Nothing was composed yet, so there
     // is no diff and nothing to save: the operator answers the warning
     // first, and the change is composed after that.
+    //
+    // The button says what it confirms. A warning about a machine and a
+    // warning about an app are not the same answer.
+    var label = form.fleetPending === "app" ? "Yes, put it there" : "Yes, add it";
     return '<div class="cfgmsg warn">' + esc(prop.warning) + "</div>" +
       '<div class="cfgbar">' +
-      '<button type="button" class="btn primary" data-act="fleet-confirm">Yes, add it</button>' +
+      '<button type="button" class="btn primary" data-act="fleet-confirm">' + label + "</button>" +
       '<button type="button" class="btn" data-act="fleet-cancel">Discard</button></div>';
   }
   if (!prop.note) return "";
@@ -1058,6 +1063,7 @@ function fleetPaint(focus) {
 // about a different origin is not a warning about this one.
 function proposeMachine(confirm) {
   var name, origin, agent;
+  form.fleetPending = "machine";
   if (confirm) {
     name = form.fmName;
     origin = form.fmOrigin;
@@ -1084,12 +1090,23 @@ function proposeMachine(confirm) {
 
 // proposeApp asks the server what the fleet config would look like with the
 // app on the machine. Nothing is written.
-function proposeApp() {
-  var machine = (document.getElementById("fa-machine") || {}).value || "";
-  var component = (document.getElementById("fa-app") || {}).value || "";
-  form.faMachine = machine;
-  form.faApp = component;
-  api("/api/fleet/app", { method: "POST", body: { machine: machine, component: component } })
+//
+// The confirm path posts the values that were warned about, not the ones in
+// the form right now: the operator confirmed that machine, and a warning
+// about a different machine is not a warning about this one.
+function proposeApp(confirm) {
+  var machine, component;
+  form.fleetPending = "app";
+  if (confirm) {
+    machine = form.faMachine;
+    component = form.faApp;
+  } else {
+    machine = (document.getElementById("fa-machine") || {}).value || "";
+    component = (document.getElementById("fa-app") || {}).value || "";
+    form.faMachine = machine;
+    form.faApp = component;
+  }
+  api("/api/fleet/app", { method: "POST", body: { machine: machine, component: component, confirm: !!confirm } })
     .then(function (p) {
       prop = proposalFrom(p);
       fleetPaint(true);
@@ -2517,12 +2534,21 @@ document.addEventListener("change", function (ev) {
     // to be asked for again.
     if (prop.warning) {
       prop = emptyProposal();
+      form.fleetPending = "";
       fleetPaint(false);
     }
   } else if (el.id === "fm-agent") {
     form.fmAgent = el.value;
   } else if (el.id === "fa-machine") {
     form.faMachine = el.value;
+    // A standing warning is about the machine it was raised for. When the
+    // operator picks a different one, the warning goes and the change has
+    // to be asked for again.
+    if (prop.warning) {
+      prop = emptyProposal();
+      form.fleetPending = "";
+      fleetPaint(false);
+    }
   } else if (el.id === "fa-app") {
     form.faApp = el.value;
   }
@@ -2588,13 +2614,19 @@ document.addEventListener("click", function (ev) {
   } else if (act === "fleet-machine") {
     proposeMachine(false);
   } else if (act === "fleet-confirm") {
-    proposeMachine(true);
+    // The warning belongs to whichever form raised it.
+    if (form.fleetPending === "app") {
+      proposeApp(true);
+    } else {
+      proposeMachine(true);
+    }
   } else if (act === "fleet-app") {
-    proposeApp();
+    proposeApp(false);
   } else if (act === "fleet-save") {
     fleetSave();
   } else if (act === "fleet-cancel") {
     prop = emptyProposal();
+    form.fleetPending = "";
     fleetPaint(true);
   } else if (act === "start") {
     startSession(el.getAttribute("data-kind"));
