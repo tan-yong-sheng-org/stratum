@@ -119,6 +119,32 @@ type GraphStep struct {
 	Name   string   `json:"name"`
 	Detail string   `json:"detail,omitempty"`
 	Edges  []string `json:"edges,omitempty"`
+
+	// Kind is the component's kind: install, agent, sync, configure or
+	// package. It is the manifest's own word, so a reader does not have to
+	// parse the detail to know what this step is. A client entry says
+	// "client".
+	Kind string `json:"kind,omitempty"`
+	// App marks an agent-kind component: an app the machine runs, not a
+	// plain component. It is always stated, so a reader never has to guess
+	// whether an absent field means "not an app" or "old data".
+	App bool `json:"app"`
+	// Depends names the components this one needs: the hard ordering and
+	// presence edges, deduplicated and in name order.
+	Depends []string `json:"depends,omitempty"`
+	// Optional names the components this one must go after when they are
+	// present, in name order. An optional edge is not a need.
+	Optional []string `json:"optional,omitempty"`
+	// Invalidates names the components whose cached state this one
+	// invalidates, in name order.
+	Invalidates []string `json:"invalidates,omitempty"`
+	// Targets names the agent this component acts on.
+	Targets string `json:"targets,omitempty"`
+	// Packages names the package components this app installs, in name
+	// order. The packages belong to the app, not to the machine.
+	Packages []string `json:"packages,omitempty"`
+	// Owner names the app that installs this package component.
+	Owner string `json:"owner,omitempty"`
 }
 
 // GraphRow is the graph for one machine.

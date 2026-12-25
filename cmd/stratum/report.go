@@ -457,25 +457,115 @@ func printOrphans(w io.Writer, orphans []status.Orphan, opts renderOptions) {
 	fmt.Fprintln(w)
 }
 
+// printGraph prints one machine's component graph.
+//
+// Every row says what the component is (app, package, plain component or
+// client), what it needs and what it acts on. A package is printed under the
+// app that installs it, so the reader sees who owns what without reading
+// the whole list. The index is the apply order, so a package printed under
+// its app can carry a later index than the row above it.
 func printGraph(w io.Writer, row status.GraphRow) {
 	if row.Origin != "" {
 		fmt.Fprintf(w, "%s  (origin: %s)\n", row.Machine, row.Origin)
 	} else {
 		fmt.Fprintln(w, row.Machine)
 	}
+	lines := graphLines(row)
 	nameWidth, detailWidth := 0, 0
-	for _, s := range row.Steps {
-		if len(s.Name) > nameWidth {
-			nameWidth = len(s.Name)
+	for _, l := range lines {
+		if len(l.step.Name) > nameWidth {
+			nameWidth = len(l.step.Name)
 		}
-		if len(s.Detail) > detailWidth {
-			detailWidth = len(s.Detail)
+		if len(l.step.Detail) > detailWidth {
+			detailWidth = len(l.step.Detail)
 		}
 	}
-	for _, s := range row.Steps {
-		fmt.Fprintf(w, "  %2d  %-*s  %-*s  %s\n", s.Index, nameWidth, s.Name, detailWidth, s.Detail, strings.Join(s.Edges, " "))
+	for _, l := range lines {
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf(
+			"  %2d  %-4s%-*s  %-*s  %s",
+			l.step.Index, l.role, nameWidth+2, l.indent+l.step.Name, detailWidth, l.step.Detail, l.relations), " "))
 	}
 	fmt.Fprintln(w)
+}
+
+// graphLine is one printed row of the graph: the step, the short role it
+// plays and the text that says how it relates to the rest.
+type graphLine struct {
+	step      status.GraphStep
+	role      string
+	indent    string
+	relations string
+}
+
+// graphLines turns the flat step list into the printed order: the apps keep
+// their place, and each app is followed by the packages it installs.
+//
+// A package that no installed app owns has no app to sit under, so it stays
+// in the list on its own rather than disappearing.
+func graphLines(row status.GraphRow) []graphLine {
+	byName := map[string]status.GraphStep{}
+	owned := map[string]bool{}
+	for _, s := range row.Steps {
+		if s.Kind != config.KindPackage {
+			continue
+		}
+		byName[s.Name] = s
+		if s.Owner != "" {
+			owned[s.Name] = true
+		}
+	}
+	var lines []graphLine
+	for _, s := range row.Steps {
+		if s.Kind == config.KindPackage && owned[s.Name] {
+			continue
+		}
+		lines = append(lines, graphLine{step: s, role: graphRole(s), relations: graphRelations(s)})
+		if !s.App {
+			continue
+		}
+		for _, name := range s.Packages {
+			pkg, ok := byName[name]
+			if !ok {
+				continue
+			}
+			lines = append(lines, graphLine{step: pkg, role: graphRole(pkg), indent: "  ", relations: graphRelations(pkg)})
+		}
+	}
+	return lines
+}
+
+// graphRole is the short label that says what a row is.
+func graphRole(s status.GraphStep) string {
+	switch {
+	case s.App:
+		return "app"
+	case s.Kind == config.KindPackage:
+		return "pkg"
+	case s.Kind == "client":
+		return "cli"
+	default:
+		return "cmp"
+	}
+}
+
+// graphRelations says how a component relates to the rest of the machine:
+// what it needs, what it may follow, what it invalidates and what it acts
+// on. The raw edges stay in the JSON; this is the same truth in words.
+func graphRelations(s status.GraphStep) string {
+	var parts []string
+	if len(s.Depends) > 0 {
+		parts = append(parts, "needs "+strings.Join(s.Depends, ", "))
+	}
+	if len(s.Optional) > 0 {
+		parts = append(parts, "optional "+strings.Join(s.Optional, ", "))
+	}
+	if len(s.Invalidates) > 0 {
+		parts = append(parts, "invalidates "+strings.Join(s.Invalidates, ", "))
+	}
+	if s.Targets != "" {
+		parts = append(parts, "targets "+s.Targets)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func printChecks(w io.Writer, checks []status.Check, opts renderOptions) {
