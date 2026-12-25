@@ -49,6 +49,21 @@ version_lt() {
   return 1
 }
 
+# browser_on_path: print the path of a browser agent-browser can already
+# drive, or nothing. agent-browser detects a Chrome, Chromium, Brave,
+# Playwright or Puppeteer install that is on the machine, so the download
+# below is only needed when the machine has none.
+browser_on_path() {
+  local candidate path
+  for candidate in chromium chromium-browser google-chrome google-chrome-stable google-chrome-unstable brave-browser; do
+    if path="$(command -v "$candidate" 2>/dev/null)"; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+  done
+  return 1
+}
+
 command -v npm >/dev/null 2>&1 || fail "npm is not on PATH (a node runtime must be installed first)"
 
 # Upstream declares a node engine range for the package. npm only prints
@@ -80,7 +95,15 @@ else
   # Real install: global npm package, then the browser binaries.
   echo "    [..] installing agent-browser@$version"
   npm install -g "agent-browser@${version}"
-  agent-browser install
+  # The browser binaries come from a host an origin's egress often does not
+  # allow, while the machine may already carry a browser agent-browser can
+  # drive. So download only when there is none, and a refused download must
+  # not fail the install when there is one.
+  if browser_path="$(browser_on_path)"; then
+    echo "    [OK] agent-browser will drive the browser already on this machine: $browser_path"
+  else
+    agent-browser install
+  fi
   agent-browser --version
 fi
 
