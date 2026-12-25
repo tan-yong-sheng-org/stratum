@@ -172,7 +172,7 @@ inventories, is in `docs/verification/live-mcp.md`.
 | # | Condition | State |
 | --- | --- | --- |
 | 1 | `docs/plan/web-ui.md` lists the screens, states, API calls and source pull requests | done |
-| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. Adding a machine is not built: the full Round 10 answer is not in the repository, so that write stays blocked. |
+| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. Adding a machine is not built: the round-10 answers keep apply, create and delete in the CLI, so that write stays there. |
 | 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
 | 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it keeps the view, opens the live connection again, and the server replays the session history. Every event carries its place in the session, and the place is kept per connection, so a frame that arrives on the connection that was replaced cannot move it, and the events already on the page are skipped and only what was missed is added; the older part of a long session is not lost. The browser check reads the text on the screen through xterm's own API and confirms the line the machine said comes back after the reconnect and is on the screen once, so the replay does not print it a second time. |
 | 5 | Cloud agent: conversation view, send a message, tool calls and output | done, with the tool-call part covered by a test double. The conversation view, the send and the answer are live-verified. The runner reads the tool events the agent CLI already prints (the tool name, what it was given, what it printed, and whether it failed) and the conversation shows them as they happen. That part is proved by unit tests against a fake runner, because a live run needs paid model usage that was not authorised; the parser follows the event shape a real run of the agent CLI was observed to print. |
@@ -208,10 +208,11 @@ These are open, not fixed:
 ## What was not done, and why
 
 - The write scope is the one Round 10 names: the operator-edited fleet config,
-  plus the control of a live session. Apply, create, delete, lifecycle and
-  secrets are not built, because the full Round 10 answer is not in the
-  repository. `docs/adr/ADR-021-web-surface-and-operator-sessions.md` records
-  this.
+  plus the control of a live session. Apply, create, delete and lifecycle are
+  not built and are never to be: the round-10 answer puts them in the CLI for
+  good. Secrets and a component's own overlay are the surface's job and are
+  decided but not built. `docs/adr/ADR-021-web-surface-and-operator-sessions.md`
+  records this.
 - The first-time-user repeat by a fresh subagent was run. It could not open a
   page, because Chrome would not start under its sandbox and the run had no
   permission to turn the sandbox off, so its screen quotes come from the page

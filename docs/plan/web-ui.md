@@ -125,20 +125,50 @@ config. Two writes are approved and built:
 2. **Live session control.** Take control, release control, send input, stop
    a session. Already built on this branch.
 
-## Blocked pending the Round 10 answer
+## The Round 10 answers
 
-The full Round 10 answer is not in the repository and is not recoverable from
-the session record. Until it is given, these stay unbuilt, and the surface
-says so in plain words and shows the CLI command instead:
+Round 10 asked seven questions about the write path. All seven are
+answered, and `docs/adr/ADR-021-web-surface-and-operator-sessions.md`
+records them under "The round-10 answers".
 
-| Not built | The CLI command that does it |
+| # | The question | The answer |
+| --- | --- | --- |
+| A | Where does the write-path decision get recorded? | In ADR-021, on the web-ui branch, while it is still Proposed and unmerged. |
+| D | Where does the surface write the config? | The files an operator already edits: the fleet `config.toml` and the component's own `config.toml` overlay, edited in place so comments survive. |
+| E | Does the surface apply, or only write? | Write only. The page shows the diff, and the operator runs plan then apply in the CLI. |
+| F | What does the gateway form write for one key? | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The page shows where a value comes from, never the value itself. |
+| G | How is the "never on a cloud VM" rule enforced? | The form warns and asks for a confirm on any machine that is not the laptop. A machine kind field is a follow-up. |
+| H | A sync with `targets = "*"` meets an agent that declares no `skills_dir`. What happens? | That agent is skipped, and the surface says so, so only the agents that declare a `skills_dir` receive the tree. |
+| I | The kit's portable tree and the operator's own repo both want to write `skills_dir`. Which model? | One writer: the operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. |
+
+The questions round 8 left open (Q22 to Q26) are not answered by round 10
+and stay open.
+
+## What stays in the CLI
+
+Answer E settles these: the surface writes, it never applies. The page
+shows the diff and the command, and the operator runs it in the CLI,
+because that is where a human checks what a change does to a remote
+machine.
+
+| Not built, and never will be | The CLI command that does it |
 | --- | --- |
 | Apply the plan to a machine | `stratum apply <machine>` |
 | Create a machine, an origin or a component | edit the config, then `stratum plan` |
 | Delete a machine or a component | edit the config, then `stratum plan` |
 | Lifecycle: start, stop or restart a machine's services | `stratum apply <machine>` |
-| Secrets, in `auth.json` or in the environment | the CLI's own secret handling |
-| A component's own config overlay | edit the config |
+
+## Decided, not built
+
+These are settled by the round-10 answers and are not on this branch yet.
+
+| Decided | What it means |
+| --- | --- |
+| A component's own config overlay | The surface edits the component's `config.toml` in place, so comments survive. The fleet config edit is built; the overlay is not. |
+| The gateway form for one key | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The value is never shown in the page. |
+| The cloud VM guard | The form warns and asks for a confirm on any machine that is not the laptop. A machine kind field is a follow-up. |
+| Wildcard sync with no `skills_dir` | An agent that declares no `skills_dir` is skipped, and the surface says so. |
+| One writer for `skills_dir` | The operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. This touches `config/components/agent-context/`, a shipped plugin file, so it is budgeted like any other kit change. |
 
 No other write is guessed at.
 

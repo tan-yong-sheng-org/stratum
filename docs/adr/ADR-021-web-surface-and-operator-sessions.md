@@ -2,9 +2,11 @@
 
 ## Status
 
-Renumbered on 2026-12-25, from ADR-015. The develop branch already
-carries an ADR-015 (live verification before shipping), so two decisions
-would have shared a number. The decision itself is unchanged.
+Renumbered on 2026-12-25, from ADR-015. Another ADR-015 (live
+verification before shipping) is carried by the branches that hold it, so
+two decisions would have shared a number. Develop carries ADR-001 to
+ADR-012 only, so the collision is not with develop. The decision itself is
+unchanged.
 
 Proposed, and being built. The decision is in force on the `feat/web-ui`
 branch: the surface, the session schema and the operator input it allows
@@ -19,9 +21,9 @@ and type into, so the surface says so plainly instead of pretending.
 
 Amended on 2026-12-25: the read-only rule is retired. Round 10 of the
 boundary work retires it, and the surface now edits the fleet config. The
-rest of fleet admin stays out, and the full Round 10 answer is not in the
-repository, so the amendments below build the two writes that are named
-and mark the rest as blocked. The plan is `docs/plan/web-ui.md`.
+rest of fleet admin stays out. The round-10 answer is now in the
+repository: it is recorded under "The round-10 answers" below and in
+`docs/plan/web-ui.md`.
 
 ## Context
 
@@ -74,10 +76,10 @@ screen, was found in the origin plugin rather than in this tree.
 `apps`, `machines`, `sessions` - and a small JSON API that reads the same
 Go layer the CLI reads: `internal/status` for what is there, `internal/config`
 for what is declared, `internal/plan` for what a machine should have. The
-surface adds no second source of truth and no fleet-admin operation: the
-only button that changes anything outside a live session is "Save" on the
-fleet config, and there is no apply, create or delete button anywhere in
-it.
+surface adds no second source of truth: its buttons write files an
+operator already edits - the fleet config, and later a component's own
+overlay and a gateway key's three places - and there is no apply, create
+or delete button anywhere in it.
 
 `apps` is one screen with three views - Apps, Setup and Code - over the
 component kinds the kit already has. An agent is an app, a codebase is a
@@ -244,11 +246,39 @@ The config edit is a write with three rules:
 
 The file is written atomically, in the same directory, with its mode kept.
 
-Everything else in fleet admin stays out: no apply, no create, no delete,
-no lifecycle, no secrets, no component overlay. Those need the full Round
-10 answer, which is not in this repository. Until it is given, the surface
-shows the CLI command for each of them instead of a button that does
+Everything else in fleet admin stays out: no apply, no create, no delete
+and no lifecycle, ever. Those are the CLI's job, because a human checks
+what a change does to a remote machine there. The surface shows the diff
+and the CLI command for each of them, instead of a button that does
 nothing.
+
+### The round-10 answers
+
+Round 10 asked seven questions about the write path. The answers are
+recorded here so this ADR and the plan cannot drift apart.
+
+| # | The question | The answer |
+| --- | --- | --- |
+| A | Where does the write-path decision get recorded? | In this ADR, on the web-ui branch, while it is still Proposed and unmerged. |
+| D | Where does the surface write the config? | In the files an operator already edits: the fleet `config.toml` and the component's own `config.toml` overlay, edited in place so comments survive. |
+| E | Does the surface apply, or only write? | Write only. The page shows the diff, and the operator runs plan then apply in the CLI. |
+| F | What does the gateway form write for one key? | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The page shows where a value comes from, never the value itself. |
+| G | How is the "never on a cloud VM" rule enforced? | The form warns and asks for a confirm on any machine that is not the laptop. A machine kind field is a follow-up. |
+| H | A sync with `targets = "*"` meets an agent that declares no `skills_dir`. What happens? | That agent is skipped, and the surface says so, so only the agents that declare a `skills_dir` receive the tree. |
+| I | The kit's portable tree and the operator's own repo both want to write `skills_dir`. Which model? | One writer: the operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. |
+
+Answer A was given while this file was still ADR-015. It was renumbered
+to ADR-021 by commit `100b895`, after the question was asked; the answer
+points at this file.
+
+Answers D, F, G, H and I are decided. D and F are not built yet: the fleet
+config edit is built on this branch, and the component overlay, the
+gateway form, the cloud VM guard, the wildcard sync rule and the one
+writer model are not. Answer E is why apply, create, delete and lifecycle
+never get a button here.
+
+The questions round 8 left open (Q22 to Q26) are not answered by round 10
+and stay open.
 
 ## Consequences
 
@@ -276,9 +306,10 @@ nothing.
   surface does not become a second place to declare a fleet: it edits the
   one file the CLI reads, so the CLI and the page cannot disagree.
 - What the surface does not build is as much a decision as what it builds.
-  Apply, create, delete, lifecycle, secrets and component overlays stay in
-  the CLI until the full Round 10 answer says otherwise, and the page says
-  so with the command to run.
+  Apply, create, delete and lifecycle stay in the CLI for good, because a
+  human checks what a change does to a remote machine there, and the page
+  says so with the command to run. Secrets and a component's own overlay
+  are the surface's job and are not built yet.
 - The token rules mean a restart invalidates bookmarked cookies. The cost
   is one copy and paste; the benefit is that no token sits on disk.
 - Two claims this ADR makes are proposed, not observed: the session schema
