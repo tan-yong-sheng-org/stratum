@@ -98,11 +98,16 @@ desk_ensure() {
 #
 # VIEW is 1 or 0, and the provider wants a JSON boolean, not a number:
 # it rejects a number with "field viewOnly must be true or false".
+#
+# Only 1 and 0 are accepted. Anything else is refused, because the wrong
+# answer here is not a failed request: it is a link that hands over the
+# control of the screen when the caller asked for a view only.
 desk_stream() {
     local view
     case "$3" in
       1|true) view=true ;;
-      *) view=false ;;
+      0|false) view=false ;;
+      *) fail "the view flag must be 1 for a view only link, or 0 for an interactive one" ;;
     esac
     api POST "/machines/$1/desktop/stream" -H 'Content-Type: application/json' \
         -d "{\"ttlSeconds\":$2,\"viewOnly\":$view}"
@@ -142,15 +147,22 @@ verb_desktop() {
     shift
     name="${1:?usage: desktop <subcommand> <name> [args]}"
     shift
-    DESKTOP_OUT="$(mktemp)"
     id="$(machine_id "$name")"
     case "$sub" in
-      status)   desk_fetch "$id" status; cat "$DESKTOP_OUT"; rm -f "$DESKTOP_OUT" ;;
-      ensure)   desk_ensure "$id" ;;
-      takeover) desk_fetch "$id" takeover; cat "$DESKTOP_OUT"; rm -f "$DESKTOP_OUT" ;;
-      handback) desk_fetch "$id" handback; cat "$DESKTOP_OUT"; rm -f "$DESKTOP_OUT" ;;
+      # These four read the provider's answer through a file, so they get
+      # one. The other two do not read it and do not make one: a file that
+      # is made and never removed is a file left behind on the machine.
+      status|ensure|takeover|handback)
+        DESKTOP_OUT="$(mktemp)"
+        case "$sub" in
+          status)   desk_fetch "$id" status; cat "$DESKTOP_OUT"; rm -f "$DESKTOP_OUT" ;;
+          ensure)   desk_ensure "$id" ;;
+          takeover) desk_fetch "$id" takeover; cat "$DESKTOP_OUT"; rm -f "$DESKTOP_OUT" ;;
+          handback) desk_fetch "$id" handback; cat "$DESKTOP_OUT"; rm -f "$DESKTOP_OUT" ;;
+        esac
+        ;;
       stream)   desk_stream "$id" "${1:?usage: desktop stream <name> <ttl> <view>}" "${2:?usage: desktop stream <name> <ttl> <view>}" ;;
       revoke)   desk_revoke "$id" ;;
-      *) rm -f "$DESKTOP_OUT"; fail "unknown desktop subcommand '$sub'" ;;
+      *) fail "unknown desktop subcommand '$sub'" ;;
     esac
 }

@@ -847,20 +847,31 @@ function renderSessions(d) {
         return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
           "<p>" + esc(k.note) + "</p></span></div>";
       }
+      // The browser kind needs a machine whose origin can show a screen. A
+      // machine without one is marked before it is picked, so the operator
+      // finds out here and not after waiting for a screen that never comes.
+      var needsScreen = k.kind === "browser";
+      var pickable = usable.filter(function (m) { return !needsScreen || m.screen; });
+      if (!pickable.length) {
+        return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
+          "<p>No machine in this fleet can show a screen. Add a machine whose origin offers one.</p></span></div>";
+      }
       var on = picked[k.kind] || d.preferred;
-      if (!usable.some(function (m) { return m.name === on; })) {
-        on = usable[0].name;
+      if (!pickable.some(function (m) { return m.name === on; })) {
+        on = pickable[0].name;
       }
       var opts = d.machines.map(function (m) {
         var gone = m.reach === "gone";
+        var noScreen = needsScreen && !m.screen;
         // A machine that will not answer is marked before it is picked,
         // so the operator finds out here and not after waiting.
         var mark = "";
         if (gone) mark = " - gone";
+        else if (noScreen) mark = " - no screen";
         else if (m.reach === "no_answer") mark = " - did not answer";
         else if (m.reach === "unknown") mark = " - state unknown";
         return '<option value="' + esc(m.name) + '"' + (m.name === on ? " selected" : "") +
-          (gone ? " disabled" : "") + ">" + esc(m.name + mark) + "</option>";
+          (gone || noScreen ? " disabled" : "") + ">" + esc(m.name + mark) + "</option>";
       }).join("");
       return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
         "<p>" + esc(k.describe || "on one machine") + "</p></span>" +

@@ -409,8 +409,11 @@ async function sessionPass(cdp) {
   const started = await click(cdp, `button[data-act="start"][data-kind="terminal"]`);
   check("a terminal session can be started", started, started ? "" : "no start button");
   await sleep(1500);
-  const body = await evaluate(cdp, "document.body.innerText");
-  check("the session list names the terminal", /terminal/i.test(body), body.slice(0, 120).replace(/\n/g, " "));
+  // The session has to show up as a session. The word "terminal" is on the
+  // page as a kind label before anything is started, so the label proves
+  // nothing: the entry with an open button is what says a session is live.
+  const live = await evaluate(cdp, `document.querySelectorAll('button[data-act="open"]').length`);
+  check("the session list shows the started session", started && live > 0, "open buttons=" + live);
 
   // The session is opened and the live connection is opened again. The
   // server sends what the session already said when a page connects, so
@@ -437,17 +440,14 @@ async function devicePass(cdp) {
   await sleep(800);
   const hasDevice = await evaluate(cdp, `!!document.querySelector('button[data-act="start"][data-kind="device"]')`);
   const body = await evaluate(cdp, "document.body.innerText");
-  if (!hasDevice) {
-    check("device sessions are blocked, not mocked", /device/i.test(body), body.slice(0, 160).replace(/\n/g, " "));
-    return;
-  }
-  await click(cdp, `button[data-act="start"][data-kind="device"]`);
-  await sleep(1500);
-  const after = await evaluate(cdp, "document.body.innerText");
+  // The word "device" is on the page either way: it is the heading of the
+  // row. So the heading proves nothing. What has to be true is that no
+  // device session can be started and that the page says why.
+  const reason = "No origin in this fleet offers a device screen to watch and type into yet.";
   check(
     "device sessions are blocked, not mocked",
-    /blocked|no device|not available|cannot/i.test(after),
-    after.slice(0, 200).replace(/\n/g, " "),
+    !hasDevice && body.includes(reason),
+    "start button=" + hasDevice + " reason given=" + body.includes(reason),
   );
 }
 
