@@ -484,6 +484,93 @@ async function overlayPass(cdp) {
   check("the settings file on disk still holds the good text", stillThere === onDisk, "changed=" + (stillThere !== onDisk));
 }
 
+// gatewayPass proves the gateway form. The operator types an address and a
+// key and saves. The address lands in the provider's own config file, the
+// value lands in the fleet's auth.json, and the value never comes back: not
+// in the page, not in any answer the page reads, not in the fleet config.
+//
+// The value is a marker of its own, so "the value is nowhere else" is a
+// thing the check can look for.
+async function gatewayPass(cdp) {
+  await click(cdp, `button[data-act="nav"][data-screen="apps"]`);
+  await sleep(900);
+
+  const hasForm = await evaluate(cdp, `!!document.querySelector('form.gwblock[data-gw="magpie"]')`);
+  check("a provider with a gateway offers the form", hasForm === true, "form=" + hasForm);
+  if (!hasForm) return;
+
+  const value = "e2e-gateway-value-71c4";
+  const address = "http://127.0.0.1:4310";
+
+  const typed = await evaluate(
+    cdp,
+    `(() => { const f = document.querySelector('form.gwblock[data-gw="magpie"]');
+      const u = f.querySelector('.gw-url');
+      u.value = ${JSON.stringify(address)}; u.dispatchEvent(new Event('input', { bubbles: true }));
+      const v = f.querySelector('.gw-value');
+      if (!v) return "no key field";
+      v.value = ${JSON.stringify(value)}; v.dispatchEvent(new Event('input', { bubbles: true }));
+      return "typed"; })()`,
+  );
+  check("the form takes an address and a key", typed === "typed", String(typed));
+  if (typed !== "typed") return;
+
+  await click(cdp, `form.gwblock[data-gw="magpie"] button[type="submit"]`);
+  await waitFor(cdp, `document.querySelector('.cfgslot[data-gwslot="magpie"] .cfgmsg')`, 10000);
+  const said = await evaluate(
+    cdp,
+    `document.querySelector('.cfgslot[data-gwslot="magpie"] .cfgmsg')?.innerText || ''`,
+  );
+  check("the save is answered", said.length > 0, said.slice(0, 140));
+  check("the answer does not carry the key back", !said.includes(value), said.slice(0, 140));
+
+  // The value lands in auth.json and the address in the provider's own
+  // config. The files on disk are the evidence.
+  const auth = readFileSync(path.join(fleetDir, "auth.json"), "utf8");
+  check("the key lands in auth.json", auth.includes(value), auth.slice(0, 140));
+  const overlay = readFileSync(path.join(fleetDir, "components", "magpie", "config.toml"), "utf8");
+  check("the address lands in the provider's own config", overlay.includes(address), overlay.slice(0, 200));
+
+  // The value is nowhere else.
+  const body = await evaluate(cdp, "document.body.innerText");
+  check("the page does not show the key", !body.includes(value), body.slice(0, 140));
+  const inAnswers = await evaluate(
+    cdp,
+    `(async () => { const out = [];
+      for (const p of ["/api/apps", "/api/home", "/api/config"]) {
+        const r = await fetch(p); out.push(await r.text()); }
+      return out.some((t) => t.includes(${JSON.stringify(value)})); })()`,
+  );
+  check("no answer the page reads carries the key", inAnswers === false, "seen=" + inAnswers);
+  const fleet = readFileSync(path.join(fleetDir, "config.toml"), "utf8");
+  check("the fleet config does not carry the key", !fleet.includes(value), fleet.slice(0, 140));
+
+  // The form no longer offers to take a key: the value was taken and
+  // dropped, and the page has no field left to hold it.
+  const kept = await evaluate(
+    cdp,
+    `(() => { const v = document.querySelector('form.gwblock[data-gw="magpie"] .gw-value');
+      return v ? "still there" : "gone"; })()`,
+  );
+  check("the form no longer offers a key field", kept === "gone", kept);
+
+  // The page says the value is saved, and says where it came from.
+  const note = await evaluate(
+    cdp,
+    `(() => { const n = document.querySelector('form.gwblock[data-gw="magpie"] .block-note');
+      return n ? n.innerText : ''; })()`,
+  );
+  check("the page says the key is saved", /saved/i.test(note), note.slice(0, 140));
+  const state = await evaluate(
+    cdp,
+    `(async () => { const r = await fetch("/api/apps"); const j = await r.json();
+      for (const a of j.apps || []) if (a.key === "magpie" && a.gateway) return a.gateway.state + "/" + a.gateway.writable;
+      return "no form"; })()`,
+  );
+  check("the server reports the key as saved and the form closed", state === "set/false", state);
+  await shot(cdp, "e2e-gateway-form.png");
+}
+
 // pickOption chooses a value in a select and tells the page about it.
 async function pickOption(cdp, selector, value) {
   return await evaluate(cdp, `(() => { const s = document.querySelector(${JSON.stringify(selector)});
@@ -993,6 +1080,7 @@ async function main() {
   await fleetEditPass(cdp);
   await configPass(cdp);
   await overlayPass(cdp);
+  await gatewayPass(cdp);
   await sessionPass(cdp);
   await devicePass(cdp);
 

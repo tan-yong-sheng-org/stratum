@@ -115,9 +115,9 @@ func shownOverlay(t *testing.T, ts *httptest.Server, token, key string) OverlayP
 	return payload
 }
 
-// postOverlay sends a body to an overlay endpoint and returns the status
-// and the raw answer.
-func postOverlay(t *testing.T, ts *httptest.Server, token, path string, body any) (int, []byte) {
+// postJSON sends a body to an endpoint and returns the status and the
+// raw answer.
+func postJSON(t *testing.T, ts *httptest.Server, token, path string, body any) (int, []byte) {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -191,7 +191,7 @@ func TestOverlaySaveCreatesTheFileThatWasNotThere(t *testing.T) {
 	ts, token, _, kit := newOverlayTest(t)
 
 	text := "[config]\ngateway_url = \"http://127.0.0.1:3425\"\n"
-	code, out := postOverlay(t, ts, token, "/api/components/magpie-hub-provider/config/save",
+	code, out := postJSON(t, ts, token, "/api/components/magpie-hub-provider/config/save",
 		map[string]string{"text": text, "hash": overlayAbsent})
 	if code != http.StatusOK {
 		t.Fatalf("save: got %d, want 200 (%s)", code, out)
@@ -212,7 +212,7 @@ func TestOverlaySaveKeepsTheComments(t *testing.T) {
 	payload := shownOverlay(t, ts, token, "magpie")
 
 	text := "# a note the operator wrote\n" + payload.Text
-	code, out := postOverlay(t, ts, token, "/api/components/magpie/config/save",
+	code, out := postJSON(t, ts, token, "/api/components/magpie/config/save",
 		map[string]string{"text": text, "hash": payload.Hash})
 	if code != http.StatusOK {
 		t.Fatalf("save: got %d, want 200 (%s)", code, out)
@@ -236,7 +236,7 @@ func TestOverlaySaveRefusesTextThatIsNotToml(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, out := postOverlay(t, ts, token, "/api/components/magpie/config/save",
+	code, out := postJSON(t, ts, token, "/api/components/magpie/config/save",
 		map[string]string{"text": "[config\ngateway_url = ", "hash": payload.Hash})
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("save: got %d, want 422 (%s)", code, out)
@@ -260,7 +260,7 @@ func TestOverlaySaveRefusesATableThatIsNotConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, out := postOverlay(t, ts, token, "/api/components/magpie/config/save",
+	code, out := postJSON(t, ts, token, "/api/components/magpie/config/save",
 		map[string]string{"text": "gateway_url = \"http://127.0.0.1:3425\"\n", "hash": payload.Hash})
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("save: got %d, want 422 (%s)", code, out)
@@ -284,7 +284,7 @@ func TestOverlaySaveRefusesAFileThatChangedSince(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, out := postOverlay(t, ts, token, "/api/components/magpie/config/save",
+	code, out := postJSON(t, ts, token, "/api/components/magpie/config/save",
 		map[string]string{"text": "[config]\nprovider_id = \"mine\"\n", "hash": payload.Hash})
 	if code != http.StatusConflict {
 		t.Fatalf("save: got %d, want 409 (%s)", code, out)
@@ -318,7 +318,7 @@ func TestOverlaySaveRefusesToOverwriteAFileThatAppeared(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, out := postOverlay(t, ts, token, "/api/components/magpie-hub-provider/config/save",
+	code, out := postJSON(t, ts, token, "/api/components/magpie-hub-provider/config/save",
 		map[string]string{"text": "[config]\nprovider_id = \"mine\"\n", "hash": overlayAbsent})
 	if code != http.StatusConflict {
 		t.Fatalf("save: got %d, want 409 (%s)", code, out)
@@ -342,7 +342,7 @@ func TestOverlayCheckShowsTheDifference(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, out := postOverlay(t, ts, token, "/api/components/magpie/config/validate",
+	code, out := postJSON(t, ts, token, "/api/components/magpie/config/validate",
 		map[string]string{"text": payload.Text + "# one more line\n"})
 	if code != http.StatusOK {
 		t.Fatalf("check: got %d, want 200 (%s)", code, out)
@@ -390,7 +390,7 @@ func TestOverlayForAnUnknownComponentIsRefused(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("GET an unknown component: got %d, want 404", resp.StatusCode)
 	}
-	code, out := postOverlay(t, ts, token, "/api/components/no-such-component/config/save",
+	code, out := postJSON(t, ts, token, "/api/components/no-such-component/config/save",
 		map[string]string{"text": "[config]\n", "hash": overlayAbsent})
 	if code != http.StatusNotFound {
 		t.Errorf("save an unknown component: got %d, want 404 (%s)", code, out)

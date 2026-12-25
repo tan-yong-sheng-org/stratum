@@ -490,6 +490,16 @@ code, .mono { font-family: var(--mono); }
 .where { margin: 12px 0 0; font-size: 13px; color: var(--faint); }
 .card .btn { margin-top: 14px; align-self: flex-start; }
 
+/* The gateway form sits on the provider's own card, under the facts about
+ * the app, so a line separates the two. */
+.gwblock {
+  margin: 16px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.gwblock .block-title { margin-bottom: 8px; }
+.gwblock .cfgbar .btn { margin-top: 0; }
+
 /* The machine filter on the apps screen is a row of pills, not a list of
  * rows. A list pushed every app card off the bottom of a phone screen. */
 .chiprow { display: flex; flex-wrap: wrap; gap: 6px; }

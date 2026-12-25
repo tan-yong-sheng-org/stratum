@@ -254,20 +254,20 @@ func composeMachine(base string, doc *config.Doc, req machineRequest) (fleetEdit
 	}
 
 	lines := strings.Split(base, "\n")
-	out := insertMachineTable(lines, machinesInsertAt(lines), block)
+	out := insertTable(lines, sectionInsertAt(lines, machineHeader), block)
 	return fleetEdit{Text: strings.Join(out, "\n"), Note: note}, nil
 }
 
-// machinesInsertAt returns the line a new machine's table goes on.
+// sectionInsertAt returns the line a new table goes on.
 //
-// The table goes at the end of the machines section: after the last machine
-// and its own sub-tables, and before the next table that is not a machine's.
-// A fleet with no machine yet has no such section, so the table goes at the
-// end of the file.
-func machinesInsertAt(lines []string) int {
+// The table goes at the end of its section: after the last table of that
+// kind and its own sub-tables, and before the next table of another kind.
+// A file with no such section yet has no such place, so the table goes at
+// the end of the file.
+func sectionInsertAt(lines []string, isHeader func(string) bool) int {
 	last := -1
 	for i, line := range lines {
-		if machineHeader(line) {
+		if isHeader(line) {
 			last = i
 		}
 	}
@@ -275,7 +275,7 @@ func machinesInsertAt(lines []string) int {
 		return len(lines)
 	}
 
-	// The section ends at the next table that is not a machine's.
+	// The section ends at the next table of another kind.
 	at := len(lines)
 	for i := last + 1; i < len(lines); i++ {
 		if tableName(lines[i]) != "" {
@@ -303,11 +303,11 @@ func machineHeader(line string) bool {
 	return name == "[machines]" || strings.HasPrefix(name, "[machines.")
 }
 
-// insertMachineTable puts a machine's table into the file's lines.
+// insertTable puts a table into the file's lines.
 //
 // The table is separated from what is around it by a blank line, and the
 // file keeps the trailing newline it had.
-func insertMachineTable(lines []string, at int, block []string) []string {
+func insertTable(lines []string, at int, block []string) []string {
 	// A file that ends with a newline splits into a last empty line. It is
 	// put back at the end, so the file does not change shape.
 	trailing := len(lines) > 0 && lines[len(lines)-1] == ""

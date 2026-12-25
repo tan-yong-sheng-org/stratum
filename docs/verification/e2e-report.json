@@ -399,7 +399,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config8"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config3"
     },
     {
       "name": "save is off for broken text",
@@ -434,7 +434,7 @@
     {
       "name": "the settings file on disk holds the edit",
       "ok": true,
-      "detail": "/tmp/stratum-e2e-i2YRhE/fleet/components/agent-browser/config.toml"
+      "detail": "/tmp/stratum-e2e-KRjd6S/fleet/components/agent-browser/config.toml"
     },
     {
       "name": "settings check refuses broken text",
@@ -450,6 +450,66 @@
       "name": "the settings file on disk still holds the good text",
       "ok": true,
       "detail": "changed=false"
+    },
+    {
+      "name": "a provider with a gateway offers the form",
+      "ok": true,
+      "detail": "form=true"
+    },
+    {
+      "name": "the form takes an address and a key",
+      "ok": true,
+      "detail": "typed"
+    },
+    {
+      "name": "the save is answered",
+      "ok": true,
+      "detail": "Saved. The address is in this app's config.toml and the key is in auth.json under secrets.gateway-key."
+    },
+    {
+      "name": "the answer does not carry the key back",
+      "ok": true,
+      "detail": "Saved. The address is in this app's config.toml and the key is in auth.json under secrets.gateway-key."
+    },
+    {
+      "name": "the key lands in auth.json",
+      "ok": true,
+      "detail": "{\n  \"origins\": {},\n  \"secrets\": {\n    \"gateway-key\": \"e2e-gateway-value-71c4\"\n  }\n}\n"
+    },
+    {
+      "name": "the address lands in the provider's own config",
+      "ok": true,
+      "detail": "# Your values for the magpie service.\n#\n# The kit merges, in order:\n#   service.toml [config] defaults  <-  this file  <-  per-machine overrides\n# Only list keys you actually change. This file is your"
+    },
+    {
+      "name": "the page does not show the key",
+      "ok": true,
+      "detail": "stratum\nHome\nApps\n9\nMachines\n2\nSessions\n0\nDark\nApps\n\nApps are the things stratum puts on a machine. A program and a coding agent are both ap"
+    },
+    {
+      "name": "no answer the page reads carries the key",
+      "ok": true,
+      "detail": "seen=false"
+    },
+    {
+      "name": "the fleet config does not carry the key",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle = \"adopted\"\n\n[machines]\n\n[machines.laptop]\norigin = \"here\"\ncomponents = [\"pi\", \"o"
+    },
+    {
+      "name": "the form no longer offers a key field",
+      "ok": true,
+      "detail": "gone"
+    },
+    {
+      "name": "the page says the key is saved",
+      "ok": true,
+      "detail": "A value for gateway-key is saved. This page does not replace one."
+    },
+    {
+      "name": "the server reports the key as saved and the form closed",
+      "ok": true,
+      "detail": "set/false"
     },
     {
       "name": "a terminal session can be started",
@@ -545,7 +605,8 @@
     "docs/verification/shots/e2e-fleet-save-refused.png",
     "docs/verification/shots/e2e-fleet-machine.png",
     "docs/verification/shots/e2e-fleet-app.png",
-    "docs/verification/shots/e2e-overlay-editor.png"
+    "docs/verification/shots/e2e-overlay-editor.png",
+    "docs/verification/shots/e2e-gateway-form.png"
   ],
   "console": [],
   "failures": []

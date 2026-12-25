@@ -277,7 +277,7 @@ recorded here so this ADR and the plan cannot drift apart.
 | H | A sync with `targets = "*"` meets an agent that declares no `skills_dir`. What happens? | That agent is skipped, and the surface says so, so only the agents that declare a `skills_dir` receive the tree. |
 | I | The kit's portable tree and the operator's own repo both want to write `skills_dir`. Which model? | One writer: the operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. |
 
-D, G, H and I are built on this branch. D is the fleet config edit, plus the
+D, F, G, H and I are built on this branch. D is the fleet config edit, plus the
 two forms that compose its text for a new machine and for an app on a
 machine, plus a component's own `config.toml` overlay. The overlay names
 its component on the page and takes the path from the kit, so a request
@@ -293,8 +293,21 @@ control plane does not write an agent's `skills_dir` at all. One writer
 owns it - the operator's own repo is the source, and a sync component
 (`kind = "sync"`, `destination = "{target.skills_dir}"`) ships that tree
 into the agent - while the copy code stays as the off-switch a machine can
-turn the category back on. F is decided and not built yet: the gateway
-form.
+turn the category back on. F is the gateway form, on the Apps screen: for one
+key it writes the url into the provider's own `config.toml` overlay, the
+secret name into the fleet table `[secrets.<name>]`, and the value into
+`auth.json` under `secrets.<name>`, with that file at mode 0600. The page
+shows where a value comes from, as `auth.json://secrets.<name>`, and never
+the value itself: it is in no answer, no page and no log line. The three
+texts are composed in memory and checked before anything is written, and the
+write order is the fleet config, then the overlay, then `auth.json` last, so
+a refusal leaves the files as they were. The form refuses an address that is
+not an address, refuses to replace a value that is already there, and adds
+the secret table when the fleet config has none.
+
+One deliberate deviation: the form takes no stale hash from the page. The
+compose layers onto the files as they are at write time, so an edit made
+elsewhere is kept rather than reported as a conflict it never had.
 
 Answer E is why apply, create, delete and lifecycle never get a button
 here.
@@ -332,13 +345,14 @@ and stay open.
   surface does not become a second place to declare a fleet: it edits the
   one file the CLI reads, so the CLI and the page cannot disagree. The
   guided forms compose that file's text for a new machine or for an app on
-  one; they never apply, create, delete or touch a secret, and the page
-  shows the CLI command that does.
+  one; they never apply, create, delete or write a secret value, and the page
+  shows the CLI command that does. The one form that writes a secret value is
+  the gateway form, and it writes it into `auth.json`, never into the config.
 - What the surface does not build is as much a decision as what it builds.
   Apply, create, delete and lifecycle stay in the CLI for good, because a
   human checks what a change does to a remote machine there, and the page
-  says so with the command to run. Secrets are the surface's job and are
-  not built yet.
+  says so with the command to run. A secret value is the surface's job, and
+  the gateway form is where it lands: in `auth.json`, out of sight.
 - The token rules mean a restart invalidates bookmarked cookies. The cost
   is one copy and paste; the benefit is that no token sits on disk.
 - Two claims this ADR makes are proposed, not observed: the session schema

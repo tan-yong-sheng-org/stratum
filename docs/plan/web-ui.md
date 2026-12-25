@@ -176,6 +176,23 @@ laptop asks for a confirm before anything is composed: a gateway or a
 secret must never land on a cloud VM, and the surface cannot know
 whether the operator means it. A machine kind field is a follow-up.
 
+F is built on this branch, as a form on the Apps screen. For one key it
+writes the url into the provider's own `config.toml` overlay, the secret
+name into the fleet table `[secrets.<name>]`, and the value into
+`auth.json` under `secrets.<name>`, with that file at mode 0600. The page
+shows where a value comes from, as `auth.json://secrets.<name>`, and
+never the value itself: it is in no answer, no page and no log line. The
+three texts are composed in memory and checked before anything is
+written, and the write order is the fleet config, then the overlay, then
+`auth.json` last, so a refusal leaves the files as they were. The form
+refuses an address that is not an address, refuses to replace a value
+that is already there, and adds the secret table when the fleet config
+has none.
+
+One deliberate deviation: the form takes no stale hash from the page.
+The compose layers onto the files as they are at write time, so an edit
+made elsewhere is kept rather than reported as a conflict it never had.
+
 H is built on this branch. A sync whose `targets` is `*` skips an agent
 that declares no `skills_dir`, and `stratum plan` names the agents it
 skipped, so only the agents that declare a `skills_dir` receive the tree.
@@ -206,13 +223,8 @@ machine.
 
 ## Decided, not built
 
-These are settled by the round-10 answers and are not on this branch yet.
-
-| Decided | What it means |
-| --- | --- |
-| The gateway form for one key | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The value is never shown in the page. |
-
-No other write is guessed at.
+Nothing yet. Every round-10 answer is built on this branch now, so this
+list is empty. No other write is guessed at.
 
 ## Session schema
 

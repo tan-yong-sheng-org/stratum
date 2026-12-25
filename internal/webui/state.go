@@ -72,6 +72,9 @@ type AppItem struct {
 	// Packages are the components that extend an agent. They sit under
 	// the agent they belong to instead of standing on their own.
 	Packages []AppItem `json:"packages,omitempty"`
+	// Gateway is the form for this component's gateway. A component
+	// that declares no gateway has none.
+	Gateway *GatewayForm `json:"gateway,omitempty"`
 }
 
 // AppsPayload is the Apps screen: one screen, three views.
@@ -654,13 +657,7 @@ func listNames(names []string) string {
 // secretPlace says where one secret's value goes, and the key it sits
 // under when the place holds more than one secret.
 func secretPlace(d *config.Doc, name string) (string, string) {
-	src := ""
-	if reg, ok := d.Config.Secrets[name]; ok {
-		src = reg.Source
-	}
-	if src == "" {
-		src = "auth.json://secrets." + name
-	}
+	src := secretSource(d, name)
 	switch {
 	case strings.HasPrefix(src, "auth.json://"):
 		return "the auth.json file in " + d.Dir, name
@@ -716,6 +713,11 @@ func appsPayload(d *config.Doc) AppsPayload {
 	}
 	sort.Strings(names)
 
+	// The gateway form needs to know whether a value is already saved. A
+	// file that cannot be parsed is read as empty here: the write path
+	// refuses it with a plain message instead of guessing.
+	auth, _ := readAuthDoc(d.Dir)
+
 	// Packages are collected first so they can be attached to the agent
 	// they extend.
 	packages := map[string][]AppItem{}
@@ -726,6 +728,7 @@ func appsPayload(d *config.Doc) AppsPayload {
 		}
 		item := appItem(c, on)
 		item.View = "apps"
+		item.Gateway = gatewayForm(d, c, auth)
 		for _, target := range packageTargets(d, c) {
 			// Each copy says which agent it hangs under, so the card
 			// can name it.
@@ -743,6 +746,7 @@ func appsPayload(d *config.Doc) AppsPayload {
 		item := appItem(c, on)
 		item.View = appView(c.Kind)
 		item.Packages = packages[c.Name]
+		item.Gateway = gatewayForm(d, c, auth)
 		p.Apps = append(p.Apps, item)
 	}
 	return p

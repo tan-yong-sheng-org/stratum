@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/components/{key}/config", s.apiComponentConfig)
 	mux.HandleFunc("POST /api/components/{key}/config/validate", s.apiComponentConfigValidate)
 	mux.HandleFunc("POST /api/components/{key}/config/save", s.apiComponentConfigSave)
+	mux.HandleFunc("POST /api/components/{key}/gateway", s.apiGatewaySet)
 	mux.HandleFunc("POST /api/fleet/machine", s.apiFleetMachine)
 	mux.HandleFunc("POST /api/fleet/app", s.apiFleetApp)
 	mux.HandleFunc("GET /api/sessions", s.apiSessions)
