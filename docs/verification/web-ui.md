@@ -1,10 +1,10 @@
 # Verification: the `stratum web` surface
 
-Commit under test: `a7977d9` (branch `feat/web-ui`, base `develop`, pull request
-#182, not merged). `a7977d9` is the last commit that changes code; this
-document and the evidence it points at are in the commit that follows it. The
-pull request's own `test` check passed on the branch head `f4f6d1b` (GitHub
-Actions run 51685293321, 2m27s), the commit before this one.
+Commit under test: `d3984d8` (branch `feat/web-ui`, base `develop`, pull
+request #182, not merged). `d3984d8` is the last commit that changes code;
+this document and the evidence it points at are in the commits that follow
+it. The pull request's own `test` check passed on `d3984d8` (GitHub Actions
+run 51694195878) and again on the branch head `100b8955` (run 51696764564).
 
 Everything below was observed on this commit. Where a check did not run, the
 row says so and says why. Nothing here is a plan or an intention.
@@ -29,12 +29,12 @@ of the page and out of the browser history after that.
 == vet ==
 vet ok
 == test -race ==
-Go test: 63 passed in 1 packages
+Go test: 64 passed in 1 packages
 ```
 
 `gofmt -l ./cmd ./internal ./config` printed nothing, `go vet
 ./internal/webui/... ./cmd/stratum/...` was clean, and `go test -race
-./internal/webui/...` passed 63 tests in one package.
+./internal/webui/...` passed 64 tests in one package.
 
 Assets are embedded: `internal/webui/webui.go` has `//go:embed assets`, and
 `internal/webui/assets/` holds `index.html`, `app.js`, `app.css`, `xterm.js`
@@ -69,12 +69,12 @@ What the checks covered:
 | broken config text is refused | passed |
 | save is closed for broken text | passed, the button is disabled |
 | a terminal session can be started | passed |
-| the session list names the terminal | passed |
+| the session list shows the started session | passed |
 | the terminal view opens | passed |
 | reconnect brings the transcript back | passed, 24 lines before and 24 lines after |
-| reconnect does not print the transcript twice | passed, the replay replaces the view instead of landing on it |
+| reconnect does not print the transcript twice | passed, the view is kept and the events already on it are skipped, so the line count does not change (24 before, 24 after) |
 | reconnect logs no console errors | passed |
-| a device session is blocked, not mocked | passed |
+| device sessions are blocked, not mocked | passed |
 
 Screenshots were read by eye as well: `docs/verification/shots/e2e-360-light-home.png`,
 `docs/verification/shots/e2e-360-dark-apps.png` and
@@ -169,7 +169,7 @@ inventories, is in `docs/verification/live-mcp.md`.
 | 1 | `docs/plan/web-ui.md` lists the screens, states, API calls and source pull requests | done |
 | 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. Adding a machine is not built: the full Round 10 answer is not in the repository, so that write stays blocked. |
 | 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
-| 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it empties the view, opens the live connection again, and the server replays the session history into the fresh view. The browser check confirms the transcript comes back (24 lines before, 24 lines after) and that the replay does not print on top of the old lines. |
+| 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it keeps the view, opens the live connection again, and the server replays the session history. Every event carries its place in the session, so the events already on the page are skipped and only what was missed is added; the older part of a long session is not lost. The browser check confirms the transcript comes back (24 lines before, 24 lines after) and that the replay does not print on top of the old lines. |
 | 5 | Cloud agent: conversation view, send a message, tool calls and output | done, with the tool-call part covered by a test double. The conversation view, the send and the answer are live-verified. The runner reads the tool events the agent CLI already prints (the tool name, what it was given, what it printed, and whether it failed) and the conversation shows them as they happen. That part is proved by unit tests against a fake runner, because a live run needs paid model usage that was not authorised; the parser follows the event shape a real run of the agent CLI was observed to print. |
 | 6 | Browser: live screen, click, type | partly. The screen and the holder control are live-verified; clicking and typing into the framed picture are not confirmed end to end. |
 | 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
@@ -191,6 +191,14 @@ These are open, not fixed:
   console, which reads as an error even though it is the correct answer.
 - The first load of a screen probes the origins and takes 7.6 to 8.6 seconds
   when an origin does not answer. `/api/apps` is 130 ms in the same run.
+- Opening a machine page revalidates the whole fleet config. Every request for
+  one machine compiles every JSON schema and validates every plugin manifest
+  again, because the doctor list calls `status.Doctor`, which calls
+  `config.Validate`, and `config.Validate` loads the config itself. The fleet
+  probe is cached for ten seconds (`inventoryTTL` in `internal/webui/webui.go`),
+  but the config validation behind the doctor list is not. A clean fix changes
+  the `config.Validate` contract so the caller can hand over the document it
+  already loaded, so it is left open here.
 
 ## What was not done, and why
 
