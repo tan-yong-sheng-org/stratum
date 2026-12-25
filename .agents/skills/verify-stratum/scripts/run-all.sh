@@ -14,11 +14,14 @@ FEATURES=(
   status-doctor
   plugins-kit
   exec
+  ssh
+  mcp
   origin-verbs
   probe
   probe-portability
   build-cache
   runner
+  session
 )
 
 overall=0

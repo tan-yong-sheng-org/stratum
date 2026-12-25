@@ -3,6 +3,10 @@
 The record of what landed and why it was built that way. It is split by
 responsibility so each part can grow on its own:
 
+- [`capability-matrix.md`](capability-matrix.md) - **what the code does
+  today, per domain**, with the file that proves each row: implemented,
+  partial, planned or unsupported.
+
 - [`implemented/components.md`](implemented/components.md) - the component
   model: kinds, the ported baseline, preflight, probes, sync uninstall,
   the update path.
@@ -12,12 +16,16 @@ responsibility so each part can grow on its own:
 - [`implemented/systemd-env.md`](implemented/systemd-env.md) - the machine
   environment reaching `systemd --user` services: the opt-in list, the
   env file, the drop-ins, the restart rule and the state.
+- [`implemented/cloud-agents.md`](implemented/cloud-agents.md) - the path
+  from a declared machine to a coding agent running on it: the config, the
+  steps, the proof test, and what is still missing.
 - [`implemented/create-pacing.md`](implemented/create-pacing.md) - create
   pacing per provider type and provider cooldowns.
 - [`implemented/client-links.md`](implemented/client-links.md) - reading
   client link records back: link health in `status`.
 - [`implemented/snapshots.md`](implemented/snapshots.md) - the origin
-  snapshot verbs and how the origin's capabilities become visible.
+  snapshot verbs, how the origin's capabilities become visible, and how a
+  machine is created from a snapshot.
 - [`implemented/t3-browser-host-setup.md`](implemented/t3-browser-host-setup.md) -
   the T3 browser's host support and the launch check that proves the
   sandbox starts.
@@ -34,6 +42,9 @@ responsibility so each part can grow on its own:
   and the kit now lets the operator lower it.
 - [`implemented/build-version.md`](implemented/build-version.md) - how a
   build reports which version of stratum it is.
+- [`implemented/sessions.md`](implemented/sessions.md) - the session record
+  and its event stream: what another process reads to watch a machine's
+  sessions and send input to them.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
@@ -48,10 +59,13 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Sync uninstall | [components](implemented/components.md#sync-uninstall-2026-07) | a sync component cleans up what it copied |
 | Dotfiles dropped | [components](implemented/components.md#dotfiles-dropped-2026-07) | one component per concern, not per file tree |
 | Component update path | [components](implemented/components.md#component-update-path-2026-07) | `stratum update` wraps the vendor updater |
+| Component capabilities | [components](implemented/components.md#component-capabilities-2026-12) | a component says what it brings, so it can be asked for by name |
 | `secret_env` and apply | [fleet](implemented/fleet.md#9-secret_env-and-stratum-apply---implemented-live-tested-on-build-runner) | secrets reach a host without being written to config |
 | Kit landings | [fleet](implemented/fleet.md#10-kit-landings-receipt-teardown-scratch-cleanup-implemented-2026-12-02) | receipt, teardown, scratch cleanup |
 | Overnight port | [fleet](implemented/fleet.md#12-overnight-port-read-only-verbs-sync-clients-containers-sources-implemented-2026-12-03) | read-only verbs, sync, clients, containers, sources |
 | `stratum exec` | [fleet](implemented/fleet.md#stratum-exec-one-command-on-one-machine-2026-12-22) | run one command on one machine, pass on its output and exit code |
+| `stratum ssh` | [fleet](implemented/fleet.md#stratum-ssh-an-interactive-terminal-2026-12-23) | open a terminal on one machine with the operator's own ssh client |
+| `stratum mcp` | [fleet](implemented/fleet.md#stratum-mcp-the-machine-tools-over-stdio-2026-12-22) | the machine tools over stdio, filtered by what the origins in scope can do |
 | Auto-tick MCP bridge | [fleet](implemented/fleet.md#13-auto-tick-mcp-bridge-agents-on-fresh-install-implemented-2026-12-03) | bridge agents tick on a fresh install |
 | kit status / kit sync, plugin verbs, capabilities | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | kit drift, user plugin overrides, per-machine capabilities |
 | Skip unchanged components | [fleet](implemented/fleet.md#skip-unchanged-components-on-apply-2026-12-05) | `apply` stops reinstalling what is already there (ADR-010) |
@@ -61,6 +75,7 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Separate record directories per client source | [client-links](implemented/client-links.md#separate-record-directories-per-client-source-2026-12-08) | two same-named clients from different sources keep their own link records |
 | Moving a link to a new address | [client-links](implemented/client-links.md#moving-a-link-to-a-new-address-2026-12-08) | the t3 client drops a stale link before linking a machine's new address |
 | Snapshot verbs | [snapshots](implemented/snapshots.md#snapshot-verbs-reach-the-origin-2026-12-08) | `stratum snapshot save|list` reaches the origin's snapshot verb |
+| A machine from a snapshot | [snapshots](implemented/snapshots.md#a-machine-from-a-snapshot-2026-12-23) | `origin_settings.snapshot` reaches the origin's create as `--snapshot`, and both origins apply can create through carry it |
 | Agent homes and T3 isolation | [agent-homes](implemented/agent-homes.md) | `doctor`/`plan` report when T3 isolates an agent whose user-home paths stratum configures |
 | Machine environment reaches systemd services | [systemd-env](implemented/systemd-env.md) | `machine.env` reaches a `systemd --user` unit, with an opt-in per machine (issue #57) |
 | T3 browser host setup | [t3-browser-host-setup](implemented/t3-browser-host-setup.md) | the browser's sandbox needs host support, and a profile on disk is not proof it launches (issue #80) |
@@ -73,20 +88,22 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 
 ## What ships now
 
-22 built-in plugins in three axes (4 origins, 15 components, 3 clients),
+23 built-in plugins in three axes (4 origins, 16 components, 3 clients),
 plus a user plugin home:
 
-- **origins** - `instabox` (owned machines), `ssh` (adopted), `local`
-  (`here`), `sandscale`.
-- **components** - `pi`, `codex`, `t3`, `t3-transport`, `herdr-core`,
-  `tailscale`, `magpie`, `magpie-agent-routing`, `magpie-hub-provider`,
-  `magpie-routing`, `pi-packages`, `agent-browser`, `agent-context`,
-  `orca`, `t3-mcp-endpoint`.
+- **origins** - `instabox` (owned machines), `sandscale` (owned machines),
+  `ssh` (adopted), `local` (`here`).
+- **components** - `pi`, `codex`, `t3`, `t3-transport`, `t3-mcp-endpoint`,
+  `herdr-core`, `tailscale`, `magpie`, `magpie-agent-routing`,
+  `magpie-hub-provider`, `magpie-routing`, `orca`, `pi-packages`,
+  `agent-browser`, `agent-context`, `agent-device`.
 - **clients** - `t3`, `herdr-app`, `orca`.
 
-Commands: `config validate|show`, `kit status|sync`, `plugin
-list|eject|diff|reset`, `plan`, `apply [--force]`, `update`, `delete`,
-`graph`, `status [--live]`, `doctor`.
+Commands: `version`, `config validate|show`, `kit status|sync|budget`,
+`plugin list|eject|diff|reset`, `plan`, `apply [--force]`, `update`,
+`delete`, `graph`, `status [--live]`, `inventory`, `doctor`, `start`,
+`stop`, `exec`, `session open|list|show|input|watch|take|release|close`,
+`ssh`, `mcp`, `snapshot save|list`.
 
 State: `<config-dir>/locks/<machine>.toml` records what was applied
 (ADR-003); `apply` skips a component whose recorded config hash still

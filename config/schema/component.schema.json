@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://stratum.local/schema/component.schema.json",
   "title": "stratum component plugin manifest",
-  "description": "Schema for components/<name>/component.toml. One axis, four kinds, discriminated by `kind`. The kind selects which algorithm the kit uses to reach the desired state: install a program, install an agent, sync a tree, or mutate another program's settings.",
+  "description": "Schema for components/<name>/component.toml. One axis, five kinds, discriminated by `kind`. The kind selects which algorithm the kit uses to reach the desired state: install a program, install an agent, sync a tree, mutate another program's settings, or declare an artifact an agent installs into itself.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -46,11 +46,9 @@
     "runtime": {
       "type": "string",
       "enum": [
-        "bare",
-        "podman",
-        "docker"
+        "bare"
       ],
-      "description": "install/agent only. A component's own runtime wins, then the machine's, then [kit].default_runtime."
+      "description": "install/agent only. Bare is the only runtime stratum runs (ADR-016)."
     },
     "per_machine": {
       "type": "array",
@@ -67,6 +65,14 @@
     "probe": {
       "type": "string",
       "description": "Alive check run on the machine by the kit."
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "What this component offers a machine, so another component can ask for it by name instead of naming a program. Free-form names; the kit carries an unknown name through unchanged (ADR-009)."
     },
     "service_unit": {
       "type": "string",
@@ -111,7 +117,7 @@
     },
     "targets": {
       "type": "string",
-      "description": "sync only. Name of an agent component whose directories this sync writes into, so paths are read from that agent's contract instead of hardcoded here. Use \"*\" for every agent-kind component installed on the machine."
+      "description": "sync only. Name of an agent component whose directories this sync writes into, so paths are read from that agent's contract instead of hardcoded here. Use \"*\" for every agent-kind component installed on the machine. With \"*\", an agent that does not declare a directory the sync needs is skipped; a named agent that does not declare it is an error."
     },
     "install": {
       "type": "string",
@@ -147,11 +153,11 @@
     },
     "receipt": {
       "type": "string",
-      "description": "sync only. File listing what this component wrote, so uninstall removes only its own files. Required for mode=copy into a shared directory such as ~/.config."
+      "description": "sync only. File listing what this component wrote, so uninstall removes only its own files. Required for mode=copy into a shared directory such as ~/.config. May reference {target.<field>} from the agent named in `targets`, so each agent gets its own receipt."
     },
     "backup": {
       "type": "string",
-      "description": "sync only. Where a pre-existing file displaced by this component is kept, so uninstall can restore it. Required for mode=copy."
+      "description": "sync only. Where a pre-existing file displaced by this component is kept, so uninstall can restore it. Required for mode=copy. May reference {target.<field>} from the agent named in `targets`, so each agent's displaced files are kept apart."
     },
     "program": {
       "type": "string",
@@ -281,43 +287,6 @@
           }
         }
       }
-    },
-    "container": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Container recipe. Read by podman/docker runtimes; a bare runtime ignores it.",
-      "properties": {
-        "image": {
-          "type": "string"
-        },
-        "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "volumes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "ports": {
-          "type": "array",
-          "items": {
-            "type": [
-              "string",
-              "integer"
-            ]
-          }
-        },
-        "environment": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        }
-      }
     }
   },
   "allOf": [
@@ -399,7 +368,6 @@
         "properties": {
           "install_version": false,
           "daemon": false,
-          "container": false,
           "runtime": false,
           "program": false,
           "agent": false,
@@ -427,7 +395,6 @@
         "properties": {
           "install_version": false,
           "daemon": false,
-          "container": false,
           "runtime": false,
           "source": false,
           "destination": false,
@@ -462,7 +429,6 @@
         "properties": {
           "install_version": false,
           "daemon": false,
-          "container": false,
           "program": false,
           "agent": false,
           "destination": false,

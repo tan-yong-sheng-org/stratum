@@ -140,9 +140,8 @@ func (d *Doc) roleDigest(c *Component, dir, role string) string {
 	}
 	if script == "" && role == roleInstall {
 		// A component with no install script has no install code, unless
-		// it installs a container image or ships a recipe of its own
-		// instead of running a script.
-		if c.Container == nil && !recipeKind(c.Kind) {
+		// it ships a recipe of its own instead of running a script.
+		if !recipeKind(c.Kind) {
 			return ""
 		}
 	}
@@ -172,41 +171,6 @@ func (d *Doc) roleDigest(c *Component, dir, role string) string {
 	sb.WriteString("script=")
 	sb.WriteString(script)
 	sb.WriteString("\n")
-
-	if role == roleInstall && c.Container != nil {
-		// A container component installs an image, not a script. The
-		// whole recipe is part of the code apply runs: the image, the
-		// command, the volumes, the ports and the environment all change
-		// what the container does, and none of them are in the merged
-		// config. Hashing only the image would let a changed command or
-		// a changed mount look unchanged, so apply would skip the
-		// component and the new recipe would never reach the host.
-		sb.WriteString("container_image=")
-		sb.WriteString(c.Container.Image)
-		sb.WriteString("\n")
-		for _, arg := range c.Container.Command {
-			sb.WriteString("container_command=")
-			sb.WriteString(arg)
-			sb.WriteString("\n")
-		}
-		for _, v := range c.Container.Volumes {
-			sb.WriteString("container_volume=")
-			sb.WriteString(v)
-			sb.WriteString("\n")
-		}
-		for _, p := range c.Container.Ports {
-			sb.WriteString("container_port=")
-			sb.WriteString(fmt.Sprint(p))
-			sb.WriteString("\n")
-		}
-		for _, k := range sortedMapKeys(c.Container.Environment) {
-			sb.WriteString("container_env=")
-			sb.WriteString(k)
-			sb.WriteString("=")
-			sb.WriteString(c.Container.Environment[k])
-			sb.WriteString("\n")
-		}
-	}
 
 	// The RECIPE is what the command does, not what it is told to do. A
 	// sync component ships a tree and a package component hands an
@@ -512,17 +476,6 @@ func (d *Doc) syncArchiveFiles(c *Component) ([]codeFile, bool) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, true
-}
-
-// sortedMapKeys returns a map's keys in a fixed order, so a digest that
-// covers a map does not depend on Go's map iteration order.
-func sortedMapKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // hashBytes returns the hex sha256 of data.

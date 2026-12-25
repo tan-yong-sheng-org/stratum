@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -95,6 +96,12 @@ func run(args []string) error {
 		return runStop(args[1:])
 	case "exec":
 		return runExec(args[1:])
+	case "session":
+		return runSession(args[1:])
+	case "ssh":
+		return runSSH(args[1:])
+	case "mcp":
+		return runMCP(args[1:])
 	case "snapshot":
 		return runSnapshot(args[1:])
 	case "web":
@@ -105,7 +112,7 @@ func run(args []string) error {
 	}
 }
 
-func usage(w *os.File) {
+func usage(w io.Writer) {
 	fmt.Fprint(w, `stratum - manage agent hosts from one configuration
 
 Usage:
@@ -145,26 +152,41 @@ Usage:
                                  created (config, providers, borrowed library)
                                  --force: delete a machine on an adopted origin,
                                  which is otherwise refused
-  stratum graph [dir] [--host NAME] [--json]
+  stratum graph [dir] [--host NAME] [--wide] [--json] [-q]
                                  print the ordered component graph
   stratum status [dir] [--host NAME] [--live] [--wide] [--json] [-q]
                                  fleet status: state per machine, why, and
                                  what to run next; --live also probes each
                                  machine's components over its origin
-  stratum inventory [dir] [--host NAME] [--orphans] [--json] [-q]
+  stratum inventory [dir] [--host NAME] [--orphans] [--wide] [--json] [-q]
                                  declared machines against the provider
                                  account: running, stopped, missing, orphan
-  stratum doctor [dir] [--host NAME] [--json] [-q]
+  stratum doctor [dir] [--host NAME] [--wide] [--json] [-q]
                                  check config, tools, secrets and machines
+                                 --wide adds the columns that do not fit the
+                                 default table
   stratum start [dir] --host NAME | --all
                                  power on existing machines
   stratum stop [dir] --host NAME | --all [--yes]
                                  power off machines (asks first)
-  stratum exec [dir] --host NAME [--cwd DIR] [--timeout SECONDS] -- COMMAND [ARG...]
+  stratum exec [dir] --host NAME [--cwd DIR] [--timeout SECONDS] [--json] -- COMMAND [ARG...]
                                  run a command on one machine over the origin's
                                  exec verb and pass on its
                                  stdout, stderr and exit code; exit 124 means
                                  the command timed out
+                                 --json writes one JSON object instead of the
+                                 raw streams: the host, the remote's stdout
+                                 and stderr, its exit_code (the remote's own
+                                 status, -1 when there is none), timed_out
+                                 and truncated
+  stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]
+                                 open an interactive session on one machine with
+                                 the operator's own ssh client, using the
+                                 origin's ssh-config block; --print writes the
+                                 block instead of connecting
+  stratum mcp [dir] [--host NAME]
+                                 serve the machine tools to an MCP client over
+                                 stdio; stdout carries the protocol only
   stratum snapshot save|list [dir] --host NAME [snapshot-name]
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;
@@ -173,6 +195,30 @@ Usage:
                                  serve the local web surface on 127.0.0.1 and
                                  print the link with its one-time token;
                                  a session lives for DURATION (default 15m)
+  stratum session open --host NAME --kind KIND --name LABEL [--command ARG] [--ttl DURATION] [--json]
+                                 record a session and print its id and its
+                                 holder token; the config directory is the one
+                                 $STRATUM_CONFIG_DIR names
+  stratum session list [--json]
+                                 list the session records, newest first
+  stratum session show <id> [--json]
+                                 show one session and its event stream
+  stratum session input <id> [--holder TOKEN] [--json] [--] <arg>...
+                                 run the session's command with the words
+                                 appended, on the session's machine; put --
+                                 before the words that start with a dash;
+                                 the input is ignored when the caller does
+                                 not hold the session
+  stratum session watch <id> [--from SEQ] [--once] [--timeout DURATION] [--json]
+                                 follow the session's event stream as it grows
+  stratum session take <id> [--json]
+                                 hand the session to a new holder and print
+                                 the new token
+  stratum session release <id> --holder TOKEN [--json]
+                                 drop the holder, so any client may drive the
+                                 session again
+  stratum session close <id> [--holder TOKEN] [--json]
+                                 close a session
   stratum version
 
 The config directory is the [dir] argument, then $STRATUM_CONFIG_DIR, then

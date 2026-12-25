@@ -97,7 +97,7 @@
         },
         "runtime": {
           "type": "string",
-          "enum": ["bare", "podman", "docker"]
+          "enum": ["bare"]
         },
         "components": {
           "type": "array",

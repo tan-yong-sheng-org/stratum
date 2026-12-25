@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/status"
+	usagetally "github.com/tan-yong-sheng/stratum/internal/usage"
 )
 
 // TestFactColorAgreesWithSettleLinks pins the report's colours to the
@@ -90,6 +92,28 @@ func TestClientLinkCellAgreesWithSeverity(t *testing.T) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("cell %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// TestPrintReportShowsTheOriginUsage pins the origin verb counts into
+// the printed report: a partner reads this number, so it has to be on
+// the page, not only in the JSON.
+func TestPrintReportShowsTheOriginUsage(t *testing.T) {
+	var buf bytes.Buffer
+	r := &status.Report{
+		Verb: "status",
+		OriginUsage: []usagetally.Tally{
+			{Instance: "acct", Verbs: map[string]int{"push": 2, "exec": 1}},
+		},
+	}
+	if err := printReport(&buf, r, renderOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"origin usage", "acct", "exec 1", "push 2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report is missing %q:\n%s", want, out)
 		}
 	}
 }

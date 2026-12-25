@@ -165,13 +165,13 @@ func TestSyncMirrorsTheSource(t *testing.T) {
 func TestSyncCopiesNestedFiles(t *testing.T) {
 	src := t.TempDir()
 	writeFile(t, src, "components/pi/install.sh", "#!/bin/sh\n")
-	writeFile(t, src, "components/pi/runtimes/podman/recipe.toml", "image = \"x\"\n")
+	writeFile(t, src, "components/pi/runtimes/bare/recipe.toml", "image = \"x\"\n")
 
 	installed := t.TempDir()
 	if _, err := Sync(src, installed); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(installed, "components", "pi", "runtimes", "podman", "recipe.toml"))
+	got, err := os.ReadFile(filepath.Join(installed, "components", "pi", "runtimes", "bare", "recipe.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +245,85 @@ func TestDirHashDistinguishesContent(t *testing.T) {
 	}
 	if h1 == h3 {
 		t.Fatal("a different file set must hash differently")
+	}
+}
+
+// makeVersionedSource builds a kit source whose manifests declare a version.
+func makeVersionedSource(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir, "origins/ssh/origin.toml", "name = \"ssh\"\nversion = \"1.2.0\"\n")
+	writeFile(t, dir, "components/pi/component.toml", "name = \"pi\"\nversion = \"0.9.0\"\n")
+	writeFile(t, dir, "clients/t3/client.toml", "name = \"t3\"\nversion = \"3.0.0\"\n")
+	writeFile(t, dir, "schema/config.schema.json", "{}")
+	return dir
+}
+
+// TestStatusReadsPluginVersions covers the manifest version of every plugin
+// the source ships.
+func TestStatusReadsPluginVersions(t *testing.T) {
+	src := makeVersionedSource(t)
+	installed := t.TempDir()
+	rep, err := Status(src, installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Plugins) != 3 {
+		t.Fatalf("got %d plugins, want 3", len(rep.Plugins))
+	}
+	want := map[string]string{
+		"origins/ssh":   "1.2.0",
+		"components/pi": "0.9.0",
+		"clients/t3":    "3.0.0",
+	}
+	for _, p := range rep.Plugins {
+		key := p.Axis + "/" + p.Name
+		if p.Version != want[key] {
+			t.Errorf("%s version = %q, want %q", key, p.Version, want[key])
+		}
+	}
+}
+
+// TestStatusReportsTheInstalledVersionOfARemovedPlugin covers a plugin the
+// source has dropped: the version shown is the installed one.
+func TestStatusReportsTheInstalledVersionOfARemovedPlugin(t *testing.T) {
+	src := makeVersionedSource(t)
+	if err := os.RemoveAll(filepath.Join(src, "clients", "t3")); err != nil {
+		t.Fatal(err)
+	}
+	installed := t.TempDir()
+	writeFile(t, installed, "clients/t3/client.toml", "name = \"t3\"\nversion = \"3.0.0\"\n")
+	rep, err := Status(src, installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range rep.Plugins {
+		if p.Axis != "clients" || p.Name != "t3" {
+			continue
+		}
+		if p.State != StateRemoved {
+			t.Errorf("state = %q, want %q", p.State, StateRemoved)
+		}
+		if p.Version != "3.0.0" {
+			t.Errorf("version = %q, want %q", p.Version, "3.0.0")
+		}
+		return
+	}
+	t.Error("no report for the removed clients/t3 plugin")
+}
+
+// TestFormatReportShowsThePluginVersion covers the version column of the
+// report.
+func TestFormatReportShowsThePluginVersion(t *testing.T) {
+	src := makeVersionedSource(t)
+	installed := t.TempDir()
+	rep, err := Status(src, installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := FormatReport(rep)
+	if !containsSubstring(out, "1.2.0") {
+		t.Errorf("report does not show the version:\n%s", out)
 	}
 }
 

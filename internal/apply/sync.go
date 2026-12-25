@@ -2,6 +2,7 @@ package apply
 
 import (
 	"archive/tar"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -33,56 +34,46 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 	}
 	if c.Targets == config.TargetAllAgents && len(targets) == 0 {
 		// Nothing to sync into: no agent is installed on this machine.
-		fmt.Printf("[ok] component %s skipped: no agent installed\n", c.Name)
+		fmt.Printf("[skip] component %s: no agent installed\n", c.Name)
 		return nil
 	}
 	if len(targets) == 0 {
 		targets = []string{""}
 	}
 
+	skipped := 0
 	for _, target := range targets {
-		if skipped, field := syncTargetSkip(mc.d, c, target); skipped {
-			fmt.Printf("[ok] component %s skipped for %s: it declares no %s\n", c.Name, target, field)
-			continue
+		paths, err := resolveSyncPaths(mc.d, c, target)
+		if err != nil {
+			if field, ok := cannotHost(err); ok && c.Targets == config.TargetAllAgents {
+				// The agent has no such directory, so it cannot host this
+				// component. A wildcard target skips it; a named target
+				// is an error, because naming an agent asks for the
+				// component to land there.
+				fmt.Printf("[skip] component %s: the agent %s has no %s\n", c.Name, target, field)
+				skipped++
+				continue
+			}
+			if target == "" {
+				return err
+			}
+			return fmt.Errorf("target %s: %w", target, err)
 		}
-		if err := applySyncTo(mc, c, runDir, target); err != nil {
+		if err := applySyncTo(mc, c, runDir, target, paths); err != nil {
 			if target == "" {
 				return err
 			}
 			return fmt.Errorf("target %s: %w", target, err)
 		}
 	}
+	if skipped > 0 && skipped == len(targets) {
+		fmt.Printf("[skip] component %s: no installed agent can host it\n", c.Name)
+	}
 	return nil
 }
 
-// syncTargetSkip reports the place a wildcard sync cannot place for one
-// agent.
-//
-// A wildcard sync runs once per agent on the machine, and the agents do not
-// all declare the same directories: an agent with no skills_dir cannot take
-// a tree into one. That agent is skipped, so the agents that do declare it
-// still receive the tree.
-//
-// A named target is not skipped. The operator asked for that agent by name,
-// so a destination it cannot take is a config error to report, not to paper
-// over.
-func syncTargetSkip(d *config.Doc, c *config.Component, target string) (bool, string) {
-	if c.Targets != config.TargetAllAgents || target == "" {
-		return false, ""
-	}
-	_, missing, err := d.SyncDestination(c, target)
-	if err != nil || missing == "" {
-		return false, ""
-	}
-	return true, missing
-}
-
 // applySyncTo ships the source tree to one target agent.
-func applySyncTo(mc *ctx, c *config.Component, runDir, target string) error {
-	dest, err := syncDestination(mc.d, c, target)
-	if err != nil {
-		return err
-	}
+func applySyncTo(mc *ctx, c *config.Component, runDir, target string, paths syncPaths) error {
 	srcDir, cleanup, err := syncSource(mc.d, c)
 	if err != nil {
 		return err
@@ -104,14 +95,7 @@ func applySyncTo(mc *ctx, c *config.Component, runDir, target string) error {
 		return fmt.Errorf("push sync archive: %w", err)
 	}
 
-	env := map[string]string{
-		"STRATUM_SYNC_TAR":     remoteTar,
-		"STRATUM_SYNC_STAGE":   stage,
-		"STRATUM_SYNC_DEST":    dest,
-		"STRATUM_SYNC_MODE":    c.Mode,
-		"STRATUM_SYNC_RECEIPT": c.Receipt,
-		"STRATUM_SYNC_BACKUP":  c.Backup,
-	}
+	env := syncEnv(c, paths, remoteTar, stage)
 	// A component that invalidates another one tells the kit whether it
 	// changed anything, by writing the marker file the kit names here.
 	if len(c.Invalidates) > 0 {
@@ -128,18 +112,201 @@ func applySyncTo(mc *ctx, c *config.Component, runDir, target string) error {
 	return nil
 }
 
+// targetCannotHostError marks a target agent that cannot host the
+// component: the agent does not declare the agent-contract field a sync
+// path names.
+type targetCannotHostError struct {
+	target string
+	field  string
+}
+
+func (e *targetCannotHostError) Error() string {
+	return fmt.Sprintf("target agent %q does not declare %q", e.target, e.field)
+}
+
+// cannotHost reports whether err says the target agent cannot host the
+// component, and which field it is missing.
+func cannotHost(err error) (field string, ok bool) {
+	var e *targetCannotHostError
+	if errors.As(err, &e) {
+		return e.field, true
+	}
+	return "", false
+}
+
+// expandTargetPath expands the {target.<field>} placeholders in a sync
+// path against the agent named in targetName. An empty target name leaves
+// the path as written.
+//
+// A field name the agent contract does not have is a typo and is an error
+// for every target. A field name the contract has but this agent does not
+// declare means the agent cannot host the component: the error names the
+// field so the caller can skip that agent.
+func expandTargetPath(label string, d *config.Doc, targetName, path string) (string, error) {
+	out, err := config.ExpandSyncPath(label, d, targetName, path)
+	if err != nil {
+		var lacks *config.AgentLacksFieldError
+		if errors.As(err, &lacks) {
+			return "", &targetCannotHostError{target: lacks.Target, field: lacks.Field}
+		}
+		return "", err
+	}
+	return out, nil
+}
+
+// configPathRefusal builds the error for a sync path that names the
+// agent's own configuration file.
+//
+// The kit writes to all three of a sync component's paths, so none of
+// them may be the file an agent keeps its own configuration in: the
+// destination is made into a directory, the receipt is overwritten with
+// the list of files the kit wrote, and the backup is filled with the
+// files the kit displaced. The uninstall deletes the receipt, so a
+// receipt on the agent's configuration file would take that file with it.
+//
+// The check above is on the raw manifest value, which catches the
+// spelling "{target.config_path}". refuseAgentConfigPath catches the
+// other ways of naming the same file, once the path is expanded.
+func configPathRefusal(role, path, reason, advice string) error {
+	return fmt.Errorf("sync %s %q uses %q, %s; %s", role, path, "config_path", reason, advice)
+}
+
+// refuseAgentConfigPath refuses a sync path that resolves to the agent's
+// own configuration file.
+//
+// The kit writes to all three of a sync component's paths, so none of
+// them may be the file an agent keeps its own configuration in: the
+// destination is made into a directory, the receipt is overwritten with
+// the list of files the kit wrote, and the backup is filled with the
+// files the kit displaced. The uninstall deletes the receipt, so a
+// receipt on the agent's configuration file would take that file with it.
+//
+// The manifest check catches the spelling "{target.config_path}". This
+// one catches every other way of naming the same file: a path built from
+// the agent's config_dir, a path that spells the home directory
+// differently, a path that spells the file out in full.
+func refuseAgentConfigPath(role, raw, resolved string, d *config.Doc, targetName, advice string) error {
+	if targetName == "" {
+		return nil
+	}
+	target := d.Components[targetName]
+	if target == nil || target.Agent == nil || target.Agent.ConfigPath == "" {
+		return nil
+	}
+	if !config.SamePath(resolved, target.Agent.ConfigPath) {
+		return nil
+	}
+	return fmt.Errorf("sync %s %q resolves to %q, which is the agent's own configuration file; %s",
+		role, raw, resolved, advice)
+}
+
 // syncDestination resolves {target.<field>} placeholders against the agent
 // component named in target. An empty target means the component has no
 // target agent, and the destination is used as written.
 func syncDestination(d *config.Doc, c *config.Component, targetName string) (string, error) {
-	dest, missing, err := d.SyncDestination(c, targetName)
+	if targetName != "" && strings.Contains(c.Destination, "{target.config_path}") {
+		// A sync destination is a directory: the remote script makes it
+		// one and unpacks a tree into it. config_path is the agent's own
+		// configuration FILE, so naming it here would have the sync
+		// treat that file as a directory - and in mirror mode delete
+		// what it finds inside it.
+		return "", configPathRefusal("destination", c.Destination, "which is a file",
+			"the destination must be a directory (use config_dir, or a path under it)")
+	}
+	out, err := expandTargetPath("sync destination", d, targetName, c.Destination)
 	if err != nil {
 		return "", err
 	}
-	if missing != "" {
-		return "", fmt.Errorf("sync destination %q references unknown target field %q", c.Destination, missing)
+	if err := refuseAgentConfigPath("destination", c.Destination, out, d, targetName,
+		"the destination must be a directory (use config_dir, or a path under it)"); err != nil {
+		return "", err
 	}
-	return dest, nil
+	return out, nil
+}
+
+// syncReceiptPath resolves the receipt path of a copy-mode sync component
+// for one target agent. The receipt names the files the kit wrote, so it
+// needs its own path per agent: a receipt shared by several agents is
+// deleted by the first uninstall and leaves the rest behind.
+func syncReceiptPath(d *config.Doc, c *config.Component, targetName string) (string, error) {
+	if targetName != "" && strings.Contains(c.Receipt, "{target.config_path}") {
+		// The receipt is a file the kit owns: the copy writes the list of
+		// files it wrote into it, and the uninstall deletes it. Pointing
+		// it at the agent's own configuration file would overwrite that
+		// file with a list of paths, and then delete it on uninstall.
+		return "", configPathRefusal("receipt", c.Receipt, "which is the agent's own configuration file",
+			"the receipt must be a file of its own (use a path under config_dir)")
+	}
+	out, err := expandTargetPath("sync receipt", d, targetName, c.Receipt)
+	if err != nil {
+		return "", err
+	}
+	if err := refuseAgentConfigPath("receipt", c.Receipt, out, d, targetName,
+		"the receipt must be a file of its own (use a path under config_dir)"); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// syncBackupPath resolves the backup directory of a copy-mode sync
+// component for one target agent. The backup holds the operator's own
+// files that the kit displaced, so it needs its own path per agent.
+func syncBackupPath(d *config.Doc, c *config.Component, targetName string) (string, error) {
+	if targetName != "" && strings.Contains(c.Backup, "{target.config_path}") {
+		// The backup is a directory: the copy puts the operator's
+		// displaced files into it. config_path is a file, so the copy
+		// could not create the backup and would abort.
+		return "", configPathRefusal("backup", c.Backup, "which is a file",
+			"the backup must be a directory (use config_dir, or a path under it)")
+	}
+	out, err := expandTargetPath("sync backup", d, targetName, c.Backup)
+	if err != nil {
+		return "", err
+	}
+	if err := refuseAgentConfigPath("backup", c.Backup, out, d, targetName,
+		"the backup must be a directory (use config_dir, or a path under it)"); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// syncPaths holds the resolved paths of a sync component for one target.
+type syncPaths struct {
+	dest    string
+	receipt string
+	backup  string
+}
+
+// resolveSyncPaths resolves the destination, receipt and backup of a sync
+// component for one target agent.
+func resolveSyncPaths(d *config.Doc, c *config.Component, targetName string) (syncPaths, error) {
+	dest, err := syncDestination(d, c, targetName)
+	if err != nil {
+		return syncPaths{}, err
+	}
+	receipt, err := syncReceiptPath(d, c, targetName)
+	if err != nil {
+		return syncPaths{}, err
+	}
+	backup, err := syncBackupPath(d, c, targetName)
+	if err != nil {
+		return syncPaths{}, err
+	}
+	return syncPaths{dest: dest, receipt: receipt, backup: backup}, nil
+}
+
+// syncEnv builds the environment the remote sync script reads. The paths
+// are the ones resolved for this target, so two targets of the same
+// component write to their own receipt and backup.
+func syncEnv(c *config.Component, paths syncPaths, remoteTar, stage string) map[string]string {
+	return map[string]string{
+		"STRATUM_SYNC_TAR":     remoteTar,
+		"STRATUM_SYNC_STAGE":   stage,
+		"STRATUM_SYNC_DEST":    paths.dest,
+		"STRATUM_SYNC_MODE":    c.Mode,
+		"STRATUM_SYNC_RECEIPT": paths.receipt,
+		"STRATUM_SYNC_BACKUP":  paths.backup,
+	}
 }
 
 // syncSource materializes the desired tree locally and returns its directory
