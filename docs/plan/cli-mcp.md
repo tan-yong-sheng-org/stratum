@@ -220,5 +220,6 @@ an ADR.
 | `go vet ./...` | clean |
 | `go test ./internal/mcp/...` | 39 passed |
 | `go test ./cmd/stratum/...` | 141 passed, 1 failed (the AF_UNIX socket test, environment-blocked) |
-| `go test -race ./...` | 13 failed, all environment-blocked, the same 13 on the develop baseline at `23bb937` |
+| `go test -race ./...` | was 13 failed, all environment-blocked (the AF_UNIX socket test), the same 13 on the develop baseline at `23bb937`; with the command sandbox disabled it is 1904 passed in 17 packages |
 | Branch commits | `bb18eac` (main) -> `5a867c9` (#181) -> `330c026` (docs) -> `dd24438` (#176) -> `6519100` (#179) -> `42e9929` (#160) -> `263c0dd` (#159) -> `4658000` (#177) -> `f641d3e` (#178) -> `c3fe92e` (#152) |
+| Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |

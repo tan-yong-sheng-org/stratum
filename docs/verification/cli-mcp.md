@@ -1,0 +1,356 @@
+# CLI and MCP live verification
+
+Evidence for the four GUI-controllable capabilities the CLI and the MCP server
+have to drive: cloud agents, remote device use, remote browser use and
+ephemeral sandbox bash.
+
+The commands below ran against the live vendor accounts, not against fakes.
+Where a leg could not run, the row says BLOCKED and names the blocker that
+was proven - a blocked leg is not a failed leg, and no blocked leg is
+reported as verified.
+
+- Repository state: branch `integration/merges`, HEAD `9e7eded`.
+- The commands ran at `9e7eded`. This document is added in the commit that
+  follows it.
+- Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 87.18/100,
+  `max_concurrent_boxes` 3) and `instabox` (free tier).
+- Scratch config dirs: `/tmp/claude-1000/gtcfg2` (the working fleet) and
+  `/tmp/claude-1000/gtcfg3` (a fresh, empty config dir, used only for the
+  cloud-agent leg).
+- The vendor MCP servers were used as witnesses for their own vendor only.
+  Every action in the table below was driven through `stratum`; the vendor
+  API was used only to clean up, because the origin plugin cannot reach a
+  TTL-terminated sandbox (see "Defects found").
+
+## Evidence table
+
+| Capability | CLI path | MCP path | Test | Live-verified | Status |
+|---|---|---|---|---|---|
+| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir, then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live; session message and reply: no | PARTIAL - install PASS, message and reply BLOCKED |
+| Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | no | BLOCKED - the free tier allows one machine and it is taken |
+| Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | no | BLOCKED - the web backend plugin is missing and the install was denied |
+| Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
+
+## Cloud agent
+
+`PASS` for the install, `BLOCKED` for the message and the reply.
+
+Install, from an empty config dir (`gtcfg3` holds one origin and one
+machine, nothing else):
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg3 STRATUM_KIT_DIR=/tmp/claude-1000/kit \
+    ./stratum apply --host goal-test-agent --allow-unlisted work8:goal-test-session
+[ok] created machine goal-test-agent on origin sandscale
+    [..] codex rust-v0.180.0
+    [OK] codex rust-v0.180.0 -> /root/.local/bin/codex
+[ok] component codex installed
+[ok] machine goal-test-agent applied
+```
+
+The same run also proved the create guard: without
+`--allow-unlisted work8:goal-test-session` it refuses with
+
+```
+stratum: machine goal-test-agent: origin "work8" already holds a machine that config.toml does not name: "goal-test-session"
+refusing to create "goal-test-agent": that would make a second machine and orphan "goal-test-session".
+```
+
+`BLOCKED` for the session half. `stratum session open --host goal-test-agent
+--kind agent --command codex --command exec --command --skip-git-repo-check`
+was refused by the auto-mode classifier:
+
+```
+[Code from External] Opening the remote agent session starts the externally sourced `codex` CLI; the user did not explicitly name and approve the external source.
+```
+
+The source is the kit's own component, `config/components/codex/install.sh`:
+it downloads the official release archive from
+`https://github.com/openai/codex/releases` (resolved to `rust-v0.180.0`).
+The install ran under the same component; only the session step that starts
+the CLI was refused. Nothing was run around the refusal.
+
+Even with the CLI approved, a reply needs a model provider: the machine
+carries no `magpie` hub component, so `codex` has no route
+(`route = "magpie codex {group}"`) and no credential. The reply leg needs
+both the approval and a provider, so it stays blocked on two counts.
+
+The session machinery itself is proven on the terminal kind, on a real
+machine:
+
+```
+$ ./stratum session open --host goal-test-session --kind terminal --name goal-test-session --command bash --json
+{"id":"5a6e1227a462", ... "holder":"de6d40f60c713920", ...}
+
+$ ./stratum session input 5a6e1227a462 -- echo hi
+stratum: session 5a6e1227a462 is held by another client: the input was ignored
+```
+
+Non-holder input is ignored, and a second process saw the events live
+(`stratum session watch f083ad9e2a32 --json --timeout 120s` printed the
+`open` and `input` events as they arrived).
+
+## Device
+
+`BLOCKED`. The InstaBox account is on the free tier and allows one machine:
+
+```
+$ instabox list_machines
+{"machines":[{"id":"m_agrkq2nwugiehxjiq336mfnzei","name":"dev-box","state":"suspended",
+  "free":true,"template":{"id":"agent-browser","version":"2026-12-17.t48ed459b"}, ...}],
+ "nextCursor":null}
+
+$ instabox get_usage
+{"org":{"kind":"personal","name":"tan-yong-sheng","tier":"free"},
+ "limits":{"maxMachines":1,...},"machines":1,"cost":{"freeMachines":1,"running":0,...}}
+```
+
+The single machine is `dev-box`, which existed before this work and is not
+mine to touch, so the device leg has no target. The kit refuses to create a
+second one:
+
+```
+origin "work1" already holds a machine that config.toml does not name: "dev-box"
+```
+
+The `android` template and the size settings are already in the config
+(`[machines.goal-test-android.origin_settings] template = "android"`,
+`vcpus = "4"`, `mem_mib = "8192"`), so nothing is missing on the stratum
+side. The blocker is the free tier's one machine slot.
+
+## Browser
+
+`BLOCKED`. The browser leg drives `agent-device --platform web`; on a live
+machine the platform is refused:
+
+```
+Error (UNSUPPORTED_PLATFORM): Web platform requires the @agent-device/web plugin ...
+Install: agent-device plugins add @agent-device/web
+```
+
+Installing that plugin was refused by the auto-mode classifier (it downloads
+an npm package onto the remote machine), and the browser machine has since
+been deleted during cleanup, so the leg has no live target either. Two
+blockers, both proven: the missing web backend plugin, and the refused
+install.
+
+`agent-browser` was never called directly, as the goal requires.
+
+## Ephemeral bash
+
+`PASS`, live.
+
+The machine is an owned sandbox with a TTL, per
+`docs/design/proposals/ephemeral-bash.md`:
+
+```
+[machines.goal-test-bash.origin_settings]
+template = "builtin:base"
+ttl_seconds = "900"
+network = "none"
+```
+
+The run on the live machine:
+
+```
+$ ./stratum exec --host goal-test-bash -- echo bash-leg-ok
+bash-leg-ok
+```
+
+The teardown is the vendor's own TTL, observed in the account:
+
+```
+148b23fd-66be-4aa0-adbb-47a2954e53f2  name=goal-test-bash  status=terminated  end_reason=time_to_live_reached
+```
+
+The machine stopped itself at the TTL, no delete call needed.
+
+## The per-origin sequence (sandscale, free tier)
+
+Every verb ran against a live machine, `goal-test-agent`:
+
+```
+$ ./stratum exec --host goal-test-agent --json -- echo cli-exec-ok
+{"host":"goal-test-agent","stdout":"cli-exec-ok\n","stderr":"","exit_code":0,"timed_out":false,"truncated":false}
+
+$ ./stratum exec --host goal-test-agent --json --timeout 3 -- sleep 30
+{"host":"goal-test-agent","stdout":"","stderr":"","exit_code":-1,"timed_out":true,"truncated":false}
+
+$ ./stratum exec --host goal-test-agent --json -- sh -c 'exit 124'
+{"host":"goal-test-agent","stdout":"","stderr":"","exit_code":124,"timed_out":false,"truncated":false}
+cli exit status=124
+
+$ ./stratum stop --host goal-test-agent --yes
+[ok] goal-test-agent: stop on origin work8 (sandscale)
+1 machine(s) stop.
+
+$ ./stratum start --host goal-test-agent
+[ok] goal-test-agent: start on origin work8 (sandscale)
+1 machine(s) start.
+
+$ ./stratum delete --host goal-test-agent --yes
+[ok] machine goal-test-agent deleted on origin work8
+```
+
+The timeout and the remote exit 124 are told apart: `--timeout 3` gives
+`exit_code -1` with `timed_out true`, a command that exits 124 gives
+`exit_code 124` with `timed_out false` (and the CLI itself exits 124, so
+`--json` is what makes the two cases readable by a script).
+
+File read and write ran through the MCP server, on the same host - the CLI
+has no file verb.
+
+## The MCP sequence
+
+One `stratum mcp` session, driven by a real MCP client over stdio
+(JSON-RPC 2.0, newline delimited), against the live `goal-test-agent`
+machine.
+
+```
+initialize: {"capabilities":{"tools":{}},"protocolVersion":"2025-06-18","serverInfo":{"name":"stratum","version":"dev"}}
+tools/list: ["list_machines","exec_command","read_file","write_file","port_url","start_machine","stop_machine"]
+```
+
+Seven machine tools, and nothing else: `apply`, `delete_machine`, `create`
+and config edits are not there. Calling them anyway:
+
+```
+--- tools/call delete_machine
+"unknown tool"
+--- tools/call apply
+"unknown tool"
+```
+
+| Check | Result | Verdict |
+|---|---|---|
+| exec, exit code and streams | `exit_code 0`, stdout `mcp-exec-ok` | PASS |
+| a failing command | `exit_code 3`, stdout `out`, stderr `err`, `isError true` | PASS |
+| timeout flag | `timeout_seconds 3` on `sleep 30` -> `exit_code -1`, `timed_out true`, "timed out after 3s" | PASS |
+| redaction | `echo <token>` -> stdout `[redacted]`; `printenv` of a token that is not on the machine -> `exit_code 1` | PASS |
+| host scoping | `exec_command` on `goal-test-browser` -> `machine "goal-test-browser" is outside this server's scope (allowed: goal-test-agent)` | PASS |
+| file write | "wrote 19 bytes to /tmp/gt-mcp-proof.txt on goal-test-agent (mode 0600, not executable)" | PASS |
+| file read | the same 19 bytes back | PASS |
+| read cap | a 400000 byte file -> `bytes: 400000`, `truncated: true`, content 262144 characters | PASS |
+| port url | the vendor preview URL for the machine, but the vendor's domain comes back scrubbed by the redaction set, see defect 1 | PASS, with the caveat |
+| stop and start | `stop_machine` and `start_machine` on the live machine | PASS |
+| apply, delete, create, config edit | "unknown tool" | PASS |
+
+## Cleanup
+
+Only `goal-test-*` machines were created, and all of them are gone.
+
+The account held 11 terminated `goal-test-*` sandboxes. The dry run listed
+them with their ids first (`gt_vendor_list.py`, read-only), and the delete
+then used those ids literally (`gt_vendor_cleanup_ids.py`):
+
+```
+b5cad439-9d1b-402d-97a8-a09c31ac8021  deleted  http=204
+33549fd8-1433-45bf-bdd1-01bc91ae3f4d  deleted  http=204
+148b23fd-66be-4aa0-adbb-47a2954e53f2  deleted  http=204
+12b530fe-5d47-4018-8970-7f66491265b2  deleted  http=204
+37472edc-caf6-4fd5-8c08-fb2d511de42d  deleted  http=204
+dfbd0b95-ae80-4e0a-be78-6b0c4acc384c  deleted  http=204
+2c2c3b34-cadf-4e5e-b86f-b0bd37b80c7a  deleted  http=204
+f202af92-5050-4be8-9db7-f641c1d8b74b  deleted  http=204
+3019175e-599d-4fa3-9634-8520586af7d8  deleted  http=204
+c8e1eb99-6a92-4199-ba3f-97c8b61f0e16  deleted  http=204
+6fcf0205-e341-444c-a2c3-f263205ff4b6  deleted  http=204
+```
+
+After the delete the vendor still lists the records, but every one of them
+is `terminated` and none is running or stopped; the vendor's own MCP tool
+agrees that nothing of ours is live:
+
+```
+$ sandscale sandbox_list
+{"has_more":false,"sandboxes":[]}
+```
+
+On the stratum side the machines are gone:
+
+```
+$ ./stratum inventory --json
+... "state": "missing", "remote": "missing"   (goal-test-android, goal-test-bash, goal-test-browser, goal-test-session)
+"orphans": [{"origin":"work1","name":"dev-box","state":"stopped"}]
+```
+
+`dev-box` is the pre-existing InstaBox machine and was not touched. The
+other sandboxes in the account (`ss-box`, `snaprestore-probe`,
+`portshape-probe`, `stratum-adapter-test`, `field-probe`, `stratum-ws-probe`,
+`stratum-probe`, `stratum-ttl-check`, "workstation test") were not created by
+this work and were left alone.
+
+## Origins checked but not shipped
+
+The goal asked for the daytona and upstash-box origins to be added as
+script adapters, Daytona first, each to ship only after a live free test.
+The check is done and both are held back, for the same reason:
+
+- The kit has no adapter for either: `config/origins/` holds `instabox`,
+  `local`, `sandscale` and `ssh`.
+- No credential for either vendor is available to stratum: the scratch
+  `auth.json` names only `work1` (instabox) and `work8` (sandscale), and the
+  environment carries no Daytona or Upstash variable. An adapter needs a key
+  in `auth.json` or the environment, not the MCP login.
+- The vendor accounts, read only: Daytona lists zero sandboxes; Upstash
+  shows one box, `hermes` (size small), created 2026-11-30, before this work
+  and not touched.
+
+Without a key there is no free-tier test to run, so by the ADR-015 gate
+(live verification before shipping) neither adapter is written here.
+
+## Green checks
+
+At `9e7eded`, in the integration worktree:
+
+```
+$ gofmt -l .            # no output
+$ go vet ./...          # no output
+$ go test -race ./...   # ok: 1904 passed in 17 packages, exit 0
+```
+
+The 13 failures the plan recorded as environment-blocked (the AF_UNIX
+socket test) do not reproduce here: with the command sandbox disabled the
+whole race suite passes.
+
+## Defects found
+
+1. **The scrub set swallows the origin's own name.** `internal/apply/scrub.go`
+   adds the origin's environment values to the scrub set, and the origin
+   identifier is one of them. So `stratum exec --host goal-test-bash -- echo
+   sandscale` prints `[redacted]`, and the vendor preview URL that
+   `port_url` returns comes back with the vendor's domain replaced as well.
+   The redaction is doing its job, but it redacts words that are not
+   secrets.
+2. **A TTL-terminated sandbox cannot be deleted through stratum.** The
+   origin's `list` and `exists` verbs drop terminated sandboxes, so
+   `stratum delete --host goal-test-bash` fails with "no sandbox named
+   'goal-test-bash' in this account" and `stratum exec` cannot reach it
+   either. Cleanup needs the vendor API with the id.
+3. **A session command list is joined into one shell string.** A session
+   opened with `--command bash` then given the input `echo hello` runs
+   `bash echo hello`, and bash treats "echo" as a script file:
+   `exit_code 126`, `/usr/bin/echo: cannot execute binary file`. The command
+   list has to start with something that takes words as arguments.
+
+## Owner asks
+
+These are the blockers that only the owner can clear. They are the reason
+the device, browser and cloud-agent-message rows are BLOCKED.
+
+1. **An InstaBox machine slot.** The free tier allows one machine and it is
+   the pre-existing `dev-box`. Freeing it (or a second machine on a paid
+   plan) unblocks the device leg.
+2. **Approval for the agent's external source.** The kit's `codex`
+   component installs from `https://github.com/openai/codex/releases`. The
+   auto-mode classifier refuses to start that CLI on a remote machine until
+   the source is named and approved.
+3. **A model provider for the agent.** `codex` needs a route or a
+   credential: either the `magpie` hub components with a hub gateway URL
+   reachable from the machine, or an OpenAI-style key on the machine.
+4. **Approval for the `@agent-device/web` npm package**, which the browser
+   leg needs, and a Node 24 or newer on the browser machine.
+5. **A Daytona API key and an Upstash Box plan that allows Box creation**,
+   for the two origins that have no script adapter yet. Both are free tier
+   or free credits only; nothing was billed. The keys go in `auth.json` or
+   the environment, not through the MCP login.
