@@ -224,5 +224,5 @@ an ADR.
 | `go test ./internal/mcp/...` | 41 passed |
 | `go test ./cmd/stratum/...` | 174 passed |
 | `go test -race ./...` | 1904 passed in 17 packages, exit 0 (the 13 failures the command sandbox caused are gone with the sandbox disabled; the develop baseline at `23bb937` reported the same 13, so they were never a code defect) |
-| Branch commits | `integration/merges`: 176 commits on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The phase PRs, the ADR work, the evidence commits and the CI fix are all in that chain |
+| Branch commits | `integration/merges`: the phase PRs, the ADR work, the evidence commits and the CI fix, on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The last commit that changes code is `6ccfcd9`; every commit after it touches only this file and `docs/verification/cli-mcp.md` |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |
