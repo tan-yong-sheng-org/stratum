@@ -1,16 +1,17 @@
 # Live MCP verification
 
-Commit tested: `3d617ba` (`git rev-parse --short HEAD`)
+Commit tested: `aaa73bb` (`git rev-parse --short HEAD`)
 
-No `goal-test-*` machines were created, touched, or deleted. No machine inputs were sent on any vendor, so there are no marker-file, message, click, or terminal-output witnesses from a vendor machine. No web server was started and no web token or viewer link was produced.
+No `goal-test-*` machines were created, touched, or deleted. No machine inputs were sent on any vendor, so there are no marker-file, message, click, or terminal-output witnesses from a vendor machine. A web server was started on `127.0.0.1:18795` against a scratch fleet on this host, with the per-run token masked in its log; no vendor viewer link was produced.
 
-Two of the four routes were blocked before a Stratum session could be started at
-all. The other two are blocked on the path the goal names: the browser route
-needs `agent-device --platform web`, and the agent route needs a provider
-credential on the remote machine. One browser session was driven earlier
-against the pre-existing InstaBox `dev-box` through the older `agent-browser`
-route, which the goal does not ask for; its transcript is in
-`docs/verification/web-ui.md`.
+The two vendor routes that need a machine are blocked before a Stratum session
+can be started at all: no vendor machine of their kind exists to start one
+against, and the free tier has no room for another. The browser route is no
+longer blocked on the local tooling: `agent-device --platform web` works
+now, and the surface was driven in that browser against a local scratch
+fleet. One browser session was driven earlier against the pre-existing
+InstaBox `dev-box` through the older `agent-browser` route, which the goal
+does not ask for; its transcript is in `docs/verification/web-ui.md`.
 
 This file records the vendor routes only. The local origin and the web surface
 were driven separately; see `docs/verification/web-ui.md`. One word needs
@@ -65,7 +66,7 @@ No agent session, message, tool call, or agent output was observed through Strat
 
 ## Remote browser session
 
-Status: blocked
+Status: blocked on the vendor machine, unblocked on the local tooling
 
 Commands run:
 
@@ -73,12 +74,24 @@ Commands run:
 node --version
 agent-device web setup
 agent-device web doctor
+agent-device plugins list
 ```
 
 Observed output:
 
 ```text
 v24.18.1
+setup exit 0
+Managed web backend installed.
+ doctor exit 0
+Web backend is healthy.
+@agent-device/web@0.22.8 (web)
+```
+
+An earlier round recorded the opposite, and the record is kept here rather
+than deleted, because it was true then:
+
+```text
 setup exit 1
 Error (UNSUPPORTED_PLATFORM): Web platform requires the @agent-device/web plugin.
 Next: Install: agent-device plugins add @agent-device/web
@@ -87,9 +100,12 @@ Error (UNSUPPORTED_PLATFORM): Web platform requires the @agent-device/web plugin
 Next: Install: agent-device plugins add @agent-device/web
 ```
 
-The required setup and doctor checks failed before a browser session could be started. The plugin was not installed.
+That block is an earlier observation and no longer holds: the plugin is
+installed and both commands exit 0. The surface was then driven in that
+browser against a local scratch fleet; that run is in
+`docs/verification/web-ui.md`.
 
-Vendor witness: no browser machine was created or acted on, so there is no live screen or vendor screen witness. Sandscale's template inventory includes `builtin:browser`, but the updated browser path requires the missing local `@agent-device/web` plugin.
+Vendor witness: no browser machine was created or acted on, so there is no live screen or vendor screen witness. Sandscale's template inventory includes `builtin:browser`. What still stands in the way on the vendor side is not the local plugin but the fleet: no origin in the kit offers a screen that takes clicks and typing, so a browser session cannot be driven from the surface even where a vendor screen exists. The origin's `desktop` verb has no input verb, and `internal/webui/session.go` refuses typing into a screen session.
 
 ## Remote device session
 
@@ -109,7 +125,7 @@ Observed InstaBox output, trimmed:
 org tier: free
 limits.maxMachines: 1
 machines: 1
-machine: dev-box, suspended, template agent-browser
+machine: dev-box, running, template agent-browser, free
 ```
 
 Observed Sandscale template inventory:
@@ -148,6 +164,11 @@ ssh
 
 There is no Daytona or Upstash Box origin plugin in this repo. Sandscale capabilities report `terminal: false`. The updated brief specifies Daytona or Upstash Box origins for this capability, so no alternative terminal was started and no command was typed into a remote terminal.
 
+The gap is the plugin, not the key. `~/.config/stratum/auth.json` holds
+origins of type `daytona` and `upstash` as well, so the credentials are
+present, but no origin plugin in the kit can drive them. Building one is a
+create, which the write scope does not cover, so it was not attempted.
+
 Vendor witness: the final Sandscale list remained unchanged and contained only the pre-existing terminated `builtin:minimal` sandbox. There is no Daytona or Upstash Box machine available through a built-in Stratum origin to witness.
 
 ## Build and final inventories
@@ -158,14 +179,22 @@ Build and branch SHA command:
 task_tmp="${TMPDIR:-/tmp/stratum-web-ui-verify}"; mkdir -p "$task_tmp/go-build"; GOCACHE="$task_tmp/go-build" go build -o "$task_tmp/stratum-webui" ./cmd/stratum && "$task_tmp/stratum-webui" --help && printf 'commit=' && git rev-parse --short HEAD
 ```
 
-Observed: build succeeded, CLI help printed, commit `3d617ba`.
+Observed: build succeeded, CLI help printed, commit `3d617ba`. The same
+build was run again at the head, `aaa73bb`, and it succeeded there too.
 
 Final machine checks:
 
 ```text
-mcp__magpie__instabox__list_machines(): only dev-box (pre-existing, suspended, agent-browser)
+mcp__magpie__instabox__list_machines(): only dev-box (pre-existing, running, agent-browser)
 mcp__magpie__sandscale__sandbox_list(status="all"): only f1722526-ed1d-4bae-b5c3-16c073eef8c2 (pre-existing, terminated, builtin:minimal)
 mcp__magpie__stratum__list_machines(): laptop, work1, work2, work3, work4, work5, work6, work7
 ```
+
+The InstaBox and Sandscale MCP endpoints were not reachable when the vendor
+inventories were re-checked at the end of the session: the InstaBox call
+answered "it couldn't be reached: read tcp ...: connection reset by peer",
+and a health-check hook had marked the vendor servers unhealthy and skipped
+them. The facts above are the ones observed earlier in the session, and no
+later observation contradicts them.
 
 No `goal-test-*` machine exists in any final inventory. Created: none. Deleted: none.

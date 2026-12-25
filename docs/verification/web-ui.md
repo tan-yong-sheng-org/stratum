@@ -1,35 +1,39 @@
 # Verification: the `stratum web` surface
 
-Code under test: `7ef9494` (branch `feat/web-ui`, base `develop`, pull request
-#182, not merged). The Go code that builds the binary last changed at
-`ec4807e` and has not changed since (`git diff --stat ec4807e..7ef9494 --
-'*.go'` is empty); `7ef9494` changed the page script the binary serves
-(`internal/webui/assets/app.js`, embedded through `//go:embed assets`) and
-the browser check that drives the binary (`internal/webui/e2e/webui_e2e.mjs`,
-which the check reads from disk). The commit before it, `8124798`, and the
-ones before that change only documentation - this file, `docs/plan/web-ui.md`
-and `docs/adr/ADR-021-web-surface-and-operator-sessions.md`. The
-documentation commits after the code change only change this file, the check
-report and the screenshots. The pull
-request's own `test` check passed on `d3984d8` (GitHub Actions run
-51694195878), on every branch head from `100b895` (run 51696764564) to
-`08c272e` (run 51708049047), on `ec4807e` (run 51770627309), on `b973d41`
-(run 51771400681), on `d2c60b0` (run 51774901675), on `038a83f` (run
-51777215731), on `8124798` (run 51778172289), on `7ef9494` (run
-51783236915), on `25d07ea` (run 51784302481) and on `68fc356` (run
-51784814166); the intermediate heads were `81e9ae0` (run 51697601198),
+Code under test: `aaa73bb` (branch `feat/web-ui`, base `develop`, pull request
+#182, not merged). The Go code that builds the binary has moved since
+`ec4807e`: `git diff --stat ec4807e..aaa73bb -- '*.go'` is 14 files, +2210/-83,
+so the earlier note that the code had not changed no longer holds. The
+commits in between are `5768658` (a sync with `targets = "*"` skips an agent
+that declares no `skills_dir`), `a7155cc` (the form warns and asks before a
+machine that is not the laptop is added), `3ee8791` (a component's own config
+overlay is edited in the browser), `4519e6c` (one writer for an agent's
+`skills_dir`) and `aaa73bb` (the gateway form writes the address, the secret
+name and the value into their own places). The pull request's `test` check
+passed on `d3984d8` (GitHub Actions run 51694195878), on every branch head
+from `100b895` (run 51696764564) to `08c272e` (run 51708049047), on
+`ec4807e` (run 51770627309), on `b973d41` (run 51771400681), on `d2c60b0`
+(run 51774901675), on `038a83f` (run 51777215731), on `8124798` (run
+51778172289), on `7ef9494` (run 51783236915), on `25d07ea` (run 51784302481),
+on `68fc356` (run 51784814166), on `8da0b7a` (run 51785303670), on `a7155cc`
+(run 51794195409), on `3ee8791` (run 51800609642) and on `aaa73bb` (run
+51812137994); the intermediate heads were `81e9ae0` (run 51697601198),
 `9b0f27d` (run 51704889466), `51fe76a` (run 51706510767) and `607ea00`
-(run 51707836363).
+(run 51707836363). Two of the commits since `ec4807e` have no run of their
+own, `5768658` and `4519e6c`: the workflow fires on the `pull_request`
+event, so a push that carries several commits gives one run for the tip of
+the branch, and both of those commits are ancestors of `aaa73bb`, whose run
+tested the tree that contains them.
 
 Everything below was observed on this branch. The build checks ran in a
-Linux sandbox at `ec4807e` and again on the host at `038a83f`; the Go code in
-both runs is the same, and the full race suite also passed in the sandbox on
-the tree that became `7ef9494` (14 packages, all `ok`). The browser check ran
-on the host at `038a83f` and again at `7ef9494`, where it was forced to run
-(`-count=1`) rather than served from Go's test cache, because the check's
-script is read from disk and the cache cannot see it change. Where a check
-did not run, the row says so and says why. Nothing here is a plan or an
-intention.
+Linux sandbox at `ec4807e`, again on the host at `038a83f`, and once more on
+the host at `aaa73bb`; the Go code has moved since the first two runs, so
+the numbers in the "Build checks" section are the ones from the head. The
+browser check ran on the host at `038a83f` and again at `aaa73bb`, where it
+was forced to run (`-count=1`) rather than served from Go's test cache,
+because the check's script is read from disk and the cache cannot see it
+change. Where a check did not run, the row says so and says why. Nothing
+here is a plan or an intention.
 
 ## How to run it
 
@@ -62,21 +66,22 @@ of the page and out of the browser history after that.
 == vet ==
 vet ok
 == test -race ==
-Go test: 90 passed in 1 packages
-Go test: 1605 passed in 14 packages
+Go test: 112 passed in 1 packages
+Go test: 1634 passed in 14 packages
 ```
 
 `gofmt -l ./cmd ./internal ./config` printed nothing, `go vet
 ./internal/webui/... ./cmd/stratum/...` was clean, `go test -race
-./internal/webui/...` passed 90 tests in one package, and `go test -race
-./...` passed 1605 tests in 14 packages. All of these ran in a Linux sandbox
-at `ec4807e`.
+./internal/webui/...` passed 112 tests in one package, and `go test -race
+./...` passed 1634 tests in 14 packages. All of these ran on the host at
+`aaa73bb`, on the tree the pull request carries.
 
-The same three checks were run again on the host at `038a83f`: `gofmt`
-printed nothing, `go vet` was clean, `go test -race ./internal/webui/...` was
-`ok` and `go test -race ./...` was `ok` in all 14 packages. No Go file
-changed between `ec4807e` and `038a83f` (`git diff --stat ec4807e..038a83f --
-'*.go'` is empty), so the Go code under test is the same in both runs.
+The same three checks had run earlier in a Linux sandbox at `ec4807e` (90
+tests in the webui package, 1605 in 14 packages) and again on the host at
+`038a83f`, where `gofmt` printed nothing, `go vet` was clean and both race
+runs were `ok`. The Go code has moved since then, so the sandbox numbers
+belong to an older tree and the host numbers above are the ones that describe
+the code under test now.
 
 Assets are embedded: `internal/webui/webui.go` has `//go:embed assets`, and
 `internal/webui/assets/` holds `index.html`, `app.js`, `app.css`, `xterm.js`
@@ -91,12 +96,12 @@ It starts the real binary against a scratch fleet, opens Chrome over the
 DevTools protocol, and checks the surface at three widths (360, 768, 1280) in
 both themes.
 
-Result written to `docs/verification/e2e-report.json`, at `7ef9494` on the
+Result written to `docs/verification/e2e-report.json`, at `aaa73bb` on the
 host (Chrome, Node v24.18.1), run with `-count=1` so the result could not
 come from Go's test cache:
 
-- 93 checks, 0 failures
-- 32 screenshots in `docs/verification/shots/`
+- 114 checks, 0 failures
+- 34 screenshots in `docs/verification/shots/`
 - 0 console messages of any kind
 
 The fleet the check drives starts empty, so the first run is part of the
@@ -139,6 +144,27 @@ What the checks covered:
 | the refused save wrote nothing | passed, the file on disk is unchanged |
 | reloading the editor drops the pending text | passed, the editor holds the file again |
 | the put-an-app form does the same for an app on a machine | passed, the proposal writes nothing and the save lands the app |
+| a component with settings of its own offers an editor | passed, `agent-browser` has an "Edit config" button |
+| the settings editor opens on the file | passed, the editor holds that component's own `config.toml` |
+| settings check accepts a valid edit | passed, "This text passes the checks." |
+| settings check shows what would change | passed, 1 diff line |
+| the settings save says so | passed, "Saved. The file on disk holds this text now." |
+| the settings file on disk holds the edit | passed, the file under the component's own directory holds the added line |
+| settings check refuses broken text | passed, "This text does not pass the checks." with the parse error |
+| save is off for broken settings | passed, the button is disabled |
+| the settings file on disk still holds the good text | passed, the file is unchanged after the refused save |
+| a provider with a gateway offers the form | passed |
+| the form takes an address and a key | passed |
+| the save is answered | passed, "Saved. The address is in this app's config.toml and the key is in auth.json under secrets.gateway-key." |
+| the answer does not carry the key back | passed, the answer names the file, not the value |
+| the key lands in auth.json | passed, `auth.json` holds the value under `secrets.gateway-key` |
+| the address lands in the provider's own config | passed, that provider's `config.toml` holds the address |
+| the page does not show the key | passed |
+| no answer the page reads carries the key | passed, no answer the page read carries the value |
+| the fleet config does not carry the key | passed, the fleet `config.toml` holds no value |
+| the form no longer offers a key field | passed, the field is gone once a value is saved |
+| the page says the key is saved | passed, "A value for gateway-key is saved. This page does not replace one." |
+| the server reports the key as saved and the form closed | passed |
 | a terminal session can be started | passed |
 | the session list shows the started session | passed |
 | the terminal view opens | passed |
@@ -159,6 +185,16 @@ guided fleet forms with their proposals.
 `docs/verification/shots/e2e-fleet-save-refused.png` shows the refused
 save: the Machines screen with the add form filled in, and the message
 that the config editor holds unsaved changes and that nothing was written.
+
+The round-10 work has two of its own:
+`docs/verification/shots/e2e-overlay-editor.png` shows the Apps screen with
+the "SETTINGS FOR AGENT-BROWSER" editor open on that component's own
+`config.toml`, the Check, Save, Reload and Close buttons, the green "This
+text passes the checks." line and the "WHAT WOULD CHANGE" block with the
+one added line, and
+`docs/verification/shots/e2e-gateway-form.png` shows the Apps screen with
+the app cards, their "Edit config" buttons and the "PUT AN APP ON A
+MACHINE" form. Neither picture holds a key or a token.
 
 The first run has its own five: `docs/verification/shots/e2e-first-run-home.png`
 shows the Home screen of an empty fleet naming one next action,
@@ -237,6 +273,53 @@ Take   -> {"controller":"human","yours":true}
 Release-> {"controller":"agent","yours":false}
 ```
 
+### Real browser pass (`agent-device --platform web`)
+
+The brief asks for the surface to be tried in a real browser through
+`agent-device --platform web`. That was done on the host at `aaa73bb`.
+
+The web backend is in place: `agent-device web setup` exits 0 with "Managed
+web backend installed.", `agent-device web doctor` exits 0 with "Web backend
+is healthy.", and `agent-device plugins list` shows `@agent-device/web@0.22.8
+(web)` installed. An earlier round of this work recorded the opposite, that
+the plugin was missing and both commands exited 1; that no longer holds.
+
+The binary was built from this worktree to `/tmp/stratum-web` and started on
+`127.0.0.1:18795` against a scratch fleet at `/tmp/stratum-cloud` (the local
+origin, one machine named `box`). The server's log was written with mode 600
+and every `token=` value replaced by `REDACTED`, so no token was printed.
+
+`agent-device open --platform web` answered "Snapshot: 27 nodes". The
+snapshot showed the Home screen (the heading "Home", the action "Open a
+terminal", the button "Open box", a "[kit]" field, "Check", and a "Save"
+button that is disabled) and the Machines screen (the heading "Machines",
+the machine "box", an "Open" button, the "Name" field, an origin combobox,
+an agent combobox and "Show the change").
+
+Three screenshots were taken and looked at:
+`docs/verification/shots/live-agent-device-home.png` (1280 by 577),
+`docs/verification/shots/live-agent-device-machines.png` and
+`docs/verification/shots/live-agent-device-diff.png`. No token and no key is
+visible in any of them. The diff picture renders "WHAT WOULD CHANGE" with
+the fleet TOML and the added lines `+ [machines.scratch-box]` and
+`+ origin = "here"`.
+
+One thing did not work. `agent-device click @e9 --settle` answered "Ref @e9
+has no usable bounds. Not dispatched.", because the refs in a web snapshot
+carry no geometry. The click was made by coordinates instead and the screen
+navigated to Machines. `agent-device fill @e23 "scratch-box"` typed 11
+characters into the Name field, and `agent-device find text "scratch-box"
+exists` answered "Found: true". "Show the change" then rendered the diff
+above.
+
+"Save to the fleet config" was not pressed. The fleet file was checked
+afterwards and `grep -c "scratch-box" /tmp/stratum-cloud/config.toml` is 0,
+so the proposal wrote nothing.
+
+`agent-device close --platform web` answered "Closed: default", the server
+was stopped, and `ps` reported the process gone. Nothing was left running
+and no vendor machine was touched.
+
 ## The run repeated by a first-time user
 
 A fresh agent, given only the README and this repo, repeated the run from
@@ -292,9 +375,9 @@ One row per capability, with the reason for the state.
 | Capability | State | Reason |
 | --- | --- | --- |
 | Cloud agent | live-verified | The `pi` agent on the local origin answered a message (`reply` event, text `PONG`), through the same conversation view the browser uses. |
-| Remote device | blocked | No origin in the kit offers a device screen, so the device kind answers 501 with that reason. The InstaBox free tier allows one machine and the slot holds a pre-existing suspended `dev-box`, and Sandscale has no Android template. |
-| Remote browser | live-verified (partly) | The browser kind started on the InstaBox `dev-box` desktop and Take/Release moved the holder. The `agent-device --platform web` route is blocked: the `@agent-device/web` plugin is not installed, so `agent-device web setup` and `agent-device web doctor` both exit 1. Clicking and typing into the framed picture were not confirmed end to end in this round. |
-| Ephemeral bash | blocked | No Daytona or Upstash Box origin plugin exists in the repo, and Sandscale reports `terminal: false`. The terminal kind itself is live-verified on the local origin, but that machine is adopted, not ephemeral. |
+| Remote device | blocked | No origin in the kit offers a device screen, so the device kind answers 501 with that reason. The InstaBox free tier allows one machine and the slot holds a pre-existing `dev-box` (running, template `agent-browser`, no snapshots), and Sandscale has no Android template and reports `terminal: false`. |
+| Remote browser | live-verified (partly) | The browser kind started on the InstaBox `dev-box` desktop and Take/Release moved the holder. The `agent-device --platform web` route works: the plugin is installed (`@agent-device/web@0.22.8`), `agent-device web doctor` reports the backend healthy, and the surface was driven in that browser (see above). Clicking and typing into the framed picture are still not confirmed end to end: the origin's `desktop` verb has no input verb, and `internal/webui/session.go` refuses typing into a screen session. |
+| Ephemeral bash | blocked | No Daytona or Upstash Box origin plugin exists in the repo, although `auth.json` holds keys of type `daytona` and `upstash`, and Sandscale reports `terminal: false`. The terminal kind itself is live-verified on the local origin, but that machine is adopted, not ephemeral. |
 
 The vendor side of this table, with the exact reasons and the machine
 inventories, is in `docs/verification/live-mcp.md`.
@@ -308,11 +391,11 @@ inventories, is in `docs/verification/live-mcp.md`.
 | 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
 | 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it keeps the view, opens the live connection again, and the server replays the session history. Every event carries its place in the session, and the place is kept per connection, so a frame that arrives on the connection that was replaced cannot move it, and the events already on the page are skipped and only what was missed is added; the older part of a long session is not lost. The browser check reads the text on the screen through xterm's own API and confirms the line the machine said comes back after the reconnect and is on the screen once, so the replay does not print it a second time. |
 | 5 | Cloud agent: conversation view, send a message, tool calls and output | done, with the tool-call part covered by a test double. The conversation view, the send and the answer are live-verified. The runner reads the tool events the agent CLI already prints (the tool name, what it was given, what it printed, and whether it failed) and the conversation shows them as they happen. That part is proved by unit tests against a fake runner, because a live run needs paid model usage that was not authorised; the parser follows the event shape a real run of the agent CLI was observed to print. |
-| 6 | Browser: live screen, click, type | partly. The screen and the holder control are live-verified; clicking and typing into the framed picture are not confirmed end to end. |
+| 6 | Browser: live screen, click, type | partly. The screen and the holder control are live-verified, and the surface itself was driven in a real browser through `agent-device --platform web`. Clicking and typing into the framed picture are not confirmed end to end: the origin's `desktop` verb has no input verb, and `internal/webui/session.go` refuses typing into a screen session. |
 | 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
 | 8 | Live sessions show the holder, Take and Release, ignore non-holder input, keep the last frame and the end reason | done for the holder, Take, Release, the last frame and the end reason. Non-holder input is ignored while the agent holds the session. |
-| 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests. The token is minted per run and kept in memory. It is printed once on the operator's own terminal when the surface starts, because that line is the link the operator opens. It is not written into the page, into any asset, or into any log file: the first load moves it into an HttpOnly cookie and redirects to a clean URL. |
-| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 93 checks and 0 failures, including the first run on an empty fleet. |
+| 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests. The token is minted per run and kept in memory. It is printed once on the operator's own terminal when the surface starts, because that line is the link the operator opens. It is not written into the page, into any asset, or into any log file: the first load moves it into an HttpOnly cookie and redirects to a clean URL. The gateway form was checked the same way: the value it writes is not in the page, not in any answer the page reads, and not in the fleet config. |
+| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 114 checks and 0 failures, including the first run on an empty fleet. |
 | 11 | `gofmt -l`, `go vet`, `go test -race` pass; assets served by the binary, no CDN | done, see the build checks above. |
 | 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The guided forms on the Machines and Apps screens produce the same file's text: a proposal writes nothing, and the save is the same path. A guided save is refused while the config editor holds unsaved text, and nothing is written. The edits were made against a copy of the fleet config, never the repo's own file. |
 | 13 | Evidence table with one row per capability | done, see above. |
@@ -339,12 +422,18 @@ These are open, not fixed:
 
 ## What was not done, and why
 
-- The write scope is the one Round 10 names: the operator-edited fleet config,
-  plus the control of a live session. Apply, create, delete and lifecycle are
-  not built and are never to be: the round-10 answer puts them in the CLI for
-  good. Secrets and a component's own overlay are the surface's job and are
-  decided but not built. `docs/adr/ADR-021-web-surface-and-operator-sessions.md`
+- The write scope is the one Round 10 names, and all of it is built: the
+  operator-edited fleet config, a component's own config overlay, the gateway
+  address and secret name, and the control of a live session. Apply, create,
+  delete and lifecycle are not built and are never to be: the round-10 answer
+  puts them in the CLI for good. `docs/adr/ADR-021-web-surface-and-operator-sessions.md`
   records this.
+- Three live rows stay blocked, and each needs a thing this work cannot
+  decide on its own: a device screen needs an origin plugin that offers one,
+  an ephemeral machine needs an origin plugin for Daytona or Upstash Box, and
+  clicking and typing into the browser picture needs a screen that takes
+  input. The reason and the next step for each are in the evidence table
+  above.
 - The first-time-user repeat by a fresh subagent was run. It could not open a
   page, because Chrome would not start under its sandbox and the run had no
   permission to turn the sandbox off, so its screen quotes come from the page
@@ -354,7 +443,7 @@ These are open, not fixed:
   | # | What it found | State |
   | --- | --- | --- |
   | B1 | The README never mentions `stratum web`. | fixed. The README now lists the verb and says what it prints. |
-  | B2 | The origin's own credential (`origins.work.api_key`) was never named on the surface, only the four `secrets.*` names were, so a fleet with all four set still failed at the origin. | partly fixed. The surface now names the key, the file and the place in it, and how to get the value, without printing the value. There is no editor for `auth.json`, because secrets are outside the write scope. |
+  | B2 | The origin's own credential (`origins.work.api_key`) was never named on the surface, only the four `secrets.*` names were, so a fleet with all four set still failed at the origin. | partly fixed. The surface now names the key, the file and the place in it, and how to get the value, without printing the value. The gateway form now writes the address into that provider's own config and the value into `auth.json`; the value is not shown anywhere on the page, and the answer the page reads carries the file and the place, not the value. There is still no general editor for `auth.json` beyond that one form. |
   | B3 | Home's next step offered a terminal on `build-runner`, a machine the origin could not reach, so the step failed. | fixed. The next step is now picked from the machine's reach. |
   | B4 | The first session on the working machine died with `400 {"error":"auth.json: open .../auth.json: no such file or directory"}`, a raw path and no next step. | fixed. The failure now names the key and the place to put it. |
   | B5 | The machine page said the provider did not answer and pointed at `stratum doctor`, which does not ask the origin. | fixed. The wording now says to check the origin, and the doctor block says that its checks are local. |
