@@ -173,13 +173,16 @@ These need the owner. The agent cannot settle them.
 3. **The web surface (#182).** A UI change waits for a human reviewer at any
    tier, and the ADR-015 renumbering has to land with it.
 4. **The CI merge queue (#183).** The merge policy is the owner's to set.
-5. **The 13 environment-blocked tests.** `go test -race ./...` on the branch
-   reports 13 failures that the develop baseline also reports at `23bb937`:
-   11 in `internal/apply` and `internal/status` that need a writable `/tmp`
-   (the sandbox has none), 1 `TestExecStdinForwardsOnlyRealInput` that needs
-   an AF_UNIX socket (denied), and 1 `TestCloudAgentPathFromDeclaredMachineToRunningAgent`
-   that writes to `/tmp/stratum-...`. Same 13 on the baseline, so no code
-   defect; they are marked environment-blocked and re-run outside the sandbox.
+5. **The 13 environment-blocked tests - resolved, nothing owed.** While the
+   command sandbox was on, `go test -race ./...` on the branch reported 13
+   failures that the develop baseline also reported at `23bb937`: 11 in
+   `internal/apply` and `internal/status` that need a writable `/tmp` (the
+   sandbox had none), 1 `TestExecStdinForwardsOnlyRealInput` that needs an
+   AF_UNIX socket (denied), and 1
+   `TestCloudAgentPathFromDeclaredMachineToRunningAgent` that writes to
+   `/tmp/stratum-...`. Same 13 on the baseline, so no code defect. With the
+   command sandbox disabled the whole suite passes (1904 passed in 17
+   packages) and CI is green, so there is nothing for the owner here.
 6. **Issue closure.** No issue is closed and no branch is deleted without the
    owner saying so.
 
@@ -218,8 +221,8 @@ an ADR.
 |---|---|
 | `gofmt -l .` | clean |
 | `go vet ./...` | clean |
-| `go test ./internal/mcp/...` | 39 passed |
-| `go test ./cmd/stratum/...` | 141 passed, 1 failed (the AF_UNIX socket test, environment-blocked) |
-| `go test -race ./...` | was 13 failed, all environment-blocked (the AF_UNIX socket test), the same 13 on the develop baseline at `23bb937`; with the command sandbox disabled it is 1904 passed in 17 packages |
+| `go test ./internal/mcp/...` | 41 passed |
+| `go test ./cmd/stratum/...` | 174 passed |
+| `go test -race ./...` | 1904 passed in 17 packages, exit 0 (the 13 failures the command sandbox caused are gone with the sandbox disabled; the develop baseline at `23bb937` reported the same 13, so they were never a code defect) |
 | Branch commits | `integration/merges`: 176 commits on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The phase PRs, the ADR work, the evidence commits and the CI fix are all in that chain |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |

@@ -9,11 +9,16 @@ Where a leg could not run, the row says BLOCKED and names the blocker that
 was proven - a blocked leg is not a failed leg, and no blocked leg is
 reported as verified.
 
-- Repository state: branch `integration/merges`, HEAD `9e7eded`.
-- The commands ran at `9e7eded`. The evidence below was committed at
+- Repository state: branch `integration/merges`. The last commit that changes
+  code is `6ccfcd9`; every commit after it touches only this file and the
+  plan.
+- The commands below ran at `9e7eded`. The evidence was committed at
   `3de3b2d`, the fresh rerun at `7317fbf`, the attribution fix at
-  `dd7661e`, and the wording fix in the commit that carries this
-  sentence. None of the later commits changes a recorded command output.
+  `dd7661e`, the install-script fix at `6ccfcd9` and the wording fixes at
+  `7157e17` and `5847fe8`. Since the commands ran, one code commit landed
+  (`6ccfcd9`, the agent-browser install script's directory computation) and
+  it changes no recorded command output; the rest touch only this file and
+  the plan.
 - Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 85.51/100,
   `vcpu_hours_used` 14.49, `max_concurrent_boxes` 3,
   `payment_method_requirement_met` false) and `instabox` (free tier). The
@@ -392,12 +397,14 @@ Without a key there is no free-tier test to run, so by the ADR-015 gate
 
 ## Green checks
 
-At `9e7eded`, in the integration worktree:
+At `5847fe8`, in the integration worktree:
 
 ```
 $ gofmt -l .            # no output
 $ go vet ./...          # no output
 $ go test -race ./...   # ok: 1904 passed in 17 packages, exit 0
+$ go test ./internal/mcp/...    # ok: 41 passed in 1 package
+$ go test ./cmd/stratum/...     # ok: 174 passed in 1 package
 ```
 
 The 13 failures the plan recorded as environment-blocked (the AF_UNIX
@@ -418,8 +425,11 @@ The script now works the directory out with bash alone, the way the
 again.
 
 CI on PR #184: run `51774575025` on head `7157e17` was green (`test`
-pass, 2m16s). The commit that carries this sentence touches only this
-file and the plan, so the code the run tested is the code it names.
+pass, 2m16s), and run `51775262020` on head `5847fe8` was green too. Both
+of those heads are the same code - `5847fe8` differs from `7157e17` only in
+these two documents - so the code the green runs tested is the code above.
+The commit that carries this sentence touches only this file and the plan,
+so it cannot change the code either.
 
 ## Defects found
 
