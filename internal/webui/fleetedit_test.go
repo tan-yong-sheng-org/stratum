@@ -467,7 +467,7 @@ func TestFleetEndpointsProposeAndWriteNothing(t *testing.T) {
 
 	status, body := postConfig(t, ts, token, "/api/fleet/machine", map[string]string{
 		"name":   "new-box",
-		"origin": "work",
+		"origin": "here",
 		"agent":  "pi",
 	})
 	if status != http.StatusOK {
@@ -495,7 +495,7 @@ func TestFleetEndpointsProposeAndWriteNothing(t *testing.T) {
 func assertProposal(t *testing.T, body map[string]any, commands []string) {
 	t.Helper()
 
-	for _, field := range []string{"ok", "note", "text", "hash", "diff", "problems", "commands"} {
+	for _, field := range []string{"ok", "note", "text", "hash", "diff", "problems", "commands", "warning"} {
 		if _, ok := body[field]; !ok {
 			t.Fatalf("the answer has no %s field: %v", field, body)
 		}
@@ -532,9 +532,97 @@ func TestFleetProposalFieldsAreNamed(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"ok", "note", "text", "hash", "diff", "problems", "commands"} {
+	for _, field := range []string{"ok", "note", "text", "hash", "diff", "problems", "commands", "warning"} {
 		if _, ok := fields[field]; !ok {
 			t.Fatalf("the proposal has no %s field: %s", field, raw)
 		}
+	}
+}
+
+// TestFleetMachineWarnsBeforeAMachineThatIsNotTheLaptop pins the guard on
+// a machine that does not live on the operator's own laptop.
+//
+// A gateway or a secret must never land on a cloud VM. The surface cannot
+// know whether the operator means it, so it warns and waits for a confirm.
+// Nothing is composed, and nothing is written, until the confirm comes.
+func TestFleetMachineWarnsBeforeAMachineThatIsNotTheLaptop(t *testing.T) {
+	ts, token, dir := newConfigTest(t)
+	before := fleetText(t, dir)
+
+	status, body := postConfig(t, ts, token, "/api/fleet/machine", map[string]any{
+		"name":   "new-box",
+		"origin": "work",
+		"agent":  "pi",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST /api/fleet/machine: got %d, want 200 (%v)", status, body)
+	}
+	if ok, _ := body["ok"].(bool); ok {
+		t.Fatal("the machine was composed without a confirm")
+	}
+	warning, _ := body["warning"].(string)
+	if warning == "" {
+		t.Fatalf("the answer carries no warning: %v", body)
+	}
+	if text, _ := body["text"].(string); text != "" {
+		t.Fatalf("the answer carries composed text before the confirm: %q", text)
+	}
+	if commands, _ := body["commands"].([]any); len(commands) != 0 {
+		t.Fatalf("the answer carries commands before the confirm: %v", commands)
+	}
+
+	// The confirm composes the change.
+	status, body = postConfig(t, ts, token, "/api/fleet/machine", map[string]any{
+		"name":    "new-box",
+		"origin":  "work",
+		"agent":   "pi",
+		"confirm": true,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST /api/fleet/machine with a confirm: got %d, want 200 (%v)", status, body)
+	}
+	assertProposal(t, body, []string{"stratum plan", "stratum apply new-box"})
+	if warning, _ := body["warning"].(string); warning != "" {
+		t.Fatalf("the confirmed answer still carries a warning: %q", warning)
+	}
+
+	after := fleetText(t, dir)
+	if after != before {
+		t.Fatal("the file on disk changed while the operator was only reading it")
+	}
+}
+
+// TestFleetMachineOnTheLaptopNeedsNoConfirm pins that the operator's own
+// machine is added without a warning: the local origin is the laptop, and
+// nothing about it is out of the ordinary.
+func TestFleetMachineOnTheLaptopNeedsNoConfirm(t *testing.T) {
+	ts, token, _ := newConfigTest(t)
+
+	status, body := postConfig(t, ts, token, "/api/fleet/machine", map[string]any{
+		"name":   "new-box",
+		"origin": "here",
+		"agent":  "pi",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST /api/fleet/machine: got %d, want 200 (%v)", status, body)
+	}
+	assertProposal(t, body, []string{"stratum plan", "stratum apply new-box"})
+	if warning, _ := body["warning"].(string); warning != "" {
+		t.Fatalf("a machine on the laptop carries a warning: %q", warning)
+	}
+}
+
+// TestFleetMachineWithAnUnknownOriginStillFails pins that an origin the
+// fleet does not have is still a refusal and not a warning: a warning on
+// top of it would hide the real problem.
+func TestFleetMachineWithAnUnknownOriginStillFails(t *testing.T) {
+	ts, token, _ := newConfigTest(t)
+
+	status, body := postConfig(t, ts, token, "/api/fleet/machine", map[string]any{
+		"name":   "new-box",
+		"origin": "nowhere",
+	})
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("POST /api/fleet/machine: got %d, want 422 (%v)", status, body)
 	}
 }

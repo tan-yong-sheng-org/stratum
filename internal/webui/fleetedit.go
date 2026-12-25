@@ -44,6 +44,9 @@ type FleetProposal struct {
 	Problems []string `json:"problems"`
 	// Commands are the CLI commands that carry the change out.
 	Commands []string `json:"commands"`
+	// Warning says why the change needs the operator to confirm it first.
+	// When it is set, there is no text, no diff and nothing to save yet.
+	Warning string `json:"warning"`
 }
 
 // machineRequest is what the operator chose to add a machine.
@@ -54,6 +57,9 @@ type machineRequest struct {
 	Origin string `json:"origin"`
 	// Agent is the agent the machine runs, if any.
 	Agent string `json:"agent"`
+	// Confirm says the operator has read the warning about a machine that
+	// does not live on their own laptop.
+	Confirm bool `json:"confirm"`
 }
 
 // appRequest is what the operator chose to put on a machine.
@@ -93,12 +99,52 @@ func (s *Server) apiFleetMachine(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A machine on an origin that is not the operator's own laptop gets a
+	// warning and a confirm first. The operator may well mean it - a fleet
+	// has more than one machine - but a gateway or a secret must never
+	// land on a cloud VM, so the surface asks before it composes anything.
+	if !req.Confirm {
+		if warning := notLaptopWarning(doc, req.Origin); warning != "" {
+			writeJSON(w, FleetProposal{
+				OK:      false,
+				Note:    "This machine needs a confirm before it is added.",
+				Warning: warning,
+			})
+			return
+		}
+	}
 	edit, err := composeMachine(string(raw), doc, req)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	s.writeProposal(w, raw, edit, []string{"stratum plan", "stratum apply " + req.Name})
+}
+
+// notLaptopWarning says why a machine on this origin needs a confirm, and
+// returns "" when it does not.
+//
+// The local origin is the operator's own machine - the laptop. Every other
+// origin is somewhere else: a cloud box, a sandbox, a remote host. A
+// gateway or a secret must never land on one of those, so the surface asks
+// before it writes a machine there.
+//
+// An origin the fleet does not have is not this warning's business: the
+// compose step says so in its own words, and a warning on top of it would
+// hide the real problem.
+func notLaptopWarning(doc *config.Doc, origin string) string {
+	if doc == nil || doc.Config == nil {
+		return ""
+	}
+	o, ok := doc.Config.Origins[origin]
+	if !ok {
+		return ""
+	}
+	if o.Type == "local" {
+		return ""
+	}
+	return "A machine on " + origin + " does not live on your own laptop. " +
+		"A gateway or a secret must never land on a cloud VM, so add it only if you are sure it is not one."
 }
 
 // apiFleetApp proposes putting an app on a machine.

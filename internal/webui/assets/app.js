@@ -586,7 +586,7 @@ function reloadConfig() {
 
 // emptyProposal is a proposal with nothing in it.
 function emptyProposal() {
-  return { note: "", text: "", hash: "", diff: [], problems: [], commands: [], ok: false, error: "" };
+  return { note: "", text: "", hash: "", diff: [], problems: [], commands: [], ok: false, warning: "", error: "" };
 }
 
 // proposalFrom reads the server's answer into the proposal.
@@ -599,6 +599,7 @@ function proposalFrom(p) {
     problems: p.problems || [],
     commands: p.commands || [],
     ok: !!p.ok,
+    warning: p.warning || "",
     error: ""
   };
 }
@@ -682,6 +683,15 @@ function appForm(d) {
 // changes, and the command that carries it out.
 function fleetResult() {
   if (prop.error) return '<div class="cfgmsg bad">' + esc(prop.error) + "</div>";
+  if (prop.warning) {
+    // A warning is not a failed check. Nothing was composed yet, so there
+    // is no diff and nothing to save: the operator answers the warning
+    // first, and the change is composed after that.
+    return '<div class="cfgmsg warn">' + esc(prop.warning) + "</div>" +
+      '<div class="cfgbar">' +
+      '<button type="button" class="btn primary" data-act="fleet-confirm">Yes, add it</button>' +
+      '<button type="button" class="btn" data-act="fleet-cancel">Discard</button></div>';
+  }
   if (!prop.note) return "";
   var h = "";
   if (prop.ok) {
@@ -725,14 +735,25 @@ function fleetPaint(focus) {
 
 // proposeMachine asks the server what the fleet config would look like with
 // the new machine in it. Nothing is written.
-function proposeMachine() {
-  var name = (document.getElementById("fm-name") || {}).value || "";
-  var origin = (document.getElementById("fm-origin") || {}).value || "";
-  var agent = (document.getElementById("fm-agent") || {}).value || "";
-  form.fmName = name;
-  form.fmOrigin = origin;
-  form.fmAgent = agent;
-  api("/api/fleet/machine", { method: "POST", body: { name: name, origin: origin, agent: agent } })
+//
+// The confirm path posts the values that were warned about, not the ones in
+// the form right now: the operator confirmed that machine, and a warning
+// about a different origin is not a warning about this one.
+function proposeMachine(confirm) {
+  var name, origin, agent;
+  if (confirm) {
+    name = form.fmName;
+    origin = form.fmOrigin;
+    agent = form.fmAgent;
+  } else {
+    name = (document.getElementById("fm-name") || {}).value || "";
+    origin = (document.getElementById("fm-origin") || {}).value || "";
+    agent = (document.getElementById("fm-agent") || {}).value || "";
+    form.fmName = name;
+    form.fmOrigin = origin;
+    form.fmAgent = agent;
+  }
+  api("/api/fleet/machine", { method: "POST", body: { name: name, origin: origin, agent: agent, confirm: !!confirm } })
     .then(function (p) {
       prop = proposalFrom(p);
       fleetPaint(true);
@@ -1731,6 +1752,13 @@ document.addEventListener("change", function (ev) {
     picked[el.id.slice(5)] = el.value;
   } else if (el.id === "fm-origin") {
     form.fmOrigin = el.value;
+    // A standing warning is about the origin it was raised for. When the
+    // operator picks a different one, the warning goes and the change has
+    // to be asked for again.
+    if (prop.warning) {
+      prop = emptyProposal();
+      fleetPaint(false);
+    }
   } else if (el.id === "fm-agent") {
     form.fmAgent = el.value;
   } else if (el.id === "fa-machine") {
@@ -1770,7 +1798,9 @@ document.addEventListener("click", function (ev) {
   } else if (act === "cfg-reload") {
     reloadConfig();
   } else if (act === "fleet-machine") {
-    proposeMachine();
+    proposeMachine(false);
+  } else if (act === "fleet-confirm") {
+    proposeMachine(true);
   } else if (act === "fleet-app") {
     proposeApp();
   } else if (act === "fleet-save") {

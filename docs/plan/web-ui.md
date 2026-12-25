@@ -127,6 +127,11 @@ config. Two writes are approved and built:
    machine, and the Apps screen carries one that puts an app on a machine.
    Both ask the server for the text they would write, show the diff and the
    CLI command, and save through the same path, so they add no second write.
+
+   A machine that does not live on the operator's own laptop asks for a
+   confirm first. A gateway or a secret must never land on a cloud VM, so
+   the surface warns and waits. Nothing is composed and nothing is written
+   until the confirm comes, and a machine on the laptop needs no confirm.
 2. **Live session control.** Take control, release control, send input, stop
    a session. Already built on this branch.
 
@@ -148,6 +153,11 @@ records them under "The round-10 answers".
 
 The questions round 8 left open (Q22 to Q26) are not answered by round 10
 and stay open.
+
+G is built on this branch. A machine that is not the operator's own
+laptop asks for a confirm before anything is composed: a gateway or a
+secret must never land on a cloud VM, and the surface cannot know
+whether the operator means it. A machine kind field is a follow-up.
 
 H is built on this branch. A sync whose `targets` is `*` skips an agent
 that declares no `skills_dir`, and `stratum plan` names the agents it
@@ -177,7 +187,6 @@ These are settled by the round-10 answers and are not on this branch yet.
 | --- | --- |
 | A component's own config overlay | The surface edits the component's `config.toml` in place, so comments survive. The fleet config edit is built; the overlay is not. |
 | The gateway form for one key | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The value is never shown in the page. |
-| The cloud VM guard | The form warns and asks for a confirm on any machine that is not the laptop. A machine kind field is a follow-up. |
 | One writer for `skills_dir` | The operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. This touches `config/components/agent-context/`, a shipped plugin file, so it is budgeted like any other kit change. |
 
 No other write is guessed at.
