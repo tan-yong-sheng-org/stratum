@@ -82,6 +82,9 @@ Three additions landed in one session, all verified live:
   `default_agent = "pi"` valid. The CLI-name check runs first; the
   component-key check is the fallback. Bug found by the eject work: a
   machine installing `user/pi` failed validation on `default_agent = "pi"`.
+  The apply path resolves the name the same way
+  (`Doc.ResolveAgent` maps either form to the component key that installs
+  the agent), so a package lands in the agent the operator named.
 
 - **auth.json placeholder root cause**: the committed template was named
   `config/auth.json` with `REPLACE_ME` placeholders, and a whole-directory

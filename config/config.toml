@@ -120,8 +120,9 @@ lifecycle = "adopted"
 # default_agent = "pi"    -> optional. Which agent is the default for this
 #                            machine: the one an agent-aware component acts
 #                            on when nothing more specific is asked for.
-#                            Must name a component in `components` with
-#                            kind = "agent". Omit it when the machine has
+#                            Names an agent installed on this machine, by
+#                            its component key ("pi", "user/pi") or by its
+#                            CLI name ("pi"). Omit it when the machine has
 #                            exactly one agent, or when nothing needs a
 #                            default.
 # clients   = [...]       -> local apps to link this host into.

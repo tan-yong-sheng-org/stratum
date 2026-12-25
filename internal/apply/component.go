@@ -164,8 +164,11 @@ func packageCommand(d *config.Doc, m config.Machine, c *config.Component, verb s
 		return "", nil
 	}
 	target := d.Components[agentName]
-	if target == nil || target.Agent == nil {
-		return "", fmt.Errorf("package target %q is not an agent component", agentName)
+	if target == nil {
+		return "", fmt.Errorf("package target %q names neither an agent component key nor the CLI name of an agent installed on this machine", agentName)
+	}
+	if target.Agent == nil {
+		return "", fmt.Errorf("package target %q is an agent component with no [agent] contract", agentName)
 	}
 
 	template := target.Agent.Package
