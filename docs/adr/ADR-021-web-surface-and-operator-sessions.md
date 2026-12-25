@@ -277,6 +277,15 @@ recorded here so this ADR and the plan cannot drift apart.
 | H | A sync with `targets = "*"` meets an agent that declares no `skills_dir`. What happens? | That agent is skipped, and the surface says so, so only the agents that declare a `skills_dir` receive the tree. |
 | I | The kit's portable tree and the operator's own repo both want to write `skills_dir`. Which model? | One writer: the operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. |
 
+D and H are built on this branch. D is the fleet config edit, plus the two
+forms that compose its text for a new machine and for an app on a machine.
+H is a wildcard sync that skips an agent with no `skills_dir`, with the
+plan naming the agents it skipped. F, G and I are decided and not built
+yet: the gateway form, the cloud VM guard and the one writer model.
+
+Answer E is why apply, create, delete and lifecycle never get a button
+here.
+
 Answer A was given while this file was still ADR-015. It was renumbered
 to ADR-021 by commit `100b895`, after the question was asked; the answer
 points at this file.

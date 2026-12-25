@@ -149,6 +149,12 @@ records them under "The round-10 answers".
 The questions round 8 left open (Q22 to Q26) are not answered by round 10
 and stay open.
 
+H is built on this branch. A sync whose `targets` is `*` skips an agent
+that declares no `skills_dir`, and `stratum plan` names the agents it
+skipped, so only the agents that declare a `skills_dir` receive the tree.
+The destination table both the plan and the apply read lives in
+`internal/config/syncdest.go`.
+
 ## What stays in the CLI
 
 Answer E settles these: the surface writes, it never applies. The page
@@ -172,7 +178,6 @@ These are settled by the round-10 answers and are not on this branch yet.
 | A component's own config overlay | The surface edits the component's `config.toml` in place, so comments survive. The fleet config edit is built; the overlay is not. |
 | The gateway form for one key | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The value is never shown in the page. |
 | The cloud VM guard | The form warns and asks for a confirm on any machine that is not the laptop. A machine kind field is a follow-up. |
-| Wildcard sync with no `skills_dir` | An agent that declares no `skills_dir` is skipped, and the surface says so. |
 | One writer for `skills_dir` | The operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. This touches `config/components/agent-context/`, a shipped plugin file, so it is budgeted like any other kit change. |
 
 No other write is guessed at.

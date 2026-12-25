@@ -188,3 +188,92 @@ func TestWriteTarIncludesFilesAndSymlinks(t *testing.T) {
 func TestSyncRemoteScriptSyntax(t *testing.T) {
 	assertShellSyntax(t, syncRemoteScript)
 }
+
+// A wildcard sync runs once per agent on the machine, and the agents do not
+// all declare the same directories. An agent with no skills_dir cannot take
+// a tree into one, so it is skipped and the operator is told - while the
+// agents that do declare it still receive the tree.
+//
+// The skip is what makes this apply succeed: without it the destination
+// cannot be resolved for the agent that declares no skills_dir, and the
+// whole component fails.
+func TestApplySyncWildcardSkipsAnAgentWithoutThePlace(t *testing.T) {
+	dir := t.TempDir()
+	writeFakeOrigin(t, dir)
+	instance := "work1"
+	skills := filepath.Join(dir, "pi-skills")
+	src := filepath.Join(dir, "archives", "team")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "note.md"), []byte("team notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins:  map[string]config.Origin{instance: {Type: "fake"}},
+			Machines: map[string]config.Machine{"box": {Origin: &instance, Components: []string{"pi", "codex"}}},
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"fake": {Name: "fake", Verbs: []string{"exists", "exec", "push"}},
+		},
+		Components: map[string]*config.Component{
+			"pi":    {Name: "pi", Kind: config.KindAgent, Agent: &config.AgentContract{SkillsDir: skills}},
+			"codex": {Name: "codex", Kind: config.KindAgent, Agent: &config.AgentContract{ConfigDir: filepath.Join(dir, "codex")}},
+		},
+	}
+	c := &config.Component{Name: "team", Kind: config.KindSync, Targets: config.TargetAllAgents, Source: "archive:team", Destination: "{target.skills_dir}", Mode: "copy"}
+
+	mc, err := newCtx(d, "box", d.Config.Machines["box"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(dir, "run")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := applySync(mc, c, runDir); err != nil {
+		t.Fatalf("applySync: %v", err)
+	}
+
+	// The agent that declares skills_dir received the tree.
+	if _, err := os.Stat(filepath.Join(skills, "note.md")); err != nil {
+		t.Errorf("the tree did not reach the agent that declares skills_dir: %v", err)
+	}
+	// The agent that declares none was left out: nothing was written into a
+	// place it never named.
+	if _, err := os.Stat(filepath.Join(dir, "codex")); err == nil {
+		t.Error("the agent that declares no skills_dir received a tree")
+	}
+}
+
+// A named target is not skipped: the operator asked for that agent by name,
+// so a destination it cannot take is an error to report. An unknown field
+// name is a config bug and stays loud in either case.
+func TestSyncTargetSkipOnlySkipsTheWildcard(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi":    {Name: "pi", Agent: &config.AgentContract{SkillsDir: "~/.pi/agent/skills"}},
+		"codex": {Name: "codex", Agent: &config.AgentContract{ConfigDir: "~/.codex"}},
+	}}
+	wildcard := &config.Component{Name: "team", Kind: config.KindSync, Targets: config.TargetAllAgents, Destination: "{target.skills_dir}"}
+
+	skipped, field := syncTargetSkip(d, wildcard, "codex")
+	if !skipped || field != "skills_dir" {
+		t.Errorf("codex: skipped = %v, field = %q, want true and skills_dir", skipped, field)
+	}
+	if skipped, field := syncTargetSkip(d, wildcard, "pi"); skipped || field != "" {
+		t.Errorf("pi: skipped = %v, field = %q, want no skip", skipped, field)
+	}
+
+	named := &config.Component{Name: "team", Kind: config.KindSync, Targets: "codex", Destination: "{target.skills_dir}"}
+	if skipped, _ := syncTargetSkip(d, named, "codex"); skipped {
+		t.Error("a named target was skipped, but it must still fail")
+	}
+
+	bad := &config.Component{Name: "team", Kind: config.KindSync, Targets: config.TargetAllAgents, Destination: "{target.bogus}"}
+	if skipped, _ := syncTargetSkip(d, bad, "pi"); skipped {
+		t.Error("an unknown target field was skipped, but it must stay loud")
+	}
+}

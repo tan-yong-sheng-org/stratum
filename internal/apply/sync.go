@@ -41,6 +41,10 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 	}
 
 	for _, target := range targets {
+		if skipped, field := syncTargetSkip(mc.d, c, target); skipped {
+			fmt.Printf("[ok] component %s skipped for %s: it declares no %s\n", c.Name, target, field)
+			continue
+		}
 		if err := applySyncTo(mc, c, runDir, target); err != nil {
 			if target == "" {
 				return err
@@ -49,6 +53,28 @@ func applySync(mc *ctx, c *config.Component, runDir string) error {
 		}
 	}
 	return nil
+}
+
+// syncTargetSkip reports the place a wildcard sync cannot place for one
+// agent.
+//
+// A wildcard sync runs once per agent on the machine, and the agents do not
+// all declare the same directories: an agent with no skills_dir cannot take
+// a tree into one. That agent is skipped, so the agents that do declare it
+// still receive the tree.
+//
+// A named target is not skipped. The operator asked for that agent by name,
+// so a destination it cannot take is a config error to report, not to paper
+// over.
+func syncTargetSkip(d *config.Doc, c *config.Component, target string) (bool, string) {
+	if c.Targets != config.TargetAllAgents || target == "" {
+		return false, ""
+	}
+	_, missing, err := d.SyncDestination(c, target)
+	if err != nil || missing == "" {
+		return false, ""
+	}
+	return true, missing
 }
 
 // applySyncTo ships the source tree to one target agent.
@@ -106,61 +132,12 @@ func applySyncTo(mc *ctx, c *config.Component, runDir, target string) error {
 // component named in target. An empty target means the component has no
 // target agent, and the destination is used as written.
 func syncDestination(d *config.Doc, c *config.Component, targetName string) (string, error) {
-	dest := c.Destination
-	if targetName == "" {
-		return dest, nil
+	dest, missing, err := d.SyncDestination(c, targetName)
+	if err != nil {
+		return "", err
 	}
-	target := d.Components[targetName]
-	if target == nil || target.Agent == nil {
-		return "", fmt.Errorf("sync target %q is not an agent component", targetName)
-	}
-	fields := map[string]string{}
-	if target.Agent.ConfigDir != "" {
-		fields["config_dir"] = target.Agent.ConfigDir
-	}
-	if target.Agent.ExtensionsDir != "" {
-		fields["extensions_dir"] = target.Agent.ExtensionsDir
-	}
-	if target.Agent.DotfilesDir != "" {
-		fields["dotfiles_dir"] = target.Agent.DotfilesDir
-	}
-	if target.Agent.SkillsDir != "" {
-		fields["skills_dir"] = target.Agent.SkillsDir
-	}
-	if target.Agent.ConfigPath != "" {
-		fields["config_path"] = target.Agent.ConfigPath
-	}
-	if target.Agent.Route != "" {
-		fields["route"] = target.Agent.Route
-	}
-	if target.Agent.RouteProbe != "" {
-		fields["route_probe"] = target.Agent.RouteProbe
-	}
-
-	for {
-		start := strings.Index(dest, "{target.")
-		if start < 0 {
-			break
-		}
-		end := strings.Index(dest[start:], "}")
-		if end < 0 {
-			return "", fmt.Errorf("sync destination %q has an unclosed {target. placeholder", c.Destination)
-		}
-		end += start
-		field := dest[start+len("{target.") : end]
-		value, ok := fields[field]
-		if !ok {
-			return "", fmt.Errorf("sync destination %q references unknown target field %q", c.Destination, field)
-		}
-		// A sync destination is a directory: the remote script makes it
-		// one and unpacks a tree into it. config_path is the agent's own
-		// configuration FILE, so naming it here would have the sync
-		// treat that file as a directory - and in mirror mode delete
-		// what it finds inside it.
-		if field == "config_path" {
-			return "", fmt.Errorf("sync destination %q uses %q, which is a file; the destination must be a directory (use config_dir, or a path under it)", c.Destination, field)
-		}
-		dest = dest[:start] + value + dest[end+1:]
+	if missing != "" {
+		return "", fmt.Errorf("sync destination %q references unknown target field %q", c.Destination, missing)
 	}
 	return dest, nil
 }
