@@ -95,6 +95,38 @@ Proposed rules for a future external ecosystem:
 - Diagnostics show plugin source and selected revision without exposing credentials.
 - The runtime/session design has explicit authorization, isolation, secret, audit, and cleanup decisions before deployment to multiple users.
 
+## Order of work
+
+The external distribution proposal above lands in two steps. The second
+repository is not opened before the first step ships.
+
+1. Resolve every plugin source to an immutable revision or a content digest.
+   A `git:` source today clones a branch shallowly into the user cache, reuses
+   that clone as-is, and records neither the commit it fetched nor a digest of
+   the content (`internal/config/sources.go`).
+2. Give a resolved plugin an explicit identity - axis, name, source, plugin
+   version and content digest - and turn a name conflict into an explicit
+   selection instead of a silent winner.
+3. Show the source and the selected revision before any plugin is installed or
+   run, so the operator sees what a step will fetch.
+
+Then the split itself:
+
+4. Move the built-in origins, components and clients into the separate
+   first-party plugin repository. The core keeps the schemas, the canonical
+   verbs, the compatibility rules and the validation behavior.
+5. Make core CI validate the plugin repository at a pinned digest.
+
+Moving the plugins out also moves the core repository's own fixture: the
+shipped `config/` directory is what `config validate config` checks and what
+`TestShippedPluginFilesStayWithinBudget` (`internal/kit/budget_test.go`)
+measures. Core CI needs a pinned sibling-repository fixture to keep that
+coverage.
+
+Steps 1 to 3 cover the identity, immutability and diagnostics acceptance
+checks above, and they are worth doing on their own before the split. The
+split itself gets an ADR once it is approved.
+
 ## Related documents
 
 - [Configuration and plugin layout](../../../config/README.md)
