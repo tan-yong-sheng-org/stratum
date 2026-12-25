@@ -33,6 +33,16 @@ var execOutputCap = 64 * 1024
 // capability in the kit; this one is the kit's to read.
 const execStdinCapability = "exec-stdin"
 
+// kitPathExport is the PATH the tools the kit installs live under. A
+// machine's own PATH does not carry those directories - the component
+// install scripts put a CLI in $HOME/.local/bin, and the machine's PATH
+// stops at /usr/bin - so a command named after a tool a component
+// installed would not be found without it. Every script the kit runs on
+// a machine carries it - exec, the component probe, the component
+// install, the update, the invalidation and the delete - so one
+// constant keeps them all the same.
+const kitPathExport = `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH"`
+
 // ExecOptions is one remote command.
 type ExecOptions struct {
 	Host    string        // machine name; required
@@ -142,6 +152,13 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	// or expands an argument; shell syntax goes through an explicit
 	// `bash -c '...'` command instead.
 	var b strings.Builder
+	// The tool a component installed is in the kit's own prefix, which the
+	// machine's PATH does not carry: the prefix goes back before the
+	// command runs, so the command the operator names is the command that
+	// runs. The export sits in the command string, so it holds for a login
+	// shell too - the profile runs first and may set PATH, and the export
+	// follows it.
+	b.WriteString(kitPathExport + "; ")
 	if opts.Cwd != "" {
 		// `cd --` ends the builtin's option parsing, so a directory that starts
 		// with a dash is a directory and not a flag. A lone "-" is the one

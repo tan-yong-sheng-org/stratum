@@ -278,7 +278,7 @@ func (c *ctx) probe(comp *config.Component) (bool, string, error) {
 	if comp.Probe == "" {
 		return false, "", fmt.Errorf("component %s has no probe", comp.Name)
 	}
-	cmd := "export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"; " + comp.Probe
+	cmd := kitPathExport + "; " + comp.Probe
 	out, code, err := runCapture(c.script, append([]string{"exec", c.name, "--"}, c.loginBashArgv(cmd)...), c.env)
 	if err != nil {
 		return false, "", err

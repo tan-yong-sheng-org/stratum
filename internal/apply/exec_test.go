@@ -32,6 +32,34 @@ func fakeExecDoc(t *testing.T, verbs ...string) (*config.Doc, string) {
 	return d, log
 }
 
+// TestExecFindsAToolTheKitInstalled proves the exec path carries the kit's
+// own prefix: a tool a component installed in $HOME/.local/bin is found by
+// its name, even though the machine's own PATH does not carry that
+// directory.
+func TestExecFindsAToolTheKitInstalled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "kit-tool"), []byte("#!/usr/bin/env bash\necho kit-tool-ran\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := fakeExecDoc(t, "exec")
+
+	res, err := Exec(d, ExecOptions{Host: "box", Command: []string{"kit-tool"}})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, stderr = %q; the tool in %s was not on the PATH", res.ExitCode, res.Stderr, bin)
+	}
+	if res.Stdout != "kit-tool-ran\n" {
+		t.Errorf("Stdout = %q, want the tool's output", res.Stdout)
+	}
+}
+
 func TestExecKeepsStreamsAndExitCodeApart(t *testing.T) {
 	d, log := fakeExecDoc(t, "exists", "exec")
 

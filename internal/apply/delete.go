@@ -292,7 +292,7 @@ func uninstallComponents(mc *ctx, d *config.Doc, m config.Machine, purge bool) e
 			return fmt.Errorf("push %s: %w", c.Name, err)
 		}
 		script := "set -e\n" +
-			"export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n" +
+			kitPathExport + "\n" +
 			"cd '" + compDir + "'\n" +
 			"bash '" + c.Uninstall + "'\n"
 		// Uninstall reads the same merged configuration install did: a script

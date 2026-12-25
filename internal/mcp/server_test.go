@@ -55,6 +55,10 @@ type fakeMachine struct {
 	name  string
 	typ   string
 	verbs []string
+
+	// cred is the credential value the origin instance holds, written
+	// into auth.json. Empty means the instance holds none.
+	cred string
 }
 
 // fakeDoc builds a config document with the given machines.
@@ -68,17 +72,25 @@ func fakeDoc(t *testing.T, machines ...fakeMachine) *config.Doc {
 	instances := map[string]config.Origin{}
 	plugins := map[string]*config.OriginPlugin{}
 	byName := map[string]config.Machine{}
+	authOrigins := map[string]any{}
 	for _, m := range machines {
 		instance := m.name + "-origin"
 		instances[instance] = config.Origin{Type: m.typ}
 		byName[m.name] = config.Machine{Origin: &instance}
+		if m.cred != "" {
+			authOrigins[instance] = map[string]any{"api_key": m.cred}
+		}
 		if _, ok := plugins[m.typ]; ok {
 			continue
 		}
 		plugins[m.typ] = &config.OriginPlugin{Name: m.typ, Verbs: m.verbs}
 		writeFakeOrigin(t, dir, m.typ)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+	auth, err := json.Marshal(map[string]any{"origins": authOrigins})
+	if err != nil {
+		t.Fatalf("encode auth.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), auth, 0o600); err != nil {
 		t.Fatalf("write auth.json: %v", err)
 	}
 	return &config.Doc{
@@ -341,6 +353,52 @@ func TestServeReportsANonZeroExit(t *testing.T) {
 	}
 	if text := toolText(t, replies[0]); !strings.Contains(text, "exit code: 3") {
 		t.Errorf("the answer has no exit code: %q", text)
+	}
+}
+
+// The answer to a command carries what the command printed. A value the
+// origin was handed - the credential from auth.json - must not travel back
+// in it: the transcript is the durable copy of the answer, so a credential
+// that reaches it lives there forever.
+func TestServeRedactsTheOriginCredential(t *testing.T) {
+	doc := fakeDoc(t, fakeMachine{
+		name:  "box",
+		typ:   "alpha",
+		verbs: []string{"exists", "exec"},
+		cred:  "sk-origin-value-1234",
+	})
+
+	replies := serve(t, doc, Options{},
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exec_command","arguments":{"host":"box","command":"printenv ALPHA_API_KEY"}}}`)
+	text := toolText(t, replies[0])
+	if !strings.Contains(text, "exit code: 0") {
+		t.Fatalf("the command did not run: %q", text)
+	}
+	if strings.Contains(text, "sk-origin-value-1234") {
+		t.Errorf("the answer carries the credential: %q", text)
+	}
+	if !strings.Contains(text, "[redacted]") {
+		t.Errorf("the answer does not say the value was redacted: %q", text)
+	}
+}
+
+// The same rule holds for a secret-shaped variable in the server's own
+// environment: a command that prints it must not put it in the answer.
+func TestServeRedactsASecretShapedEnvironmentValue(t *testing.T) {
+	t.Setenv("FAKE_API_KEY", "sk-env-value-1234")
+	doc := fakeDoc(t, fakeMachine{name: "box", typ: "alpha", verbs: []string{"exists", "exec"}})
+
+	replies := serve(t, doc, Options{},
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"exec_command","arguments":{"host":"box","command":"printenv FAKE_API_KEY"}}}`)
+	text := toolText(t, replies[0])
+	if !strings.Contains(text, "exit code: 0") {
+		t.Fatalf("the command did not run: %q", text)
+	}
+	if strings.Contains(text, "sk-env-value-1234") {
+		t.Errorf("the answer carries the value: %q", text)
+	}
+	if !strings.Contains(text, "[redacted]") {
+		t.Errorf("the answer does not say the value was redacted: %q", text)
 	}
 }
 

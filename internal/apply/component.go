@@ -275,7 +275,7 @@ func stringList(items []any) []string {
 func buildRemoteScript(compDir string, c *config.Component, secretsDir string) string {
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
-	sb.WriteString("export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n")
+	sb.WriteString(kitPathExport + "\n")
 	sb.WriteString("cd " + shellQuote(compDir) + "\n")
 	sb.WriteString("if [ -f " + shellQuote(secretsDir+"/exec.env") + " ]; then . " + shellQuote(secretsDir+"/exec.env") + "; fi\n")
 	sb.WriteString("bash " + shellQuote(c.Install))
