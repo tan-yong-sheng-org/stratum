@@ -25,14 +25,14 @@
 #   agent       an install with an agent contract pi
 #   sync        make a tree on the host match a source  (no component uses this yet)
 #   configure   mutate another program's settings    magpie-agent-routing, magpie-hub-provider
-#   package     an artifact the agent installs itself pi-packages
+#   package     an artifact the agent installs itself  (no component uses this yet)
 #
 # "provider" is not used for origins on purpose: in the LLM tooling world
 # that word already means a vendor or subscription. Use "origin".
 
 [kit]
 version = 1
-default_runtime = "bare"        # bare | podman | docker
+default_runtime = "bare"
 # No global coding agent. Each machine may install several agent-kind
 # components (pi, codex, ...), and a machine may name one of them as its
 # default with `default_agent`. See [machines.<name>].default_agent.
@@ -120,8 +120,9 @@ lifecycle = "adopted"
 # default_agent = "pi"    -> optional. Which agent is the default for this
 #                            machine: the one an agent-aware component acts
 #                            on when nothing more specific is asked for.
-#                            Must name a component in `components` with
-#                            kind = "agent". Omit it when the machine has
+#                            Names an agent installed on this machine, by
+#                            its component key ("pi", "user/pi") or by its
+#                            CLI name ("pi"). Omit it when the machine has
 #                            exactly one agent, or when nothing needs a
 #                            default.
 # clients   = [...]       -> local apps to link this host into.
@@ -132,14 +133,12 @@ lifecycle = "adopted"
 
 [machines.dev-box]
 origin = "work"
-runtime = "podman"
 components = [
   "tailscale",
   "magpie",
   "magpie-hub-provider",
   "magpie-agent-routing",
   "pi",
-  "pi-packages",
   "t3",
   "agent-browser",
 ]
@@ -243,7 +242,7 @@ port = "3774"
 # laptop is the control plane. Its agents are components, not clients.
 [machines.laptop]
 origin = "here"
-components = ["pi", "codex"]
+components = ["pi", "codex", "agent-browser", "agent-device"]
 default_agent = "pi"
 
 # --- secrets --------------------------------------------------------------
@@ -257,10 +256,6 @@ default_agent = "pi"
 #   auth.json://secrets.<name>   the kit's own store (default)
 #   env://VAR                    an environment variable on the KIT host
 #   file:///abs/path             a file on the kit host
-#   op://vault/item/field        1Password
-#   bw://item-id[/field]         Bitwarden
-#   apple-password://server/acct macOS Keychain
-#   keychain://account           system keystore
 #
 # A secret listed in [secret_bindings] but missing here is a config error.
 
