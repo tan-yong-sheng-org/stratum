@@ -246,6 +246,16 @@ The config edit is a write with three rules:
 
 The file is written atomically, in the same directory, with its mode kept.
 
+Two screens carry a form that produces that text, and neither adds a write
+path. The Machines screen composes it for a new machine - its name, the
+origin it lives on, and its default agent - and the Apps screen composes it
+for an app on a machine. Proposing writes nothing at all: the server
+returns the text it would write, its diff and the hash it checked against,
+and the page shows the diff and the CLI command. Saving is the same check,
+diff and atomic write described above, so a form cannot land a text the
+file's own rules refuse. A form that cannot compose a valid answer says
+what is wrong in plain words and writes nothing.
+
 Everything else in fleet admin stays out: no apply, no create, no delete
 and no lifecycle, ever. Those are the CLI's job, because a human checks
 what a change does to a remote machine there. The surface shows the diff
@@ -271,11 +281,12 @@ Answer A was given while this file was still ADR-015. It was renumbered
 to ADR-021 by commit `100b895`, after the question was asked; the answer
 points at this file.
 
-Answers D, F, G, H and I are decided. D and F are not built yet: the fleet
-config edit is built on this branch, and the component overlay, the
-gateway form, the cloud VM guard, the wildcard sync rule and the one
-writer model are not. Answer E is why apply, create, delete and lifecycle
-never get a button here.
+Answers D, F, G, H and I are decided. D is built on this branch: the fleet
+config edit, and the two forms that compose its text for a new machine and
+for an app on a machine. F, G, H and I are not built: the component
+overlay, the gateway form, the cloud VM guard, the wildcard sync rule and
+the one writer model are not. Answer E is why apply, create, delete and
+lifecycle never get a button here.
 
 The questions round 8 left open (Q22 to Q26) are not answered by round 10
 and stay open.
@@ -304,7 +315,10 @@ and stay open.
   CLI's file, in the CLI's format, with its comments intact, and the same
   `config validate` rules decide whether a text is allowed to land. The
   surface does not become a second place to declare a fleet: it edits the
-  one file the CLI reads, so the CLI and the page cannot disagree.
+  one file the CLI reads, so the CLI and the page cannot disagree. The
+  guided forms compose that file's text for a new machine or for an app on
+  one; they never apply, create, delete or touch a secret, and the page
+  shows the CLI command that does.
 - What the surface does not build is as much a decision as what it builds.
   Apply, create, delete and lifecycle stay in the CLI for good, because a
   human checks what a change does to a remote machine there, and the page

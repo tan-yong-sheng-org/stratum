@@ -122,6 +122,11 @@ config. Two writes are approved and built:
    text never reaches the file. A text that was checked against a file that
    has since changed never reaches the file either. The file is written
    atomically, in the same directory, with its mode kept.
+
+   The Machines screen carries a form that composes that text for a new
+   machine, and the Apps screen carries one that puts an app on a machine.
+   Both ask the server for the text they would write, show the diff and the
+   CLI command, and save through the same path, so they add no second write.
 2. **Live session control.** Take control, release control, send input, stop
    a session. Already built on this branch.
 
@@ -193,5 +198,8 @@ pinned without a second session model being invented here.
 - Browser: the end-to-end script drives the built binary against a fake
   origin at 360, 768 and 1280 pixels, in light and in dark, with the keyboard
   only. It checks for overflow, for visible focus, and for console errors.
+- Guided edits: the same script fills in the two fleet forms, checks that a
+  proposal writes nothing to the file, saves it, and checks that the file
+  then holds the new machine or app and still holds what was there before.
 - Live: `docs/verification/web-ui.md` records what was driven against real
   machines, and what stayed fake-only or blocked, with the reason.

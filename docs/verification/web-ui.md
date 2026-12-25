@@ -1,17 +1,20 @@
 # Verification: the `stratum web` surface
 
-Code under test: `51fe76a` (branch `feat/web-ui`, base `develop`, pull
-request #182, not merged). Every commit after it changes only this file, so
-the code that ships is the code at `51fe76a`. The pull request's own `test`
-check passed on `d3984d8` (GitHub Actions run 51694195878) and again on every
-branch head from `100b895` (run 51696764564) to `08c272e` (run 51708049047):
-`81e9ae0` (run 51697601198), `9b0f27d` (run 51704889466), `51fe76a` (run
-51706510767) and `607ea00` (run 51707836363) in between.
+Code under test: `ec4807eb53d8da50dcf7d89513603357b0dd1ccb` (branch
+`feat/web-ui`, base `develop`, pull request #182, not merged). The commits
+after it change only documentation - this file, `docs/plan/web-ui.md` and
+`docs/adr/ADR-021-web-surface-and-operator-sessions.md` - so the code that
+ships is the code at `ec4807e`. The pull request's own `test` check passed on
+`d3984d8` (GitHub Actions run 51694195878), on every branch head from
+`100b895` (run 51696764564) to `08c272e` (run 51708049047), and on `ec4807e`
+(GitHub Actions run 51770627309); the intermediate heads were `81e9ae0`
+(run 51697601198), `9b0f27d` (run 51704889466), `51fe76a` (run 51706510767)
+and `607ea00` (run 51707836363).
 
-Everything below was observed on this branch. The browser check was run at
-`9b0f27d`, the last commit that changes the shipped code; the only change
-after it is a Go test file. Where a check did not run, the row says so and
-says why. Nothing here is a plan or an intention.
+Everything below was observed on this branch. The build checks ran in a
+Linux sandbox at `ec4807e`; the browser check ran on the host at `ec4807e`,
+the last commit that changes the shipped code. Where a check did not run,
+the row says so and says why. Nothing here is a plan or an intention.
 
 ## How to run it
 
@@ -33,12 +36,15 @@ of the page and out of the browser history after that.
 == vet ==
 vet ok
 == test -race ==
-Go test: 65 passed in 1 packages
+Go test: 90 passed in 1 packages
+Go test: 1605 passed in 14 packages
 ```
 
 `gofmt -l ./cmd ./internal ./config` printed nothing, `go vet
-./internal/webui/... ./cmd/stratum/...` was clean, and `go test -race
-./internal/webui/...` passed 65 tests in one package.
+./internal/webui/... ./cmd/stratum/...` was clean, `go test -race
+./internal/webui/...` passed 90 tests in one package, and `go test -race
+./...` passed 1605 tests in 14 packages. All of these ran in a Linux sandbox
+at `ec4807e`.
 
 Assets are embedded: `internal/webui/webui.go` has `//go:embed assets`, and
 `internal/webui/assets/` holds `index.html`, `app.js`, `app.css`, `xterm.js`
@@ -53,10 +59,11 @@ It starts the real binary against a scratch fleet, opens Chrome over the
 DevTools protocol, and checks the surface at three widths (360, 768, 1280) in
 both themes.
 
-Result written to `docs/verification/e2e-report.json`:
+Result written to `docs/verification/e2e-report.json`, at `ec4807e` on the
+host (Chrome, Node v24.18.1):
 
-- 50 checks, 0 failures
-- 24 screenshots in `docs/verification/shots/`
+- 69 checks, 0 failures
+- 26 screenshots in `docs/verification/shots/`
 - 0 console messages of any kind
 
 What the checks covered:
@@ -72,6 +79,10 @@ What the checks covered:
 | a valid config edit shows a diff | passed, 1 diff line |
 | broken config text is refused | passed |
 | save is closed for broken text | passed, the button is disabled |
+| the add-machine form offers the fleet's origins and agents | passed |
+| a machine proposal shows the text, the diff and the CLI command, and writes nothing | passed, the file on disk is unchanged after the proposal |
+| saving the proposal lands the new machine and keeps the old one | passed |
+| the put-an-app form does the same for an app on a machine | passed, the proposal writes nothing and the save lands the app |
 | a terminal session can be started | passed |
 | the session list shows the started session | passed |
 | the terminal view opens | passed |
@@ -82,10 +93,13 @@ What the checks covered:
 | device sessions are blocked, not mocked | passed |
 
 Screenshots were read by eye as well: `docs/verification/shots/e2e-360-light-home.png`,
-`docs/verification/shots/e2e-360-dark-apps.png` and
-`docs/verification/shots/e2e-768-dark-machines.png` show the light and dark
-layout at 360 and 768 pixels with no overflow, the Apps screen with its
-Apps/Setup/Code views, and a machine card with its state dot.
+`docs/verification/shots/e2e-360-dark-apps.png`,
+`docs/verification/shots/e2e-768-dark-machines.png`,
+`docs/verification/shots/e2e-fleet-machine.png` and
+`docs/verification/shots/e2e-fleet-app.png` show the light and dark layout
+at 360 and 768 pixels with no overflow, the Apps screen with its
+Apps/Setup/Code views, a machine card with its state dot, and the two
+guided fleet forms with their proposals.
 
 ## Live checks against a real machine
 
@@ -172,7 +186,7 @@ inventories, is in `docs/verification/live-mcp.md`.
 | # | Condition | State |
 | --- | --- | --- |
 | 1 | `docs/plan/web-ui.md` lists the screens, states, API calls and source pull requests | done |
-| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. Adding a machine is not built: the round-10 answers keep apply, create and delete in the CLI, so that write stays there. |
+| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. The Machines screen adds a machine and the Apps screen puts an app on one, both through the fleet config edit: the page shows the diff and the CLI command, and the save is the same validated path. The run has not gone from an empty fleet: the guided forms were exercised on a fleet that already had one machine, and no run has opened a session on a machine the surface just added. |
 | 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
 | 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it keeps the view, opens the live connection again, and the server replays the session history. Every event carries its place in the session, and the place is kept per connection, so a frame that arrives on the connection that was replaced cannot move it, and the events already on the page are skipped and only what was missed is added; the older part of a long session is not lost. The browser check reads the text on the screen through xterm's own API and confirms the line the machine said comes back after the reconnect and is on the screen once, so the replay does not print it a second time. |
 | 5 | Cloud agent: conversation view, send a message, tool calls and output | done, with the tool-call part covered by a test double. The conversation view, the send and the answer are live-verified. The runner reads the tool events the agent CLI already prints (the tool name, what it was given, what it printed, and whether it failed) and the conversation shows them as they happen. That part is proved by unit tests against a fake runner, because a live run needs paid model usage that was not authorised; the parser follows the event shape a real run of the agent CLI was observed to print. |
@@ -180,9 +194,9 @@ inventories, is in `docs/verification/live-mcp.md`.
 | 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
 | 8 | Live sessions show the holder, Take and Release, ignore non-holder input, keep the last frame and the end reason | done for the holder, Take, Release, the last frame and the end reason. Non-holder input is ignored while the agent holds the session. |
 | 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests. The token is minted per run and kept in memory. It is printed once on the operator's own terminal when the surface starts, because that line is the link the operator opens. It is not written into the page, into any asset, or into any log file: the first load moves it into an HttpOnly cookie and redirects to a clean URL. |
-| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 50 checks and 0 failures. |
+| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 69 checks and 0 failures. |
 | 11 | `gofmt -l`, `go vet`, `go test -race` pass; assets served by the binary, no CDN | done, see the build checks above. |
-| 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The edit was made against a copy of the fleet config, never the repo's own file. |
+| 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The guided forms on the Machines and Apps screens produce the same file's text: a proposal writes nothing, and the save is the same path. The edits were made against a copy of the fleet config, never the repo's own file. |
 | 13 | Evidence table with one row per capability | done, see above. |
 
 ## Known defects
