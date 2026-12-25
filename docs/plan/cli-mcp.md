@@ -24,9 +24,11 @@ beyond what the session model adds, no web UI work beyond a green build.
 
 ## 2. Verdict per open PR
 
-24 pull requests are open. "Content in branch" means the PR's changed files
+28 pull requests are open. "Content in branch" means the PR's changed files
 are byte-identical in the integration branch; the PR still needs a develop
-base and a merge, so it is not closed by that fact alone.
+base and a merge, so it is not closed by that fact alone. #161 has since
+been closed on GitHub, so its row reads what happened to it rather than
+what should happen to it.
 
 | PR | Verdict | Reason |
 |---|---|---|
@@ -41,8 +43,8 @@ base and a merge, so it is not closed by that fact alone.
 | #158 | close | Web UI prototype on base `main`. Superseded by #182. |
 | #159 | land | ADR-014, Linux-only hosts. Merged into the branch. |
 | #160 | land | ADR-015, live verification before shipping. Merged into the branch. This is the gate every new origin and component must pass. |
-| #161 | rework | `agent-device` component stack. Partial: `internal/usage/` and the component are in the branch (and the branch's copy is newer - iOS dropped, live-test note added); `internal/apply/sync.go`, `exec.go`, `origin.go`, `lifecycle.go`, `context.go` and `internal/config/validate_component.go` are not. Rebase onto the branch and take the branch's newer component. |
-| #164 | land | Bare-runtime cleanup. **Not** in the branch: `internal/apply/container.go` and `container_test.go` still exist and `docs/adr/ADR-016-bare-runtime-only.md` is absent. This is step (d) of the order below. Expect conflicts in `config/schema/*.json`, `internal/config/codehash.go` and `internal/status/status.go`. |
+| #161 | close | Already closed on GitHub. It was the temporary stack-wide review PR, not a landing PR; its content lands through #154, which is in the branch. |
+| #164 | land | Bare-runtime cleanup. Content in branch: `internal/apply/container.go` and `container_test.go` are gone and `docs/adr/ADR-016-bare-runtime-only.md` is present, by commit `03e2e15` ("feat: make bare the only runtime stratum runs"). This was step (d) of the order below and it is done. |
 | #165 | land | Content in branch. |
 | #166 | land | Content in branch. |
 | #167 | close | Docs-only proposal for a web-surface redesign. Superseded by #182. |
@@ -58,6 +60,7 @@ base and a merge, so it is not closed by that fact alone.
 | #181 | land | Read cap and secret redaction. Merged into the branch as `5a867c9`; its read-path semantics were ported onto #152's structured server in `c3fe92e`. |
 | #182 | rework | Local web surface, 66 files, ~11k lines. The duplicate ADR-015 is fixed: the web ADR is renumbered ADR-021 on the branch. It must still be rewired onto `internal/session` (ADR-020), because it still keeps its own session store and its own session schema. UI tier: a human reviews it. |
 | #183 | rework | CI merge queue: `docs/process/merge-queue.md` plus a `ci.yml` change. The doc is fine; the CI change and the merge policy are the owner's call. |
+| #184 | land | This is the integration branch itself: the phase PRs, the ADR work, the evidence commits and the CI fix, on `develop` with `main` merged in. Open, mergeable, CI green at `3fadb7c`. It waits for a human review, because it is above the LOW tier and an agent's approval does not count. |
 
 ## 3. The fixed order
 
@@ -132,9 +135,9 @@ every PR; nothing merges to main; nothing is pushed straight to `develop`.
    #153, #154, #165, #166, #168, #169, #170.
 2. **Land from outside the branch** (content missing, low conflict): #118.
 3. **Rework, then land**: #155, #156 (doc paragraph only), #157 (unify the
-   sync-path validation), #161 (take the branch's newer `agent-device`, land
-   the remaining `internal/apply` changes).
-4. **Bare-runtime cleanup**: #164. See (d).
+   sync-path validation). #161 is closed on GitHub; its content lands through
+   #154, which is in the branch.
+4. **Bare-runtime cleanup**: #164. Done, see (d).
 5. **Held for the owner**: #182 (needs the session schema, the ADR-015
    renumbering and a human reviewer), #183 (the CI change is the owner's call).
 6. **Close**: #158, #167, #171 (web prototypes, superseded by #182), and #148
@@ -157,6 +160,12 @@ Conflicts are expected in `config/schema/component.schema.json`,
 `internal/config/validate_machine.go` and `internal/status/status.go`. The
 resolution rule: the branch keeps the structured MCP server and the read-path
 semantics from #181; #164 wins on runtime shape.
+
+**Done in the branch**, by commit `03e2e15` ("feat: make bare the only
+runtime stratum runs"): `internal/apply/container.go` and its test are gone,
+`docs/adr/ADR-016-bare-runtime-only.md` is present, and the schema files
+carry `bare` as the only runtime. The PR is still open on GitHub and needs
+its develop base and a merge.
 
 ### e) Owner-blocked requests and what the owner must do
 

@@ -424,6 +424,49 @@ and config edits are not there. Calling them anyway:
 | stop and start | `stop_machine` and `start_machine` on the live machine | PASS |
 | apply, delete, create, config edit | "unknown tool" | PASS |
 
+## The listing
+
+`stratum graph` lists what each machine is made of, and it shows the three
+things the goal asks for without any schema change: the dependencies
+between components, the agents as apps, and the packages under the agent
+that installs them.
+
+```
+$ STRATUM_CONFIG_DIR=<kit config> stratum graph
+dev-box  (origin: instabox/work)
+   1  app pi                      agent/bare
+   3  pkg   pi-packages           package/bare         needs pi; targets pi
+   2  cmp agent-browser           install/bare         needs pi; optional codex
+   4  cmp t3                      install/bare/daemon  optional pi
+   5  cmp tailscale               install/bare/daemon
+   6  cmp magpie                  install/bare/daemon  needs tailscale
+   7  cmp magpie-agent-routing    configure            needs magpie; optional pi; invalidates t3
+   8  cmp magpie-hub-provider     configure            needs magpie
+   9  cli t3                      client
+
+3 machine(s), 23 node(s).
+```
+
+`app` is an agent, `cmp` is a component, `pkg` is a package and `cli` is a
+client. The dependency words are the component's own contract: `needs`,
+`optional` and `invalidates`. A package names the agent it belongs to
+(`targets pi`) and the agent it needs (`needs pi`), so the package hangs
+under its agent instead of floating beside it.
+
+```
+$ go test ./internal/status/ -run TestListingShowsDependenciesAppsAndPackages -v
+--- PASS: TestListingShowsDependenciesAppsAndPackages (0.00s)
+    --- PASS: .../an_agent_is_an_app (0.00s)
+    --- PASS: .../the_other_agent_is_an_app_too (0.00s)
+    --- PASS: .../a_plain_install_is_not_an_app (0.00s)
+    --- PASS: .../a_package_belongs_to_the_agent_that_installs_it (0.00s)
+ok  	github.com/tan-yong-sheng/stratum/internal/status	0.044s
+```
+
+No schema file changed for this: the listing reads the component and
+agent contracts that already exist (`internal/config/agentcontract.go`),
+so `config/schema/*.json` is untouched.
+
 ## Cleanup
 
 Only `goal-test-*` machines and one TTL probe were created, and all of them
