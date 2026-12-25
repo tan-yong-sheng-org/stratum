@@ -48,11 +48,17 @@ type Issue struct {
 
 // AppItem is one component in the catalog.
 type AppItem struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Homepage    string   `json:"homepage,omitempty"`
-	Group       string   `json:"group"`
-	On          []string `json:"on"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Key is the component's registration key. The page names a
+	// component by it when it asks for a component's own config.
+	Key string `json:"key"`
+	// Configurable says the component declares settings of its own, so
+	// the page offers to edit them.
+	Configurable bool     `json:"configurable"`
+	Homepage     string   `json:"homepage,omitempty"`
+	Group        string   `json:"group"`
+	On           []string `json:"on"`
 	// View says which of the three Apps views this belongs to: "apps",
 	// "setup" or "code".
 	View string `json:"view"`
@@ -749,9 +755,13 @@ func appItem(c *config.Component, on map[string][]string) AppItem {
 	item := AppItem{
 		Name:        c.Name,
 		Description: c.Description,
-		Homepage:    c.Homepage,
-		Group:       appGroup(c),
-		On:          machines,
+		Key:         c.Key(),
+		// A component that declares a [config] table has settings of its
+		// own, so the page offers to edit them.
+		Configurable: len(c.Config) > 0,
+		Homepage:     c.Homepage,
+		Group:        appGroup(c),
+		On:           machines,
 	}
 	if len(c.Requires) > 0 {
 		item.Requires = append([]string{}, c.Requires...)

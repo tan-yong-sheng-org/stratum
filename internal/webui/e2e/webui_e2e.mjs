@@ -422,6 +422,68 @@ async function configPass(cdp) {
   check("save is off for broken text", saveDisabled === true, "disabled=" + saveDisabled);
 }
 
+// overlayPass proves a component's own settings file can be edited from the
+// page: the operator opens the editor from an app card, checks a valid edit,
+// sees what would change, saves it, and then finds that broken text is
+// refused and never lands on disk. The file in the temporary kit is the
+// evidence.
+async function overlayPass(cdp) {
+  await click(cdp, `button[data-act="nav"][data-screen="apps"]`);
+  await sleep(900);
+
+  const key = await evaluate(
+    cdp,
+    `(() => { const b = document.querySelector('button[data-act="ov-open"]');
+      return b ? b.getAttribute('data-key') : ''; })()`,
+  );
+  check("a component with settings of its own offers an editor", !!key, "key=" + key);
+  if (!key) return;
+
+  await click(cdp, `button[data-act="ov-open"]`);
+  await sleep(900);
+  const text = await evaluate(cdp, "document.querySelector('#ov-text') ? document.querySelector('#ov-text').value : ''");
+  check("the settings editor opens on the file", text.length > 0, text.slice(0, 60).replace(/\n/g, " "));
+
+  // A valid edit: add a comment line at the top.
+  await evaluate(
+    cdp,
+    `(() => { const t = document.querySelector('#ov-text'); t.value = '# added by the e2e check\\n' + t.value;
+      t.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+  );
+  await click(cdp, `button[data-act="ov-check"]`);
+  await sleep(1200);
+  const okText = await evaluate(cdp, "document.querySelector('#ov-result')?.innerText || ''");
+  check("settings check accepts a valid edit", /passes the checks/i.test(okText), okText.slice(0, 120));
+  const diffLines = await evaluate(cdp, "document.querySelectorAll('#ov-result .diffline').length");
+  check("settings check shows what would change", diffLines > 0, diffLines + " diff lines");
+  await shot(cdp, "e2e-overlay-editor.png");
+
+  // Save it, then look at the file on disk.
+  await click(cdp, `button[data-act="ov-save"]`);
+  await sleep(1200);
+  const savedText = await evaluate(cdp, "document.querySelector('#ov-result')?.innerText || ''");
+  check("the settings save says so", /saved/i.test(savedText), savedText.slice(0, 120));
+
+  const file = path.join(fleetDir, "components", key, "config.toml");
+  const onDisk = existsSync(file) ? readFileSync(file, "utf8") : "";
+  check("the settings file on disk holds the edit", onDisk.includes("# added by the e2e check"), file);
+
+  // Broken text must not be saveable, and must not land on disk.
+  await evaluate(
+    cdp,
+    `(() => { const t = document.querySelector('#ov-text'); t.value = 'this is not toml at all [[[';
+      t.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+  );
+  await click(cdp, `button[data-act="ov-check"]`);
+  await sleep(1200);
+  const badText = await evaluate(cdp, "document.querySelector('#ov-result')?.innerText || ''");
+  check("settings check refuses broken text", /does not pass/i.test(badText), badText.slice(0, 120));
+  const saveDisabled = await evaluate(cdp, "document.querySelector('#ov-save')?.disabled");
+  check("save is off for broken settings", saveDisabled === true, "disabled=" + saveDisabled);
+  const stillThere = existsSync(file) ? readFileSync(file, "utf8") : "";
+  check("the settings file on disk still holds the good text", stillThere === onDisk, "changed=" + (stillThere !== onDisk));
+}
+
 // pickOption chooses a value in a select and tells the page about it.
 async function pickOption(cdp, selector, value) {
   return await evaluate(cdp, `(() => { const s = document.querySelector(${JSON.stringify(selector)});
@@ -930,6 +992,7 @@ async function main() {
   await keyboardPass(cdp, "keyboard");
   await fleetEditPass(cdp);
   await configPass(cdp);
+  await overlayPass(cdp);
   await sessionPass(cdp);
   await devicePass(cdp);
 

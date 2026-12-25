@@ -115,7 +115,7 @@ appear together.
 ## Approved writes
 
 Round 10 retires the read-only rule and allows the operator to edit the fleet
-config. Two writes are approved and built:
+config. Three writes are approved and built:
 
 1. **The operator-edited fleet config.** Edit the file's text in place, so
    comments survive. Check it, see the line diff, then save it. An invalid
@@ -132,7 +132,18 @@ config. Two writes are approved and built:
    confirm first. A gateway or a secret must never land on a cloud VM, so
    the surface warns and waits. Nothing is composed and nothing is written
    until the confirm comes, and a machine on the laptop needs no confirm.
-2. **Live session control.** Take control, release control, send input, stop
+2. **A component's own config overlay.** The `config.toml` that sits next to
+   a component's manifest, edited in place, so its comments survive. The
+   page names the component and the path comes from the kit, never from the
+   request. Check it, see the line diff, then save it. The same rules hold:
+   an invalid text never reaches the file, and a file that changed since it
+   was shown never does either. A component that has no overlay yet is
+   offered a template, and its file is created, but only when no file has
+   appeared in the meantime.
+
+   The Apps screen carries the button that opens this editor, on every card
+   whose component declares settings of its own.
+3. **Live session control.** Take control, release control, send input, stop
    a session. Already built on this branch.
 
 ## The Round 10 answers
@@ -153,6 +164,12 @@ records them under "The round-10 answers".
 
 The questions round 8 left open (Q22 to Q26) are not answered by round 10
 and stay open.
+
+D is built on this branch, both halves. The fleet `config.toml` and a
+component's own `config.toml` overlay are both edited in place, so their
+comments survive, and both go through the same check, diff and save path. The
+overlay names its component on the page and takes the path from the kit, so
+a request cannot point the editor at a file of its choosing.
 
 G is built on this branch. A machine that is not the operator's own
 laptop asks for a confirm before anything is composed: a gateway or a
@@ -185,7 +202,6 @@ These are settled by the round-10 answers and are not on this branch yet.
 
 | Decided | What it means |
 | --- | --- |
-| A component's own config overlay | The surface edits the component's `config.toml` in place, so comments survive. The fleet config edit is built; the overlay is not. |
 | The gateway form for one key | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The value is never shown in the page. |
 | One writer for `skills_dir` | The operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. This touches `config/components/agent-context/`, a shipped plugin file, so it is budgeted like any other kit change. |
 
@@ -215,5 +231,10 @@ pinned without a second session model being invented here.
 - Guided edits: the same script fills in the two fleet forms, checks that a
   proposal writes nothing to the file, saves it, and checks that the file
   then holds the new machine or app and still holds what was there before.
+- A component's own settings: the same script opens the settings editor from an
+  app card, checks a valid edit, saves it, and checks that the file in the
+  temporary kit now holds the edit. It then checks that broken text is
+  refused, that the save button is off, and that the broken text never lands
+  on disk.
 - Live: `docs/verification/web-ui.md` records what was driven against real
   machines, and what stayed fake-only or blocked, with the reason.

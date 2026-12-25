@@ -118,6 +118,22 @@ var cfg = {
   saved: false
 };
 
+// The component's own settings. A component reads them from its own
+// config.toml, next to its component.toml. The text stays here, not in the
+// box, so a redraw does not throw away what the operator typed.
+var ov = {
+  open: false, // whether the editor is open
+  key: "", // the component key it is open on
+  name: "", // the component's name, for the heading
+  payload: null, // the file the editor was opened on
+  text: "", // the text in the editor
+  hash: "", // the hash of the file the text was loaded from
+  checked: null, // the last answer from the checker
+  checkedText: "", // the text that answer was about
+  error: "", // the last thing the server refused
+  saved: false
+};
+
 // A guided change to the fleet config. The server composes the text and
 // hands it back; nothing is written until the operator saves it.
 var prop = {
@@ -582,6 +598,245 @@ function reloadConfig() {
   });
 }
 
+// ------------------------------------------- a component's own settings file
+
+// overlayBlock draws the editor for a component's own settings. The text of
+// the file is put in the box by code and not by markup, so the quotes in the
+// file stay the quotes in the file.
+function overlayBlock() {
+  if (!ov.payload) return "";
+  return '<div class="block"><div class="block-title">Settings for ' + esc(ov.name) + "</div>" +
+    '<p class="block-hint">This is <code>' + esc(ov.payload.file) + "</code>, the file this " +
+    "component reads its settings from. Change it, check it, then save it. Saving never " +
+    "overwrites a file that changed while you were editing.</p>" +
+    '<textarea id="ov-text" class="cfgtext" spellcheck="false" ' +
+    'aria-label="' + esc(ov.name) + ' settings text"></textarea>' +
+    '<div class="cfgbar">' +
+    '<button type="button" class="btn" data-act="ov-check">Check</button>' +
+    '<button type="button" class="btn primary" id="ov-save" data-act="ov-save">Save</button>' +
+    '<button type="button" class="btn small" data-act="ov-reload">Reload</button>' +
+    '<button type="button" class="btn small" data-act="ov-close">Close</button>' +
+    "</div>" +
+    '<div id="ov-result" class="cfgresult" tabindex="-1"></div></div>';
+}
+
+// wireOvText puts the text into the box and keeps it in the state, so a
+// redraw never throws away what the operator typed.
+function wireOvText() {
+  var box = document.getElementById("ov-text");
+  if (!box) return;
+  box.value = ov.text;
+  box.addEventListener("input", function () {
+    ov.text = box.value;
+    ov.saved = false;
+    ovPaint();
+  });
+}
+
+// ovDraw puts the editor on the page, or takes it off the page when it is
+// closed.
+function ovDraw() {
+  var host = document.getElementById("ov-block");
+  if (!host) return;
+  if (!ov.open) {
+    host.innerHTML = "";
+    return;
+  }
+  host.innerHTML = overlayBlock();
+  wireOvText();
+  ovPaint();
+}
+
+// ovCanSave says whether Save is allowed. It is allowed only when the last
+// check was about the text that is on the page now, that text passed the
+// checks, and the file on disk is still the one the operator was shown.
+function ovCanSave() {
+  if (!ov.checked || !ov.checked.ok) return false;
+  if (ov.checked.hash !== ov.hash) return false;
+  if (ov.checkedText !== ov.text) return false;
+  if (ov.error) return false;
+  return true;
+}
+
+// ovPaint puts the answer on the page and lets Save go only when the answer
+// is about the text that is on the page now.
+function ovPaint(focus) {
+  var res = document.getElementById("ov-result");
+  if (res) {
+    res.innerHTML = ovResult();
+    if (focus) res.focus();
+  }
+  var save = document.getElementById("ov-save");
+  if (!save) return;
+  if (ovCanSave()) save.removeAttribute("disabled");
+  else save.setAttribute("disabled", "disabled");
+}
+
+// ovResult is what the checker said, in the order a person needs it: what
+// is wrong with the text, then what the text would change.
+function ovResult() {
+  var h = "";
+  if (ov.error) h += '<div class="cfgmsg bad">' + esc(ov.error) + "</div>";
+  if (ov.saved && !ov.error) {
+    h += '<div class="cfgmsg ok">Saved. The file on disk holds this text now.</div>';
+  }
+  if (ov.checked) {
+    var stale = ov.checkedText !== ov.text;
+    if (stale) {
+      h += '<div class="cfgmsg warn">This check is about the text before your last ' +
+        "change. Check it again.</div>";
+    }
+    if (!ov.checked.ok) {
+      h += '<div class="cfgmsg bad">This text does not pass the checks.</div>';
+      var probs = ov.checked.problems || [];
+      if (probs.length) {
+        h += '<ul class="probs">' + probs.map(function (p) {
+          return "<li>" + esc(p) + "</li>";
+        }).join("") + "</ul>";
+      }
+    } else {
+      h += '<div class="cfgmsg ok">This text passes the checks.</div>';
+    }
+    if (ov.checked.hash !== ov.hash) {
+      h += '<div class="cfgmsg warn">The file on disk changed since you opened it. ' +
+        "Load it again before you save.</div>";
+    }
+    if (!stale) {
+      var changed = (ov.checked.diff || []).filter(function (l) {
+        return l.kind !== "same";
+      });
+      h += '<div class="cfgtitle">What would change</div>';
+      if (changed.length) {
+        h += '<div class="diff">' + changed.map(function (l) {
+          var sign = l.kind === "add" ? "+" : l.kind === "remove" ? "-" : " ";
+          return '<div class="diffline ' + l.kind + '"><span class="sign">' + sign +
+            '</span><span class="dtext">' + esc(l.text) + "</span></div>";
+        }).join("") + "</div>";
+      } else {
+        h += '<p class="count-note">Nothing. The text is the same as the file.</p>';
+      }
+    }
+  }
+  return h;
+}
+
+// openOverlay shows the settings file of one component.
+function openOverlay(key, name) {
+  ov.key = key;
+  ov.name = name;
+  ov.open = true;
+  ov.error = "";
+  ov.saved = false;
+  ov.checked = null;
+  ov.checkedText = "";
+  api("/api/components/" + encodeURIComponent(key) + "/config")
+    .then(function (p) {
+      ov.payload = p;
+      ov.text = p.text;
+      ov.hash = p.hash;
+      ovDraw();
+    })
+    .catch(function (err) {
+      ov.error = err.message;
+      ov.payload = null;
+      ovDraw();
+    });
+}
+
+// closeOverlay takes the editor off the page and forgets what was in it.
+function closeOverlay() {
+  ov.open = false;
+  ov.key = "";
+  ov.name = "";
+  ov.payload = null;
+  ov.text = "";
+  ov.hash = "";
+  ov.checked = null;
+  ov.checkedText = "";
+  ov.error = "";
+  ov.saved = false;
+  ovDraw();
+}
+
+// checkOverlayText asks the server whether the text passes and what it
+// changes.
+function checkOverlayText() {
+  var box = document.getElementById("ov-text");
+  if (box) ov.text = box.value;
+  api("/api/components/" + encodeURIComponent(ov.key) + "/config/validate", {
+    method: "POST",
+    body: { text: ov.text, hash: ov.hash }
+  })
+    .then(function (check) {
+      ov.checked = check;
+      ov.checkedText = ov.text;
+      ov.error = "";
+      ov.saved = false;
+      ovPaint(true);
+    })
+    .catch(function (err) {
+      ov.error = err.message;
+      ovPaint(true);
+    });
+}
+
+// saveOverlay writes the text to the component's settings file. The server
+// refuses to write a file that changed since it was shown, and refuses text
+// that fails the checks.
+function saveOverlay() {
+  var box = document.getElementById("ov-text");
+  if (box) ov.text = box.value;
+  api("/api/components/" + encodeURIComponent(ov.key) + "/config/save", {
+    method: "POST",
+    body: { text: ov.text, hash: ov.hash }
+  })
+    .then(function (res) {
+      ov.hash = res.hash;
+      ov.checked = null;
+      ov.checkedText = "";
+      ov.error = "";
+      ov.saved = true;
+      if (ov.payload) {
+        ov.payload.text = ov.text;
+        ov.payload.hash = res.hash;
+      }
+      ovPaint();
+    })
+    .catch(function (err) {
+      ov.error = err.message;
+      if (err.status === 409) {
+        // The file moved under the operator. The old check is about nothing
+        // now, so Save stays closed until the file is loaded again.
+        ov.checked = null;
+        ov.checkedText = "";
+      }
+      if (err.status === 422 && err.body && err.body.check) {
+        ov.checked = err.body.check;
+        ov.checkedText = ov.text;
+      }
+      ovPaint(true);
+    });
+}
+
+// reloadOverlay throws away the text on the page and puts the file back.
+function reloadOverlay() {
+  api("/api/components/" + encodeURIComponent(ov.key) + "/config")
+    .then(function (p) {
+      ov.payload = p;
+      ov.text = p.text;
+      ov.hash = p.hash;
+      ov.checked = null;
+      ov.checkedText = "";
+      ov.error = "";
+      ov.saved = false;
+      ovDraw();
+    })
+    .catch(function (err) {
+      ov.error = err.message;
+      ovPaint(true);
+    });
+}
+
 // --------------------------------------------------------- guided fleet edits
 
 // emptyProposal is a proposal with nothing in it.
@@ -915,11 +1170,16 @@ function renderApps(d) {
     copy.title.toLowerCase() + '" aria-label="Search ' + copy.title.toLowerCase() + '">' +
     '<div class="cards" id="app-cards">' + appCards(shown) + "</div></div>";
 
+  // The editor for a component's own settings sits under the list, so the
+  // list stays readable while it is open.
+  h += '<div id="ov-block"></div>';
+
   main.innerHTML = h;
   var search = document.getElementById("app-search");
   search.addEventListener("input", function () {
     document.getElementById("app-cards").innerHTML = appCards(shown, search.value);
   });
+  ovDraw();
 }
 
 function appCards(apps, filter) {
@@ -958,10 +1218,18 @@ function appCards(apps, filter) {
             (p.description ? "<p>" + esc(p.description) + "</p>" : "") + "</div>";
         }).join("") + "</div>";
     }
+    // A component that declares settings of its own can be opened for
+    // editing. The button names the component by its key, which is what
+    // the server looks it up by.
+    var edit = "";
+    if (a.configurable && a.key) {
+      edit = '<button type="button" class="btn small" data-act="ov-open" ' +
+        'data-key="' + esc(a.key) + '" data-name="' + esc(a.name) + '">Edit config</button>';
+    }
     return '<div class="card"><div class="card-top"><h3>' + esc(a.name) + "</h3>" +
       '<span class="cat">' + esc(a.group) + "</span></div>" +
       (a.description ? '<p class="card-desc">' + esc(a.description) + "</p>" : "") +
-      '<div class="facts">' + facts + "</div>" + pkgs + "</div>";
+      '<div class="facts">' + facts + "</div>" + edit + pkgs + "</div>";
   }).join("");
 }
 
@@ -1797,6 +2065,16 @@ document.addEventListener("click", function (ev) {
     saveConfig();
   } else if (act === "cfg-reload") {
     reloadConfig();
+  } else if (act === "ov-open") {
+    openOverlay(el.getAttribute("data-key"), el.getAttribute("data-name"));
+  } else if (act === "ov-check") {
+    checkOverlayText();
+  } else if (act === "ov-save") {
+    saveOverlay();
+  } else if (act === "ov-reload") {
+    reloadOverlay();
+  } else if (act === "ov-close") {
+    closeOverlay();
   } else if (act === "fleet-machine") {
     proposeMachine(false);
   } else if (act === "fleet-confirm") {

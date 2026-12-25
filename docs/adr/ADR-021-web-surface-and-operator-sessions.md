@@ -279,8 +279,12 @@ recorded here so this ADR and the plan cannot drift apart.
 
 D, G and H are built on this branch. D is the fleet config edit, plus the
 two forms that compose its text for a new machine and for an app on a
-machine. G is the guard on that write: a machine that is not the
-operator's own laptop asks for a confirm before anything is composed, so
+machine, plus a component's own `config.toml` overlay. The overlay names
+its component on the page and takes the path from the kit, so a request
+cannot point the editor at a file of its choosing, and it goes through the
+same check, diff and save path as the fleet file, so comments in either
+file survive the edit. G is the guard on that write: a machine that is not
+the operator's own laptop asks for a confirm before anything is composed, so
 a gateway or a secret cannot land on a cloud VM by accident. H is a
 wildcard sync that skips an agent with no `skills_dir`, with the plan
 naming the agents it skipped. F and I are decided and not built yet: the
@@ -292,13 +296,6 @@ here.
 Answer A was given while this file was still ADR-015. It was renumbered
 to ADR-021 by commit `100b895`, after the question was asked; the answer
 points at this file.
-
-Answers D, F, G, H and I are decided. D is built on this branch: the fleet
-config edit, and the two forms that compose its text for a new machine and
-for an app on a machine. F, G, H and I are not built: the component
-overlay, the gateway form, the cloud VM guard, the wildcard sync rule and
-the one writer model are not. Answer E is why apply, create, delete and
-lifecycle never get a button here.
 
 The questions round 8 left open (Q22 to Q26) are not answered by round 10
 and stay open.
@@ -334,8 +331,8 @@ and stay open.
 - What the surface does not build is as much a decision as what it builds.
   Apply, create, delete and lifecycle stay in the CLI for good, because a
   human checks what a change does to a remote machine there, and the page
-  says so with the command to run. Secrets and a component's own overlay
-  are the surface's job and are not built yet.
+  says so with the command to run. Secrets are the surface's job and are
+  not built yet.
 - The token rules mean a restart invalidates bookmarked cookies. The cost
   is one copy and paste; the benefit is that no token sits on disk.
 - Two claims this ADR makes are proposed, not observed: the session schema

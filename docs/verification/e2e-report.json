@@ -399,12 +399,57 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config2"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config8"
     },
     {
       "name": "save is off for broken text",
       "ok": true,
       "detail": "disabled=true"
+    },
+    {
+      "name": "a component with settings of its own offers an editor",
+      "ok": true,
+      "detail": "key=agent-browser"
+    },
+    {
+      "name": "the settings editor opens on the file",
+      "ok": true,
+      "detail": "# Your values for the agent-browser service. # Created on de"
+    },
+    {
+      "name": "settings check accepts a valid edit",
+      "ok": true,
+      "detail": "This text passes the checks.\nWHAT WOULD CHANGE\n+\n# added by the e2e check"
+    },
+    {
+      "name": "settings check shows what would change",
+      "ok": true,
+      "detail": "1 diff lines"
+    },
+    {
+      "name": "the settings save says so",
+      "ok": true,
+      "detail": "Saved. The file on disk holds this text now."
+    },
+    {
+      "name": "the settings file on disk holds the edit",
+      "ok": true,
+      "detail": "/tmp/stratum-e2e-i2YRhE/fleet/components/agent-browser/config.toml"
+    },
+    {
+      "name": "settings check refuses broken text",
+      "ok": true,
+      "detail": "This text does not pass the checks.\nthis is not valid TOML: toml: expected character =\nWHAT WOULD CHANGE\n-\n# added by th"
+    },
+    {
+      "name": "save is off for broken settings",
+      "ok": true,
+      "detail": "disabled=true"
+    },
+    {
+      "name": "the settings file on disk still holds the good text",
+      "ok": true,
+      "detail": "changed=false"
     },
     {
       "name": "a terminal session can be started",
@@ -499,7 +544,8 @@
     "docs/verification/shots/e2e-1280-dark-sessions.png",
     "docs/verification/shots/e2e-fleet-save-refused.png",
     "docs/verification/shots/e2e-fleet-machine.png",
-    "docs/verification/shots/e2e-fleet-app.png"
+    "docs/verification/shots/e2e-fleet-app.png",
+    "docs/verification/shots/e2e-overlay-editor.png"
   ],
   "console": [],
   "failures": []
