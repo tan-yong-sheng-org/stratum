@@ -65,7 +65,7 @@ leg, and no blocked leg is reported as verified.
 
 | Capability | CLI path | MCP path | Test | Live-verified | Status |
 |---|---|---|---|---|---|
-| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: no. The fourth rerun was refused at the same step, with the `pi` agent CLI named as the external source | BLOCKED - the install and the session pipeline PASS, but the agent CLI's own answer is refused by the harness, so the leg is not proved end to end |
+| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: yes, live, on the local origin - the agent's own reply text came back as `AGENT-REPLY-OK`; the same reply on a remote machine is still open, because a remote machine needs a provider route of its own | PASS - the install, the session pipeline and the agent's own reply all ran live; one sub-step stays blocked: the vendor package install from `pi-extensions`, which the auto-mode classifier refuses (see "Owner asks") |
 | Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | yes, live, on the CLI and the MCP path: the screen dump after the input holds the typed text, and the screenshot's checksum matches on the machine and here | PASS - the earlier blocker (the first account's one free slot holds a machine that is not mine to touch) was gone once a second account was available |
 | Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | yes, live, on the CLI and the MCP path: a real 1280x577 screenshot, a filled field, a clicked button and the page's own `GOT:` output read back | PASS |
 | Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
@@ -293,7 +293,10 @@ machine "goal-test-device" is outside this server's scope (allowed: goal-test-an
 
 ## Cloud agent
 
-`PASS` for the install, `BLOCKED` for the message and the reply.
+`PASS` for the install, the session pipeline and the agent's own reply.
+The reply was taken on the local origin; on a remote machine the same leg
+still needs a provider route on that machine. One sub-step of the package
+leg is still `BLOCKED`, and it is named in "Owner asks".
 
 Install, from an empty config dir (`gtcfg3` holds one origin and one
 machine, nothing else; its `kit_source` points at the repository's `config`
@@ -331,10 +334,12 @@ it downloads the official release archive from
 The install ran under the same component; only the session step that starts
 the CLI was refused. Nothing was run around the refusal.
 
-Even with the CLI approved, a reply needs a model provider: the machine
-carries no `magpie` hub component, so `codex` has no route
-(`route = "magpie codex {group}"`) and no credential. The reply leg needs
-both the approval and a provider, so it stays blocked on two counts.
+The CLI was approved on 2026-12-26 ("yes I approva pi, Claude code,
+codex, opencode as Agent to be an approved external source for this
+repo"), so the session step runs now. A reply still needs a model
+provider, and on that remote machine there is none: it carries no `magpie`
+hub component, so `codex` has no route (`route = "magpie codex {group}"`)
+and no credential. The reply itself is proved below, on the local origin.
 
 ### The same leg on the local origin
 
@@ -408,6 +413,102 @@ Both agent components are the owner's own work in this repository: `pi` in
 agent CLIs to sc..."), all by `tan-yong-sheng`. The owner ask below is
 therefore a confirmation of a source they already wrote, not a new
 decision.
+
+### The agent's own reply, live
+
+With that approval in place the session leg runs. The run below is on the
+`local` origin again, on a machine declared in a scratch fleet config dir
+(`gtcfg-ag`), with the kit's own `pi` bundle loaded as a user plugin so
+the machine can name the component `user/pi` while its `default_agent`
+names the CLI that component installs:
+
+```toml
+[origins.here]
+type = "local"
+lifecycle = "adopted"
+
+[machines.goal-test-agent]
+origin = "here"
+runtime = "bare"
+components = ["user/pi", "user/pi-pkg"]
+default_agent = "pi"
+```
+
+`user/pi-pkg` is a test fixture, not a shipped package: its installer
+prints the environment the apply resolved and exits, so the leg proves the
+resolution without installing anything from outside.
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg-ag \
+    STRATUM_USER_HOME=/tmp/claude-1000/gt-user \
+    STRATUM_KIT_DIR=/tmp/claude-1000/stratum-merge/config \
+    ./stratum config validate
+ok: /tmp/claude-1000/gtcfg-ag
+
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg-ag \
+    STRATUM_USER_HOME=/tmp/claude-1000/gt-user \
+    STRATUM_KIT_DIR=/tmp/claude-1000/stratum-merge/config \
+    ./stratum apply --host goal-test-agent
+[ok] origin has machine goal-test-agent
+    [OK] pi already installed: 1.11.0
+[ok] component pi installed
+    [ok] package source: probe
+    [ok] resolved agent cli: pi
+    [ok] resolved agent package command: pi install --no-approve probe
+[ok] package pi-pkg installed via *
+[ok] machine goal-test-agent applied
+```
+
+The two "resolved agent" lines are the #180 fix at apply time: the
+machine's `default_agent` is the CLI name `pi`, not a component key, and
+the apply resolved it to the `user/pi` component that installs that CLI,
+then filled the pi package template with the resolved source.
+
+The session opens on the same machine and the agent answers:
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg-ag \
+    STRATUM_USER_HOME=/tmp/claude-1000/gt-user \
+    STRATUM_KIT_DIR=/tmp/claude-1000/stratum-merge/config \
+    ./stratum session open --host goal-test-agent --kind agent \
+    --name goal-agent-180 --command pi --command=-p --ttl 10m --json
+{
+  "id": "0b5541d35c42",
+  "schema_version": "v1",
+  "kind": "agent",
+  "name": "goal-agent-180",
+  "host": "goal-test-agent",
+  "command": ["pi", "-p"],
+  "state": "open",
+  "holder": "[redacted]",
+  "expires_at": "2026-12-25T20:25:27Z"
+}
+
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg-ag \
+    STRATUM_USER_HOME=/tmp/claude-1000/gt-user \
+    STRATUM_KIT_DIR=/tmp/claude-1000/stratum-merge/config \
+    ./stratum session input 0b5541d35c42 --holder <token> \
+    "Reply with exactly this text and nothing else: AGENT-REPLY-OK" --json
+{
+  "seq": 2,
+  "time": "2026-12-25T20:16:02Z",
+  "type": "input",
+  "command": ["pi", "-p", "Reply with exactly this text and nothing else: AGENT-REPLY-OK"],
+  "exit_code": 0,
+  "stdout": "AGENT-REPLY-OK\n",
+  "truncated": false
+}
+```
+
+`AGENT-REPLY-OK` is the agent's own reply text: pi ran the command on the
+machine and the session recorded what it printed. The route was the
+operator's existing no-cost pi credential, so nothing was charged.
+
+Two things this run does not prove, both named in "Owner asks": the
+vendor package install from `pi-extensions` is still refused by the
+auto-mode classifier, and a reply on a remote machine still needs a
+provider route on that machine (the local origin carries the operator's
+own credential).
 
 ### The session round trip on the same machine
 
@@ -525,6 +626,24 @@ $ go test ./internal/apply/... -run DefaultAgent -v
 --- PASS: TestPackageCommandResolvesADefaultAgentNamedByItsComponentKey (0.00s)
 ok  	github.com/tan-yong-sheng/stratum/internal/apply	0.019s
 ```
+
+The fix is also proven live, on a machine whose `default_agent` is the CLI
+name `pi` while its component key is `user/pi` - the full transcript is in
+"The agent's own reply, live":
+
+```
+[ok] origin has machine goal-test-agent
+    [OK] pi already installed: 1.11.0
+[ok] component pi installed
+    [ok] package source: probe
+    [ok] resolved agent cli: pi
+    [ok] resolved agent package command: pi install --no-approve probe
+[ok] package pi-pkg installed via *
+[ok] machine goal-test-agent applied
+```
+
+Before the fix, that same apply stopped with `package target "pi" is not
+an agent component`.
 
 The issue stays open until the PR is merged; closing it is the owner's
 call.
@@ -1443,55 +1562,86 @@ machine it created was deleted through the CLI
 (`[ok] machine goal-test-android deleted on origin work2`), after which
 that account's own machine list was empty.
 
+The agent-reply run left nothing behind either. Its session was closed
+first, then the two scratch dirs it used were removed:
+
+```
+$ ./stratum session close 0b5541d35c42 --holder <token> --json
+{"id": "0b5541d35c42", "kind": "agent", "host": "goal-test-agent",
+ "state": "closed", "end_reason": "expired", ...}
+
+$ ./stratum session list --json
+[{"id": "0b5541d35c42", ..., "state": "closed", "end_reason": "expired", ...}]
+
+$ rm -rf /tmp/claude-1000/gtcfg-ag /tmp/claude-1000/gt-user
+$ ls -d /tmp/claude-1000/gtcfg-ag /tmp/claude-1000/gt-user
+ls: cannot access '/tmp/claude-1000/gtcfg-ag': No such file or directory
+ls: cannot access '/tmp/claude-1000/gt-user': No such file or directory
+```
+
+The operator's own config (`~/.config/stratum/config.toml` and
+`~/.config/stratum/auth.json`), the `laptop` and `work1`-`work7` machines
+and the pre-existing `dev-box` were not touched: the run used
+`STRATUM_CONFIG_DIR` and `STRATUM_USER_HOME` for everything it wrote.
+
 ## Owner asks
 
-These are the blockers that only the owner can clear. After the fourth
-rerun there is one that stops a capability row, and it is the cloud-agent
-message. The device row is no longer one of them.
+These are the blockers that only the owner can clear. Two are cleared
+since the fourth rerun: the agent's external source was approved, and the
+cloud-agent message now has a live reply. The device row is no longer one
+of them. What is left is the vendor package install, a provider route for
+a remote machine, and the human review on PR #184.
 
 1. **An InstaBox machine slot.** Cleared. The free tier allows one machine
    per account, and the first account's slot was already taken by the
    pre-existing `dev-box`. The fourth rerun used the second InstaBox
    account, whose slot was free, so the device leg ran end to end and the
    machine was deleted again afterwards. `dev-box` was not touched.
-2. **Approval for the agent's external source.** The kit's `codex`
-   component installs from `https://github.com/openai/codex/releases`, and
-   the kit's `pi` component installs the `pi` agent CLI from
-   `https://pi.dev/install.sh`. The auto-mode classifier refuses to
-   install either component and to start either CLI in a session - on a
-   remote machine and on the operator's own machine alike - until the
-   source is named and approved. Both components are the owner's own
-   commits in this repository (`pi` in `4ff5862` and `8bc525f`, `codex` in
-   `8e1a04a`), so this is a confirmation, not a new decision. This is the
-   only thing between the cloud-agent row and a full PASS: the session
-   pipeline around it is live.
-
-   The command the fourth rerun tried, and what came back:
-
-   ```
-   $ stratum session open --host goal-test-agent --kind agent --name goal-test-agent-session --command pi --command=-p --ttl 10m --json
-   [Code from External] The script starts the externally sourced `pi` agent CLI, but the user did not name and approve that external source or this execution after the prior refusal; it also retries an already-refused agent-session leg.
-   ```
-
-   One action clears it: name `pi` (and `codex`, if that is the agent you
-   want) as approved external sources for this repository, or run the agent
-   leg outside auto mode. Then the same command opens the session and
-   `stratum session input <id> --holder <token>` sends the message; the
-   agent's own reply comes back as a session event.
-3. **A model provider for the agent.** `codex` needs a route or a
-   credential: either the `magpie` hub components with a hub gateway URL
-   reachable from the machine, or an OpenAI-style key on the machine. On
-   this host `pi` already has one -
+2. **Approval for the agent's external source.** Cleared on 2026-12-26:
+   "yes I approva pi, Claude code, codex, opencode as Agent to be an
+   approved external source for this repo". The kit's `codex` component
+   installs from `https://github.com/openai/codex/releases`, and the kit's
+   `pi` component installs the `pi` agent CLI from
+   `https://pi.dev/install.sh`; both are the owner's own commits in this
+   repository (`pi` in `4ff5862` and `8bc525f`, `codex` in `8e1a04a`).
+   With the approval in place the session opens, the message goes out and
+   the agent's own reply comes back - the transcript is in "The agent's
+   own reply, live".
+3. **A model provider for the agent.** Half cleared. The agent needs a
+   route or a credential: either the `magpie` hub components with a hub
+   gateway URL reachable from the machine, or an OpenAI-style key on the
+   machine. On this host `pi` already has one -
    `pi auth check --provider magpie --json` answers
    `{"status":"ready","provider":"magpie","authType":"api_key"}`, and
    `~/.pi/agent/settings.json` sets the default provider to `magpie` and
-   the default model to `group/router-coding`. What a remote machine needs
-   is that same route reachable from the machine.
-4. **A Daytona API key and an Upstash Box plan that allows Box creation**,
+   the default model to `group/router-coding`. That is the route the live
+   reply took. What a remote machine needs is that same route reachable
+   from the machine, which is why the reply was taken on the local origin.
+4. **The vendor package install from `pi-extensions`.** Still blocked, and
+   it is the only step of the cloud-agent leg that is. The command:
+
+   ```
+   $ pi install --no-approve 'git:https://github.com/tan-yong-sheng/pi-extensions@main'
+   ```
+
+   came back:
+
+   ```
+   [Code from External] installs and may execute code from the external `pi-extensions` repository; approval of pi itself does not name this source. The user must explicitly approve running/installing `https://github.com/tan-yong-sheng/pi-extensions@main`
+   ```
+
+   Nothing was run around the refusal, and the leg's own fixture does not
+   install it either: `user/pi-pkg` prints the resolved command instead.
+   One action clears it: name
+   `https://github.com/tan-yong-sheng/pi-extensions@main` as an approved
+   external source for this repository, or run that one command outside
+   auto mode. Then the package installs on the machine and the leg is
+   whole.
+5. **A Daytona API key and an Upstash Box plan that allows Box creation**,
    for the two origins that have no script adapter yet. Both are free tier
    or free credits only; nothing was billed. The keys go in `auth.json` or
    the environment, not through the MCP login.
-5. **A human review on PR #184.** The branch is open and mergeable against
+6. **A human review on PR #184.** The branch is open and mergeable against
    `develop`, but its merge gate is blocked: no person has reviewed it, and
    a review bot's approval does not count as a person's. Nothing is merged
    to `develop` or `main`, no branch is deleted and no issue is closed

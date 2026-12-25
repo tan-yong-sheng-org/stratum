@@ -197,24 +197,50 @@ These need the owner. The agent cannot settle them.
    packages) and CI is green, so there is nothing for the owner here.
 6. **Issue closure.** No issue is closed and no branch is deleted without the
    owner saying so.
-7. **The InstaBox machine slot.** The free tier allows one machine and the
-   pre-existing `dev-box` holds it, so the device leg cannot run. Freeing
-   it, or a second machine on a paid plan, unblocks it. The `template`
-   origin setting the leg needs is already in
+7. **The InstaBox machine slot.** Cleared. The free tier allows one machine
+   per account, and the first account's slot was held by the pre-existing
+   `dev-box`, so the device leg could not run there. A second InstaBox
+   account has a free slot, so the device leg ran end to end on it and that
+   machine was deleted afterwards. `dev-box` was not touched and nothing was
+   billed. The `template` origin setting the leg needs is already in
    `config/origins/instabox/origin.toml`.
-8. **Approval for the agent CLI's external source.** `codex` installs from
-   `https://github.com/openai/codex/releases` and `pi` installs the `pi`
-   agent CLI from `https://pi.dev/install.sh`; the auto-mode classifier
-   refuses to install either component and to start either CLI in a
-   session until the source is named and approved. Both components are the
-   owner's own commits in this repository (`pi` in `4ff5862` and `8bc525f`,
-   `codex` in `8e1a04a`), so this is a confirmation, not a new decision.
-   The session pipeline around it is live, so this is the last step on the
-   cloud-agent row.
-9. **A model provider for the agent.** `codex` needs a route or a
-   credential: the `magpie` hub components with a gateway URL the machine
-   can reach, or an OpenAI-style key on the machine.
-10. **A human review on PR #184.** The branch is open and mergeable against
+8. **Approval for the agent CLI's external source.** Cleared on 2026-12-26:
+   "yes I approva pi, Claude code, codex, opencode as Agent to be an
+   approved external source for this repo". The kit's `codex` component
+   installs from `https://github.com/openai/codex/releases` and the kit's
+   `pi` component installs the `pi` agent CLI from
+   `https://pi.dev/install.sh`; both are the owner's own commits in this
+   repository (`pi` in `4ff5862` and `8bc525f`, `codex` in `8e1a04a`). With
+   the approval in place the session opens, the message goes out and the
+   agent's own reply comes back; the transcript is in
+   [docs/verification/cli-mcp.md](../verification/cli-mcp.md).
+9. **A model provider for the agent.** Half cleared. The agent needs a
+   route or a credential: the `magpie` hub components with a gateway URL the
+   machine can reach, or an OpenAI-style key on the machine. On this host
+   `pi` already has one -
+   `pi auth check --provider magpie --json` answers
+   `{"status":"ready","provider":"magpie","authType":"api_key"}` - and that
+   no-cost route carried the live reply. A remote machine needs the same
+   route reachable from the machine, which is why the reply was taken on the
+   local origin.
+10. **The vendor package install from `pi-extensions`.** Still blocked, and
+    it is the only step of the cloud-agent leg that is. The command:
+
+    ```
+    $ pi install --no-approve 'git:https://github.com/tan-yong-sheng/pi-extensions@main'
+    ```
+
+    came back with:
+
+    ```
+    [Code from External] installs and may execute code from the external `pi-extensions` repository; approval of pi itself does not name this source. The user must explicitly approve running/installing `https://github.com/tan-yong-sheng/pi-extensions@main`
+    ```
+
+    Nothing was run around the refusal. One action clears it: name
+    `https://github.com/tan-yong-sheng/pi-extensions@main` as an approved
+    external source for this repository, the same way the agent CLIs were
+    named in item 8, or run that one command outside auto mode.
+11. **A human review on PR #184.** The branch is open and mergeable against
     `develop`, but no person has reviewed it, and a review bot's approval
     does not count as a person's.
 
@@ -269,14 +295,15 @@ an ADR.
 | `go test ./internal/mcp/...` | 41 passed |
 | `go test ./cmd/stratum/...` | 176 passed |
 | `go test -race ./...` | 1906 passed in 17 packages, exit 0 (the 13 failures the command sandbox caused are gone with the sandbox disabled; the develop baseline at `23bb937` reported the same 13, so they were never a code defect) |
-| Branch commits | `integration/merges`: the phase PRs, the ADR work, the evidence commits and the CI fix, on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The last commit that changes code is `8960875` ("feat: install the browser platform with the agent-device component"), which changes the kit's agent-device component and adds ADR-024; the commit before it that changed code is `f3ea466` ("fix: take a trailing --json back out of the session input words"), and every commit between them touches only this file and `docs/verification/cli-mcp.md`. Every commit after `8960875` touches only documentation. The branch head this document describes is `574d0cf` |
+| Branch commits | `integration/merges`: the phase PRs, the ADR work, the evidence commits and the CI fix, on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The last commit that changes code is `8960875` ("feat: install the browser platform with the agent-device component"), which changes the kit's agent-device component and adds ADR-024; the commit before it that changed code is `f3ea466` ("fix: take a trailing --json back out of the session input words"), and every commit between them touches only this file and `docs/verification/cli-mcp.md`. Every commit after `8960875` touches only documentation. The branch head this document describes is the commit that carries this row; the head before it is `5acad69` |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |
-| Cloud agent, live | from a fresh empty config dir on the local origin: `stratum apply --host goal-test-agent` -> `[OK] pi already installed: 1.11.0`, `[ok] machine goal-test-agent applied`; `stratum session open --kind agent --command pi --command=-p` -> record `feb7140edd4b`; `stratum session input` refused by the auto-mode classifier for the agent CLI. A later run of the same leg from a fresh config dir is refused at the `apply` itself, so the install step now needs the same approval as the session step. The same machine, same pipeline with `printf` instead of the agent CLI: a non-holder input ignored, the holder's input run on the machine, the reply read back as an event with `exit_code 0` and `stdout AGENT-IO-OK`. Both sessions closed. The row is BLOCKED, not PARTIAL: the pipeline is proved, the agent CLI's own answer is not read yet |
+| Cloud agent, live | from a fresh empty config dir on the local origin: `stratum apply --host goal-test-agent` -> `[OK] pi already installed: 1.11.0`, `[ok] machine goal-test-agent applied`; `stratum session open --kind agent --command pi --command=-p` -> record `feb7140edd4b`; `stratum session input` refused by the auto-mode classifier for the agent CLI. A later run of the same leg from a fresh config dir is refused at the `apply` itself, so the install step now needs the same approval as the session step. The same machine, same pipeline with `printf` instead of the agent CLI: a non-holder input ignored, the holder's input run on the machine, the reply read back as an event with `exit_code 0` and `stdout AGENT-IO-OK`. Both sessions closed. In that round the row was BLOCKED, not PARTIAL: the pipeline was proved, the agent CLI's own answer was not read yet |
 | Issue 180 | fixed in this branch by `2efa0f1` ("fix: honour an agent CLI name in default_agent at apply time"), carried by PR #184, not yet on `develop`; `go test ./internal/apply/... -run DefaultAgent` -> 3 passed. The issue stays open until the PR merges; closing it is the owner's call |
 | Remote browser use, live | on the local origin machine `verify-local`, through `agent-device --platform web`: a screenshot of 1280x577, `fill 'label="message"' "hello"` -> "Filled 5 chars", `click 'label="message"'` -> "Tapped label=\"message\" (101, 124)", `type " world"` -> "Typed 6 chars", `click "Send"` -> "Tapped text=\"Send\" (221, 124)", and `wait text "GOT:hello world" 3000` reading the page's own output back. The MCP path drove the same browser through four `exec_command` requests and read `GOT:mcp-browser` back. `agent-browser` was never called directly. The kit gap this found (the component installed the CLI but not the web plugin) is closed in this branch by ADR-024, commit `8960875`, and the changed install script ran live twice, exit 0 both times. The row is PASS |
 | Second fresh rerun | an independent subagent re-ran the session leg on the local origin and passed every step it ran; it declined `apply` because its brief forbade running any agent CLI, which the earlier run covers. It found one real defect: a `--json` after the input words was passed to the command instead of being read as the flag. Fixed in this branch and verified live |
 | Third fresh rerun | the whole check list was re-run from a fresh build of the branch at `56cbb45`, in a scratch config dir outside the repository: the session lifecycle with `--json` on every verb, a non-holder input refused with no event written, a second process seeing the events live, take and release, `exec --json` telling a timeout from exit 124, the seven MCP machine tools with `apply`, `delete_machine`, `create_machine` and `edit_config` refused, host scoping, the read cap, the timeout flag, redaction, file write and read, and the listing (the test and `stratum graph` live). Every one passed. The one number that reads differently between rounds is the MCP tool count: it is seven on a fleet whose origin has the `url`, `start` and `stop` verbs and four on a fleet of local machines, which have no `url`, `start` or `stop`. The rule is `fleet.listed` in `internal/mcp/tools.go` and it is recorded in the verification file, so a later rerun does not read the four as a regression |
-| Fourth fresh rerun | the four capabilities were re-run from a fresh build of the branch at `574d0cf`, each from a scratch config dir outside the repository. Device: an Android emulator on the InstaBox origin, driven through `agent-device` - a tap on the clear button at (560, 112), a tap on the search field at (376, 112), 18 typed characters, a pan by (0, -500), then a 720x1280 screenshot whose md5 matched the machine's own, and a screen dump holding the typed text. Browser: the local origin, driven through `agent-device --platform web` - a ref taken from `snapshot --json` tapped, 18 characters typed, the button tapped, and the page's own text read back as `clicked:hello-from-stratum`, with a 1280x577 screenshot. `agent-browser` was never called directly. Ephemeral bash: a Sandscale machine created with a 120s TTL, `stratum exec --json` printing `bash-leg-ok` with exit 0, exit 124 for a command that timed out, and after the TTL `stratum inventory --json` reporting the machine missing and a further exec failing at the vendor. MCP: the seven tools listed, `exec_command` returning stdout and exit code 0 from a live machine, and a host outside the server's scope refused. The cloud-agent leg is still BLOCKED: the auto-mode classifier refuses to run the external agent CLI without the owner's approval. The transcript is in `docs/verification/cli-mcp.md` |
+| Fourth fresh rerun | the four capabilities were re-run from a fresh build of the branch at `574d0cf`, each from a scratch config dir outside the repository. Device: an Android emulator on the InstaBox origin, driven through `agent-device` - a tap on the clear button at (560, 112), a tap on the search field at (376, 112), 18 typed characters, a pan by (0, -500), then a 720x1280 screenshot whose md5 matched the machine's own, and a screen dump holding the typed text. Browser: the local origin, driven through `agent-device --platform web` - a ref taken from `snapshot --json` tapped, 18 characters typed, the button tapped, and the page's own text read back as `clicked:hello-from-stratum`, with a 1280x577 screenshot. `agent-browser` was never called directly. Ephemeral bash: a Sandscale machine created with a 120s TTL, `stratum exec --json` printing `bash-leg-ok` with exit 0, exit 124 for a command that timed out, and after the TTL `stratum inventory --json` reporting the machine missing and a further exec failing at the vendor. MCP: the seven tools listed, `exec_command` returning stdout and exit code 0 from a live machine, and a host outside the server's scope refused. The cloud-agent leg was still BLOCKED in that round: the auto-mode classifier refuses to run the external agent CLI without the owner's approval. The transcript is in `docs/verification/cli-mcp.md` |
+| Fifth fresh rerun - cloud agent | the cloud-agent leg was re-run on its own, from a scratch config dir outside the repository, on the `local` origin, with the machine's `default_agent` naming the CLI (`pi`) rather than a component key, which is the issue #180 shape. `stratum apply --host goal-test-agent` -> `[ok] resolved agent cli: pi`, `[ok] resolved agent package command: pi install --no-approve probe`, `[ok] machine goal-test-agent applied`; `stratum session open --kind agent --host goal-test-agent --command pi --command=-p --json` -> record `0b5541d35c42`, holder `[redacted]`; `stratum session input 0b5541d35c42 --holder <token> "Reply with exactly this text and nothing else: AGENT-REPLY-OK" --json` -> `"stdout": "AGENT-REPLY-OK\n"`, `"exit_code": 0`, `"truncated": false`. The agent's own reply text came back, not a harness echo. Scope: the reply was taken on the `local` origin over the operator's existing no-cost `magpie` route, so a remote machine still needs a provider route of its own and that leg is open. The session was closed (`state closed`, `end_reason expired`) and the two scratch dirs removed. One sub-step is still blocked: the vendor package install from `pi-extensions` (item 10). The transcript is in `docs/verification/cli-mcp.md` |
 | Session input flag | `cmd/stratum/session.go` takes a trailing `--json` back out of the input words; `cmd/stratum/session_test.go` covers the flag after the words and the flag after `--`; `go test ./cmd/stratum/... -run Session` -> 46 passed |
-| CI on PR #184 | run `51803783005` on head `574d0cf` is green (`test` pass); the run before it, `51793578187` on `56cbb45`, is green too (`test` pass); the run before that, `51791794486` on `0a592c5`, is green (`test` pass); the run before that, `51790655484` on `f07437b`, is green (`test` pass, 2m30s); the code-carrying head `f612641` was green on run `51784277572` |
+| CI on PR #184 | run `51836726049` on head `5acad69` is green (`test` pass); the run before it, `51803783005` on `574d0cf`, is green (`test` pass); the run before that, `51793578187` on `56cbb45`, is green too (`test` pass); the run before that, `51791794486` on `0a592c5`, is green (`test` pass); the run before that, `51790655484` on `f07437b`, is green (`test` pass, 2m30s); the code-carrying head `f612641` was green on run `51784277572`. The head that carries this row has its own run on the PR |
 | End state | the final sweep of the four vendor MCPs (Sandscale, Daytona, Upstash Box, InstaBox) shows no `goal-test-*` machine left on any of them; the only rows are the vendor's terminated TTL probe and the operator's own `hermes` and `dev-box`, none of them touched. The scratch files outside the repository are removed and the worktree is clean |

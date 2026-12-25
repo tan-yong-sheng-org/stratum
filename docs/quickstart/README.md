@@ -12,8 +12,8 @@ run printed. The full transcripts, with the commit they ran at, are in
 - [Ephemeral bash](ephemeral-bash.md): run a command on a machine that the
   vendor deletes when its time is up.
 - [Cloud agent](cloud-agent.md): install an agent on a machine and message
-  it. The install is live-verified; the message step is blocked in this
-  environment and the page says so.
+  it. The install ran on a Sandscale machine; the message and the agent's
+  own reply ran on the `local` origin.
 
 Each page uses one of the origins the kit already ships (`instabox`,
 `local`, `sandscale`) and one of the components it already ships. Nothing

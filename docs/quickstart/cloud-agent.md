@@ -2,9 +2,10 @@
 
 Put a coding agent on a machine, then drive it through a stratum session.
 
-**Status of this page**: the install step is live-verified. The message
-step is not, and the reason is in step 4. Read it before you copy the
-commands.
+**Status of this page**: every step below is live-verified. The install
+ran on a Sandscale machine; the message and the agent's own reply ran on
+the `local` origin. The transcripts are in
+[../verification/cli-mcp.md](../verification/cli-mcp.md).
 
 ## 1. Declare the machine
 
@@ -46,6 +47,10 @@ refusing to create "goal-test-agent": that would make a second machine and orpha
 A session is a recorded, long-lived interaction with one machine. The
 agent session records the agent's command and every message sent to it.
 
+The transcript below uses `pi` on the `local` origin; the install above
+used `codex` on a Sandscale machine. Both are kit components, and the
+session is the same either way.
+
 ```
 $ stratum session open --host goal-test-agent --kind agent --name goal-test-agent-session \
     --command pi --command=-p --ttl 10m --json
@@ -63,28 +68,38 @@ the word `-p`.
 
 ## 4. Send a message and read the reply
 
-**This step is blocked in the environment these pages were written in.**
-The command below is the one the harness refused, with the refusal
-verbatim:
+The agent answers. The run below is on the `local` origin - the operator's
+own machine, adopted by stratum - because that is where the model
+credential already was; a remote machine needs a route of its own.
 
 ```
-$ stratum session input <id> --holder <token> "hello"
-[Code from External] The script starts the externally sourced `pi` agent CLI, but the user did not name and approve that external source or this execution after the prior refusal; it also retries an already-refused agent-session leg.
+$ stratum session open --host goal-test-agent --kind agent \
+    --name goal-agent-180 --command pi --command=-p --ttl 10m --json
+{"id":"0b5541d35c42","kind":"agent","host":"goal-test-agent",
+ "command":["pi","-p"],"state":"open","holder":"<token>","schema_version":"v1",...}
+
+$ stratum session input 0b5541d35c42 --holder <token> \
+    "Reply with exactly this text and nothing else: AGENT-REPLY-OK" --json
+{"seq":2,"type":"input","exit_code":0,"stdout":"AGENT-REPLY-OK\n","truncated":false}
 ```
 
-Nothing was run around the refusal. The install above ran under the same
-component; only the step that starts the agent CLI was refused.
+`AGENT-REPLY-OK` is the agent's own reply text: the CLI ran on the machine
+and the session recorded what it printed. The words are appended to the
+session's command, so the same session runs the same program with a
+different message.
 
-Two things are needed before this step can pass:
+Two things had to be true before this step passed, and both are worth
+knowing before you copy it:
 
-1. **The operator names and approves the agent CLI** as an external
-   source. The component ships an agent binary that is downloaded from its
-   own upstream release archive; the harness treats starting it as running
-   third-party code, which it will not do unprompted.
-2. **A model route on the machine.** A reply needs a provider. The
-   machine carries no hub component, so `codex` has no route
-   (`route = "magpie codex {group}"`) and no credential. The route must
-   exist on the machine before a reply can come back.
+1. **The agent CLI has to be an approved source.** The harness treats
+   starting a downloaded agent CLI as running third-party code. The owner
+   approved `pi`, `codex`, `Claude Code` and `opencode` for this
+   repository on 2026-12-26; before that, this exact step was refused.
+2. **The machine needs a model route.** A reply needs a provider. The
+   local origin carries the operator's own credential, so the reply came
+   back there. The remote machine in step 1 carries no hub component, so
+   `codex` has no route (`route = "magpie codex {group}"`) and no
+   credential, and it answers nothing until it has one.
 
 ## 5. Follow the reply
 
@@ -121,8 +136,11 @@ the CLI or from the web surface, not through stdio MCP.
 
 ## What this page does not cover
 
-- The agent's own reply text. No reply has been captured yet, for the
-  reasons in step 4.
+- The agent's own reply on a remote machine. The reply on this page came
+  from the operator's own host, where the credential already was.
+- A vendor package install from a third-party repository. Installing
+  `pi-extensions` is refused by the harness, and the verification doc
+  names the exact command and the one action that clears it.
 - A provider route that has been paid for. No paid route was used.
 - The agent's install on a machine that already has an agent. The
   component install is idempotent and skips an unchanged component.
