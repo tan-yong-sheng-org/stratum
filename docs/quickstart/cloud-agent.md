@@ -138,9 +138,10 @@ the CLI or from the web surface, not through stdio MCP.
 
 - The agent's own reply on a remote machine. The reply on this page came
   from the operator's own host, where the credential already was.
-- A vendor package install from a third-party repository. Installing
-  `pi-extensions` is refused by the harness, and the verification doc
-  names the exact command and the one action that clears it.
+- A vendor package install from a third-party repository. The kit's one
+  component that did that, `pi-packages`, was removed on 2026-12-26 at the
+  owner's request, so nothing the kit ships installs a package from another
+  repository.
 - A provider route that has been paid for. No paid route was used.
 - The agent's install on a machine that already has an agent. The
   component install is idempotent and skips an unchanged component.

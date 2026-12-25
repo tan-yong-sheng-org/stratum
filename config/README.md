@@ -96,7 +96,6 @@ Components shipped in this drop:
 | `magpie-agent-routing` | configure | Points the coding agents at the hub's routing group |
 | `pi` | agent | Installs the pi coding agent via its upstream installer |
 | `codex` | agent | Installs the OpenAI Codex CLI from its release asset |
-| `pi-packages` | package | Pi packages Pi installs itself (git sources, own postinstall) |
 | `t3` | install | Installs T3 Code, runs `t3 serve` as a systemd user service |
 | `t3-transport` | install | Host-preserving reverse proxy that publishes a loopback-bound `t3 serve` |
 | `herdr-core` | install | Installs the herdr-core CLI (`hc`) and its headless server |

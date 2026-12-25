@@ -65,7 +65,7 @@ leg, and no blocked leg is reported as verified.
 
 | Capability | CLI path | MCP path | Test | Live-verified | Status |
 |---|---|---|---|---|---|
-| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: yes, live, on the local origin - the agent's own reply text came back as `AGENT-REPLY-OK`; the same reply on a remote machine is still open, because a remote machine needs a provider route of its own | PASS - the install, the session pipeline and the agent's own reply all ran live; one sub-step stays blocked: the vendor package install from `pi-extensions`, which the auto-mode classifier refuses (see "Owner asks") |
+| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: yes, live, on the local origin - the agent's own reply text came back as `AGENT-REPLY-OK`; the same reply on a remote machine is still open, because a remote machine needs a provider route of its own | PASS - the install, the session pipeline and the agent's own reply all ran live |
 | Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | yes, live, on the CLI and the MCP path: the screen dump after the input holds the typed text, and the screenshot's checksum matches on the machine and here | PASS - the earlier blocker (the first account's one free slot holds a machine that is not mine to touch) was gone once a second account was available |
 | Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | yes, live, on the CLI and the MCP path: a real 1280x577 screenshot, a filled field, a clicked button and the page's own `GOT:` output read back | PASS |
 | Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
@@ -226,7 +226,7 @@ blockers were re-read from the vendors instead (see "Cleanup").
 | redaction | `exec_command` running `echo $VERIFY_TEST_TOKEN`, with the token in the server's environment | PASS - the value came back as `[redacted]` |
 | file write and read | `write_file`, then `read_file` on the same path | PASS - 20 bytes written at mode 0600, not executable, and read back |
 | listing | `go test ./internal/status/ -run TestListingShowsDependenciesAppsAndPackages -v` | PASS - 4 subtests |
-| listing, live | `stratum graph --host dev-box` | PASS - `app pi` with `pkg pi-packages` under it |
+| listing, live | `stratum graph --host dev-box` | PASS - `app pi` with the kit's components under it, and no package node: the kit ships no package component |
 
 The tool count is the one number that reads differently between rounds, so it
 is worth naming why. `internal/mcp/tools.go` lists a tool only when every
@@ -295,8 +295,9 @@ machine "goal-test-device" is outside this server's scope (allowed: goal-test-an
 
 `PASS` for the install, the session pipeline and the agent's own reply.
 The reply was taken on the local origin; on a remote machine the same leg
-still needs a provider route on that machine. One sub-step of the package
-leg is still `BLOCKED`, and it is named in "Owner asks".
+still needs a provider route on that machine. The one sub-step that was
+still blocked then, the vendor package install from `pi-extensions`, is
+gone with the component that performed it (see "Owner asks").
 
 Install, from an empty config dir (`gtcfg3` holds one origin and one
 machine, nothing else; its `kit_source` points at the repository's `config`
@@ -504,11 +505,9 @@ $ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg-ag \
 machine and the session recorded what it printed. The route was the
 operator's existing no-cost pi credential, so nothing was charged.
 
-Two things this run does not prove, both named in "Owner asks": the
-vendor package install from `pi-extensions` is still refused by the
-auto-mode classifier, and a reply on a remote machine still needs a
-provider route on that machine (the local origin carries the operator's
-own credential).
+One thing this run does not prove, named in "Owner asks": a reply on a
+remote machine still needs a provider route on that machine (the local
+origin carries the operator's own credential).
 
 ### The session round trip on the same machine
 
@@ -1213,25 +1212,42 @@ the rule and both numbers.
 
 ## The listing
 
-`stratum graph` lists what each machine is made of, and it shows the three
-things the goal asks for without any schema change: the dependencies
-between components, the agents as apps, and the packages under the agent
-that installs them.
+`stratum graph` lists what each machine is made of, and it shows the
+dependencies between components and the agents as apps. It also has a `pkg`
+row for packages, but the kit ships no package component, so no machine
+carries one.
 
 ```
 $ STRATUM_CONFIG_DIR=<kit config> stratum graph
+build-runner  (origin: instabox/work)
+   1  app codex                   agent/bare
+   2  cmp herdr-core              install/bare/daemon
+   3  app pi                      agent/bare
+   4  cmp t3                      install/bare/daemon  optional pi
+   5  cmp t3-transport            install/bare/daemon  needs t3
+   6  cmp tailscale               install/bare/daemon
+   7  cmp magpie                  install/bare/daemon  needs tailscale
+   8  cmp magpie-agent-routing    configure            needs magpie; optional pi; invalidates t3
+   9  cli t3                      client
+  10  cli herdr-app               client
+
 dev-box  (origin: instabox/work)
    1  app pi                      agent/bare
-   3  pkg   pi-packages           package/bare         needs pi; targets pi
    2  cmp agent-browser           install/bare         needs pi; optional codex
-   4  cmp t3                      install/bare/daemon  optional pi
-   5  cmp tailscale               install/bare/daemon
-   6  cmp magpie                  install/bare/daemon  needs tailscale
-   7  cmp magpie-agent-routing    configure            needs magpie; optional pi; invalidates t3
-   8  cmp magpie-hub-provider     configure            needs magpie
-   9  cli t3                      client
+   3  cmp t3                      install/bare/daemon  optional pi
+   4  cmp tailscale               install/bare/daemon
+   5  cmp magpie                  install/bare/daemon  needs tailscale
+   6  cmp magpie-agent-routing    configure            needs magpie; optional pi; invalidates t3
+   7  cmp magpie-hub-provider     configure            needs magpie
+   8  cli t3                      client
 
-3 machine(s), 23 node(s).
+laptop  (origin: local/here (adopted))
+   1  app codex            agent/bare
+   2  app pi               agent/bare
+   3  cmp agent-browser    install/bare  needs pi; optional codex
+   4  cmp agent-device     install/bare  needs pi; optional codex
+
+3 machine(s), 22 node(s).
 ```
 
 `app` is an agent, `cmp` is a component, `pkg` is a package and `cli` is a
@@ -1239,6 +1255,11 @@ client. The dependency words are the component's own contract: `needs`,
 `optional` and `invalidates`. A package names the agent it belongs to
 (`targets pi`) and the agent it needs (`needs pi`), so the package hangs
 under its agent instead of floating beside it.
+
+The listing above was taken after the `pi-packages` component was removed
+on 2026-12-26, so it has no `pkg` row and the node count is 22 rather than
+23. The `pkg` row is still what the kind produces; the kit simply ships no
+component of that kind now (see "Owner asks").
 
 ```
 $ go test ./internal/status/ -run TestListingShowsDependenciesAppsAndPackages -v
@@ -1396,39 +1417,46 @@ Without a key there is no free-tier test to run, so by the ADR-015 gate
 
 ## Green checks
 
-With the branch head as of `574d0cf` (the last commit that changes code is
-`8960875`), in the integration worktree, running the three commands CI runs:
+On the branch head that carries the `pi-packages` removal (the last commit
+that changes Go code is still `8960875`; the removal commit changes the kit
+config and this document), in the integration worktree, running the three
+commands CI runs:
 
 ```
-$ git rev-parse --short HEAD
-574d0cf
-$ git ls-files -z '*.go' | xargs -0 -r gofmt -l
+$ gofmt -l .
 gofmt exit=0
 $ go vet ./...
 vet exit=0
 $ go test -race ./...
-ok  github.com/tan-yong-sheng/stratum/cmd/stratum           (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/apply         45.238s
-ok  github.com/tan-yong-sheng/stratum/internal/buildinfo     (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/clientcheck    8.035s
-ok  github.com/tan-yong-sheng/stratum/internal/config        28.636s
-ok  github.com/tan-yong-sheng/stratum/internal/cooldown      (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/docslint       1.189s
-ok  github.com/tan-yong-sheng/stratum/internal/kit            1.198s
-ok  github.com/tan-yong-sheng/stratum/internal/lockfile       (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/mcp            (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/plan           (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/plugin        119.677s
-ok  github.com/tan-yong-sheng/stratum/internal/remoteexec     (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/session        (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/status        209.185s
-ok  github.com/tan-yong-sheng/stratum/internal/usage          (cached)
-ok  github.com/tan-yong-sheng/stratum/internal/version        (cached)
+ok  	github.com/tan-yong-sheng/stratum/cmd/stratum	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/apply	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/buildinfo	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/clientcheck	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/config	25.517s
+ok  	github.com/tan-yong-sheng/stratum/internal/cooldown	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/docslint	1.206s
+ok  	github.com/tan-yong-sheng/stratum/internal/kit	1.286s
+ok  	github.com/tan-yong-sheng/stratum/internal/lockfile	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/mcp	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/plan	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/plugin	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/remoteexec	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/session	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/status	179.167s
+ok  	github.com/tan-yong-sheng/stratum/internal/usage	(cached)
+ok  	github.com/tan-yong-sheng/stratum/internal/version	(cached)
 test exit=0
 ```
 
 `gofmt` printed nothing, so there is nothing to format, and the race suite
 is clean over all 17 packages.
+
+The kit's own config still validates after the removal:
+
+```
+$ STRATUM_CONFIG_DIR=<kit config> stratum config validate
+ok: <kit config>
+```
 
 The 13 failures the plan recorded as environment-blocked (the AF_UNIX
 socket test) do not reproduce here: with the command sandbox disabled the
@@ -1586,11 +1614,12 @@ and the pre-existing `dev-box` were not touched: the run used
 
 ## Owner asks
 
-These are the blockers that only the owner can clear. Two are cleared
-since the fourth rerun: the agent's external source was approved, and the
-cloud-agent message now has a live reply. The device row is no longer one
-of them. What is left is the vendor package install, a provider route for
-a remote machine, and the human review on PR #184.
+These are the blockers that only the owner can clear. Three are cleared
+since the fourth rerun: the agent's external source was approved, the
+cloud-agent message now has a live reply, and the vendor package install is
+gone with the component that performed it. The device row is no longer one
+of them. What is left is a provider route for a remote machine and the human
+review on PR #184.
 
 1. **An InstaBox machine slot.** Cleared. The free tier allows one machine
    per account, and the first account's slot was already taken by the
@@ -1617,26 +1646,23 @@ a remote machine, and the human review on PR #184.
    the default model to `group/router-coding`. That is the route the live
    reply took. What a remote machine needs is that same route reachable
    from the machine, which is why the reply was taken on the local origin.
-4. **The vendor package install from `pi-extensions`.** Still blocked, and
-   it is the only step of the cloud-agent leg that is. The command:
+4. **The vendor package install from `pi-extensions`.** Closed on 2026-12-26,
+   not by approval but by removal: the owner asked for the install to be
+   taken out of the codebase, so the one component that performed it
+   (`config/components/pi-packages/`) was deleted and every reference to it
+   was purged. The kit now ships no component that installs a package from
+   another repository, so there is nothing left to approve. The refusal
+   transcript below is kept as history of the step as it stood before the
+   removal:
 
    ```
    $ pi install --no-approve 'git:https://github.com/tan-yong-sheng/pi-extensions@main'
-   ```
 
-   came back:
-
-   ```
    [Code from External] installs and may execute code from the external `pi-extensions` repository; approval of pi itself does not name this source. The user must explicitly approve running/installing `https://github.com/tan-yong-sheng/pi-extensions@main`
    ```
 
-   Nothing was run around the refusal, and the leg's own fixture does not
+   Nothing was run around the refusal. The leg's own fixture does not
    install it either: `user/pi-pkg` prints the resolved command instead.
-   One action clears it: name
-   `https://github.com/tan-yong-sheng/pi-extensions@main` as an approved
-   external source for this repository, or run that one command outside
-   auto mode. Then the package installs on the machine and the leg is
-   whole.
 5. **A Daytona API key and an Upstash Box plan that allows Box creation**,
    for the two origins that have no script adapter yet. Both are free tier
    or free credits only; nothing was billed. The keys go in `auth.json` or

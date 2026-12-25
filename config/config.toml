@@ -25,7 +25,7 @@
 #   agent       an install with an agent contract pi
 #   sync        make a tree on the host match a source  (no component uses this yet)
 #   configure   mutate another program's settings    magpie-agent-routing, magpie-hub-provider
-#   package     an artifact the agent installs itself pi-packages
+#   package     an artifact the agent installs itself  (no component uses this yet)
 #
 # "provider" is not used for origins on purpose: in the LLM tooling world
 # that word already means a vendor or subscription. Use "origin".
@@ -139,7 +139,6 @@ components = [
   "magpie-hub-provider",
   "magpie-agent-routing",
   "pi",
-  "pi-packages",
   "t3",
   "agent-browser",
 ]

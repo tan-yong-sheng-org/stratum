@@ -7,7 +7,7 @@ each grow without the other.
 ## 2. Ported baseline components are untested
 
 `references/` (the bash baseline) had 3 scripts that were not components
-in early v1. All three are now ported, so v1 ships 16 components:
+in early v1. All three are now ported, so v1 ships 15 components:
 
 | Baseline script | Lines | Now | Tested? |
 |---|---|---|---|
@@ -53,8 +53,12 @@ it is a manifest field, not a `[config]` key.
 Validation rejects a package with no `source`, with no `targets`, or whose
 `targets` is not an agent. Plan renders it as `package  <source>, via <agent>`.
 
-Live-tested: `pi install --no-approve git:https://github.com/tan-yong-sheng/pi-extensions`
-installs the package and its postinstall dependencies; `pi remove` drops it.
+Live-tested when it shipped: `pi install --no-approve git:https://github.com/tan-yong-sheng/pi-extensions`
+installed the package and its postinstall dependencies; `pi remove` drops it.
+The one component that used this kind, `pi-packages`, was removed on
+2026-12-26 at the owner's request, so the kind now ships with no component
+of its own. It stays in the schema and in the code: it is the shape the
+next package component would take.
 
 ## Preflight gate (2026-07)
 
@@ -177,11 +181,10 @@ failure after a successful script is the real failure signal.
 without `update` silently and components whose probe fails (not installed or
 unhealthy - run `apply` first).
 
-Four components ship `update.sh` in v1: magpie (`magpie update`), t3
-(`t3 update`), pi (`pi update --self`), and pi-packages
-(`pi update --extension "$STRATUM_COMPONENT_SOURCE"`). Each is a thin
-wrapper around the vendor's own updater; the kit does not reimplement
-upgrade logic. tailscale and agent-browser are deferred.
+Three components ship `update.sh` in v1: magpie (`magpie update`), t3
+(`t3 update`) and pi (`pi update --self`). Each is a thin wrapper around
+the vendor's own updater; the kit does not reimplement upgrade logic.
+tailscale and agent-browser are deferred.
 
 Version tracking is deferred: `update --dry-run` says "would update", not
 "0.1.5538 -> latest". Two candidate designs (a `version_probe` field vs an

@@ -88,14 +88,14 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 
 ## What ships now
 
-23 built-in plugins in three axes (4 origins, 16 components, 3 clients),
+22 built-in plugins in three axes (4 origins, 15 components, 3 clients),
 plus a user plugin home:
 
 - **origins** - `instabox` (owned machines), `sandscale` (owned machines),
   `ssh` (adopted), `local` (`here`).
 - **components** - `pi`, `codex`, `t3`, `t3-transport`, `t3-mcp-endpoint`,
   `herdr-core`, `tailscale`, `magpie`, `magpie-agent-routing`,
-  `magpie-hub-provider`, `magpie-routing`, `orca`, `pi-packages`,
+  `magpie-hub-provider`, `magpie-routing`, `orca`,
   `agent-browser`, `agent-context`, `agent-device`.
 - **clients** - `t3`, `herdr-app`, `orca`.
 
