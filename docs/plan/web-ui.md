@@ -182,6 +182,14 @@ skipped, so only the agents that declare a `skills_dir` receive the tree.
 The destination table both the plan and the apply read lives in
 `internal/config/syncdest.go`.
 
+I is built on this branch, in the kit rather than in the page. The shipped
+`agent-context` component now carries its skills copy off, so the control
+plane does not write an agent's `skills_dir` at all. One writer owns it:
+the operator's own repo is the source, and a sync component (`kind =
+"sync"`, `destination = "{target.skills_dir}"`) ships that tree into the
+agent. The copy code stays as the off-switch, so a machine that wants the
+kit's portable tree can turn the category back on.
+
 ## What stays in the CLI
 
 Answer E settles these: the surface writes, it never applies. The page
@@ -203,7 +211,6 @@ These are settled by the round-10 answers and are not on this branch yet.
 | Decided | What it means |
 | --- | --- |
 | The gateway form for one key | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The value is never shown in the page. |
-| One writer for `skills_dir` | The operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. This touches `config/components/agent-context/`, a shipped plugin file, so it is budgeted like any other kit change. |
 
 No other write is guessed at.
 
