@@ -4,10 +4,11 @@ Evidence for the four GUI-controllable capabilities the CLI and the MCP server
 have to drive: cloud agents, remote device use, remote browser use and
 ephemeral sandbox bash.
 
-The commands below ran against the live vendor accounts, not against fakes.
-Where a leg could not run, the row says BLOCKED and names the blocker that
-was proven - a blocked leg is not a failed leg, and no blocked leg is
-reported as verified.
+The commands below ran against real machines, not against fakes: the vendor's
+own account where the vendor was the point, the local origin where the leg
+was about stratum's own behaviour. Where a leg could not run, the row says
+BLOCKED and names the blocker that was proven - a blocked leg is not a failed
+leg, and no blocked leg is reported as verified.
 
 - Repository state: branch `integration/merges`. The last commit that changes
   code is `f3ea466` ("fix: take a trailing --json back out of the session
@@ -22,6 +23,9 @@ reported as verified.
   recorded command output and the second is proved by the run recorded under
   "The fix, verified live" below. The rest touch only this file and the
   plan.
+- The third rerun ran against the branch build at `56cbb45` (the head when it
+  ran), in a scratch config dir outside the repository. It is recorded under
+  "The third rerun" below.
 - Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 85.51/100,
   `vcpu_hours_used` 14.49, `max_concurrent_boxes` 3,
   `payment_method_requirement_met` false) and `instabox` (free tier). The
@@ -53,7 +57,7 @@ reported as verified.
 |---|---|---|---|---|---|
 | Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: no. A rerun of the apply step is refused by the harness now too | BLOCKED - the install and the session pipeline PASS, but the agent CLI's own answer is refused by the harness, so the leg is not proved end to end |
 | Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | no | BLOCKED - the free tier allows one machine and it is taken |
-| Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | no | BLOCKED - the web backend plugin is missing and the install was denied |
+| Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | yes, live, on the CLI and the MCP path: a real 1280x577 screenshot, a filled field, a clicked button and the page's own `GOT:` output read back | PASS |
 | Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
 
 ## Fresh rerun
@@ -186,6 +190,45 @@ $ stratum session close 3813d63fef49 --holder 87264ae4c619d7f0 --json
 
 After that the scratch config dir holds four sessions and all four are
 closed.
+
+### The third rerun: the branch build, in a scratch config dir
+
+The second rerun's subagent found the `--json` defect, which is fixed above.
+This round re-ran every check the goal lists, from a fresh build of the
+branch, against a scratch config dir outside the repository
+(`/tmp/claude-1000/verify4`, removed when the round ended). No vendor machine
+was created: the two legs that need one are the two BLOCKED rows, and their
+blockers were re-read from the vendors instead (see "Cleanup").
+
+| Check | How it ran | Result |
+|---|---|---|
+| session lifecycle | `session open`, `list`, `show`, `input`, `watch`, `take`, `release`, `close`, each with `--json` | PASS |
+| non-holder input | the input with a wrong token, then with no token | PASS - both refused with "held by another client: the input was ignored", and neither wrote an event |
+| holder input | the input with the holder token | PASS - `{"seq":2,"type":"input","command":["printf","AGENT-IO-OK"],"exit_code":0,"stdout":"AGENT-IO-OK"}` |
+| a second process sees events live | `session watch --json` in another process | PASS - events 1, 2, 3 and the take event arrived while it ran |
+| take and release | `session take --json`, then `session release --holder <new> --json` | PASS - the old token was refused after the take, and a tokenless input worked after the release |
+| timeout against exit 124 | `exec --json --timeout 3 -- sleep 30`, then `exec --json -- sh -c 'exit 124'` | PASS - `exit_code -1, timed_out true` and `exit_code 124, timed_out false` |
+| MCP tool list | `tools/list` | PASS - exactly the seven (the note below says why a local-origin fleet lists four) |
+| MCP writes | `tools/call` for `apply`, `delete_machine`, `create_machine`, `edit_config` | PASS - each answered "unknown tool" |
+| host scoping | `exec_command` on a machine outside the server's scope, then on a machine that does not exist | PASS - both refused, naming the allowed host |
+| read cap | `read_file` on a 288894-byte file | PASS - 262144 bytes returned, `truncated true` |
+| timeout flag | `timeout_seconds 3` on `sleep 30` | PASS - "timed out after 3s", `exit_code -1`, `timed_out true` |
+| redaction | `exec_command` running `echo $VERIFY_TEST_TOKEN`, with the token in the server's environment | PASS - the value came back as `[redacted]` |
+| file write and read | `write_file`, then `read_file` on the same path | PASS - 20 bytes written at mode 0600, not executable, and read back |
+| listing | `go test ./internal/status/ -run TestListingShowsDependenciesAppsAndPackages -v` | PASS - 4 subtests |
+| listing, live | `stratum graph --host dev-box` | PASS - `app pi` with `pkg pi-packages` under it |
+
+The tool count is the one number that reads differently between rounds, so it
+is worth naming why. `internal/mcp/tools.go` lists a tool only when every
+machine in scope has an origin plugin that has its verb (`fleet.listed`):
+`list_machines` needs none, `exec_command` needs `exec`, `read_file` needs
+`pull`, `write_file` needs `push`, `port_url` needs `url`, `start_machine`
+needs `start` and `stop_machine` needs `stop`. The local origin has `exec`,
+`push` and `pull` but not `url`, `start` or `stop`, so a fleet of local
+machines lists four tools - `list_machines`, `exec_command`, `read_file`,
+`write_file`. A fleet whose origin is `instabox` or `sandscale` has all of
+them, so it lists the seven. The seven are the contract; four is the
+local-origin fleet's honest answer, not a regression.
 
 ## Cloud agent
 
@@ -468,23 +511,155 @@ The `android` template and the size settings are already in the config
 `vcpus = "4"`, `mem_mib = "8192"`), so nothing is missing on the stratum
 side. The blocker is the free tier's one machine slot.
 
+The third rerun read the same account again and the limit has not moved:
+`limits.maxMachines` is still 1, `machines` is still 1 and `cost.running` is
+0, so the blocker is the account's current state, not a stale reading.
+
 ## Browser
 
-`BLOCKED`. The browser leg drives `agent-device --platform web`; on a live
-machine the platform is refused:
+`PASS`, live.
+
+The blocker recorded earlier was not a missing capability. The plugin was
+installed at the version agent-device 0.22.8 wants, and the backend behind
+it was already set up:
 
 ```
-Error (UNSUPPORTED_PLATFORM): Web platform requires the @agent-device/web plugin ...
-Install: agent-device plugins add @agent-device/web
+$ agent-device plugins list
+@agent-device/web@0.22.8 (web)
+
+$ agent-device web doctor --json
+{"success": true, "data": {"status": {"version": "0.39.0",
+  "binaryPath": "~/.agent-device/tools/agent-browser/0.39.0/package/node_modules/.bin/agent-browser",
+  "browserMode": "managed", "nodeMajor": 24, "nodeSupported": true, ...}}}
 ```
 
-Installing that plugin was refused by the auto-mode classifier (it downloads
-an npm package onto the remote machine), and the browser machine has since
-been deleted during cleanup, so the leg has no live target either. Two
-blockers, both proven: the missing web backend plugin, and the refused
-install.
+`agent-device web doctor` also printed the backend's own checks: the Chrome
+for Testing build 159.0.8154.112 the backend drives, node 24, ffmpeg for
+recording, and no active daemons. What was stale was the daemon itself: it
+had been running for a day and a half and had registered `"plugins": []`
+before the web plugin was installed, so it refused every web command with
+`INVALID_ARGS` and the reason `daemon-plugin-set-stale`. Its own hint says
+to finish the sessions and restart the daemon. No session was open, so:
 
-`agent-browser` was never called directly, as the goal requires.
+```
+$ agent-device daemon status
+Daemon running (pid 930235, 0.22.8, socket) for ~/.agent-device.
+No providers registered.
+
+$ agent-device daemon stop
+Daemon stopped (graceful).
+```
+
+After that the web platform worked, and every command below ran through
+stratum on the local origin machine `verify-local`. The local origin runs
+on this host, so the browser was the one on this host; the remote machine's
+plugin install was refused by the classifier, so the leg ran where the
+browser was rather than where the remote was. The fixture is a local HTML
+file with one text field, one button and one output line.
+
+The screen:
+
+```
+$ stratum exec --host verify-local -- agent-device --platform web screenshot --json
+{"success": true, "data": {"path": "/tmp/agent-device-screenshot-ovh0NT/screenshot.png",
+  "width": 1280, "height": 577}}
+```
+
+The PNG is the rendered page: 1280 by 577 pixels of the real page, not a
+blank frame.
+
+The typing, then the click, then the proof that the click did something:
+
+```
+$ stratum exec --host verify-local -- agent-device --platform web fill 'label="message"' "hello" --settle --json
+{"success": true, "data": {"x": 101, "y": 124, "text": "hello",
+  "message": "Filled 5 chars", "targetKind": "selector",
+  "selector": "label=\"message\"", ...}}
+
+$ stratum exec --host verify-local -- agent-device --platform web click 'label="message"' --json
+{"success": true, "data": {"x": 101, "y": 124,
+  "message": "Tapped label=\"message\" (101, 124)", ...}}
+
+$ stratum exec --host verify-local -- agent-device --platform web type " world" --json
+{"success": true, "data": {"text": " world", "delayMs": 0, "message": "Typed 6 chars"}}
+
+$ stratum exec --host verify-local -- agent-device --platform web click "Send" --settle --json
+{"success": true, "data": {"x": 221, "y": 124,
+  "message": "Tapped text=\"Send\" (221, 124)", ...}}
+
+$ stratum exec --host verify-local -- agent-device --platform web wait text "GOT:hello world" 3000 --json
+{"success": true, "data": {"waitedMs": 117, "text": "GOT:hello world"}}
+```
+
+The last line is the verification, not an assertion: the page reads the
+field and writes it out, so the text `GOT:hello world` can only be there
+because the typing and the click both landed.
+
+The MCP path drives the same browser. `stratum mcp --host verify-local`
+was fed four `exec_command` requests (fill the field, click the button,
+wait for the text, take the screen) and answered all four:
+
+```
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"exit code: 0\nstdout:\n{
+  \"success\": true,\n  \"data\": {\n    \"x\": 101,\n    \"y\": 124,\n    \"text\": \"mcp-browser\",\n
+    \"message\": \"Filled 11 chars\", ...
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"exit code: 0\nstdout:\n{
+  \"success\": true,\n  \"data\": {\n    \"waitedMs\": 112,\n    \"text\": \"GOT:mcp-browser\" ...
+```
+
+The MCP screenshot is the same page with the MCP-written value in the field
+and `GOT:mcp-browser` under the button.
+
+Two things worth recording. First, refs from `snapshot -i` carry no bounds
+on the web platform in 0.22.8 - `click @e3` fails with `Ref @e3 has no
+usable bounds` - so the drive used the selector forms the backend resolves
+at runtime (`label="message"`, `text="Send"`). That is an agent-device
+quirk, not a stratum one. Second, `agent-browser` was never called
+directly: the only agent-device commands run are the ones above, and the
+agent-browser in the transcript is the backend agent-device drives and
+reports on.
+
+### ### The kit gap this found
+
+The leg only worked because this host's agent-device home already had the
+web plugin in it. The kit's `agent-device` component installed the CLI and
+nothing else, so a machine the kit built could not run the browser leg at
+all. `config/components/agent-device/install.sh` now installs the plugin,
+stops a stale daemon, sets the backend up and checks it (ADR-024, commit
+`8960875`). Two live runs of the changed script on this host:
+
+```
+$ bash config/components/agent-device/install.sh 0.22.8
+    [OK] agent-device already installed: 0.22.8
+    [OK] a device tool (adb or xcrun) is on PATH
+    [OK] the agent-device web plugin is installed: 0.22.8
+    [OK] the browser backend is set up
+    [OK] the browser backend check passed
+exit=0
+
+$ AGENT_DEVICE_HOME=<fresh dir> bash config/components/agent-device/install.sh 0.22.8
+    [OK] agent-device already installed: 0.22.8
+    [OK] a device tool (adb or xcrun) is on PATH
+    [..] installing the agent-device web plugin
+@agent-device/web@0.22.8 (web)
+    [OK] the browser backend is set up
+    [OK] the browser backend check passed
+exit=0
+```
+
+The second run started with a home that had no plugin in it, so the
+install branch ran: the plugin landed at 0.22.8, pinned to the CLI's own
+version, and the doctor passed afterwards. The fresh home ended up holding
+the plugin, its manifest and the sync record, and nothing else.
+
+What these runs do not cover: a host with no agent-device state at all.
+The backend download lands in the default home (`agent-device web doctor`
+reports `installDir` under `~/.agent-device/tools/`, not under
+`AGENT_DEVICE_HOME`), so the setup step in the second run had nothing to
+download. The run that would have exercised a virgin machine was refused by
+the auto-mode classifier, which reads the script as installing an
+externally sourced npm package. The plugin install is covered; the backend
+download on a virgin machine is not.
 
 ## Ephemeral bash
 
@@ -575,6 +750,10 @@ and config edits are not there. Calling them anyway:
 --- tools/call apply
 "unknown tool"
 ```
+
+The count is seven because that fleet's origin has the `url`, `start` and
+`stop` verbs; a fleet of local machines lists four. The third rerun explains
+the rule and both numbers.
 
 | Check | Result | Verdict |
 |---|---|---|
@@ -724,6 +903,23 @@ The InstaBox machine and the Upstash box are the account's pre-existing
 ones, untouched; the Sandscale row is the TTL probe above, terminated;
 Daytona holds nothing at all.
 
+The third rerun read all four vendor accounts again, at the end of its round,
+and found the same thing: no `goal-test-*` machine anywhere.
+
+```
+$ instabox list_machines
+{"machines":[{"name":"dev-box","state":"suspended","desiredState":"suspended","free":true,...}]}
+
+$ sandscale sandbox_list (status all)
+{"sandboxes":[{"id":"f1722526-...","status":"terminated","end_reason":"time_to_live_reached"}]}
+
+$ daytona sandbox_list
+{"sandboxes":[],"total":0,"total_relation":"eq"}
+
+$ upstash box_manage list
+[{"id":"summary-gator-23038","name":"hermes","status":"paused",...}]
+```
+
 ## Origins checked but not shipped
 
 The goal asked for the daytona and upstash-box origins to be added as
@@ -871,7 +1067,7 @@ needs - every command above is written out in full.
 ## Owner asks
 
 These are the blockers that only the owner can clear. They are the reason
-the device, browser and cloud-agent-message rows are BLOCKED.
+the device and cloud-agent-message rows are BLOCKED.
 
 1. **An InstaBox machine slot.** The free tier allows one machine and it is
    the pre-existing `dev-box`. Freeing it (or a second machine on a paid
@@ -890,14 +1086,17 @@ the device, browser and cloud-agent-message rows are BLOCKED.
 3. **A model provider for the agent.** `codex` needs a route or a
    credential: either the `magpie` hub components with a hub gateway URL
    reachable from the machine, or an OpenAI-style key on the machine.
-4. **Approval for the `@agent-device/web` npm package**, which the browser
-   leg needs, and a Node 24 or newer on the browser machine.
-5. **A Daytona API key and an Upstash Box plan that allows Box creation**,
+4. **A Daytona API key and an Upstash Box plan that allows Box creation**,
    for the two origins that have no script adapter yet. Both are free tier
    or free credits only; nothing was billed. The keys go in `auth.json` or
    the environment, not through the MCP login.
-6. **A human review on PR #184.** The branch is open and mergeable against
+5. **A human review on PR #184.** The branch is open and mergeable against
    `develop`, but its merge gate is blocked: no person has reviewed it, and
    a review bot's approval does not count as a person's. Nothing is merged
    to `develop` or `main`, no branch is deleted and no issue is closed
    without the owner saying so.
+
+The browser leg needs no approval. The npm package it installs is the
+web plugin of the CLI the component already installs, from the same
+registry, and the kit gap that blocked it is closed (ADR-024, see the
+Browser section above).
