@@ -11,14 +11,25 @@ reported as verified.
 
 - Repository state: branch `integration/merges`, HEAD `9e7eded`.
 - The commands ran at `9e7eded`. The evidence below was committed at
-  `3de3b2d`, the fresh rerun at `7317fbf`; this correction is in the commit
-  that follows that one.
+  `3de3b2d`, the fresh rerun at `7317fbf`, the attribution fix at
+  `dd7661e`, and the wording fix in the commit that carries this
+  sentence. None of the later commits changes a recorded command output.
 - Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 85.51/100,
   `vcpu_hours_used` 14.49, `max_concurrent_boxes` 3,
   `payment_method_requirement_met` false) and `instabox` (free tier). The
-  usage cost of the machines this work created is 0.696528 USD, charged
-  against the included 100 vCPU-hours. No card was required and nothing was
-  billed.
+  usage cost of the machines this work created is 0.696528 USD, as the
+  vendor records it. The API does not say how that figure relates to the
+  free allowance: the capabilities endpoint reports `vcpu_hours_included`
+  100 and 85.51 hours left, while the usage endpoint reports the same
+  100-hour limit as `limits.vcpu_seconds` 360000 and leaves the paid-plan
+  inclusion field `included_vcpu_seconds` at 0. What is proven: the
+  account is on the Free plan, its fair-use limit is 100 vCPU-hours, this
+  work used 14.49 of them and did not reach the cap, no card was needed
+  (`payment_method_requirement_met` false, the vendor asks for one only
+  above 2 vCPU) and none was used. The plan endpoint, the one that would
+  state the billing state, needs the owner's approval and was not run, so
+  this work does not claim the account was charged - only that it was
+  inside the free plan's limit.
 - Scratch config dirs: `/tmp/claude-1000/gtcfg2` (the working fleet) and
   `/tmp/claude-1000/gtcfg3` (a fresh, empty config dir, used only for the
   cloud-agent leg).
@@ -392,6 +403,19 @@ The 13 failures the plan recorded as environment-blocked (the AF_UNIX
 socket test) do not reproduce here: with the command sandbox disabled the
 whole race suite passes.
 
+The server gate found one thing the local suite did not. The first CI run
+on the PR (run 51772438648) failed `go test -race ./...` on
+`TestAgentBrowserInstallDownloadsOnlyWhenTheMachineHasNoBrowser`, because
+the shipped `agent-browser` install script worked out its own directory
+with `dirname`, and the test runs the script with a PATH that holds only
+the tools the script should need. On the runner `dirname` was not there,
+so the script ended in `cd: null directory` and exited 1. The local suite
+passed the same test because the local bash treats `cd ""` as a no-op.
+The script now works the directory out with bash alone, the way the
+`orca` client scripts already do, and the test now fails on any
+"command not found" on the script's stderr, so the same miss cannot pass
+again.
+
 ## Defects found
 
 1. **The scrub set swallows the origin's own name.** `internal/apply/scrub.go`
@@ -412,6 +436,17 @@ whole race suite passes.
    `bash echo hello`, and bash treats "echo" as a script file:
    `exit_code 126`, `/usr/bin/echo: cannot execute binary file`. The command
    list has to start with something that takes words as arguments.
+4. **A component install script needs a tool the kit does not promise.**
+   `config/components/agent-browser/install.sh` worked out its own
+   directory with `dirname`, so on a machine whose PATH does not carry
+   coreutils the install died with `dirname: command not found` and then
+   `cd: null directory`. The `orca` client scripts already avoid this by
+   working the directory out with bash alone; the agent-browser script
+   now does the same. The same pattern is still in
+   `config/components/agent-browser/uninstall.sh`,
+   `config/components/t3-mcp-endpoint/install.sh` and
+   `config/components/agent-context/install.sh`, which are unchanged by
+   this branch and are left for the owner.
 
 ## Owner asks
 
