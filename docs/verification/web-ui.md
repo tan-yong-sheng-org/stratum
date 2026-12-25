@@ -1,22 +1,32 @@
 # Verification: the `stratum web` surface
 
-Code under test: `038a83f` (branch `feat/web-ui`, base `develop`, pull request
-#182, not merged). The commits before it change the shipped code; the commits
-after it change only documentation - this file, `docs/plan/web-ui.md` and
-`docs/adr/ADR-021-web-surface-and-operator-sessions.md` - so the code that
-ships is the code at `038a83f`. The pull request's own `test` check passed on
-`d3984d8` (GitHub Actions run 51694195878), on every branch head from
-`100b895` (run 51696764564) to `08c272e` (run 51708049047), on `ec4807e`
-(run 51770627309), on `b973d41` (run 51771400681) and on `d2c60b0` (run
-51774901675); the intermediate heads were `81e9ae0` (run 51697601198),
+Code under test: `7ef9494` (branch `feat/web-ui`, base `develop`, pull request
+#182, not merged). The Go code that builds the binary last changed at
+`ec4807e` and has not changed since (`git diff --stat ec4807e..7ef9494 --
+'*.go'` is empty); `7ef9494` changed the page script the binary serves
+(`internal/webui/assets/app.js`, embedded through `//go:embed assets`) and
+the browser check that drives the binary (`internal/webui/e2e/webui_e2e.mjs`,
+which the check reads from disk). The commit before it, `8124798`, and the
+ones before that change only documentation - this file, `docs/plan/web-ui.md`
+and `docs/adr/ADR-021-web-surface-and-operator-sessions.md`. The pull
+request's own `test` check passed on `d3984d8` (GitHub Actions run
+51694195878), on every branch head from `100b895` (run 51696764564) to
+`08c272e` (run 51708049047), on `ec4807e` (run 51770627309), on `b973d41`
+(run 51771400681), on `d2c60b0` (run 51774901675), on `038a83f` (run
+51777215731), on `8124798` (run 51778172289) and on `7ef9494` (run
+51783236915); the intermediate heads were `81e9ae0` (run 51697601198),
 `9b0f27d` (run 51704889466), `51fe76a` (run 51706510767) and `607ea00`
 (run 51707836363).
 
 Everything below was observed on this branch. The build checks ran in a
-Linux sandbox at `ec4807e` and again on the host at `038a83f`, the last
-commit that changes the shipped code; the browser check ran on the host at
-`038a83f`. Where a check did not run, the row says so and says why. Nothing
-here is a plan or an intention.
+Linux sandbox at `ec4807e` and again on the host at `038a83f`; the Go code in
+both runs is the same, and the full race suite also passed in the sandbox on
+the tree that became `7ef9494` (14 packages, all `ok`). The browser check ran
+on the host at `038a83f` and again at `7ef9494`, where it was forced to run
+(`-count=1`) rather than served from Go's test cache, because the check's
+script is read from disk and the cache cannot see it change. Where a check
+did not run, the row says so and says why. Nothing here is a plan or an
+intention.
 
 ## How to run it
 
@@ -78,11 +88,12 @@ It starts the real binary against a scratch fleet, opens Chrome over the
 DevTools protocol, and checks the surface at three widths (360, 768, 1280) in
 both themes.
 
-Result written to `docs/verification/e2e-report.json`, at `038a83f` on the
-host (Chrome, Node v24.18.1):
+Result written to `docs/verification/e2e-report.json`, at `7ef9494` on the
+host (Chrome, Node v24.18.1), run with `-count=1` so the result could not
+come from Go's test cache:
 
-- 87 checks, 0 failures
-- 31 screenshots in `docs/verification/shots/`
+- 93 checks, 0 failures
+- 32 screenshots in `docs/verification/shots/`
 - 0 console messages of any kind
 
 The fleet the check drives starts empty, so the first run is part of the
@@ -119,6 +130,11 @@ What the checks covered:
 | the add-machine form offers the fleet's origins and agents | passed |
 | a machine proposal shows the text, the diff and the CLI command, and writes nothing | passed, the file on disk is unchanged after the proposal |
 | saving the proposal lands the new machine and keeps the old one | passed |
+| the operator's unsaved text is in the editor | passed, the editor holds the line the operator typed |
+| the change can be shown again | passed, the proposal is back on the screen with its save button |
+| a guided save is refused while the editor holds unsaved text | passed, the screen says the editor has unsaved changes and that nothing was written |
+| the refused save wrote nothing | passed, the file on disk is unchanged |
+| reloading the editor drops the pending text | passed, the editor holds the file again |
 | the put-an-app form does the same for an app on a machine | passed, the proposal writes nothing and the save lands the app |
 | a terminal session can be started | passed |
 | the session list shows the started session | passed |
@@ -137,6 +153,9 @@ Screenshots were read by eye as well: `docs/verification/shots/e2e-360-light-hom
 at 360 and 768 pixels with no overflow, the Apps screen with its
 Apps/Setup/Code views, a machine card with its state dot, and the two
 guided fleet forms with their proposals.
+`docs/verification/shots/e2e-fleet-save-refused.png` shows the refused
+save: the Machines screen with the add form filled in, and the message
+that the config editor holds unsaved changes and that nothing was written.
 
 The first run has its own five: `docs/verification/shots/e2e-first-run-home.png`
 shows the Home screen of an empty fleet naming one next action,
@@ -290,9 +309,9 @@ inventories, is in `docs/verification/live-mcp.md`.
 | 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
 | 8 | Live sessions show the holder, Take and Release, ignore non-holder input, keep the last frame and the end reason | done for the holder, Take, Release, the last frame and the end reason. Non-holder input is ignored while the agent holds the session. |
 | 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests. The token is minted per run and kept in memory. It is printed once on the operator's own terminal when the surface starts, because that line is the link the operator opens. It is not written into the page, into any asset, or into any log file: the first load moves it into an HttpOnly cookie and redirects to a clean URL. |
-| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 87 checks and 0 failures, including the first run on an empty fleet. |
+| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 93 checks and 0 failures, including the first run on an empty fleet. |
 | 11 | `gofmt -l`, `go vet`, `go test -race` pass; assets served by the binary, no CDN | done, see the build checks above. |
-| 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The guided forms on the Machines and Apps screens produce the same file's text: a proposal writes nothing, and the save is the same path. The edits were made against a copy of the fleet config, never the repo's own file. |
+| 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The guided forms on the Machines and Apps screens produce the same file's text: a proposal writes nothing, and the save is the same path. A guided save is refused while the config editor holds unsaved text, and nothing is written. The edits were made against a copy of the fleet config, never the repo's own file. |
 | 13 | Evidence table with one row per capability | done, see above. |
 
 ## Known defects

@@ -272,9 +272,14 @@
       "detail": "codex,pi"
     },
     {
+      "name": "the add button is on the page",
+      "ok": true,
+      "detail": "clicked=true buttons=1 hash=#machines"
+    },
+    {
       "name": "the machine proposal is shown",
       "ok": true,
-      "detail": "This adds e2e-box to the fleet config with codex as its agent. The machine is not created until you run the commands below.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion "
+      "detail": "arrived=true page=Machines The computers stratum knows about. An origin is w This adds e2e-box to the fleet config with codex as its agent. The machine is not created until you run the commands bel"
     },
     {
       "name": "the proposal shows the new table",
@@ -295,6 +300,31 @@
       "name": "the proposal wrote nothing",
       "ok": true,
       "detail": ""
+    },
+    {
+      "name": "the operator's unsaved text is in the editor",
+      "ok": true,
+      "detail": "# typed by the operator\n[kit]\nversion = "
+    },
+    {
+      "name": "the change can be shown again",
+      "ok": true,
+      "detail": "save=true"
+    },
+    {
+      "name": "a guided save is refused while the editor holds unsaved text",
+      "ok": true,
+      "detail": "You have unsaved changes in the config editor on the Home screen. Save them there, or reload the editor to drop them, then show this change again. Nothing was w"
+    },
+    {
+      "name": "the refused save wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reloading the editor drops the pending text",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype ="
     },
     {
       "name": "saving the proposal writes the machine",
@@ -467,6 +497,7 @@
     "docs/verification/shots/e2e-1280-dark-machines.png",
     "docs/verification/shots/e2e-1280-dark-apps.png",
     "docs/verification/shots/e2e-1280-dark-sessions.png",
+    "docs/verification/shots/e2e-fleet-save-refused.png",
     "docs/verification/shots/e2e-fleet-machine.png",
     "docs/verification/shots/e2e-fleet-app.png"
   ],
