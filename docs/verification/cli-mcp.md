@@ -11,9 +11,14 @@ reported as verified.
 
 - Repository state: branch `integration/merges`, HEAD `9e7eded`.
 - The commands ran at `9e7eded`. The evidence below was committed at
-  `3de3b2d`; the fresh rerun was added in the commit that follows it.
-- Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 87.18/100,
-  `max_concurrent_boxes` 3) and `instabox` (free tier).
+  `3de3b2d`, the fresh rerun at `7317fbf`; this correction is in the commit
+  that follows that one.
+- Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 85.51/100,
+  `vcpu_hours_used` 14.49, `max_concurrent_boxes` 3,
+  `payment_method_requirement_met` false) and `instabox` (free tier). The
+  usage cost of the machines this work created is 0.696528 USD, charged
+  against the included 100 vCPU-hours. No card was required and nothing was
+  billed.
 - Scratch config dirs: `/tmp/claude-1000/gtcfg2` (the working fleet) and
   `/tmp/claude-1000/gtcfg3` (a fresh, empty config dir, used only for the
   cloud-agent leg).
@@ -60,9 +65,11 @@ No disagreement with the record above. The differences worth naming:
   `9e7eded`, and `3de3b2d` adds only this document and the plan's pointer
   to it.
 - The rerun deleted its machine explicitly, so it did not re-prove the
-  natural TTL teardown by waiting for it. The vendor's own record for that
-  machine still carries `end_reason = time_to_live_reached`, the same signal
-  the ephemeral-bash row rests on.
+  natural TTL teardown by waiting for it. That machine was `goal-test-verify`
+  (id `d9974c4f`), and the vendor's record for it carries `end_reason =
+  stopped`, not a TTL end. The TTL signal the ephemeral-bash row rests on is
+  on the two earlier bash machines: `148b23fd` (`ttl_seconds` 900) and
+  `12b530fe` (`ttl_seconds` 120), both `end_reason = time_to_live_reached`.
 - The rerun's MCP client asked for protocol `2024-11-05` and got it. The
   server speaks `2025-06-18` and answers with the client's revision when it
   is one of the three it knows: `2024-11-05`, `2025-03-26`, `2025-06-18`.
@@ -202,10 +209,15 @@ bash-leg-ok
 The teardown is the vendor's own TTL, observed in the account:
 
 ```
-148b23fd-66be-4aa0-adbb-47a2954e53f2  name=goal-test-bash  status=terminated  end_reason=time_to_live_reached
+148b23fd-66be-4aa0-adbb-47a2954e53f2  name=goal-test-bash  status=terminated  end_reason=time_to_live_reached  ttl_seconds=900  started=2026-12-25T08:15:25Z  terminated=2026-12-25T08:30:41Z
+12b530fe-5d47-4018-8970-7f66491265b2  name=goal-test-bash  status=terminated  end_reason=time_to_live_reached  ttl_seconds=120  started=2026-12-25T08:09:50Z  terminated=2026-12-25T08:12:13Z
 ```
 
-The machine stopped itself at the TTL, no delete call needed.
+Both machines stopped themselves at their TTL, with no delete call at that
+moment; the delete came later, during cleanup, and only removed the
+terminated record. The TTL the vendor enforced is the TTL stratum asked for:
+the origin puts `ttl_seconds` on the vendor's create body, so the vendor
+enforces it and stratum only records that it happened.
 
 ## The per-origin sequence (sandscale, free tier)
 
@@ -279,11 +291,14 @@ and config edits are not there. Calling them anyway:
 
 ## Cleanup
 
-Only `goal-test-*` machines were created, and all of them are gone.
+Only `goal-test-*` machines and one TTL probe were created, and all of them
+are gone.
 
-The account held 11 terminated `goal-test-*` sandboxes. The dry run listed
-them with their ids first (`gt_vendor_list.py`, read-only), and the delete
-then used those ids literally (`gt_vendor_cleanup_ids.py`):
+The account held 12 `goal-test-*` sandboxes: 11 from the first run, deleted
+here, and `goal-test-verify` from the fresh rerun, which the rerun deleted
+itself. The dry run listed the 11 with their ids first (`gt_vendor_list.py`,
+read-only), and the delete then used those ids literally
+(`gt_vendor_cleanup_ids.py`):
 
 ```
 b5cad439-9d1b-402d-97a8-a09c31ac8021  deleted  http=204
@@ -309,10 +324,25 @@ $ sandscale sandbox_list
 ```
 
 That list shows the live sandboxes. The same tool with `status: all` shows
-the terminated ones, which the vendor keeps: after the fresh rerun below it
-holds one, `f1722526-ed1d-4bae-b5c3-16c073eef8c2`, `end_reason
-time_to_live_reached`, the rerun's own machine. No running sandbox of ours
-is left.
+the terminated ones, which the vendor keeps even after the machine itself is
+deleted. It holds one: `f1722526-ed1d-4bae-b5c3-16c073eef8c2`, `name
+stratum-ttl-check`, `end_reason time_to_live_reached`, `ttl_seconds 120`.
+That machine was not created by stratum, and it is not the fresh rerun's
+machine. It was created straight through the vendor's own MCP server as a
+TTL probe, before the rerun, and the vendor's record says so:
+`started_by.kind = agent` ("Started by an agent through the sandbox MCP
+server"), `metadata {"purpose": "stratum ephemeral bash ttl_seconds live
+check"}`, `cost_usd 0.002069`. The rerun's machine was `goal-test-verify`
+(`d9974c4f`, `end_reason stopped`). The stray probe has since been deleted
+(http=204), so the live list above is empty; the vendor keeps the
+terminated row either way. No running sandbox of ours is left.
+
+The two vendor views disagree about the history. With the API key in
+`auth.json` the list endpoint returns 23 records, all of them terminated,
+including the 11 that were deleted above and the probe. The MCP server's own
+scope returns only the one record it created. The same fact shows up in the
+shape of the records: for a machine stratum created, `started_by.kind` is
+`api_key`; for the probe it is `agent`.
 
 On the stratum side the machines are gone:
 
@@ -325,8 +355,9 @@ $ ./stratum inventory --json
 `dev-box` is the pre-existing InstaBox machine and was not touched. The
 other sandboxes in the account (`ss-box`, `snaprestore-probe`,
 `portshape-probe`, `stratum-adapter-test`, `field-probe`, `stratum-ws-probe`,
-`stratum-probe`, `stratum-ttl-check`, "workstation test") were not created by
-this work and were left alone.
+`stratum-probe`, "workstation test") were not created by this work and were
+left alone. The one exception is `stratum-ttl-check`, which this work did
+create, through the vendor's MCP server, and which has been deleted.
 
 ## Origins checked but not shipped
 
