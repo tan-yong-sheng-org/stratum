@@ -238,6 +238,12 @@ func (s *Store) Create(kind Kind, name, host string, command []string, ttl time.
 // The holder token is rotated, so the client that held the session
 // before this call cannot drive it any more. That is the point of a
 // handover: one client drives a session at a time.
+//
+// Take is a takeover: it does not ask for the token it replaces. The
+// token is a coordination token between clients, not a secret against a
+// local reader - it sits in the record, in the operator's config
+// directory - and a session whose client died has to be recoverable.
+// ADR-020 records the decision.
 func (s *Store) Take(id string) (Record, error) {
 	rec, err := s.Get(id)
 	if err != nil {

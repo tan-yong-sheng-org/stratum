@@ -59,6 +59,16 @@ event stream does not carry it at all. The web's rule that control is
 exclusive and visible becomes: control is exclusive, and visible only to
 its holder.
 
+**The token is a coordination token, not a secret against a local
+reader.** It sits in the session record, in the operator's config
+directory, so a process that can read that directory can read it. What
+the token buys is that two clients that share a fleet do not drive the
+same session by accident. `take` is therefore a deliberate takeover: a
+new client may take a session it does not hold, and the previous
+holder's token stops working. That is what makes a session recoverable
+when the client that held it died, and it is why `take` does not require
+the token it replaces.
+
 **The events are appended to a file.** `open`, `input`, `take`,
 `release`, `close` and `error`, each with a sequence number and a time.
 An `input` event carries the command, the exit code and the output.
