@@ -7,6 +7,96 @@
       "detail": ""
     },
     {
+      "name": "the first screen names one next action",
+      "ok": true,
+      "detail": "actions=1"
+    },
+    {
+      "name": "the first screen says there is no machine yet",
+      "ok": true,
+      "detail": "Add your first machine This fleet has no machine yet. Fill in the form on this page to add one to the fleet config, then run stratum plan and stratum apply to b"
+    },
+    {
+      "name": "the first screen says the fleet has no machine",
+      "ok": true,
+      "detail": "Home Stratum sets up coding agents on your own computers. This is where you watch them, talk to them, and open a shell. Add your first machine This fleet has no machine yet. Fill in the form on this p"
+    },
+    {
+      "name": "the first screen logs no error",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the machines screen on an empty fleet lists no machine",
+      "ok": true,
+      "detail": "rows=0"
+    },
+    {
+      "name": "the machines screen on an empty fleet says so",
+      "ok": true,
+      "detail": "Machines The computers stratum knows about. This fleet has no machine yet. The form below adds the first one to the fleet config. ADD A MACHINE This changes the"
+    },
+    {
+      "name": "the machines screen on an empty fleet has the add form",
+      "ok": true,
+      "detail": "form=true"
+    },
+    {
+      "name": "the empty fleet screen does not overflow at 360",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "the empty fleet screen logs no error at 360",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the empty fleet form offers the fleet's origins",
+      "ok": true,
+      "detail": "here"
+    },
+    {
+      "name": "the empty fleet form offers the kit's agents",
+      "ok": true,
+      "detail": "codex,pi"
+    },
+    {
+      "name": "the first machine proposal is shown",
+      "ok": true,
+      "detail": "This adds laptop to the fleet config with pi as its agent. The machine is not created until you run the commands below. WHAT WOULD CHANGE [kit] version = 1 [ori"
+    },
+    {
+      "name": "the first machine proposal shows the new table",
+      "ok": true,
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines] |  | +\n[machines.laptop] | +\norigin = \"here\" | +\ncomponents = [\"pi\"] | +\ndefault_agent = \"pi\" | + | [se"
+    },
+    {
+      "name": "the first machine proposal names the CLI command",
+      "ok": true,
+      "detail": "This adds laptop to the fleet config with pi as its agent. The machine is not created until you run the commands below. WHAT WOULD CHANGE [kit] version = 1 [origins.here] type = \"local\" lifecycle = \"a"
+    },
+    {
+      "name": "the first machine proposal wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "saving the first machine writes it into the fleet config",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle = \"adopted\"\n\n[machines]\n\n[machines.laptop]\norigin = \"here\"\nco"
+    },
+    {
+      "name": "the first machine shows on the machines screen",
+      "ok": true,
+      "detail": "Machines The computers stratum knows about. An origin is where a machine lives: this computer, a cloud box, or a remote host. A green dot means the machine answ"
+    },
+    {
+      "name": "the first machine lists its agent",
+      "ok": true,
+      "detail": "Machines The computers stratum knows about. An origin is where a machine lives: this computer, a cloud box, or a remote host. A green dot means the machine answ"
+    },
+    {
       "name": "360-light no overflow on home",
       "ok": true,
       "detail": "innerWidth 360 scrollWidth 360"
@@ -189,7 +279,7 @@
     {
       "name": "the proposal shows the new table",
       "ok": true,
-      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines.laptop] | origin = \"here\" | components = [\"pi\"] | default_agent = \"pi\" |  | +\n[machines.e2e-box] | +\nori"
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines] |  | [machines.laptop] | origin = \"here\" | components = [\"pi\"] | default_agent = \"pi\" |  | +\n[machines."
     },
     {
       "name": "the proposal names the CLI command",
@@ -214,7 +304,7 @@
     {
       "name": "saving the proposal keeps the machine that was there",
       "ok": true,
-      "detail": "laptop=72"
+      "detail": "laptop=84"
     },
     {
       "name": "the new machine shows on the machines screen",
@@ -234,12 +324,12 @@
     {
       "name": "the app proposal is shown",
       "ok": true,
-      "detail": "This puts orca on laptop.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion = 1\n \n \n[origins.here]\n \ntype = \"local\"\n \nlifecycle = \"adopted\"\n \n \n[machines.laptop]\n \norigin = \""
+      "detail": "This puts orca on laptop.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion = 1\n \n \n[origins.here]\n \ntype = \"local\"\n \nlifecycle = \"adopted\"\n \n \n[machines]\n \n \n[machines.lapto"
     },
     {
       "name": "the app proposal shows the new item",
       "ok": true,
-      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines.laptop] | origin = \"here\" | -\ncomponents = [\"pi\"] | +\ncomponents = [\"pi\", \"orca\"] | default_agent = \"pi\""
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines] |  | [machines.laptop] | origin = \"here\" | -\ncomponents = [\"pi\"] | +\ncomponents = [\"pi\", \"orca\"] | defa"
     },
     {
       "name": "the app proposal wrote nothing",
@@ -279,7 +369,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config4"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config2"
     },
     {
       "name": "save is off for broken text",
@@ -348,6 +438,11 @@
     }
   ],
   "screenshots": [
+    "docs/verification/shots/e2e-first-run-home.png",
+    "docs/verification/shots/e2e-first-run-machines.png",
+    "docs/verification/shots/e2e-first-run-machines-360.png",
+    "docs/verification/shots/e2e-first-run-proposal.png",
+    "docs/verification/shots/e2e-first-run-saved.png",
     "docs/verification/shots/e2e-360-light-home.png",
     "docs/verification/shots/e2e-360-light-machines.png",
     "docs/verification/shots/e2e-360-light-apps.png",
