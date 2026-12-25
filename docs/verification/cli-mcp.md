@@ -817,10 +817,11 @@ $ ./stratum inventory --json
 ```
 
 The scratch files this run made outside the repository are gone as well: the
-throwaway CLI build, the scratch config dir that held the four local-origin
-sessions (all of them closed before the dir was removed), the two proof
-scripts for the `--json` fix and the commit-message files. The repository
-worktree is clean.
+throwaway CLI build, the scratch config dirs the runs used (`gtcfg2`, `gtcfg3`,
+`gtcfg4`, `rerun4`; every session in them was closed before its dir was
+removed), the proof scripts for the `--json` fix and the commit-message
+files. The repository worktree is clean. A rerun recreates the config dir it
+needs - every command above is written out in full.
 
 ## Owner asks
 
