@@ -766,7 +766,19 @@ function proposeApp() {
 // fleetSave writes the proposed text to the fleet config. It goes through
 // the same path as every other config save, so the checks and the refusal
 // to overwrite a file that changed are the same.
+//
+// The proposal was composed from the file on disk. If the operator has
+// typed something into the config editor, saving the proposal would change
+// the file under that text and leave the text unsaveable. So the guided
+// save is refused until the editor is dealt with, and nothing is written.
 function fleetSave() {
+  if (cfg.payload && cfg.text !== cfg.payload.text) {
+    prop.error = "You have unsaved changes in the config editor on the Home screen. " +
+      "Save them there, or reload the editor to drop them, then show this change again. " +
+      "Nothing was written.";
+    fleetPaint(true);
+    return;
+  }
   api("/api/config/save", { method: "POST", body: { text: prop.text, hash: prop.hash } })
     .then(function () {
       prop = emptyProposal();
