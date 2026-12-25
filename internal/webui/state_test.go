@@ -77,6 +77,79 @@ func TestSessionsPayloadDescribesEveryKind(t *testing.T) {
 	}
 }
 
+// browserDoc builds a fleet whose one machine carries the agent-device
+// component, which is what a browser session runs.
+func browserDoc() *config.Doc {
+	origin := "here"
+	return &config.Doc{
+		Config: &config.Config{
+			Origins: map[string]config.Origin{
+				"here": {Type: "local"},
+			},
+			Machines: map[string]config.Machine{
+				"laptop": {Origin: &origin, Components: []string{"pi", "agent-device"}},
+			},
+		},
+	}
+}
+
+// kindOf finds one kind in the payload.
+func kindOf(p SessionsPayload, kind string) KindInfo {
+	for _, k := range p.Kinds {
+		if k.Kind == kind {
+			return k
+		}
+	}
+	return KindInfo{}
+}
+
+// TestBrowserKindIsOfferedWhenAMachineCarriesTheComponent checks that the
+// browser kind is offered as soon as one machine in the fleet carries the
+// agent-device component.
+func TestBrowserKindIsOfferedWhenAMachineCarriesTheComponent(t *testing.T) {
+	k := kindOf(sessionsPayload(browserDoc(), nil, nil), string(session.KindBrowser))
+	if !k.Available {
+		t.Fatalf("browser kind: not available, want available (note %q)", k.Note)
+	}
+	if k.Note != "" {
+		t.Errorf("browser kind: note %q, want empty", k.Note)
+	}
+}
+
+// TestBrowserKindIsNotOfferedWhenTheOnlyMachineIsGone checks that a machine
+// that is gone is not something to open, even when it declares the
+// component: the session would fail for that reason too.
+func TestBrowserKindIsNotOfferedWhenTheOnlyMachineIsGone(t *testing.T) {
+	inv := &status.Report{Machines: []status.MachineRow{
+		{Name: "laptop", State: status.StateMissing},
+	}}
+	k := kindOf(sessionsPayload(browserDoc(), inv, nil), string(session.KindBrowser))
+	if k.Available {
+		t.Fatal("browser kind: available, want not available")
+	}
+}
+
+// TestBrowserNoteNamesTheNextStep checks that the note says what a browser
+// session needs and what to do about it, instead of claiming that no browser
+// can be driven. A machine can carry the binary without the fleet config
+// declaring it, so "no browser can be driven" is not a fact the surface can
+// state.
+func TestBrowserNoteNamesTheNextStep(t *testing.T) {
+	k := kindOf(sessionsPayload(docWith(), nil, nil), string(session.KindBrowser))
+	if k.Available {
+		t.Fatal("browser kind: available, want not available")
+	}
+	if !strings.Contains(k.Note, "agent-device") {
+		t.Errorf("browser note %q: does not name the component the session needs", k.Note)
+	}
+	if !strings.Contains(k.Note, "fleet config") {
+		t.Errorf("browser note %q: does not name where to change it", k.Note)
+	}
+	if strings.Contains(k.Note, "no browser can be driven") {
+		t.Errorf("browser note %q: claims no browser can be driven", k.Note)
+	}
+}
+
 // TestSessionsPayloadPrefersTheMachineOnThisComputer checks that a session
 // starts on the local machine, not on a remote one that may not answer.
 func TestSessionsPayloadPrefersTheMachineOnThisComputer(t *testing.T) {

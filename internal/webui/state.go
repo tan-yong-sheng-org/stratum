@@ -1076,9 +1076,9 @@ func sessionsPayload(d *config.Doc, inv *status.Report, sessions []sessionView) 
 			info.Describe = "A coding agent on one machine. You send it a message and read the answer. Each message runs a model, so it costs money."
 		case string(session.KindBrowser):
 			info.Describe = "A live picture of a machine's browser. You watch it, click it, and type into it."
-			if !anyBrowser(d) {
+			if !anyBrowser(d, inv) {
 				info.Available = false
-				info.Note = "No machine in this fleet carries the agent-device component, so no browser can be driven yet."
+				info.Note = "A browser session needs the agent-device component on the machine. No machine in this fleet declares it yet: add it to a machine's components in the fleet config."
 			}
 		case string(session.KindDevice):
 			info.Available = false
@@ -1093,12 +1093,18 @@ func sessionsPayload(d *config.Doc, inv *status.Report, sessions []sessionView) 
 // anyBrowser says whether some machine in the fleet can drive a browser.
 //
 // The kind is offered only when there is something to open: a browser
-// session on a machine without agent-device on it would fail.
-func anyBrowser(d *config.Doc) bool {
+// session on a machine without agent-device on it would fail. A machine
+// that is gone counts as nothing to open, even when it declares the
+// component, because the session would fail for that reason too.
+func anyBrowser(d *config.Doc, inv *status.Report) bool {
 	for name := range d.Config.Machines {
-		if hasAgentDevice(d, name) {
-			return true
+		if !hasAgentDevice(d, name) {
+			continue
 		}
+		if machineReach(inv, name) == "gone" {
+			continue
+		}
+		return true
 	}
 	return false
 }
