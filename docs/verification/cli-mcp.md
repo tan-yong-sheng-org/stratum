@@ -23,13 +23,14 @@ reported as verified.
   100 and 85.51 hours left, while the usage endpoint reports the same
   100-hour limit as `limits.vcpu_seconds` 360000 and leaves the paid-plan
   inclusion field `included_vcpu_seconds` at 0. What is proven: the
-  account is on the Free plan, its fair-use limit is 100 vCPU-hours, this
-  work used 14.49 of them and did not reach the cap, no card was needed
-  (`payment_method_requirement_met` false, the vendor asks for one only
-  above 2 vCPU) and none was used. The plan endpoint, the one that would
-  state the billing state, needs the owner's approval and was not run, so
-  this work does not claim the account was charged - only that it was
-  inside the free plan's limit.
+  account is on the Free plan, its fair-use limit is 100 vCPU-hours, the
+  account has used 14.49 of them this period (2026-12, from 2026-12-10)
+  and 85.51 are left, this work's machines are inside that limit, no card
+  was needed (`payment_method_requirement_met` false; the vendor's own
+  note is "Add a card to use more than 2 vCPU.") and none was used. The
+  plan endpoint, the one that would state the billing state, needs the
+  owner's approval and was not run, so this work does not claim the
+  account was charged - only that it stayed inside the free plan's limit.
 - Scratch config dirs: `/tmp/claude-1000/gtcfg2` (the working fleet) and
   `/tmp/claude-1000/gtcfg3` (a fresh, empty config dir, used only for the
   cloud-agent leg).
@@ -415,6 +416,10 @@ The script now works the directory out with bash alone, the way the
 `orca` client scripts already do, and the test now fails on any
 "command not found" on the script's stderr, so the same miss cannot pass
 again.
+
+CI on PR #184: run `51774575025` on head `7157e17` was green (`test`
+pass, 2m16s). The commit that carries this sentence touches only this
+file and the plan, so the code the run tested is the code it names.
 
 ## Defects found
 

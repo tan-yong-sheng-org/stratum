@@ -221,5 +221,5 @@ an ADR.
 | `go test ./internal/mcp/...` | 39 passed |
 | `go test ./cmd/stratum/...` | 141 passed, 1 failed (the AF_UNIX socket test, environment-blocked) |
 | `go test -race ./...` | was 13 failed, all environment-blocked (the AF_UNIX socket test), the same 13 on the develop baseline at `23bb937`; with the command sandbox disabled it is 1904 passed in 17 packages |
-| Branch commits | `integration/merges` at `dd7661e`: 172 commits on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The phase PRs, the ADR work and the evidence commits are all in that chain |
+| Branch commits | `integration/merges`: 176 commits on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The phase PRs, the ADR work, the evidence commits and the CI fix are all in that chain |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |
