@@ -703,6 +703,27 @@ other sandboxes in the account (`ss-box`, `snaprestore-probe`,
 left alone. The one exception is `stratum-ttl-check`, which this work did
 create, through the vendor's MCP server, and which has been deleted.
 
+A final sweep on the head that carries this file shows the same state on
+all four vendor MCPs, so nothing of ours is left running anywhere:
+
+```
+$ instabox list_machines
+{"machines":[{"id":"m_agrkq2nwugiehxjiq336mfnzei","name":"dev-box","state":"suspended"}]}
+
+$ sandscale sandbox_list (status all)
+{"has_more":false,"sandboxes":[{"id":"f1722526-ed1d-4bae-b5c3-16c073eef8c2","status":"terminated","end_reason":"time_to_live_reached"}]}
+
+$ daytona sandbox_list
+{"sandboxes":[],"total":0,"total_relation":"eq"}
+
+$ upstash box_manage list
+[{"id":"summary-gator-23038","name":"hermes","status":"paused"}]
+```
+
+The InstaBox machine and the Upstash box are the account's pre-existing
+ones, untouched; the Sandscale row is the TTL probe above, terminated;
+Daytona holds nothing at all.
+
 ## Origins checked but not shipped
 
 The goal asked for the daytona and upstash-box origins to be added as
@@ -754,8 +775,10 @@ again.
 
 CI on PR #184: run `51774575025` on head `7157e17` was green (`test`
 pass, 2m16s), run `51775262020` on head `5847fe8` was green too, run
-`51784277572` on head `f612641` was green as well (`test` pass), and run
-`51784860280` on head `b87c272` is green (`test:success`). The first two
+`51784277572` on head `f612641` was green as well (`test` pass), run
+`51784860280` on head `b87c272` is green (`test:success`), and run
+`51790655484` on head `f07437b` is green as well (`test` pass, 2m30s).
+The first two
 heads are the same code - `5847fe8` differs from `7157e17` only in these
 two documents - and the third carries the `session input` fix, so the
 green runs tested the code above. The commit that carries this sentence
