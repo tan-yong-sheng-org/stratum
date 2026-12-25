@@ -5,7 +5,7 @@ drive four GUI-controllable capabilities - cloud agents, remote device use,
 remote browser use and ephemeral sandbox bash.
 
 Status: written 2026-12-25 against the integration branch
-`feat/cli-mcp-integration` at `c3fe92e`. Repo facts come from GitHub
+`integration/merges` at `dd7661e`. Repo facts come from GitHub
 (`tan-yong-sheng-org/stratum`), read on 2026-12-25.
 
 ## 1. Scope
@@ -221,5 +221,5 @@ an ADR.
 | `go test ./internal/mcp/...` | 39 passed |
 | `go test ./cmd/stratum/...` | 141 passed, 1 failed (the AF_UNIX socket test, environment-blocked) |
 | `go test -race ./...` | was 13 failed, all environment-blocked (the AF_UNIX socket test), the same 13 on the develop baseline at `23bb937`; with the command sandbox disabled it is 1904 passed in 17 packages |
-| Branch commits | `bb18eac` (main) -> `5a867c9` (#181) -> `330c026` (docs) -> `dd24438` (#176) -> `6519100` (#179) -> `42e9929` (#160) -> `263c0dd` (#159) -> `4658000` (#177) -> `f641d3e` (#178) -> `c3fe92e` (#152) |
+| Branch commits | `integration/merges` at `dd7661e`: 172 commits on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The phase PRs, the ADR work and the evidence commits are all in that chain |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |
