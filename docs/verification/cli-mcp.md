@@ -51,7 +51,7 @@ reported as verified.
 
 | Capability | CLI path | MCP path | Test | Live-verified | Status |
 |---|---|---|---|---|---|
-| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: no | PARTIAL - install and the session pipeline PASS, the agent CLI's own answer BLOCKED by the harness |
+| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: no. A rerun of the apply step is refused by the harness now too | BLOCKED - the install and the session pipeline PASS, but the agent CLI's own answer is refused by the harness, so the leg is not proved end to end |
 | Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | no | BLOCKED - the free tier allows one machine and it is taken |
 | Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | no | BLOCKED - the web backend plugin is missing and the install was denied |
 | Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
@@ -283,6 +283,27 @@ Nothing was run around the refusal. The refusal covers every agent CLI
 tried on both origins (`codex` on a remote machine, `pi` on the operator's
 own), so the blocker is the harness policy on unapproved external agent
 sources, not the machine, the origin or the kit.
+
+The refusal reaches the install step as well. Re-running the same leg from
+a fresh config dir was refused at the `apply`:
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg5 ./stratum apply --host goal-test-agent
+```
+
+```
+[Code from External] `stratum apply --host goal-test-agent` would install and execute the `pi` agent component from an external source, but the user did not explicitly name and approve that external source URL or repository.
+```
+
+Nothing was run around that refusal either, so a fresh run of the install
+step needs the same approval as the session step.
+
+Both agent components are the owner's own work in this repository: `pi` in
+`4ff5862` ("pi: install via upstream managed installer instead of ...") and
+`8bc525f`, `codex` in `8e1a04a` ("Add codex as a second agent, and pass
+agent CLIs to sc..."), all by `tan-yong-sheng`. The owner ask below is
+therefore a confirmation of a source they already wrote, not a new
+decision.
 
 ### The session round trip on the same machine
 
@@ -833,11 +854,15 @@ the device, browser and cloud-agent-message rows are BLOCKED.
    plan) unblocks the device leg.
 2. **Approval for the agent's external source.** The kit's `codex`
    component installs from `https://github.com/openai/codex/releases`, and
-   the kit's `pi` component installs the `pi` agent CLI. The auto-mode
-   classifier refuses to start either CLI in a session - on a remote
-   machine and on the operator's own machine alike - until the source is
-   named and approved. This is the only thing between the cloud-agent row
-   and a full PASS: the session pipeline around it is live.
+   the kit's `pi` component installs the `pi` agent CLI from
+   `https://pi.dev/install.sh`. The auto-mode classifier refuses to
+   install either component and to start either CLI in a session - on a
+   remote machine and on the operator's own machine alike - until the
+   source is named and approved. Both components are the owner's own
+   commits in this repository (`pi` in `4ff5862` and `8bc525f`, `codex` in
+   `8e1a04a`), so this is a confirmation, not a new decision. This is the
+   only thing between the cloud-agent row and a full PASS: the session
+   pipeline around it is live.
 3. **A model provider for the agent.** `codex` needs a route or a
    credential: either the `magpie` hub components with a hub gateway URL
    reachable from the machine, or an OpenAI-style key on the machine.
