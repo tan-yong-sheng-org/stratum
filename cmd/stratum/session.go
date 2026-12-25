@@ -277,6 +277,10 @@ func sessionIDArg(verb string, words []string) (string, error) {
 // The id comes first. After it the flags may come, and everything that
 // is not a flag is argv: the words are the input, not flags. A leading
 // "--" ends the flags and is dropped.
+//
+// A "--json" that comes after the words is still the caller's flag: it
+// is taken back out of the words, so it does not reach the command. A
+// command that needs "--json" as one of its own words says so with "--".
 func parseSessionInputArgs(args []string) (sessionArgs, error) {
 	var a sessionArgs
 	if len(args) == 0 {
@@ -294,7 +298,14 @@ func parseSessionInputArgs(args []string) (sessionArgs, error) {
 			break
 		}
 		if !strings.HasPrefix(arg, "-") {
+			// The words start here and run to the end of the line.
 			a.argv = append(a.argv, rest[i:]...)
+			// A trailing "--json" is the caller's flag, not a word for
+			// the command, so it comes back out of the words.
+			if n := len(a.argv); n > 0 && a.argv[n-1] == "--json" {
+				a.asJSON = true
+				a.argv = a.argv[:n-1]
+			}
 			break
 		}
 		name, inline, hasInline := strings.Cut(arg, "=")

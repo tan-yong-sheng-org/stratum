@@ -133,6 +133,8 @@ func TestParseSessionInputArgs(t *testing.T) {
 		{"the holder token", []string{id, "--holder", "tok", "hello"}, []string{"hello"}, "tok", false},
 		{"an inline holder token", []string{id, "--holder=tok", "hello"}, []string{"hello"}, "tok", false},
 		{"a dash leading word after the separator", []string{id, "--", "-x"}, []string{"-x"}, "", false},
+		{"the json flag after the words", []string{id, "hello", "--json"}, []string{"hello"}, "", true},
+		{"the json flag after the separator", []string{id, "--", "hello", "--json"}, []string{"hello", "--json"}, "", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
