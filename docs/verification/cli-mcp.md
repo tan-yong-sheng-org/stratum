@@ -48,7 +48,7 @@ reported as verified.
 
 | Capability | CLI path | MCP path | Test | Live-verified | Status |
 |---|---|---|---|---|---|
-| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir, then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live; session message and reply: no | PARTIAL - install PASS, message and reply BLOCKED |
+| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: no | PARTIAL - install and the session pipeline PASS, the agent CLI's own answer BLOCKED by the harness |
 | Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | no | BLOCKED - the free tier allows one machine and it is taken |
 | Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | no | BLOCKED - the web backend plugin is missing and the install was denied |
 | Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
@@ -140,6 +140,124 @@ Even with the CLI approved, a reply needs a model provider: the machine
 carries no `magpie` hub component, so `codex` has no route
 (`route = "magpie codex {group}"`) and no credential. The reply leg needs
 both the approval and a provider, so it stays blocked on two counts.
+
+### The same leg on the local origin
+
+The `local` origin (`config/origins/local/origin.sh`) makes the operator's
+own machine a machine stratum manages, and it is the origin the kit's own
+`config/config.toml` uses for `[machines.laptop]`. The leg was run there
+from a fresh, empty config dir (`gtcfg4`: a `config.toml`, an `auth.json`
+with no values, nothing else):
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 ./stratum config validate
+ok: /tmp/claude-1000/gtcfg4
+
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 ./stratum apply --host goal-test-agent
+[ok] origin has machine goal-test-agent
+    [OK] pi already installed: 1.11.0
+[ok] component pi installed
+[ok] machine goal-test-agent applied
+```
+
+`PASS` for the install again, on a second origin, with no download: the
+`pi` installer leaves an agent that is already on PATH alone.
+
+The session half opens:
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 ./stratum session open \
+    --host goal-test-agent --kind agent --name goal-test-agent-session \
+    --command pi --command=-p --ttl 10m --json
+{
+  "id": "feb7140edd4b",
+  "kind": "agent",
+  "host": "goal-test-agent",
+  "command": ["pi", "-p"],
+  "state": "open",
+  "holder": "28d81b7e543157a9",
+  "expires_at": "2026-12-25T11:59:46Z"
+}
+```
+
+The input step is refused by the auto-mode classifier, for the same reason
+as the `codex` session and with the same shape - it is the agent CLI, not
+the machine, that is the objection:
+
+```
+[Code from External] The command starts the externally sourced `pi` agent CLI; the user did not name and approve the external source, and running it outside auto mode for explicit review would be required.
+```
+
+Nothing was run around the refusal. The refusal covers every agent CLI
+tried on both origins (`codex` on a remote machine, `pi` on the operator's
+own), so the blocker is the harness policy on unapproved external agent
+sources, not the machine, the origin or the kit.
+
+### The session round trip on the same machine
+
+Everything around the agent binary is proven live on the same goal-test
+machine, with a command that is not an agent CLI. `printf` echoes what the
+session sends:
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 ./stratum session open \
+    --host goal-test-agent --kind terminal --name goal-test-agent-io \
+    --command printf --ttl 5m --json
+{"id": "7547275ada7f", "kind": "terminal", "host": "goal-test-agent",
+ "command": ["printf"], "state": "open", ...}
+
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 ./stratum session input 7547275ada7f "AGENT-IO-OK" --json
+stratum: session 7547275ada7f is held by another client: the input was ignored
+
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 ./stratum session input 7547275ada7f --holder fd7ea7794c19ced3 "AGENT-IO-OK" --json
+AGENT-IO-OK
+```
+
+The first input is ignored because another client holds the session; the
+second, from the holder, runs the command on the machine and hands back
+what it printed. The event carries the reply:
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 ./stratum session show 7547275ada7f --json
+{"session": {... "state": "open", "holder": "[redacted]" ...},
+ "events": [
+   {"seq": 1, "time": "2026-12-25T11:50:24Z", "type": "open"},
+   {"seq": 2, "time": "2026-12-25T11:50:53Z", "type": "input",
+    "command": ["printf", "AGENT-IO-OK", "--json"], "exit_code": 0,
+    "stdout": "AGENT-IO-OK", "truncated": false}]}
+```
+
+So on a goal-test machine: the session opens, a non-holder is ignored, the
+holder's input runs on the machine, and the reply is read back as an event.
+The one step that is not proven is the execution of the agent CLI itself.
+
+Both sessions were closed afterwards (`end_reason: "closed"`), and nothing
+was left outside the scratch config dir: no file was written to the
+operator's home and no machine was created.
+
+### Issue 180
+
+`FIXED` in this branch, by commit `2efa0f1` ("fix: honour an agent CLI
+name in default_agent at apply time"), carried by PR #184 and not yet on
+`develop`.
+
+The bug was that the validator accepts `default_agent` as an agent CLI name
+("pi" for a `user/pi` plugin) while the apply path looked the name up as a
+component key, so such a machine failed at apply time with `package target
+"pi" is not an agent component`. `ResolveAgent` now maps either form to the
+component key that installs the agent, and the regression is pinned at
+apply time:
+
+```
+$ go test ./internal/apply/... -run DefaultAgent -v
+--- PASS: TestPackageEnvWildcardUsesDefaultAgent (0.00s)
+--- PASS: TestPackageCommandResolvesADefaultAgentNamedByItsCLIName (0.00s)
+--- PASS: TestPackageCommandResolvesADefaultAgentNamedByItsComponentKey (0.00s)
+ok  	github.com/tan-yong-sheng/stratum/internal/apply	0.019s
+```
+
+The issue stays open until the PR is merged; closing it is the owner's
+call.
 
 The session machinery itself is proven on the terminal kind, on a real
 machine:
@@ -473,9 +591,12 @@ the device, browser and cloud-agent-message rows are BLOCKED.
    the pre-existing `dev-box`. Freeing it (or a second machine on a paid
    plan) unblocks the device leg.
 2. **Approval for the agent's external source.** The kit's `codex`
-   component installs from `https://github.com/openai/codex/releases`. The
-   auto-mode classifier refuses to start that CLI on a remote machine until
-   the source is named and approved.
+   component installs from `https://github.com/openai/codex/releases`, and
+   the kit's `pi` component installs the `pi` agent CLI. The auto-mode
+   classifier refuses to start either CLI in a session - on a remote
+   machine and on the operator's own machine alike - until the source is
+   named and approved. This is the only thing between the cloud-agent row
+   and a full PASS: the session pipeline around it is live.
 3. **A model provider for the agent.** `codex` needs a route or a
    credential: either the `magpie` hub components with a hub gateway URL
    reachable from the machine, or an OpenAI-style key on the machine.
