@@ -397,7 +397,8 @@ Without a key there is no free-tier test to run, so by the ADR-015 gate
 
 ## Green checks
 
-At `5847fe8`, in the integration worktree:
+With the branch's code as of `6ccfcd9` (its last code commit), in the
+integration worktree:
 
 ```
 $ gofmt -l .            # no output
