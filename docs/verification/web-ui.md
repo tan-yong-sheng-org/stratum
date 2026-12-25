@@ -8,15 +8,17 @@ Code under test: `7ef9494` (branch `feat/web-ui`, base `develop`, pull request
 the browser check that drives the binary (`internal/webui/e2e/webui_e2e.mjs`,
 which the check reads from disk). The commit before it, `8124798`, and the
 ones before that change only documentation - this file, `docs/plan/web-ui.md`
-and `docs/adr/ADR-021-web-surface-and-operator-sessions.md`. The pull
+and `docs/adr/ADR-021-web-surface-and-operator-sessions.md`. The head commit
+`25d07ea` is documentation too: this file, the check report and one
+screenshot. The pull
 request's own `test` check passed on `d3984d8` (GitHub Actions run
 51694195878), on every branch head from `100b895` (run 51696764564) to
 `08c272e` (run 51708049047), on `ec4807e` (run 51770627309), on `b973d41`
 (run 51771400681), on `d2c60b0` (run 51774901675), on `038a83f` (run
-51777215731), on `8124798` (run 51778172289) and on `7ef9494` (run
-51783236915); the intermediate heads were `81e9ae0` (run 51697601198),
-`9b0f27d` (run 51704889466), `51fe76a` (run 51706510767) and `607ea00`
-(run 51707836363).
+51777215731), on `8124798` (run 51778172289), on `7ef9494` (run
+51783236915) and on `25d07ea` (run 51784302481); the intermediate heads were
+`81e9ae0` (run 51697601198), `9b0f27d` (run 51704889466), `51fe76a` (run
+51706510767) and `607ea00` (run 51707836363).
 
 Everything below was observed on this branch. The build checks ran in a
 Linux sandbox at `ec4807e` and again on the host at `038a83f`; the Go code in
