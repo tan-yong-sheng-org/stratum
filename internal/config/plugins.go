@@ -150,6 +150,64 @@ type Component struct {
 	SecretBindings map[string]Binding `toml:"secret_bindings"`
 }
 
+// Dependencies returns the components this one needs, deduplicated and in
+// name order.
+//
+// A dependency is a hard edge: `after` says the other component must reach
+// its state first, and `requires` says it must be present for this one to
+// do anything useful. `after_optional` is not a dependency - the component
+// works without it - and `invalidates` is a consequence edge, not a need.
+func (c *Component) Dependencies() []string {
+	deps := make([]string, 0, len(c.After)+len(c.Requires))
+	seen := map[string]bool{}
+	for _, group := range [][]string{c.After, c.Requires} {
+		for _, name := range group {
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			deps = append(deps, name)
+		}
+	}
+	sort.Strings(deps)
+	return deps
+}
+
+// OptionalDependencies returns the components this one must go after when
+// they are present, in name order.
+//
+// An optional edge is not a need: the component still works without the
+// other one, it just has to come after it when it is there.
+func (c *Component) OptionalDependencies() []string {
+	out := make([]string, 0, len(c.AfterOptional))
+	seen := map[string]bool{}
+	for _, name := range c.AfterOptional {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// InvalidatedComponents returns the components whose cached state this one
+// invalidates, in name order.
+func (c *Component) InvalidatedComponents() []string {
+	out := make([]string, 0, len(c.Invalidates))
+	seen := map[string]bool{}
+	for _, name := range c.Invalidates {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Key returns the registration key for this component. It falls back to
 // Name when the component was constructed by hand (tests) rather than
 // loaded from a config directory.

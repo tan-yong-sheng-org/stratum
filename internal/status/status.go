@@ -51,8 +51,9 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 			for _, dep := range c.Invalidates {
 				edges = append(edges, "invalidates="+dep)
 			}
+			targets := ""
 			if c.Targets != "" {
-				targets := c.Targets
+				targets = c.Targets
 				if c.Targets == config.TargetAllAgents {
 					if agents := d.AgentsOnMachine(m); len(agents) > 0 {
 						targets = strings.Join(agents, ",")
@@ -69,10 +70,30 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 			if c.Daemon {
 				detail += "/daemon"
 			}
-			row.Steps = append(row.Steps, GraphStep{Index: i + 1, Name: compName, Detail: detail, Edges: edges})
+			step := GraphStep{
+				Index:       i + 1,
+				Name:        compName,
+				Detail:      detail,
+				Edges:       edges,
+				Kind:        c.Kind,
+				App:         c.Kind == config.KindAgent,
+				Depends:     c.Dependencies(),
+				Optional:    c.OptionalDependencies(),
+				Invalidates: c.InvalidatedComponents(),
+				Targets:     targets,
+			}
+			if step.App {
+				// An app owns the packages it installs, so they are listed
+				// under the app rather than as loose entries of their own.
+				step.Packages = d.PackagesOfAgent(m, compName)
+			}
+			if owners := d.PackageOwners(m, c); len(owners) > 0 {
+				step.Owner = strings.Join(owners, ",")
+			}
+			row.Steps = append(row.Steps, step)
 		}
 		for _, clientName := range m.Clients {
-			row.Steps = append(row.Steps, GraphStep{Index: len(row.Steps) + 1, Name: clientName, Detail: "client"})
+			row.Steps = append(row.Steps, GraphStep{Index: len(row.Steps) + 1, Name: clientName, Detail: "client", Kind: "client"})
 		}
 		r.Graph = append(r.Graph, row)
 	}
