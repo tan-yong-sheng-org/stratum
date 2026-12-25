@@ -235,6 +235,60 @@ Both sessions were closed afterwards (`end_reason: "closed"`), and nothing
 was left outside the scratch config dir: no file was written to the
 operator's home and no machine was created.
 
+### Take, release and a second process
+
+The other session verbs are live on the same machine too. A session is
+opened by one client, taken over by another, released, and driven again,
+and a second process sees every event as it happens.
+
+```
+$ stratum session open --host goal-test-agent --kind terminal --name goal-test-take --command printf --ttl 5m --json
+{"id": "a9db072eac35", "schema_version": "v1", "kind": "terminal", "state": "open",
+ "holder": "d09a78cb0f1d5a0b", "end_reason": "", "expires_at": "2026-12-25T12:14:31Z", ...}
+
+$ stratum session take a9db072eac35 --json
+{"id": "a9db072eac35", ..., "holder": "f891177492252a70", ...}
+
+$ stratum session input a9db072eac35 --json --holder d09a78cb0f1d5a0b HELLO
+stratum: session a9db072eac35 is held by another client: the input was ignored
+exit=1
+
+$ stratum session input a9db072eac35 --json --holder f891177492252a70 TAKE-OK
+{"seq": 3, "type": "input", "command": ["printf","TAKE-OK"], "exit_code": 0,
+ "stdout": "TAKE-OK", "truncated": false}
+
+$ stratum session release a9db072eac35 --json --holder f891177492252a70
+{"id": "a9db072eac35", ..., "state": "open", "holder": "", ...}
+```
+
+`take` moves the hold to the caller; the old holder's input is then
+ignored, exactly as an input from any other client would be. `release`
+drops the hold, and the session is drivable again - the next input, from
+the first holder, ran and printed `AFTER-RELEASE`.
+
+The watcher, in a second process, printed the whole stream as it
+arrived:
+
+```
+$ stratum session watch a9db072eac35 --json --timeout 10s
+{"seq":1,"time":"2026-12-25T12:09:31Z","type":"open"}
+{"seq":2,"time":"2026-12-25T12:09:40Z","type":"take"}
+{"seq":3,"time":"2026-12-25T12:09:46Z","type":"input","command":["printf","TAKE-OK"],"exit_code":0,"stdout":"TAKE-OK","truncated":false}
+{"seq":4,"time":"2026-12-25T12:09:46Z","type":"release"}
+{"seq":5,"time":"2026-12-25T12:09:55Z","type":"input","command":["printf","AFTER-RELEASE"],"exit_code":0,"stdout":"AFTER-RELEASE","truncated":false}
+{"seq":6,"time":"2026-12-25T12:10:16Z","type":"input","command":["printf","LIVE-EVENT"],"exit_code":0,"stdout":"LIVE-EVENT","truncated":false}
+stratum: the session watch timed out after 10s
+```
+
+The `input` at seq 6 was sent by a different process while the watcher
+was running, and the watcher printed it live.
+
+`session close` then moved the session to `state: "closed"` with
+`end_reason: "closed"`, and `session list --json` lists all three
+sessions of this run as closed. Every record carries
+`"schema_version": "v1"`, which is the versioned schema the CLI, the
+MCP server and the web surface share.
+
 ### Issue 180
 
 `FIXED` in this branch, by commit `2efa0f1` ("fix: honour an agent CLI
