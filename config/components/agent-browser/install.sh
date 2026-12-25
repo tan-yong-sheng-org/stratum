@@ -114,5 +114,13 @@ if ! command -v python3 >/dev/null 2>&1; then
   echo "    [WARN] agent-browser: python3 is missing; skipping MCP registration" >&2
   exit 0
 fi
-cd "$(dirname "${BASH_SOURCE[0]}")"
+# The directory is worked out with bash alone, not `dirname`: the kit
+# runs a component script with a deliberately small PATH, and a
+# `dirname` that is not on it would fail the install for a reason that
+# has nothing to do with the browser.
+AB_DIR="${BASH_SOURCE[0]%/*}"
+case "$AB_DIR" in
+  "$0"|"") AB_DIR="." ;;
+esac
+cd "$AB_DIR" || exit 1
 exec python3 mcp_register.py install

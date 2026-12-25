@@ -83,6 +83,12 @@ func abRunBrowserInstall(t *testing.T, withBrowser bool) abBrowserRun {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("the install script failed: %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
 	}
+	// The script must not need a tool the PATH does not hold. A missing
+	// tool is a warning the shell prints and keeps going, so the run
+	// above can pass while the script silently did the wrong thing.
+	if strings.Contains(stderr.String(), "command not found") {
+		t.Fatalf("the install script needed a tool that is not on its PATH:\nstderr: %s", stderr.String())
+	}
 	log, err := os.ReadFile(abLog)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatalf("read the agent-browser log: %v", err)
