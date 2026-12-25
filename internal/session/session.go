@@ -7,6 +7,11 @@
 // records, so a separate process can read them while the CLI that wrote
 // them is gone.
 //
+// One record shape serves every surface. The CLI, the MCP server and the
+// web surface read and write this store, and
+// config/schema/session.schema.json is the published contract for the
+// record and the stream. ADR-020 records the model.
+//
 // stratum is not in the byte path of whatever runs on the machine: it
 // records what it was asked to do and what came back. Nothing here holds
 // a session open.
@@ -27,6 +32,13 @@ import (
 	"strings"
 	"time"
 )
+
+// SchemaVersion is the version of the record and the event stream this
+// package writes.
+//
+// A reader that does not know the version refuses the file rather than
+// guessing what the fields mean.
+const SchemaVersion = "v1"
 
 // Kind is what a session is for.
 type Kind string
@@ -61,28 +73,65 @@ const (
 	StateClosed State = "closed"
 )
 
+// EndReason says why a session stopped.
+type EndReason string
+
+// The ways a session can end.
+const (
+	// EndReasonClosed means a client closed it.
+	EndReasonClosed EndReason = "closed"
+	// EndReasonExpired means it outlived its expiry.
+	EndReasonExpired EndReason = "expired"
+)
+
 // EventType is what happened to a session.
 type EventType string
 
 // The event types the stream carries.
 const (
-	EventOpen  EventType = "open"
-	EventInput EventType = "input"
-	EventClose EventType = "close"
-	EventError EventType = "error"
+	EventOpen    EventType = "open"
+	EventInput   EventType = "input"
+	EventTake    EventType = "take"
+	EventRelease EventType = "release"
+	EventClose   EventType = "close"
+	EventError   EventType = "error"
 )
 
 // Record is one session: the machine it is on, the argv its input is
-// appended to, and where it stands.
+// appended to, who holds it and where it stands.
+//
+// Holder is the token of the client that may drive the session. It is
+// empty when nobody holds it. EndReason says why a closed session
+// stopped, and ExpiresAt says when an open one does.
 type Record struct {
-	ID        string   `json:"id"`
-	Kind      Kind     `json:"kind"`
-	Name      string   `json:"name"`
-	Host      string   `json:"host"`
-	Command   []string `json:"command"`
-	State     State    `json:"state"`
-	CreatedAt string   `json:"created_at"`
-	UpdatedAt string   `json:"updated_at"`
+	ID            string    `json:"id"`
+	SchemaVersion string    `json:"schema_version"`
+	Kind          Kind      `json:"kind"`
+	Name          string    `json:"name"`
+	Host          string    `json:"host"`
+	Command       []string  `json:"command"`
+	State         State     `json:"state"`
+	Holder        string    `json:"holder"`
+	EndReason     EndReason `json:"end_reason"`
+	ExpiresAt     string    `json:"expires_at"`
+	CreatedAt     string    `json:"created_at"`
+	UpdatedAt     string    `json:"updated_at"`
+}
+
+// Expired reports whether the session outlived its expiry.
+//
+// A session with no expiry never expires. The expiry is read from the
+// record and not written back: a reader that finds an expired session
+// reports it closed, and the next write records that state.
+func (rec Record) Expired(now time.Time) bool {
+	if rec.State == StateClosed || rec.ExpiresAt == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, rec.ExpiresAt)
+	if err != nil {
+		return false
+	}
+	return now.After(t)
 }
 
 // Event is one thing that happened to a session.
@@ -91,7 +140,16 @@ type Record struct {
 // close has no command and no result. ExitCode and Truncated are
 // pointers so "no command ran" and "the command exited 0" stay
 // different on the wire.
+//
+// Seq counts the events in the stream, so a reader that missed one can
+// still tell which one it missed. EndReason carries the reason on a
+// close.
+//
+// The holder token is not in the stream: the record holds the token of
+// the client that may drive the session, and a log that carried it would
+// hand the session to every reader of the log.
 type Event struct {
+	Seq       int64     `json:"seq"`
 	Time      string    `json:"time"`
 	Type      EventType `json:"type"`
 	Command   []string  `json:"command,omitempty"`
@@ -99,6 +157,7 @@ type Event struct {
 	Stdout    string    `json:"stdout,omitempty"`
 	Stderr    string    `json:"stderr,omitempty"`
 	Truncated *bool     `json:"truncated,omitempty"`
+	EndReason EndReason `json:"end_reason,omitempty"`
 }
 
 // Detail is one session together with its event stream.
@@ -130,8 +189,12 @@ func New(configDir string) *Store {
 // Create writes a new session record and opens its event stream.
 //
 // The id is drawn at random and is the record's file name, so it is
-// short and filesystem safe.
-func (s *Store) Create(kind Kind, name, host string, command []string) (Record, error) {
+// short and filesystem safe. The client that creates the session holds
+// it: the holder token is in the record and is handed to the caller, so
+// only that client may drive the session.
+//
+// A ttl of zero means the session does not expire.
+func (s *Store) Create(kind Kind, name, host string, command []string, ttl time.Duration) (Record, error) {
 	if err := s.ensureDir(); err != nil {
 		return Record{}, err
 	}
@@ -139,16 +202,25 @@ func (s *Store) Create(kind Kind, name, host string, command []string) (Record, 
 	if err != nil {
 		return Record{}, err
 	}
-	now := timestamp()
+	holder, err := newToken()
+	if err != nil {
+		return Record{}, err
+	}
+	now := time.Now().UTC()
 	rec := Record{
-		ID:        id,
-		Kind:      kind,
-		Name:      name,
-		Host:      host,
-		Command:   append([]string{}, command...),
-		State:     StateOpen,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:            id,
+		SchemaVersion: SchemaVersion,
+		Kind:          kind,
+		Name:          name,
+		Host:          host,
+		Command:       append([]string{}, command...),
+		State:         StateOpen,
+		Holder:        holder,
+		CreatedAt:     now.Format(time.RFC3339),
+		UpdatedAt:     now.Format(time.RFC3339),
+	}
+	if ttl > 0 {
+		rec.ExpiresAt = now.Add(ttl).Format(time.RFC3339)
 	}
 	if err := s.write(rec); err != nil {
 		return Record{}, err
@@ -159,6 +231,74 @@ func (s *Store) Create(kind Kind, name, host string, command []string) (Record, 
 	}
 	rec.UpdatedAt = ev.Time
 	return rec, nil
+}
+
+// Take hands the session to a new holder.
+//
+// The holder token is rotated, so the client that held the session
+// before this call cannot drive it any more. That is the point of a
+// handover: one client drives a session at a time.
+func (s *Store) Take(id string) (Record, error) {
+	rec, err := s.Get(id)
+	if err != nil {
+		return Record{}, err
+	}
+	if rec.State == StateClosed {
+		return Record{}, fmt.Errorf("session %s is closed", id)
+	}
+	token, err := newToken()
+	if err != nil {
+		return Record{}, err
+	}
+	rec.Holder = token
+	if err := s.write(rec); err != nil {
+		return Record{}, err
+	}
+	ev, err := s.Append(id, Event{Type: EventTake})
+	if err != nil {
+		return Record{}, err
+	}
+	rec.UpdatedAt = ev.Time
+	return rec, nil
+}
+
+// Release drops the holder, so the session is open to any client again.
+//
+// Only the holder may release: a client that does not hold the session
+// cannot free it either.
+func (s *Store) Release(id, holder string) (Record, error) {
+	rec, err := s.Get(id)
+	if err != nil {
+		return Record{}, err
+	}
+	if rec.State == StateClosed {
+		return Record{}, fmt.Errorf("session %s is closed", id)
+	}
+	if err := Authorize(rec, holder); err != nil {
+		return Record{}, err
+	}
+	rec.Holder = ""
+	if err := s.write(rec); err != nil {
+		return Record{}, err
+	}
+	ev, err := s.Append(id, Event{Type: EventRelease})
+	if err != nil {
+		return Record{}, err
+	}
+	rec.UpdatedAt = ev.Time
+	return rec, nil
+}
+
+// Authorize reports whether holder may drive the session.
+//
+// A session nobody holds is open to every client: the holder only
+// matters once somebody has taken it. A session with a holder is that
+// holder's to drive, and every other client is refused.
+func Authorize(rec Record, holder string) error {
+	if rec.Holder == "" || rec.Holder == holder {
+		return nil
+	}
+	return fmt.Errorf("session %s is held by another client", rec.ID)
 }
 
 // List returns every session record, newest first.
@@ -200,7 +340,20 @@ func (s *Store) List() ([]Record, error) {
 }
 
 // Get returns one session record.
+//
+// A record whose expiry has passed is reported closed, with the end
+// reason "expired": the expiry is read from the record, and the next
+// write records that state on disk.
 func (s *Store) Get(id string) (Record, error) {
+	rec, err := s.read(id)
+	if err != nil {
+		return Record{}, err
+	}
+	return derive(rec), nil
+}
+
+// read returns a record as it is on disk.
+func (s *Store) read(id string) (Record, error) {
 	if !ValidID(id) {
 		return Record{}, fmt.Errorf("%q is not a session id", id)
 	}
@@ -216,6 +369,20 @@ func (s *Store) Get(id string) (Record, error) {
 		return Record{}, fmt.Errorf("read the session record %s: %w", id, err)
 	}
 	return rec, nil
+}
+
+// derive applies the rules that depend on the clock: the schema version
+// a record without one is read as, and the expiry that closes a session
+// nobody closed.
+func derive(rec Record) Record {
+	if rec.SchemaVersion == "" {
+		rec.SchemaVersion = SchemaVersion
+	}
+	if rec.Expired(time.Now().UTC()) {
+		rec.State = StateClosed
+		rec.EndReason = EndReasonExpired
+	}
+	return rec
 }
 
 // Events returns a session's event stream, oldest first.
@@ -243,6 +410,11 @@ func (s *Store) Events(id string) ([]Event, error) {
 			if uerr := json.Unmarshal([]byte(trimmed), &ev); uerr != nil {
 				return nil, fmt.Errorf("read the event stream for %s: line %d: %w", id, line, uerr)
 			}
+			// A stream written before the sequence number existed is
+			// numbered by its place in the stream.
+			if ev.Seq == 0 {
+				ev.Seq = int64(len(events) + 1)
+			}
 			events = append(events, ev)
 		}
 		if err != nil {
@@ -263,12 +435,19 @@ func (s *Store) Append(id string, ev Event) (Event, error) {
 	if !ValidID(id) {
 		return Event{}, fmt.Errorf("%q is not a session id", id)
 	}
-	rec, err := s.Get(id)
+	rec, err := s.read(id)
 	if err != nil {
 		return Event{}, err
 	}
 	if ev.Time == "" {
 		ev.Time = timestamp()
+	}
+	if ev.Seq == 0 {
+		events, err := s.Events(id)
+		if err != nil {
+			return Event{}, err
+		}
+		ev.Seq = int64(len(events)) + 1
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {
@@ -298,25 +477,83 @@ func (s *Store) Append(id string, ev Event) (Event, error) {
 // closed.
 //
 // Closing a closed session changes nothing and writes no second event,
-// so a retried close is not a new thing in the stream.
-func (s *Store) Close(id string) (Record, error) {
+// so a retried close is not a new thing in the stream. An expired
+// session is closed the first time it is looked at, so the record on
+// disk stops saying open.
+//
+// The holder may close the session. A session that is already closed is
+// returned as it is, whoever asks.
+func (s *Store) Close(id, holder string) (Record, error) {
 	rec, err := s.Get(id)
 	if err != nil {
 		return Record{}, err
 	}
-	if rec.State == StateClosed {
+	if rec.State == StateClosed && rec.EndReason != EndReasonExpired {
 		return rec, nil
 	}
-	ev, err := s.Append(id, Event{Type: EventClose})
+	if err := Authorize(rec, holder); err != nil {
+		return Record{}, err
+	}
+	reason := rec.EndReason
+	if reason == "" {
+		reason = EndReasonClosed
+	}
+	ev, err := s.Append(id, Event{Type: EventClose, EndReason: reason})
 	if err != nil {
 		return Record{}, err
 	}
 	rec.State = StateClosed
+	rec.EndReason = reason
 	rec.UpdatedAt = ev.Time
 	if err := s.write(rec); err != nil {
 		return Record{}, err
 	}
 	return rec, nil
+}
+
+// Watcher follows one session's event stream.
+//
+// The cursor is the sequence number of the last event the caller has
+// seen. The stream is a file, so a second process sees what the first
+// one wrote without any connection between them.
+type Watcher struct {
+	store *Store
+	id    string
+	seq   int64
+}
+
+// Watch follows the session's stream from the given sequence number.
+//
+// A cursor of zero starts at the beginning of the stream.
+func (s *Store) Watch(id string, from int64) (*Watcher, error) {
+	if !ValidID(id) {
+		return nil, fmt.Errorf("%q is not a session id", id)
+	}
+	return &Watcher{store: s, id: id, seq: from}, nil
+}
+
+// Seq is the sequence number of the last event the watcher has seen.
+func (w *Watcher) Seq() int64 {
+	return w.seq
+}
+
+// Next returns the events that are newer than the cursor and moves the
+// cursor past them.
+//
+// It returns an empty slice when nothing has happened yet.
+func (w *Watcher) Next() ([]Event, error) {
+	events, err := w.store.Events(w.id)
+	if err != nil {
+		return nil, err
+	}
+	fresh := []Event{}
+	for _, ev := range events {
+		if ev.Seq > w.seq {
+			fresh = append(fresh, ev)
+			w.seq = ev.Seq
+		}
+	}
+	return fresh, nil
 }
 
 // write replaces a record's file. The new file is written beside the
@@ -388,4 +625,14 @@ func newID() (string, error) {
 // timestamp is now, in UTC, as an RFC 3339 string.
 func timestamp() string {
 	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// newToken draws a holder token: eight random bytes as hex, so sixteen
+// characters.
+func newToken() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("draw a holder token: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }

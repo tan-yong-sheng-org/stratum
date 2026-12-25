@@ -8,17 +8,25 @@ package main
 // what came back, and a separate process reads the record and the stream
 // from the config directory.
 //
+// One client drives a session at a time. The holder token is printed by
+// `session open` and by `session take`; a client that does not hold the
+// session cannot drive it, and its input is ignored.
+//
 // The commands:
-//   session open --host NAME --kind KIND --name LABEL [--command ARG]
+//   session open --host NAME --kind KIND --name LABEL [--command ARG] [--ttl DURATION] [--json]
 //   session list [--json]
 //   session show <id> [--json]
-//   session input <id> <arg>...
-//   session close <id>
+//   session input <id> [--holder TOKEN] [--json] <arg>...
+//   session watch <id> [--from SEQ] [--once] [--timeout DURATION] [--json]
+//   session take <id> [--json]
+//   session release <id> --holder TOKEN [--json]
+//   session close <id> [--holder TOKEN] [--json]
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -33,10 +41,20 @@ import (
 // session the operator can steer.
 const sessionInputTimeout = 120 * time.Second
 
+// sessionWatchInterval is how often the watch verb looks for new events.
+// The stream is a file on disk, so a poll is all a watcher needs: there
+// is no connection between the process that writes the stream and the
+// process that reads it.
+const sessionWatchInterval = 200 * time.Millisecond
+
+// sessionRedacted replaces the holder token in the output of the verbs
+// that do not mint one.
+const sessionRedacted = "[redacted]"
+
 // runSession runs one session subcommand.
 func runSession(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("session needs a subcommand: open, list, show, input, close")
+		return fmt.Errorf("session needs a subcommand: open, list, show, input, watch, take, release, close")
 	}
 	switch args[0] {
 	case "open":
@@ -47,6 +65,12 @@ func runSession(args []string) error {
 		return runSessionShow(args[1:])
 	case "input":
 		return runSessionInput(args[1:])
+	case "watch":
+		return runSessionWatch(args[1:])
+	case "take":
+		return runSessionTake(args[1:])
+	case "release":
+		return runSessionRelease(args[1:])
 	case "close":
 		return runSessionClose(args[1:])
 	default:
@@ -60,14 +84,17 @@ type sessionOpenArgs struct {
 	Kind    session.Kind
 	Name    string
 	Command []string
+	TTL     time.Duration
+	JSON    bool
 }
 
 // parseSessionOpenArgs reads `--host NAME --kind KIND --name LABEL
-// [--command ARG]...`. A flag may be written as "--flag VALUE" or
-// "--flag=VALUE", and a value that looks like a flag is refused. Every
-// "--command" adds one word to the argv, so an argument that starts with
-// a dash is written inline: "--command=--session". The first literal "--"
-// ends the flags, and the words after it join the argv.
+// [--command ARG]... [--ttl DURATION] [--json]`. A flag may be written
+// as "--flag VALUE" or "--flag=VALUE", and a value that looks like a
+// flag is refused. Every "--command" adds one word to the argv, so an
+// argument that starts with a dash is written inline: "--command=--session".
+// The first literal "--" ends the flags, and the words after it join the
+// argv.
 func parseSessionOpenArgs(args []string) (sessionOpenArgs, error) {
 	var a sessionOpenArgs
 	for i := 0; i < len(args); i++ {
@@ -124,6 +151,21 @@ func parseSessionOpenArgs(args []string) (sessionOpenArgs, error) {
 				return a, fmt.Errorf("--command needs a value")
 			}
 			a.Command = append(a.Command, v)
+		case "--ttl":
+			v, err := value()
+			if err != nil {
+				return a, err
+			}
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return a, fmt.Errorf("--ttl needs a duration, got %q", v)
+			}
+			if d <= 0 {
+				return a, fmt.Errorf("--ttl needs a duration that is longer than zero, got %q", v)
+			}
+			a.TTL = d
+		case "--json":
+			a.JSON = true
 		default:
 			return a, fmt.Errorf("unexpected argument %q", arg)
 		}
@@ -140,44 +182,169 @@ func parseSessionOpenArgs(args []string) (sessionOpenArgs, error) {
 	return a, nil
 }
 
-// runSessionOpen records a new session and prints its id.
+// runSessionOpen records a new session and prints its id and the holder
+// token that lets one client drive it.
 func runSessionOpen(args []string) error {
 	a, err := parseSessionOpenArgs(args)
 	if err != nil {
 		return err
 	}
 	store := session.New(config.Dir(""))
-	rec, err := store.Create(a.Kind, a.Name, a.Host, a.Command)
+	rec, err := store.Create(a.Kind, a.Name, a.Host, a.Command, a.TTL)
 	if err != nil {
 		return err
 	}
+	if a.JSON {
+		return printSessionJSON(rec)
+	}
 	fmt.Println(rec.ID)
+	fmt.Println(rec.Holder)
 	return nil
+}
+
+// sessionArgs are the flags of one session invocation.
+//
+// Each verb fills in the fields it takes and leaves the rest at their
+// zero value.
+type sessionArgs struct {
+	asJSON  bool
+	holder  string
+	ttl     time.Duration
+	from    int64
+	once    bool
+	timeout time.Duration
+	id      string
+	argv    []string
+	words   []string
+}
+
+// parseSessionArgs reads the flags of one session verb and the words
+// that are not flags.
+//
+// The verb says which flags it takes in its own switch, so the flags a
+// verb documents are the flags it accepts. A flag may be written
+// "--flag VALUE" or "--flag=VALUE"; the verb asks for the value through
+// the callback, so a flag that takes no value never eats the next word.
+func parseSessionArgs(args []string, handle func(a *sessionArgs, name string, take func() (string, error)) (bool, error)) (sessionArgs, error) {
+	var a sessionArgs
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			a.words = append(a.words, arg)
+			continue
+		}
+		name, inline, hasInline := strings.Cut(arg, "=")
+		consumed := false
+		take := func() (string, error) {
+			if hasInline {
+				return inline, nil
+			}
+			if consumed || i+1 >= len(args) {
+				return "", fmt.Errorf("%s needs a value", name)
+			}
+			i++
+			consumed = true
+			return args[i], nil
+		}
+		taken, err := handle(&a, name, take)
+		if err != nil {
+			return a, err
+		}
+		if !taken {
+			return a, fmt.Errorf("unexpected argument %q", arg)
+		}
+	}
+	return a, nil
+}
+
+// sessionIDArg reads the session id of a verb that takes one id.
+//
+// The id is the only word of the invocation: every flag is named, so a
+// second word is a mistake and not a second argument.
+func sessionIDArg(verb string, words []string) (string, error) {
+	if len(words) != 1 {
+		return "", fmt.Errorf("session %s needs a session id", verb)
+	}
+	if !session.ValidID(words[0]) {
+		return "", fmt.Errorf("%q is not a session id", words[0])
+	}
+	return words[0], nil
+}
+
+// parseSessionInputArgs reads the session id, the flags and the input
+// words of an input invocation.
+//
+// The id comes first. After it the flags may come, and everything that
+// is not a flag is argv: the words are the input, not flags. A leading
+// "--" ends the flags and is dropped.
+func parseSessionInputArgs(args []string) (sessionArgs, error) {
+	var a sessionArgs
+	if len(args) == 0 {
+		return a, fmt.Errorf("session input needs a session id")
+	}
+	if !session.ValidID(args[0]) {
+		return a, fmt.Errorf("%q is not a session id", args[0])
+	}
+	a.id = args[0]
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		if arg == "--" {
+			a.argv = append(a.argv, rest[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			a.argv = append(a.argv, rest[i:]...)
+			break
+		}
+		name, inline, hasInline := strings.Cut(arg, "=")
+		switch name {
+		case "--json":
+			a.asJSON = true
+		case "--holder":
+			v := inline
+			if !hasInline {
+				if i+1 >= len(rest) {
+					return a, fmt.Errorf("--holder needs a value")
+				}
+				i++
+				v = rest[i]
+			}
+			a.holder = v
+		default:
+			return a, fmt.Errorf("unexpected argument %q", arg)
+		}
+	}
+	return a, nil
 }
 
 // runSessionList prints every session record, newest first.
 func runSessionList(args []string) error {
-	asJSON := false
-	for _, arg := range args {
-		switch arg {
+	a, err := parseSessionArgs(args, func(a *sessionArgs, name string, take func() (string, error)) (bool, error) {
+		switch name {
 		case "--json":
-			asJSON = true
-		default:
-			return fmt.Errorf("unexpected argument %q", arg)
+			a.asJSON = true
+			return true, nil
 		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(a.words) != 0 {
+		return fmt.Errorf("session list takes no arguments")
 	}
 	store := session.New(config.Dir(""))
 	records, err := store.List()
 	if err != nil {
 		return err
 	}
-	if asJSON {
-		b, err := json.MarshalIndent(records, "", "  ")
-		if err != nil {
-			return err
+	if a.asJSON {
+		views := make([]session.Record, 0, len(records))
+		for _, rec := range records {
+			views = append(views, sessionView(rec))
 		}
-		fmt.Println(string(b))
-		return nil
+		return printSessionJSON(views)
 	}
 	if len(records) == 0 {
 		fmt.Println("no sessions")
@@ -192,62 +359,20 @@ func runSessionList(args []string) error {
 	return w.Flush()
 }
 
-// parseSessionIDArgs reads the session id of a show or close
-// invocation. The id is the only argument.
-func parseSessionIDArgs(verb string, args []string) (string, error) {
-	id := ""
-	for _, arg := range args {
-		switch {
-		case strings.HasPrefix(arg, "-"):
-			return "", fmt.Errorf("unexpected argument %q", arg)
-		case id == "":
-			id = arg
-		default:
-			return "", fmt.Errorf("unexpected argument %q", arg)
-		}
-	}
-	if id == "" {
-		return "", fmt.Errorf("session %s needs a session id", verb)
-	}
-	if !session.ValidID(id) {
-		return "", fmt.Errorf("%q is not a session id", id)
-	}
-	return id, nil
-}
-
-// parseSessionInputArgs reads the session id and the input words of an
-// input invocation.
-//
-// Everything after the id is argv, even when it starts with a dash: the
-// words are the input, not flags. A leading "--" is the separator and is
-// dropped.
-func parseSessionInputArgs(args []string) (string, []string, error) {
-	if len(args) == 0 {
-		return "", nil, fmt.Errorf("session input needs a session id")
-	}
-	id := args[0]
-	if !session.ValidID(id) {
-		return "", nil, fmt.Errorf("%q is not a session id", id)
-	}
-	rest := args[1:]
-	if len(rest) > 0 && rest[0] == "--" {
-		rest = rest[1:]
-	}
-	return id, rest, nil
-}
-
 // runSessionShow prints one session and its event stream.
 func runSessionShow(args []string) error {
-	asJSON := false
-	rest := make([]string, 0, len(args))
-	for _, arg := range args {
-		if arg == "--json" {
-			asJSON = true
-			continue
+	a, err := parseSessionArgs(args, func(a *sessionArgs, name string, take func() (string, error)) (bool, error) {
+		switch name {
+		case "--json":
+			a.asJSON = true
+			return true, nil
 		}
-		rest = append(rest, arg)
+		return false, nil
+	})
+	if err != nil {
+		return err
 	}
-	id, err := parseSessionIDArgs("show", rest)
+	id, err := sessionIDArg("show", a.words)
 	if err != nil {
 		return err
 	}
@@ -260,43 +385,44 @@ func runSessionShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	if asJSON {
-		b, err := json.MarshalIndent(session.Detail{Session: rec, Events: events}, "", "  ")
-		if err != nil {
-			return err
-		}
-		fmt.Println(string(b))
-		return nil
+	if a.asJSON {
+		return printSessionJSON(session.Detail{Session: sessionView(rec), Events: events})
 	}
 	printSessionDetail(os.Stdout, rec, events)
 	return nil
 }
 
-// runSessionInput sends input to a session and records what came back.
+// runSessionInput runs the session's command with the words appended, on
+// the session's machine.
 //
-// The argv is the record's command with the given words appended, run on
-// the record's host through the exec path.
+// The input is ignored when the caller does not hold the session: the
+// command does not run and nothing is written to the stream.
 func runSessionInput(args []string) error {
-	id, rest, err := parseSessionInputArgs(args)
+	a, err := parseSessionInputArgs(args)
 	if err != nil {
 		return err
 	}
+	if len(a.argv) == 0 {
+		return fmt.Errorf("session input needs the words to run")
+	}
 	store := session.New(config.Dir(""))
-	rec, err := store.Get(id)
+	rec, err := store.Get(a.id)
 	if err != nil {
 		return err
 	}
 	if rec.State == session.StateClosed {
-		return fmt.Errorf("session %s is closed", id)
+		return fmt.Errorf("session %s is closed", a.id)
 	}
-	argv := append(append([]string{}, rec.Command...), rest...)
-	if len(argv) == 0 {
-		return fmt.Errorf("session %s has no command to run", id)
+	if err := session.Authorize(rec, a.holder); err != nil {
+		return fmt.Errorf("%w: the input was ignored", err)
 	}
 	doc, err := loadValidatedDoc("")
 	if err != nil {
 		return err
 	}
+	// The session's command is the base: the words are appended to it, so
+	// the same session runs the same program with different input.
+	argv := append(append([]string{}, rec.Command...), a.argv...)
 	res, err := apply.Exec(doc, apply.ExecOptions{
 		Host:    rec.Host,
 		Timeout: sessionInputTimeout,
@@ -305,7 +431,7 @@ func runSessionInput(args []string) error {
 	if err != nil {
 		// The command could not run. The stream says so, so a reader
 		// sees the attempt and not only the silence.
-		if _, aerr := store.Append(id, session.Event{
+		if _, aerr := store.Append(a.id, session.Event{
 			Type:    session.EventError,
 			Command: argv,
 			Stderr:  err.Error(),
@@ -316,15 +442,21 @@ func runSessionInput(args []string) error {
 	}
 	exit := res.ExitCode
 	truncated := res.Truncated
-	if _, err := store.Append(id, session.Event{
+	ev, err := store.Append(a.id, session.Event{
 		Type:      session.EventInput,
 		Command:   argv,
 		ExitCode:  &exit,
 		Stdout:    res.Stdout,
 		Stderr:    res.Stderr,
 		Truncated: &truncated,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if a.asJSON {
+		// The event carries the remote's own bytes, so stdout holds the
+		// JSON and nothing else.
+		return printSessionJSON(ev)
 	}
 	// The remote's own bytes go to the matching streams, so the operator
 	// sees what the session printed.
@@ -337,18 +469,247 @@ func runSessionInput(args []string) error {
 	return execOutcome(rec.Host, sessionInputTimeout, res)
 }
 
-// runSessionClose closes a session.
-func runSessionClose(args []string) error {
-	id, err := parseSessionIDArgs("close", args)
+// runSessionWatch follows the session's event stream as it grows.
+//
+// The stream is a file, so a second process sees what the first one
+// wrote with no connection between them. The watch ends when the
+// session closes, when --once has printed what is there, or when
+// --timeout runs out.
+func runSessionWatch(args []string) error {
+	a, err := parseSessionArgs(args, func(a *sessionArgs, name string, take func() (string, error)) (bool, error) {
+		switch name {
+		case "--json":
+			a.asJSON = true
+			return true, nil
+		case "--from":
+			v, err := take()
+			if err != nil {
+				return false, err
+			}
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 0 {
+				return false, fmt.Errorf("--from needs a sequence number, got %q", v)
+			}
+			a.from = n
+			return true, nil
+		case "--once":
+			a.once = true
+			return true, nil
+		case "--timeout":
+			v, err := take()
+			if err != nil {
+				return false, err
+			}
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return false, fmt.Errorf("--timeout needs a duration, got %q", v)
+			}
+			if d <= 0 {
+				return false, fmt.Errorf("--timeout needs a duration that is longer than zero, got %q", v)
+			}
+			a.timeout = d
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	id, err := sessionIDArg("watch", a.words)
 	if err != nil {
 		return err
 	}
 	store := session.New(config.Dir(""))
-	rec, err := store.Close(id)
+	watcher, err := store.Watch(id, a.from)
 	if err != nil {
 		return err
 	}
+	var deadline time.Time
+	if a.timeout > 0 {
+		deadline = time.Now().Add(a.timeout)
+	}
+	for {
+		events, err := watcher.Next()
+		if err != nil {
+			return err
+		}
+		for _, ev := range events {
+			if err := printSessionEvent(ev, a.asJSON); err != nil {
+				return err
+			}
+			if ev.Type == session.EventClose {
+				return nil
+			}
+		}
+		if a.once {
+			return nil
+		}
+		if len(events) == 0 {
+			rec, err := store.Get(id)
+			if err != nil {
+				return err
+			}
+			if rec.State == session.StateClosed {
+				return nil
+			}
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			return fmt.Errorf("the session watch timed out after %s", a.timeout)
+		}
+		time.Sleep(sessionWatchInterval)
+	}
+}
+
+// runSessionTake hands the session to a new holder.
+//
+// The token is rotated, so the client that held the session before this
+// call cannot drive it any more. The new token is printed, and only the
+// holder may print it.
+func runSessionTake(args []string) error {
+	a, err := parseSessionArgs(args, func(a *sessionArgs, name string, take func() (string, error)) (bool, error) {
+		switch name {
+		case "--json":
+			a.asJSON = true
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	id, err := sessionIDArg("take", a.words)
+	if err != nil {
+		return err
+	}
+	store := session.New(config.Dir(""))
+	rec, err := store.Take(id)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return printSessionJSON(rec)
+	}
 	fmt.Println(rec.ID)
+	fmt.Println(rec.Holder)
+	return nil
+}
+
+// runSessionRelease drops the holder, so any client may drive the
+// session again.
+func runSessionRelease(args []string) error {
+	a, err := parseSessionArgs(args, func(a *sessionArgs, name string, take func() (string, error)) (bool, error) {
+		switch name {
+		case "--json":
+			a.asJSON = true
+			return true, nil
+		case "--holder":
+			v, err := take()
+			if err != nil {
+				return false, err
+			}
+			a.holder = v
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	id, err := sessionIDArg("release", a.words)
+	if err != nil {
+		return err
+	}
+	store := session.New(config.Dir(""))
+	rec, err := store.Release(id, a.holder)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return printSessionJSON(sessionView(rec))
+	}
+	fmt.Println(rec.ID)
+	return nil
+}
+
+// runSessionClose closes a session.
+func runSessionClose(args []string) error {
+	a, err := parseSessionArgs(args, func(a *sessionArgs, name string, take func() (string, error)) (bool, error) {
+		switch name {
+		case "--json":
+			a.asJSON = true
+			return true, nil
+		case "--holder":
+			v, err := take()
+			if err != nil {
+				return false, err
+			}
+			a.holder = v
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	id, err := sessionIDArg("close", a.words)
+	if err != nil {
+		return err
+	}
+	store := session.New(config.Dir(""))
+	rec, err := store.Close(id, a.holder)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return printSessionJSON(sessionView(rec))
+	}
+	fmt.Println(rec.ID)
+	return nil
+}
+
+// sessionView is a session record with the holder token masked.
+//
+// The token is the key that lets a client drive the session, so it is
+// printed only by the verbs that mint one: open and take.
+func sessionView(rec session.Record) session.Record {
+	if rec.Holder != "" {
+		rec.Holder = sessionRedacted
+	}
+	return rec
+}
+
+// printSessionJSON writes a value as indented JSON.
+func printSessionJSON(v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	return nil
+}
+
+// printSessionEvent prints one event of a stream.
+//
+// With --json the events are printed one JSON object per line, so a
+// reader can follow the stream as it grows.
+func printSessionEvent(ev session.Event, asJSON bool) error {
+	if asJSON {
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(b))
+		return nil
+	}
+	exit := "-"
+	if ev.ExitCode != nil {
+		exit = strconv.Itoa(*ev.ExitCode)
+	}
+	command := strings.Join(ev.Command, " ")
+	if command == "" {
+		command = "-"
+	}
+	fmt.Printf("%s\t%s\t%s\t%s\n", ev.Time, ev.Type, exit, command)
 	return nil
 }
 
@@ -361,6 +722,9 @@ func printSessionDetail(w *os.File, rec session.Record, events []session.Event) 
 	fmt.Fprintf(tw, "host\t%s\n", rec.Host)
 	fmt.Fprintf(tw, "state\t%s\n", rec.State)
 	fmt.Fprintf(tw, "command\t%s\n", strings.Join(rec.Command, " "))
+	fmt.Fprintf(tw, "holder\t%s\n", sessionHolderView(rec.Holder))
+	fmt.Fprintf(tw, "end_reason\t%s\n", rec.EndReason)
+	fmt.Fprintf(tw, "expires_at\t%s\n", rec.ExpiresAt)
 	fmt.Fprintf(tw, "created\t%s\n", rec.CreatedAt)
 	fmt.Fprintf(tw, "updated\t%s\n", rec.UpdatedAt)
 	tw.Flush()
@@ -382,6 +746,15 @@ func printSessionDetail(w *os.File, rec session.Record, events []session.Event) 
 		fmt.Fprintf(ew, "%s\t%s\t%s\t%s\n", ev.Time, ev.Type, exit, command)
 	}
 	ew.Flush()
+}
+
+// sessionHolderView names the holder of a session without naming its
+// token.
+func sessionHolderView(holder string) string {
+	if holder == "" {
+		return "-"
+	}
+	return sessionRedacted
 }
 
 // sessionKindList names the kinds a session may have.

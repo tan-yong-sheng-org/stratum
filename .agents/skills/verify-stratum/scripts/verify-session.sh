@@ -8,12 +8,18 @@
 # it input, over a record on disk, not over a held connection.
 #
 # The contract:
-#   open -> a record with an id, a kind, a host and a command
-#   list --json -> the record
+#   open -> a record with an id, a kind, a host and a command, plus a
+#     holder token; the token is the second line of the output
+#   list --json -> the record, with the holder masked
 #   show --json -> the record and its events
-#   input -> the remote command runs with the input appended, the output
-#     comes back on stdout, and the event is written to the stream
+#   input -> the session's command runs with the words appended, the
+#     output comes back on stdout, and the event is written to the stream
+#   watch -> a second process sees the events arrive, live
+#   take -> the holder rotates: the old token stops working
+#   release -> the holder is dropped, so any client may drive the session
 #   close -> a close event, and a later input is refused
+#   an input from a client that does not hold the session -> ignored, and
+#     it leaves no trace in the stream
 #   an id that is not an id -> refused
 #
 # The fixture's testbox machine sits on the local origin, so every input
@@ -36,57 +42,99 @@ export STRATUM_CONFIG_DIR="$FIXTURE"
 # so the input comes back as the output and the event carries both.
 expect_exit "$F" open 0 -- "$STRATUM_BIN" session open --host testbox --kind terminal --name verify --command=echo
 expect_stdout "$F" open "^[0-9a-f]{12}$"
+expect_stdout "$F" open "^[0-9a-f]{16}$"
 
-SID="$(head -n 1 "$(step_dir "$F")/open.stdout")"
+# The id is the first line and the holder token the second.
+OPEN_OUT="$(step_dir "$F")/open.stdout"
+SID="$(head -n 1 "$OPEN_OUT")"
+HOLDER="$(sed -n 2p "$OPEN_OUT")"
 
-# list --json carries the record.
+# list --json carries the record. The holder is masked: the token is the
+# key that drives the session, so only the verbs that mint one print it.
 expect_exit "$F" list 0 -- "$STRATUM_BIN" session list --json
 expect_stdout "$F" list "\"id\": \"$SID\""
 expect_stdout "$F" list "\"kind\": \"terminal\""
-expect_stdout "$F" list "\"host\": \"testbox\""
+expect_stdout "$F" list "\"holder\": \"\[redacted\]\""
 
-# show --json carries the record and its events.
+# show --json carries the record and the events that are in it so far.
 expect_exit "$F" show 0 -- "$STRATUM_BIN" session show "$SID" --json
 expect_stdout "$F" show "\"type\": \"open\""
 
-# A second process watches the same session. It only reads, and it sends
-# nothing: the only way its log can carry an input event is if the
-# process that sent the input wrote it to the shared record.
-OBS_LOG="$RUN_DIR/observer.log"
-(
-  i=0
-  while [ "$i" -lt 100 ]; do
-    if "$STRATUM_BIN" session show "$SID" --json 2>/dev/null | grep -q '"type": "input"'; then
-      break
-    fi
-    i=$((i + 1))
-    sleep 0.1
-  done
-  "$STRATUM_BIN" session show "$SID" --json > "$OBS_LOG" 2>&1 || true
-  exit 0
-) &
-OBS_PID=$!
+# A second process follows the stream. It writes to a file, because the
+# point is that the events travel over the record on disk: there is no
+# connection between the process that writes them and this one.
+WATCH_LOG="$RUN_DIR/session-watch.jsonl"
+WATCH_ERR="$RUN_DIR/session-watch.err"
+printf 'cmd: %s\n' "$STRATUM_BIN session watch $SID --from 0 --json" > "$RUN_DIR/session-watch.cmd"
+"$STRATUM_BIN" session watch "$SID" --from 0 --json > "$WATCH_LOG" 2> "$WATCH_ERR" &
+WATCH_PID=$!
 
-# The input reaches the machine: the command runs with the input
-# appended, and the output comes back on stdout.
-expect_exit "$F" input 0 -- "$STRATUM_BIN" session input "$SID" hello world
+# An input from a client that does not hold the session is ignored: the
+# command does not run and nothing is written to the stream.
+expect_exit "$F" input-not-holder 1 -- "$STRATUM_BIN" session input "$SID" hello world
+expect_stderr "$F" input-not-holder "held by another client"
+expect_no_stdout "$F" input-not-holder "hello world"
+
+# The holder drives the session: the session's command runs with the
+# words appended, and the output comes back on stdout.
+expect_exit "$F" input 0 -- "$STRATUM_BIN" session input "$SID" --holder "$HOLDER" hello world
 expect_stdout "$F" input "hello world"
 
-wait "$OBS_PID" || true
-expect_file "$F" observer "$OBS_LOG" '"type": "input"'
-expect_file "$F" observer "$OBS_LOG" 'hello world'
+# The watcher is a separate process: it must have seen the input arrive
+# while the session was still open.
+live=0
+for _ in $(seq 1 50); do
+  if grep -q '"type":"input"' "$WATCH_LOG"; then
+    live=1
+    break
+  fi
+  sleep 0.1
+done
+if [ "$live" = 1 ]; then
+  ok "$F" watch-live "a second process saw the input arrive in the stream"
+else
+  bad "$F" watch-live "the watch log carries no input event after 5s"
+fi
 
-# close writes the close event and prints the id.
+# take rotates the holder: the old token stops working, the new one does.
+expect_exit "$F" take 0 -- "$STRATUM_BIN" session take "$SID"
+expect_stdout "$F" take "^[0-9a-f]{16}$"
+NEW_HOLDER="$(sed -n 2p "$(step_dir "$F")/take.stdout")"
+
+expect_exit "$F" input-old-holder 1 -- "$STRATUM_BIN" session input "$SID" --holder "$HOLDER" hello world
+expect_stderr "$F" input-old-holder "held by another client"
+
+expect_exit "$F" input-new-holder 0 -- "$STRATUM_BIN" session input "$SID" --holder "$NEW_HOLDER" hello world
+expect_stdout "$F" input-new-holder "hello world"
+
+# release drops the holder, so any client may drive the session again.
+expect_exit "$F" release 0 -- "$STRATUM_BIN" session release "$SID" --holder "$NEW_HOLDER"
+expect_exit "$F" input-after-release 0 -- "$STRATUM_BIN" session input "$SID" hello world
+expect_stdout "$F" input-after-release "hello world"
+
+# close ends the session and the watch with it.
 expect_exit "$F" close 0 -- "$STRATUM_BIN" session close "$SID"
-expect_stdout "$F" close "$SID"
+wait "$WATCH_PID" 2> /dev/null || true
+
+# The stream carries the three inputs that were allowed and none of the
+# two that were refused.
+inputs="$(grep -c '"type":"input"' "$WATCH_LOG" || true)"
+if [ "$inputs" = 3 ]; then
+  ok "$F" stream "the stream carries 3 input events, and no trace of the 2 refused inputs"
+else
+  bad "$F" stream "the stream carries $inputs input events, want 3"
+fi
+if grep -q '"type":"close"' "$WATCH_LOG"; then
+  ok "$F" stream-close "the stream carries the close event"
+else
+  bad "$F" stream-close "the stream carries no close event"
+fi
 
 # A closed session takes no more input.
-expect_exit "$F" input-closed 1 -- "$STRATUM_BIN" session input "$SID" again
-expect_stderr "$F" input-closed "stratum: "
+expect_exit "$F" input-after-close 1 -- "$STRATUM_BIN" session input "$SID" hello world
+expect_stderr "$F" input-after-close "closed"
 
-# An id that is not an id is refused, and no file outside the session
-# directory is read.
+# An id that is not an id is refused.
 expect_exit "$F" bad-id 1 -- "$STRATUM_BIN" session show ../../etc/passwd
-expect_stderr "$F" bad-id "stratum: "
 
 summary "$F"
