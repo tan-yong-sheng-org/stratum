@@ -23,7 +23,18 @@ go build -o /tmp/stratum ./cmd/stratum
 /tmp/stratum web <fleet-dir> --addr 127.0.0.1:8790
 ```
 
-The fleet directory is the first positional argument. The server prints one URL
+In a sandbox with a read-only Go cache and a read-only `/tmp`, build with
+`GOCACHE="$TMPDIR/go-build"` and write the binary under `$TMPDIR`.
+
+The fleet directory is the first positional argument. It has to hold a fleet
+the schema accepts: `config.toml` with a `machines` table (an empty table is
+fine, but the key may not be missing), and the built-in plugins, either
+copied into that directory or reached through `STRATUM_KIT_DIR`. With no
+directory at all, the verb uses the default config path: `$STRATUM_CONFIG_DIR`,
+else `$XDG_CONFIG_HOME/stratum`, else `~/.config/stratum`. The verbs take no
+`--help`; `stratum` on its own prints the list.
+
+The server prints one URL
 with a token in it; the token is minted per run and never written to disk. The
 first load sets an HttpOnly cookie and redirects to `/`, so the token stays out
 of the page and out of the browser history after that.
@@ -167,6 +178,52 @@ Take   -> {"controller":"human","yours":true}
 Release-> {"controller":"agent","yours":false}
 ```
 
+## The run repeated by a first-time user
+
+A fresh agent, given only the README and this repo, repeated the run from
+scratch at `ec4807e` in a Linux sandbox, at the HTTP and API level. It did
+not drive the rendered page, so this is what the API does, not what the
+first-run screen looks like.
+
+It built the binary, made a scratch fleet whose `config.toml` has an empty
+`[machines]` table and the local origin `here`, and started the surface on
+`127.0.0.1:8791`. The first load with the token answered 302 and set the
+cookie; `/`, `/api/machines`, `/api/apps` and `/api/sessions` all answered
+200.
+
+Then it walked the first-run path on the empty fleet:
+
+```
+add machine: POST /api/fleet/machine {"name":"first-box","origin":"here","agent":"pi"}
+  -> 200 ok, no problems, config hash unchanged (nothing written)
+save it:   POST /api/config/save
+  -> 200 ok, hash changed, the file holds [machines.first-box] with
+     components = ["pi"] and default_agent = "pi"
+add app:   POST /api/fleet/app {"machine":"first-box","component":"agent-browser"}
+  -> 200 ok, and the save left components = ["pi", "agent-browser"]
+after:     /api/machines shows first-box on local/here with both components
+           /api/apps shows pi and agent-browser on first-box
+open a session: POST /api/sessions {"kind":"terminal","machine":"first-box"}
+  -> 200, state running
+type:      echo first-run-marker-$$
+  -> the websocket carried back first-run-marker-2264788
+stop:      DELETE /api/sessions/{id} -> 200 {"ok":"stopped"}
+```
+
+The token was 64 characters long and was never printed.
+
+Three things stopped it before the surface was up, all in the setup rather
+than the surface: an empty directory fails with
+`config.toml: stat ...: no such file or directory`; a `config.toml` with no
+`machines` table fails validation with `(root): missing property
+'machines'`; and `stratum web --help` is not an option the verb takes. The
+first two are written down under "How to run it" above and the third is in
+the README, so a first-time user is not left to find them.
+
+What this run did not cover: the rendered page on an empty fleet. The browser
+check drives a fleet that already has one machine, so the first-run screen on
+a fleet with nothing in it is still unproven.
+
 ## Evidence table
 
 One row per capability, with the reason for the state.
@@ -186,7 +243,7 @@ inventories, is in `docs/verification/live-mcp.md`.
 | # | Condition | State |
 | --- | --- | --- |
 | 1 | `docs/plan/web-ui.md` lists the screens, states, API calls and source pull requests | done |
-| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. The Machines screen adds a machine and the Apps screen puts an app on one, both through the fleet config edit: the page shows the diff and the CLI command, and the save is the same validated path. The run has not gone from an empty fleet: the guided forms were exercised on a fleet that already had one machine, and no run has opened a session on a machine the surface just added. |
+| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. The Machines screen adds a machine and the Apps screen puts an app on one, both through the fleet config edit: the page shows the diff and the CLI command, and the save is the same validated path. A first-time user walked that path on an empty fleet at the API level - add a machine, put an app on it, open a terminal session on the machine just added, see the marker come back, stop the session (see above). The rendered first-run screen on an empty fleet is still unproven: the browser check drives a fleet that already has a machine. |
 | 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
 | 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it keeps the view, opens the live connection again, and the server replays the session history. Every event carries its place in the session, and the place is kept per connection, so a frame that arrives on the connection that was replaced cannot move it, and the events already on the page are skipped and only what was missed is added; the older part of a long session is not lost. The browser check reads the text on the screen through xterm's own API and confirms the line the machine said comes back after the reconnect and is on the screen once, so the replay does not print it a second time. |
 | 5 | Cloud agent: conversation view, send a message, tool calls and output | done, with the tool-call part covered by a test double. The conversation view, the send and the answer are live-verified. The runner reads the tool events the agent CLI already prints (the tool name, what it was given, what it printed, and whether it failed) and the conversation shows them as they happen. That part is proved by unit tests against a fake runner, because a live run needs paid model usage that was not authorised; the parser follows the event shape a real run of the agent CLI was observed to print. |
