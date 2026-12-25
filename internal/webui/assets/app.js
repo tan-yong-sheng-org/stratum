@@ -975,7 +975,7 @@ function openSession(id) {
     '<div class="msg-row" id="s-input"></div>' +
     '<p class="full-hint" id="s-hint"></p></div>';
 
-  live = { id: id, term: null, sock: null, kind: "terminal", session: null, lastFocus: document.activeElement };
+  live = { id: id, term: null, sock: null, kind: "terminal", session: null, lastSeq: 0, lastFocus: document.activeElement };
 
   api("/api/sessions").then(function (d) {
     lastSessions = d.sessions || [];
@@ -1267,9 +1267,11 @@ function openSocket(id) {
 // reconnect opens the live connection again.
 //
 // The server replays what the session has already said when a page
-// connects, so the transcript comes back with the connection. The view
-// is emptied first, so the replay replaces the text that is already
-// there instead of printing it a second time.
+// connects. The view is not emptied first: the server keeps only a
+// bounded amount of what was said, so emptying the view can lose the
+// older part of a long session. Each event carries its place in the
+// session, so the events that are already on the page are skipped and
+// the replay only adds what was missed.
 function reconnect() {
   if (!live) return;
   var old = live.sock;
@@ -1277,28 +1279,19 @@ function reconnect() {
   if (old) {
     try { old.close(); } catch (e) { /* the socket was already gone */ }
   }
-  clearLiveView();
   openSocket(live.id);
   document.getElementById("s-note").textContent = "Reconnecting to the live session.";
 }
 
-// clearLiveView empties what the session has shown so far, so the
-// replay the server sends on connect does not land on top of it.
-function clearLiveView() {
-  if (!live) return;
-  if (live.term) {
-    live.term.reset();
-    return;
-  }
-  var log = document.getElementById("s-log");
-  if (log) {
-    log.textContent = "";
-    log.scrollTop = 0;
-  }
-}
-
 function handleEvent(ev) {
   if (!live) return;
+  // Every event carries the place it has in the session. A reconnect makes
+  // the server send what the session already said, so an event that is
+  // already on the page is skipped and the text that is there is kept.
+  if (typeof ev.seq === "number") {
+    if (ev.seq <= live.lastSeq) return;
+    live.lastSeq = ev.seq;
+  }
   if (ev.type === "output") {
     if (live.term) {
       live.term.write(ev.text);

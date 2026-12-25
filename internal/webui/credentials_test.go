@@ -70,10 +70,32 @@ func TestCredentialStateTellsTheFourCasesApart(t *testing.T) {
 	}
 	for _, c := range cases {
 		d := credFixture(t, c.body)
-		got := originCredentialState(d, "work", "api_key")
+		f, err := loadAuthFile(d.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := originCredentialState(f, "work", "api_key")
 		if got != c.want {
 			t.Errorf("credential state when there is %s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// TestCredentialHintReadsTheAuthFileOnce checks that the file is read
+// once for the hint, not once for each key the origin needs. An origin
+// with two keys used to read and parse the same file twice.
+func TestCredentialHintReadsTheAuthFileOnce(t *testing.T) {
+	d := credFixture(t, `{"origins":{"work":{"api_key":"real-value"}}}`)
+	old := readAuthFile
+	calls := 0
+	readAuthFile = func(dir string) (*authFile, error) {
+		calls++
+		return old(dir)
+	}
+	t.Cleanup(func() { readAuthFile = old })
+	originCredentialHint(d, "work")
+	if calls != 1 {
+		t.Errorf("the auth file should be read once for the hint, it was read %d times", calls)
 	}
 }
 

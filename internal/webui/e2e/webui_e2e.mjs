@@ -403,22 +403,44 @@ async function configPass(cdp) {
   check("save is off for broken text", saveDisabled === true, "disabled=" + saveDisabled);
 }
 
+// sessionIds reads the session ids the server knows about. The check can
+// then name the session that was made, instead of counting buttons.
+async function sessionIds(cdp) {
+  return await evaluate(cdp, `(async () => {
+    const r = await fetch("/api/sessions");
+    const d = await r.json();
+    return (d.sessions || []).map(function (s) { return s.id; });
+  })()`);
+}
+
 async function sessionPass(cdp) {
   await click(cdp, `button[data-act="nav"][data-screen="sessions"]`);
   await sleep(800);
+  const beforeIds = await sessionIds(cdp);
   const started = await click(cdp, `button[data-act="start"][data-kind="terminal"]`);
   check("a terminal session can be started", started, started ? "" : "no start button");
   await sleep(1500);
   // The session has to show up as a session. The word "terminal" is on the
   // page as a kind label before anything is started, so the label proves
   // nothing: the entry with an open button is what says a session is live.
-  const live = await evaluate(cdp, `document.querySelectorAll('button[data-act="open"]').length`);
-  check("the session list shows the started session", started && live > 0, "open buttons=" + live);
+  // The id the server gave the session is read back from the server and
+  // the button in the list has to carry that same id, so the check fails
+  // when the list shows a different session or none.
+  const afterIds = await sessionIds(cdp);
+  const created = afterIds.filter(function (id) { return beforeIds.indexOf(id) < 0; });
+  const sel = created.length === 1
+    ? `button[data-act="open"][data-id="${created[0]}"]`
+    : "";
+  const listed = sel ? await evaluate(cdp, `!!document.querySelector(${JSON.stringify(sel)})`) : false;
+  check("the session list shows the started session",
+    started && created.length === 1 && listed,
+    "started=" + started + " new sessions=" + created.length + " listed=" + listed);
 
   // The session is opened and the live connection is opened again. The
-  // server sends what the session already said when a page connects, so
-  // the view must be emptied first, or the transcript shows up twice.
-  await click(cdp, `button[data-act="open"]`);
+  // server sends what the session already said when a page connects. The
+  // view keeps what it has, and each event carries its place in the
+  // session, so the replay does not print the transcript twice.
+  await click(cdp, sel);
   await sleep(1200);
   const opened = await evaluate(cdp, `!!document.querySelector('#sheet .xterm')`);
   check("the terminal view opens", opened, opened ? "" : "no terminal in the sheet");
@@ -428,8 +450,8 @@ async function sessionPass(cdp) {
   await sleep(1800);
   const after = await evaluate(cdp, rows);
   check("reconnect brings the transcript back", before > 0 && after > 0, "before " + before + " after " + after);
-  // With the view emptied first, the replay rebuilds the same number of
-  // lines. Without it, the replay lands on top of the old lines.
+  // The view keeps what it has and the replay adds only what was missed,
+  // so the line count does not grow by the length of the whole transcript.
   check("reconnect does not print the transcript twice", before > 0 && after <= before + 6, "before " + before + " after " + after);
   const errs = consoleErrors(cdp);
   check("reconnect logs no console errors", errs.length === 0, errs.slice(0, 3).join(" | "));

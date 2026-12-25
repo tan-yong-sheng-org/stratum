@@ -107,13 +107,15 @@ func machineOrigin(d *config.Doc, machine string) string {
 	return *m.Origin
 }
 
+// readAuthFile reads auth.json from the fleet directory. It is a variable
+// so that the test can count how many times the file is read.
+var readAuthFile = loadAuthFile
+
 // originCredentialState says what is known about one credential value.
-func originCredentialState(d *config.Doc, instance, key string) credentialState {
-	if d == nil {
-		return credNoFile
-	}
-	f, err := loadAuthFile(d.Dir)
-	if err != nil || f == nil {
+// The auth file is read by the caller and passed in, so an origin that
+// needs several keys does not read and parse the file again for each key.
+func originCredentialState(f *authFile, instance, key string) credentialState {
+	if f == nil {
 		return credNoFile
 	}
 	raw, ok := f.Origins[instance][key]
@@ -149,10 +151,18 @@ func originCredentialHint(d *config.Doc, instance string) string {
 		return ""
 	}
 	plugin := originPlugin(d, instance)
+	// The auth file is read once here, not once for each key.
+	var f *authFile
+	if d != nil {
+		loaded, err := readAuthFile(d.Dir)
+		if err == nil {
+			f = loaded
+		}
+	}
 	noFile := false
 	var missing, template []string
 	for _, key := range keys {
-		switch originCredentialState(d, instance, key) {
+		switch originCredentialState(f, instance, key) {
 		case credNoFile:
 			noFile = true
 		case credMissing:
