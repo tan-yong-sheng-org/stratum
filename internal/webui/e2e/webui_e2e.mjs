@@ -453,6 +453,59 @@ async function sessionPass(cdp) {
   // The view keeps what it has and the replay adds only what was missed,
   // so the line count does not grow by the length of the whole transcript.
   check("reconnect does not print the transcript twice", before > 0 && after <= before + 6, "before " + before + " after " + after);
+
+  // A frame that arrives on the connection that was replaced must not move
+  // the place in the session. The live connection still has to send what
+  // the session said, and a place that moved past that would make it skip
+  // it, so the text would be lost.
+  const stale = await evaluate(cdp, `(() => {
+    const old = live.sock;
+    if (!old) return { ok: false, why: "no live connection" };
+    const mark = live.lastSeq;
+    reconnect();
+    try {
+      old.onmessage({ data: JSON.stringify({ seq: mark + 1000, type: "output", text: "LATE-FRAME-MARKER" }) });
+    } catch (e) {
+      return { ok: false, why: String(e && e.message) };
+    }
+    return { ok: true, mark: mark, after: live.lastSeq };
+  })()`);
+  check("a late frame on the replaced connection does not move the place",
+    !!stale.ok && stale.after === stale.mark,
+    "mark " + stale.mark + " after " + stale.after + (stale.why ? " " + stale.why : ""));
+
+  // The connection that is live is still the one that takes frames. The
+  // place is put back afterwards, so the frame that is sent for the check
+  // does not take the place of a frame the server sends later.
+  const premark = JSON.stringify(stale.ok ? stale.mark : 0);
+  await evaluate(cdp, `(() => {
+    const sock = live.sock;
+    if (!sock) return false;
+    sock.onmessage({ data: JSON.stringify({ seq: ${premark} + 1, type: "output", text: "LIVE-FRAME-MARKER" }) });
+    return true;
+  })()`);
+  await sleep(800);
+  const screen = await evaluate(cdp, `(() => {
+    const mark = ${premark};
+    if (live.lastSeq === mark + 1) {
+      live.lastSeq = mark;
+      if (live.sock) live.sock.lastSeq = mark;
+    }
+    const t = live && live.term;
+    if (!t || !t.buffer) return "";
+    const lines = t.buffer.active;
+    let out = "";
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      out += l && l.translateToString ? l.translateToString(true) + "\\n" : "";
+    }
+    return out;
+  })()`);
+  check("the late frame is not on the screen", screen.indexOf("LATE-FRAME-MARKER") < 0,
+    screen.indexOf("LATE-FRAME-MARKER") < 0 ? "not there" : "it is there");
+  check("the live connection still takes frames", screen.indexOf("LIVE-FRAME-MARKER") >= 0,
+    screen.indexOf("LIVE-FRAME-MARKER") >= 0 ? "there" : "not there");
+
   const errs = consoleErrors(cdp);
   check("reconnect logs no console errors", errs.length === 0, errs.slice(0, 3).join(" | "));
 }

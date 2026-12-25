@@ -1250,10 +1250,16 @@ function openSocket(id) {
     return;
   }
   live.sock = sock;
+  // The place in the session that is already on the page belongs to this
+  // connection. A frame that arrives on a connection that was replaced is
+  // dropped below, so it can never move the place past what the live
+  // connection still has to send.
+  sock.lastSeq = live.lastSeq;
   sock.onmessage = function (m) {
+    if (!live || live.sock !== sock) return;
     var ev;
     try { ev = JSON.parse(m.data); } catch (e) { return; }
-    handleEvent(ev);
+    handleEvent(ev, sock);
   };
   sock.onclose = function () {
     if (live && live.sock === sock) {
@@ -1271,7 +1277,9 @@ function openSocket(id) {
 // bounded amount of what was said, so emptying the view can lose the
 // older part of a long session. Each event carries its place in the
 // session, so the events that are already on the page are skipped and
-// the replay only adds what was missed.
+// the replay only adds what was missed. The connection that was replaced
+// is closed, and a frame that still arrives on it is dropped, so it
+// cannot move the place past what the new connection has to send.
 function reconnect() {
   if (!live) return;
   var old = live.sock;
@@ -1283,13 +1291,18 @@ function reconnect() {
   document.getElementById("s-note").textContent = "Reconnecting to the live session.";
 }
 
-function handleEvent(ev) {
+function handleEvent(ev, sock) {
   if (!live) return;
   // Every event carries the place it has in the session. A reconnect makes
   // the server send what the session already said, so an event that is
   // already on the page is skipped and the text that is there is kept.
+  // The place is kept per connection, so a frame from a connection that
+  // was replaced cannot move it past what the live connection still has
+  // to send.
   if (typeof ev.seq === "number") {
-    if (ev.seq <= live.lastSeq) return;
+    var mark = sock && typeof sock.lastSeq === "number" ? sock.lastSeq : live.lastSeq;
+    if (ev.seq <= mark) return;
+    if (sock) sock.lastSeq = ev.seq;
     live.lastSeq = ev.seq;
   }
   if (ev.type === "output") {
