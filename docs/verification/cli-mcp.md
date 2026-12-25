@@ -10,8 +10,8 @@ was proven - a blocked leg is not a failed leg, and no blocked leg is
 reported as verified.
 
 - Repository state: branch `integration/merges`, HEAD `9e7eded`.
-- The commands ran at `9e7eded`. This document is added in the commit that
-  follows it.
+- The commands ran at `9e7eded`. The evidence below was committed at
+  `3de3b2d`; the fresh rerun was added in the commit that follows it.
 - Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 87.18/100,
   `max_concurrent_boxes` 3) and `instabox` (free tier).
 - Scratch config dirs: `/tmp/claude-1000/gtcfg2` (the working fleet) and
@@ -31,15 +31,57 @@ reported as verified.
 | Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | no | BLOCKED - the web backend plugin is missing and the install was denied |
 | Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
 
+## Fresh rerun
+
+An independent subagent, with no memory of the run above, re-ran the checks
+on 2026-12-25 at `3de3b2d` (the commit that carries this file), creating
+one machine named `goal-test-verify` on the Sandscale free tier and
+deleting it afterwards. Its verdicts:
+
+| Check | Result | Verdict |
+|---|---|---|
+| `go build ./cmd/stratum` | exit 0 | PASS |
+| `apply --host goal-test-verify` | "[ok] created machine goal-test-verify on origin sandscale", "[ok] machine goal-test-verify applied" | PASS |
+| `exec --json -- echo rerun-exec-ok` | `exit_code 0`, stdout `rerun-exec-ok`, `timed_out false` | PASS |
+| `exec --json --timeout 3 -- sleep 30` | `exit_code -1`, `timed_out true` | PASS |
+| `exec --json -- sh -c 'exit 124'` | `exit_code 124`, `timed_out false` | PASS |
+| `stop` then `start` | one machine stopped, one started | PASS |
+| MCP `initialize` and `tools/list` | exactly `list_machines, exec_command, read_file, write_file, port_url, start_machine, stop_machine` | PASS |
+| MCP `exec_command` | `exit_code 0`, stdout `rerun-mcp-ok` | PASS |
+| MCP `exec_command` with `timeout_seconds 3` | `exit_code -1`, `timed_out true` | PASS |
+| MCP `write_file` then `read_file` | 18 bytes written, `mcp-round-trip-ok` read back | PASS |
+| MCP `apply` and `delete_machine` | "unknown tool" | PASS |
+| `delete --host goal-test-verify` then `inventory --json` | machine deleted, state and remote both `missing` | PASS |
+| source checks | `internal/mcp/tools.go` has seven entries and no apply, delete, create or config-edit tool; `cmd/stratum/session.go` dispatches the eight session verbs; the session schema's kind enum is terminal, agent, browser, device | PASS |
+
+No disagreement with the record above. The differences worth naming:
+
+- The rerun saw the repository at `3de3b2d`; the commands above ran at
+  `9e7eded`, and `3de3b2d` adds only this document and the plan's pointer
+  to it.
+- The rerun deleted its machine explicitly, so it did not re-prove the
+  natural TTL teardown by waiting for it. The vendor's own record for that
+  machine still carries `end_reason = time_to_live_reached`, the same signal
+  the ephemeral-bash row rests on.
+- The rerun's MCP client asked for protocol `2024-11-05` and got it. The
+  server speaks `2025-06-18` and answers with the client's revision when it
+  is one of the three it knows: `2024-11-05`, `2025-03-26`, `2025-06-18`.
+- `auth.json` in the working scratch dir `gtcfg2` is a regular file; the
+  symlink is in the fresh dir `gtcfg3`, which points at it, so the
+  credential file exists once and only once.
+- The rerun left no machine behind: `goal-test-verify` is missing from the
+  inventory and nothing of ours is running.
+
 ## Cloud agent
 
 `PASS` for the install, `BLOCKED` for the message and the reply.
 
 Install, from an empty config dir (`gtcfg3` holds one origin and one
-machine, nothing else):
+machine, nothing else; its `kit_source` points at the repository's `config`
+directory):
 
 ```
-$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg3 STRATUM_KIT_DIR=/tmp/claude-1000/kit \
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg3 \
     ./stratum apply --host goal-test-agent --allow-unlisted work8:goal-test-session
 [ok] created machine goal-test-agent on origin sandscale
     [..] codex rust-v0.180.0
@@ -266,6 +308,12 @@ $ sandscale sandbox_list
 {"has_more":false,"sandboxes":[]}
 ```
 
+That list shows the live sandboxes. The same tool with `status: all` shows
+the terminated ones, which the vendor keeps: after the fresh rerun below it
+holds one, `f1722526-ed1d-4bae-b5c3-16c073eef8c2`, `end_reason
+time_to_live_reached`, the rerun's own machine. No running sandbox of ours
+is left.
+
 On the stratum side the machines are gone:
 
 ```
@@ -316,8 +364,9 @@ whole race suite passes.
 ## Defects found
 
 1. **The scrub set swallows the origin's own name.** `internal/apply/scrub.go`
-   adds the origin's environment values to the scrub set, and the origin
-   identifier is one of them. So `stratum exec --host goal-test-bash -- echo
+   adds the origin's environment to the scrub set, and the origin's settings
+   travel in that environment, so the `type` setting value (`sandscale`,
+   `instabox`) is in the set. So `stratum exec --host goal-test-bash -- echo
    sandscale` prints `[redacted]`, and the vendor preview URL that
    `port_url` returns comes back with the vendor's domain replaced as well.
    The redaction is doing its job, but it redacts words that are not
