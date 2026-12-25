@@ -5,8 +5,11 @@ drive four GUI-controllable capabilities - cloud agents, remote device use,
 remote browser use and ephemeral sandbox bash.
 
 Status: written 2026-12-25 against the integration branch
-`integration/merges` at `dd7661e`. Repo facts come from GitHub
-(`tan-yong-sheng-org/stratum`), read on 2026-12-25.
+`integration/merges` at `0a592c5`. Repo facts come from GitHub
+(`tan-yong-sheng/stratum`, the repository's current address - it moved
+from `tan-yong-sheng-org/stratum`), re-read on 2026-12-25: 28 pull
+requests and 12 issues are open, and the verdicts below cover that
+exact set.
 
 ## 1. Scope
 
@@ -60,7 +63,7 @@ what should happen to it.
 | #181 | land | Read cap and secret redaction. Merged into the branch as `5a867c9`; its read-path semantics were ported onto #152's structured server in `c3fe92e`. |
 | #182 | rework | Local web surface, 66 files, ~11k lines. The duplicate ADR-015 is fixed: the web ADR is renumbered ADR-021 on the branch. It must still be rewired onto `internal/session` (ADR-020), because it still keeps its own session store and its own session schema. UI tier: a human reviews it. |
 | #183 | rework | CI merge queue: `docs/process/merge-queue.md` plus a `ci.yml` change. The doc is fine; the CI change and the merge policy are the owner's call. |
-| #184 | land | This is the integration branch itself: the phase PRs, the ADR work, the evidence commits and the CI fix, on `develop` with `main` merged in. Open, mergeable, CI green at `3fadb7c`. It waits for a human review, because it is above the LOW tier and an agent's approval does not count. |
+| #184 | land | This is the integration branch itself: the phase PRs, the ADR work, the evidence commits and the CI fix, on `develop` with `main` merged in. Open, mergeable, CI green at `0a592c5` (run `51791794486`). It waits for a human review, because it is above the LOW tier and an agent's approval does not count. |
 
 ## 3. The fixed order
 
@@ -201,9 +204,13 @@ These need the owner. The agent cannot settle them.
    `config/origins/instabox/origin.toml`.
 8. **Approval for the agent CLI's external source.** `codex` installs from
    `https://github.com/openai/codex/releases` and `pi` installs the `pi`
-   agent CLI; the auto-mode classifier refuses to start either in a session
-   until the source is named and approved. The session pipeline around it is
-   live, so this is the last step on the cloud-agent row.
+   agent CLI from `https://pi.dev/install.sh`; the auto-mode classifier
+   refuses to install either component and to start either CLI in a
+   session until the source is named and approved. Both components are the
+   owner's own commits in this repository (`pi` in `4ff5862` and `8bc525f`,
+   `codex` in `8e1a04a`), so this is a confirmation, not a new decision.
+   The session pipeline around it is live, so this is the last step on the
+   cloud-agent row.
 9. **A model provider for the agent.** `codex` needs a route or a
    credential: the `magpie` hub components with a gateway URL the machine
    can reach, or an OpenAI-style key on the machine.
@@ -251,11 +258,11 @@ an ADR.
 | `go test ./internal/mcp/...` | 41 passed |
 | `go test ./cmd/stratum/...` | 176 passed |
 | `go test -race ./...` | 1906 passed in 17 packages, exit 0 (the 13 failures the command sandbox caused are gone with the sandbox disabled; the develop baseline at `23bb937` reported the same 13, so they were never a code defect) |
-| Branch commits | `integration/merges`: the phase PRs, the ADR work, the evidence commits and the CI fix, on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The last commit that changes code is `f3ea466` ("fix: take a trailing --json back out of the session input words"); every commit after it touches only this file and `docs/verification/cli-mcp.md` |
+| Branch commits | `integration/merges`: the phase PRs, the ADR work, the evidence commits and the CI fix, on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The last commit that changes code is `f3ea466` ("fix: take a trailing --json back out of the session input words"); every commit after it touches only this file and `docs/verification/cli-mcp.md`. The branch head is `0a592c5` |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |
-| Cloud agent, live | from a fresh empty config dir on the local origin: `stratum apply --host goal-test-agent` -> `[OK] pi already installed: 1.11.0`, `[ok] machine goal-test-agent applied`; `stratum session open --kind agent --command pi --command=-p` -> record `feb7140edd4b`; `stratum session input` refused by the auto-mode classifier for the agent CLI. The same machine, same pipeline with `printf`: a non-holder input ignored, the holder's input run on the machine, the reply read back as an event with `exit_code 0` and `stdout AGENT-IO-OK`. Both sessions closed |
+| Cloud agent, live | from a fresh empty config dir on the local origin: `stratum apply --host goal-test-agent` -> `[OK] pi already installed: 1.11.0`, `[ok] machine goal-test-agent applied`; `stratum session open --kind agent --command pi --command=-p` -> record `feb7140edd4b`; `stratum session input` refused by the auto-mode classifier for the agent CLI. A later run of the same leg from a fresh config dir is refused at the `apply` itself, so the install step now needs the same approval as the session step. The same machine, same pipeline with `printf` instead of the agent CLI: a non-holder input ignored, the holder's input run on the machine, the reply read back as an event with `exit_code 0` and `stdout AGENT-IO-OK`. Both sessions closed. The row is BLOCKED, not PARTIAL: the pipeline is proved, the agent CLI's own answer is not read yet |
 | Issue 180 | fixed in this branch by `2efa0f1` ("fix: honour an agent CLI name in default_agent at apply time"), carried by PR #184, not yet on `develop`; `go test ./internal/apply/... -run DefaultAgent` -> 3 passed. The issue stays open until the PR merges; closing it is the owner's call |
 | Second fresh rerun | an independent subagent re-ran the session leg on the local origin and passed every step it ran; it declined `apply` because its brief forbade running any agent CLI, which the earlier run covers. It found one real defect: a `--json` after the input words was passed to the command instead of being read as the flag. Fixed in this branch and verified live |
 | Session input flag | `cmd/stratum/session.go` takes a trailing `--json` back out of the input words; `cmd/stratum/session_test.go` covers the flag after the words and the flag after `--`; `go test ./cmd/stratum/... -run Session` -> 46 passed |
-| CI on PR #184 | run `51784860280` on head `b87c272` is green (`test:success`); the code-carrying head `f612641` was green on run `51784277572` |
+| CI on PR #184 | run `51791794486` on head `0a592c5` is green (`test` pass); the run before it, `51790655484` on `f07437b`, is green too (`test` pass, 2m30s); the code-carrying head `f612641` was green on run `51784277572` |
 | End state | the final sweep of the four vendor MCPs (Sandscale, Daytona, Upstash Box, InstaBox) shows no `goal-test-*` machine left on any of them; the only rows are the vendor's terminated TTL probe and the operator's own `hermes` and `dev-box`, none of them touched. The scratch files outside the repository are removed and the worktree is clean |

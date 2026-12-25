@@ -776,8 +776,9 @@ again.
 CI on PR #184: run `51774575025` on head `7157e17` was green (`test`
 pass, 2m16s), run `51775262020` on head `5847fe8` was green too, run
 `51784277572` on head `f612641` was green as well (`test` pass), run
-`51784860280` on head `b87c272` is green (`test:success`), and run
-`51790655484` on head `f07437b` is green as well (`test` pass, 2m30s).
+`51784860280` on head `b87c272` is green (`test:success`), run
+`51790655484` on head `f07437b` is green as well (`test` pass, 2m30s), and
+run `51791794486` on head `0a592c5` is green too.
 The first two
 heads are the same code - `5847fe8` differs from `7157e17` only in these
 two documents - and the third carries the `session input` fix, so the
