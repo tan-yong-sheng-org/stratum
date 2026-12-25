@@ -356,3 +356,47 @@ func TestAFailedToolCallSaysSo(t *testing.T) {
 		t.Errorf("the output is %q, want it to say the tool failed", text)
 	}
 }
+
+// failingRunner answers and then exits badly, so the turn carries both
+// an answer and a failure.
+type failingRunner struct{ piRunner }
+
+func (failingRunner) turnLine(sessionID, message string) string {
+	return `printf '%s\n' '{"type":"message_end","message":{"role":"assistant",` +
+		`"content":[{"type":"text","text":"OK"}]}}'; exit 3`
+}
+
+// TestAFailedTurnAfterTheAnswerIsTold: an agent that answered and then
+// failed must not look like one that answered cleanly.
+func TestAFailedTurnAfterTheAnswerIsTold(t *testing.T) {
+	agentRunners["fake"] = failingRunner{}
+	defer delete(agentRunners, "fake")
+
+	m := newAgentManager(t)
+	snap, err := m.Start(KindAgent, "laptop")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	s := m.sessions[snap.ID]
+	if err := s.write("hello\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var notes []string
+	for time.Now().Before(deadline) {
+		notes = nil
+		for _, e := range s.history() {
+			if e.Type == "note" {
+				notes = append(notes, e.Text)
+			}
+		}
+		for _, n := range notes {
+			if strings.Contains(n, "ended with an error") {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the turn never said it ended with an error, notes: %v", notes)
+}
