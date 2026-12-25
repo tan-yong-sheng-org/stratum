@@ -1,8 +1,8 @@
 # Verification: the `stratum web` surface
 
-Commit under test: `51fe76a` (branch `feat/web-ui`, base `develop`, pull
-request #182, not merged). `51fe76a` is the branch head; `9b0f27d` is the
-last commit that changes the shipped code. The pull request's own `test`
+Code under test: `51fe76a` (branch `feat/web-ui`, base `develop`, pull
+request #182, not merged). Every commit after it changes only this file, so
+the code that ships is the code at `51fe76a`. The pull request's own `test`
 check passed on `d3984d8` (GitHub Actions run 51694195878) and again on
 every branch head after it: `100b895` (run 51696764564), `81e9ae0` (run
 51697601198), `9b0f27d` (run 51704889466) and `51fe76a` (run 51706510767).
