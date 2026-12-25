@@ -703,15 +703,15 @@ Without a key there is no free-tier test to run, so by the ADR-015 gate
 
 ## Green checks
 
-With the branch's code as of `6ccfcd9` (its last code commit), in the
+With the branch's code as of `f3ea466` (its last code commit), in the
 integration worktree:
 
 ```
 $ gofmt -l .            # no output
 $ go vet ./...          # no output
-$ go test -race ./...   # ok: 1904 passed in 17 packages, exit 0
+$ go test -race ./...   # ok: 1906 passed in 17 packages, exit 0
 $ go test ./internal/mcp/...    # ok: 41 passed in 1 package
-$ go test ./cmd/stratum/...     # ok: 174 passed in 1 package
+$ go test ./cmd/stratum/...     # ok: 176 passed in 1 package
 ```
 
 The 13 failures the plan recorded as environment-blocked (the AF_UNIX
@@ -732,11 +732,12 @@ The script now works the directory out with bash alone, the way the
 again.
 
 CI on PR #184: run `51774575025` on head `7157e17` was green (`test`
-pass, 2m16s), and run `51775262020` on head `5847fe8` was green too. Both
-of those heads are the same code - `5847fe8` differs from `7157e17` only in
-these two documents - so the code the green runs tested is the code above.
-The commit that carries this sentence touches only this file and the plan,
-so it cannot change the code either.
+pass, 2m16s), run `51775262020` on head `5847fe8` was green too, and run
+`51784277572` on head `f612641` was green as well (`test` pass). The first
+two heads are the same code - `5847fe8` differs from `7157e17` only in
+these two documents - and the third carries the `session input` fix, so the
+green runs tested the code above. The commit that carries this sentence
+touches only this file and the plan, so it cannot change the code either.
 
 ## Defects found
 
@@ -802,3 +803,8 @@ the device, browser and cloud-agent-message rows are BLOCKED.
    for the two origins that have no script adapter yet. Both are free tier
    or free credits only; nothing was billed. The keys go in `auth.json` or
    the environment, not through the MCP login.
+6. **A human review on PR #184.** The branch is open and mergeable against
+   `develop`, but its merge gate is blocked: no person has reviewed it, and
+   a review bot's approval does not count as a person's. Nothing is merged
+   to `develop` or `main`, no branch is deleted and no issue is closed
+   without the owner saying so.

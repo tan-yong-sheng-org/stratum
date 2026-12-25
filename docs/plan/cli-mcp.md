@@ -190,10 +190,28 @@ These need the owner. The agent cannot settle them.
    AF_UNIX socket (denied), and 1
    `TestCloudAgentPathFromDeclaredMachineToRunningAgent` that writes to
    `/tmp/stratum-...`. Same 13 on the baseline, so no code defect. With the
-   command sandbox disabled the whole suite passes (1904 passed in 17
+   command sandbox disabled the whole suite passes (1906 passed in 17
    packages) and CI is green, so there is nothing for the owner here.
 6. **Issue closure.** No issue is closed and no branch is deleted without the
    owner saying so.
+7. **The InstaBox machine slot.** The free tier allows one machine and the
+   pre-existing `dev-box` holds it, so the device leg cannot run. Freeing
+   it, or a second machine on a paid plan, unblocks it. The `template`
+   origin setting the leg needs is already in
+   `config/origins/instabox/origin.toml`.
+8. **Approval for the agent CLI's external source.** `codex` installs from
+   `https://github.com/openai/codex/releases` and `pi` installs the `pi`
+   agent CLI; the auto-mode classifier refuses to start either in a session
+   until the source is named and approved. The session pipeline around it is
+   live, so this is the last step on the cloud-agent row.
+9. **A model provider for the agent.** `codex` needs a route or a
+   credential: the `magpie` hub components with a gateway URL the machine
+   can reach, or an OpenAI-style key on the machine.
+10. **Approval for the `@agent-device/web` npm package**, which the browser
+    leg needs, and a Node 24 or newer on the browser machine.
+11. **A human review on PR #184.** The branch is open and mergeable against
+    `develop`, but no person has reviewed it, and a review bot's approval
+    does not count as a person's.
 
 ## 4. Decisions taken this round
 
@@ -232,7 +250,7 @@ an ADR.
 | `go vet ./...` | clean |
 | `go test ./internal/mcp/...` | 41 passed |
 | `go test ./cmd/stratum/...` | 174 passed |
-| `go test -race ./...` | 1904 passed in 17 packages, exit 0 (the 13 failures the command sandbox caused are gone with the sandbox disabled; the develop baseline at `23bb937` reported the same 13, so they were never a code defect) |
+| `go test -race ./...` | 1906 passed in 17 packages, exit 0 (the 13 failures the command sandbox caused are gone with the sandbox disabled; the develop baseline at `23bb937` reported the same 13, so they were never a code defect) |
 | Branch commits | `integration/merges`: the phase PRs, the ADR work, the evidence commits and the CI fix, on top of `develop` at `23bb937`, with `main` at `19556d2` merged in. The last commit that changes code is `f3ea466` ("fix: take a trailing --json back out of the session input words"); every commit after it touches only this file and `docs/verification/cli-mcp.md` |
 | Live CLI and MCP verification | the commands and their outputs are recorded in [docs/verification/cli-mcp.md](../verification/cli-mcp.md) |
 | Cloud agent, live | from a fresh empty config dir on the local origin: `stratum apply --host goal-test-agent` -> `[OK] pi already installed: 1.11.0`, `[ok] machine goal-test-agent applied`; `stratum session open --kind agent --command pi --command=-p` -> record `feb7140edd4b`; `stratum session input` refused by the auto-mode classifier for the agent CLI. The same machine, same pipeline with `printf`: a non-holder input ignored, the holder's input run on the machine, the reply read back as an event with `exit_code 0` and `stdout AGENT-IO-OK`. Both sessions closed |
