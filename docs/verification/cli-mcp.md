@@ -10,15 +10,18 @@ was proven - a blocked leg is not a failed leg, and no blocked leg is
 reported as verified.
 
 - Repository state: branch `integration/merges`. The last commit that changes
-  code is `6ccfcd9`; every commit after it touches only this file and the
+  code is `f3ea466` ("fix: take a trailing --json back out of the session
+  input words"); every commit after it touches only this file and the
   plan.
 - The commands below ran at `9e7eded`. The evidence was committed at
   `3de3b2d`, the fresh rerun at `7317fbf`, the attribution fix at
   `dd7661e`, the install-script fix at `6ccfcd9` and the wording fixes at
-  `7157e17` and `5847fe8`. Since the commands ran, one code commit landed
-  (`6ccfcd9`, the agent-browser install script's directory computation) and
-  it changes no recorded command output; the rest touch only this file and
-  the plan.
+  `7157e17` and `5847fe8`. Since the commands ran, two code commits landed
+  (`6ccfcd9`, the agent-browser install script's directory computation, and
+  `f3ea466`, the trailing `--json` in `session input`); the first changes no
+  recorded command output and the second is proved by the run recorded under
+  "The fix, verified live" below. The rest touch only this file and the
+  plan.
 - Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 85.51/100,
   `vcpu_hours_used` 14.49, `max_concurrent_boxes` 3,
   `payment_method_requirement_met` false) and `instabox` (free tier). The
@@ -95,6 +98,94 @@ No disagreement with the record above. The differences worth naming:
   credential file exists once and only once.
 - The rerun left no machine behind: `goal-test-verify` is missing from the
   inventory and nothing of ours is running.
+
+### The second rerun: the local origin's session
+
+A second fresh subagent, again with no memory of the runs above, re-ran the
+session leg on 2026-12-25. It rebuilt the CLI from this branch into
+`/tmp/claude-1000/rerun4`, wrote its own config dir (`/tmp/claude-1000/rerun4/cfg`)
+and deleted both afterwards. Every command ran under `timeout 60` with stdin
+from `/dev/null`; no command timed out.
+
+| Check | Result | Verdict |
+|---|---|---|
+| `config validate` | `ok: /tmp/claude-1000/rerun4/cfg` | PASS |
+| `apply --host goal-test-agent` | not run, see below | NOT VERIFIED |
+| `session open --kind terminal --command printf --ttl 5m --json` | id `021ebf923469`, holder `0fb3cc7ddf30db9b`, `state open` | PASS |
+| `session input` with no holder | `stratum: session 021ebf923469 is held by another client: the input was ignored`, exit 1 | PASS |
+| `session input --holder <token> AGENT-IO-OK` | stdout `AGENT-IO-OK`, exit 0 | PASS |
+| `session show --json` | the event carries `stdout "AGENT-IO-OK"`, `exit_code 0`, `truncated false` | PASS |
+| `session list --json` | the one session, `state open` | PASS |
+| `session close --holder <token> --json` | `state closed`, `end_reason closed` | PASS |
+| `session show --json` after the close | the events `open`, `input`, `close` | PASS |
+
+The step it did not run was `apply`, and the reason is in its brief:
+`config/components/pi/install.sh` can run the agent CLI's own installer, and
+that brief forbade running any agent CLI. That is a narrower brief than the
+run above, not a disagreement: the install is proved by the run above, where
+the local origin answered `[OK] pi already installed: 1.11.0` and
+`[ok] component pi installed`. Every step the two runs share agrees.
+
+One difference is worth naming, because it is a real behaviour and not a
+difference of opinion. The rerun put `--json` after the input words:
+
+    session input 021ebf923469 --holder 0fb3cc7ddf30db9b AGENT-IO-OK --json
+
+so the recorded command was `["printf", "AGENT-IO-OK", "--json"]` and the
+`--json` token reached `printf` as an argument. The reply was still
+`AGENT-IO-OK` with exit code 0, because `printf` printed its first
+argument, and the run printed plain text instead of the JSON event. That is
+the defect recorded below. It is fixed in this branch and the fix is proved
+by the run after it.
+
+### The fix, verified live
+
+`cmd/stratum/session.go` takes a trailing `--json` back out of the input
+words, so the flag works where an operator writes it and the machine never
+sees it. The same session commands, on the local origin:
+
+```
+$ STRATUM_CONFIG_DIR=/tmp/claude-1000/gtcfg4 \
+    stratum session input 3813d63fef49 --holder 6f39e82c7be03a03 \
+    "AGENT-IO-OK" --json
+{
+  "seq": 2,
+  "time": "2026-12-25T12:17:40Z",
+  "type": "input",
+  "command": [
+    "printf",
+    "AGENT-IO-OK"
+  ],
+  "exit_code": 0,
+  "stdout": "AGENT-IO-OK",
+  "truncated": false
+}
+```
+
+The recorded command is `["printf", "AGENT-IO-OK"]`: the `--json` is the
+caller's flag, not a word for the command. Before the fix the same call
+recorded `["printf", "AGENT-IO-OK", "--json"]` and printed plain text.
+
+A command that needs a literal `--json` still says so with `--`:
+
+    session input <id> --holder <token> -- curl --json
+
+`go test ./cmd/stratum/... -run Session` passes (46 tests), and the two
+cases that cover the flag are in `TestParseSessionInputArgs`: the flag after
+the words is taken out of the words, and the flag after `--` stays a word.
+
+`session close` needs the holder token, and the listing redacts it, so a
+session this branch opened is closed by taking it over first:
+
+```
+$ stratum session take 3813d63fef49 --json
+{ "id": "3813d63fef49", ..., "holder": "87264ae4c619d7f0" }
+$ stratum session close 3813d63fef49 --holder 87264ae4c619d7f0 --json
+{ "id": "3813d63fef49", ..., "state": "closed", "end_reason": "closed" }
+```
+
+After that the scratch config dir holds four sessions and all four are
+closed.
 
 ## Cloud agent
 
@@ -678,6 +769,14 @@ so it cannot change the code either.
    `config/components/t3-mcp-endpoint/install.sh` and
    `config/components/agent-context/install.sh`, which are unchanged by
    this branch and are left for the owner.
+5. **A `--json` after the input words became part of the command.**
+   `stratum session input <id> "text" --json` sent `["text", "--json"]` to
+   the machine and printed the machine's output instead of the JSON event,
+   because the first word that is not a flag starts the command and takes
+   the rest of the line. Fixed in this branch: `cmd/stratum/session.go`
+   takes a trailing `--json` back out of the words, and
+   `cmd/stratum/session_test.go` covers the flag after the words and the
+   flag after `--`. The fix is verified live above.
 
 ## Owner asks
 
