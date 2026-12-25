@@ -106,7 +106,20 @@ func (c *wsConn) ReadMessage() (byte, []byte, error) {
 			if dataOp == 0 {
 				return op, frame, nil
 			}
-			continue
+			// The control frame arrived between two halves of a split
+			// message. A ping is answered and the message carries on; a
+			// close ends the connection and the half message is dropped.
+			switch op {
+			case opPing:
+				if err := c.WriteMessage(opPong, frame); err != nil {
+					return 0, nil, err
+				}
+				continue
+			case opClose:
+				return opClose, frame, nil
+			default:
+				continue
+			}
 		}
 		if dataOp == 0 {
 			dataOp = op

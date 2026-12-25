@@ -50,10 +50,12 @@ func newConfigTest(t *testing.T) (*httptest.Server, string, string) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	ts := httptest.NewServer(s.Handler())
+	// The address is set before the server starts serving, because the
+	// Origin check reads it while a request is in flight.
+	ts := httptest.NewUnstartedServer(s.Handler())
 	t.Cleanup(ts.Close)
-	// The Origin check compares against the address the surface is on.
-	s.addr = strings.TrimPrefix(ts.URL, "http://")
+	s.addr = ts.Listener.Addr().String()
+	ts.Start()
 	return ts, s.token, dir
 }
 

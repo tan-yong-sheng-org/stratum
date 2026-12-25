@@ -154,6 +154,10 @@ type SessionsPayload struct {
 type MachineRef struct {
 	Name  string `json:"name"`
 	Reach string `json:"reach"`
+	// Screen says whether this machine's origin can show a screen. A
+	// machine that cannot is not offered for a browser session, so the
+	// operator finds out before the click and not after it.
+	Screen bool `json:"screen"`
 }
 
 // KindInfo says what the surface can do for one kind of session.
@@ -312,10 +316,15 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 			}
 		}
 	}
-	if len(sessions) > 0 {
+	// Only a session that is still running is worth pointing at. A session
+	// that already ended is history, not a next action.
+	for _, s := range sessions {
+		if s.State != StateRunning && s.State != StateStarting {
+			continue
+		}
 		return NextAction{
-			Title:  "Look at " + sessions[0].Title,
-			Body:   "A session is live. It has " + minutesLeft(sessions[0]) + " left.",
+			Title:  "Look at " + s.Title,
+			Body:   "A session is live. It has " + minutesLeft(s) + " left.",
 			Screen: "sessions",
 		}
 	}
@@ -994,8 +1003,9 @@ func sessionsPayload(d *config.Doc, inv *status.Report, sessions []Session) Sess
 	sort.Strings(names)
 	for _, name := range names {
 		p.Machines = append(p.Machines, MachineRef{
-			Name:  name,
-			Reach: machineReach(inv, name),
+			Name:   name,
+			Reach:  machineReach(inv, name),
+			Screen: hasScreen(d, name),
 		})
 	}
 	p.Preferred = preferredMachine(d, names)

@@ -32,10 +32,13 @@ const (
 	desktopLinkTTL = 5 * time.Minute
 	// desktopPoll is how often the kit asks who holds the screen. The
 	// provider's hold lapses on its own, so the answer has to be read
-	// again rather than remembered.
-	desktopPoll = 5 * time.Second
-	// desktopCall is the ceiling on one call to the origin.
-	desktopCall = 30 * time.Second
+	// again rather than remembered. It is a per-session cost, so it is
+	// slow enough that a few open screens do not turn into a poll storm.
+	desktopPoll = 15 * time.Second
+	// desktopCall is the ceiling on one call to the origin. It is longer
+	// than the origin script's own wait, so the script finishes and says
+	// what happened instead of being cut off mid-wait.
+	desktopCall = 90 * time.Second
 )
 
 // picture is the operator's view of a machine's screen.
@@ -122,11 +125,19 @@ func viewerOrigin(raw string) (string, string, error) {
 // session on a machine whose origin cannot show a screen would fail.
 func anyDesktop(d *config.Doc) bool {
 	for name := range d.Config.Machines {
-		if apply.OriginHasVerb(d, name, desktopVerb) {
+		if hasScreen(d, name) {
 			return true
 		}
 	}
 	return false
+}
+
+// hasScreen says whether one machine's origin can show a screen.
+//
+// The screen is a property of the machine's origin, not of the fleet, so
+// the picker asks about each machine on its own.
+func hasScreen(d *config.Doc, name string) bool {
+	return apply.OriginHasVerb(d, name, desktopVerb)
 }
 
 // startBrowser opens a screen session on a machine.
@@ -298,8 +309,13 @@ func (s *session) takeScreen(control string) error {
 	}
 	holder := st.holder()
 	s.setHolder(holder)
+	// The origin did not name anybody. The hold is the provider's to say,
+	// so the last known holder stands rather than the one that was asked
+	// for. The operator is told who holds the screen, not who asked.
 	if holder == "" {
-		holder = control
+		s.mu.Lock()
+		holder = s.Control
+		s.mu.Unlock()
 	}
 	fresh, err := s.mint(doc, holder != ControlOperator)
 	if err != nil {

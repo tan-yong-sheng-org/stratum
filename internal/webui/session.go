@@ -153,6 +153,9 @@ type session struct {
 	// session. It is unexported on purpose: the signed link never
 	// reaches the session JSON.
 	pic *picture
+	// endedAt is when the session finished. It is zero while the session
+	// runs.
+	endedAt time.Time
 }
 
 // UseDoc points the manager at a freshly loaded config.
@@ -308,6 +311,7 @@ func (m *Manager) startAgent(doc *config.Doc, machine string) (*Session, error) 
 func (m *Manager) List() []Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneLocked()
 	out := make([]Session, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		out = append(out, s.snapshot())
@@ -320,12 +324,32 @@ func (m *Manager) List() []Session {
 func (m *Manager) Get(id string) (*Session, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneLocked()
 	s, ok := m.sessions[id]
 	if !ok {
 		return nil, false
 	}
 	snap := s.snapshot()
 	return &snap, true
+}
+
+// pruneLocked drops the sessions that finished long ago.
+//
+// A finished session is kept for the session TTL, so the operator can still
+// read its last frame and its end reason. After that it goes, because
+// otherwise a server that is left running keeps every transcript it ever
+// made in memory.
+//
+// The caller holds the manager lock.
+func (m *Manager) pruneLocked() {
+	cutoff := m.now().Add(-m.ttl)
+	for id, s := range m.sessions {
+		ended := s.endedAtTime()
+		if ended.IsZero() || ended.After(cutoff) {
+			continue
+		}
+		delete(m.sessions, id)
+	}
 }
 
 // Stop closes a session.
@@ -360,6 +384,17 @@ func (m *Manager) StopAll() {
 		s.finish(StateEnded, "The server shut down.")
 		s.kill()
 	}
+}
+
+// endedAtTime says when the session finished, or the zero time while it
+// runs.
+//
+// The field is written when the session ends and read when the old
+// sessions are pruned, so it is read under the session lock.
+func (s *session) endedAtTime() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.endedAt
 }
 
 // snapshot copies the session for the surface, with the time left.
@@ -478,6 +513,7 @@ func (s *session) finish(state, reason string) {
 	}
 	s.State = state
 	s.EndedReason = reason
+	s.endedAt = s.now()
 	s.mu.Unlock()
 	s.closeOne.Do(func() { close(s.closed) })
 	s.emit("state", reason)

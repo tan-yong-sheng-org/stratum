@@ -62,6 +62,16 @@ type Server struct {
 	mu    sync.Mutex
 	inv   *status.Report
 	invAt time.Time
+	// invKey is the fingerprint of the config the cached report was built
+	// from. A fleet the operator edited gets a new fingerprint, so the
+	// next read sees the new fleet and not the old one.
+	invKey string
+	// invMu keeps one inventory fetch at a time, so two requests that
+	// miss the cache do not both ask the hosting providers.
+	invMu sync.Mutex
+	// cfgMu keeps one config save at a time, so a save cannot write over
+	// a save that passed the same check.
+	cfgMu sync.Mutex
 	addr  string
 }
 
@@ -331,23 +341,61 @@ func (s *Server) snapshot() (*config.Doc, *status.Report, error) {
 
 // inventory asks the hosting providers once and reuses the answer for a
 // short while.
+//
+// The cached answer belongs to one config. When the config changes, the
+// fingerprint changes with it, and the fleet is asked again.
 func (s *Server) inventory(doc *config.Doc) (*status.Report, error) {
-	s.mu.Lock()
-	if s.inv != nil && time.Since(s.invAt) < inventoryTTL {
-		inv := s.inv
-		s.mu.Unlock()
+	key := inventoryKey(doc)
+	if inv := s.cachedInventory(key); inv != nil {
 		return inv, nil
 	}
-	s.mu.Unlock()
+	// One fetch at a time. Two requests that miss the cache must not both
+	// ask the providers, and the second one can use what the first one
+	// fetched.
+	s.invMu.Lock()
+	defer s.invMu.Unlock()
+	if inv := s.cachedInventory(key); inv != nil {
+		return inv, nil
+	}
 	inv, err := status.Inventory(doc, "")
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	s.inv = inv
+	s.invKey = key
 	s.invAt = time.Now()
 	s.mu.Unlock()
 	return inv, nil
+}
+
+// cachedInventory returns the report when it is still fresh and still
+// belongs to this config.
+func (s *Server) cachedInventory(key string) *status.Report {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inv == nil || s.invKey != key || time.Since(s.invAt) >= inventoryTTL {
+		return nil
+	}
+	return s.inv
+}
+
+// inventoryKey is a fingerprint of the fleet the inventory is built from.
+//
+// It covers the machines and the components they carry, because both decide
+// what the report says. A fingerprint that cannot be built is empty, and an
+// empty fingerprint never matches a cached report, so the fleet is simply
+// asked again.
+func inventoryKey(doc *config.Doc) string {
+	raw, err := json.Marshal(struct {
+		Config     *config.Config
+		Components map[string]*config.Component
+		Origins    map[string]*config.OriginPlugin
+	}{doc.Config, doc.Components, doc.Origins})
+	if err != nil {
+		return ""
+	}
+	return hashBytes(raw)
 }
 
 // sessionCounts says how many live sessions each machine has.

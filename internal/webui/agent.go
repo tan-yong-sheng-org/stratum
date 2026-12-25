@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tan-yong-sheng/stratum/internal/apply"
 )
@@ -225,6 +226,26 @@ func toolEvent(call toolCall) (string, string) {
 	return "", ""
 }
 
+// maxToolBytes bounds one tool event.
+//
+// A tool can print megabytes. The transcript keeps the head of the
+// output and says that the rest was cut, so one tool call cannot fill
+// the whole log.
+const maxToolBytes = 64 * 1024
+
+// clipText keeps the head of a text that is too long and says that the
+// rest was cut. It never leaves half a character behind.
+func clipText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := text[:limit]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return cut + "\n... (cut)"
+}
+
 // runAgentTurn sends one message to the agent on the machine and puts the
 // answer in the transcript.
 //
@@ -255,7 +276,13 @@ func (m *Manager) runAgentTurn(s *session, runner agentRunner, message string) {
 		s.endTurn()
 		return
 	}
+	// The turn belongs to the session: ending the session ends the turn,
+	// and a turn that hangs is stopped rather than left running. It is
+	// registered before the process starts, so a session that ends in
+	// between still reaches the process.
+	s.setTurnCmd(cmd)
 	if err := cmd.Start(); err != nil {
+		s.setTurnCmd(nil)
 		s.emit("note", "The agent could not be started: "+err.Error())
 		s.endTurn()
 		return
@@ -270,7 +297,7 @@ func (m *Manager) runAgentTurn(s *session, runner agentRunner, message string) {
 			if call, ok := runner.tool(sc.Bytes()); ok {
 				kind, text := toolEvent(call)
 				if text != "" {
-					events <- turnEvent{kind: kind, text: text}
+					events <- turnEvent{kind: kind, text: clipText(text, maxToolBytes)}
 				}
 				continue
 			}
@@ -295,9 +322,6 @@ func (m *Manager) runAgentTurn(s *session, runner agentRunner, message string) {
 		}
 	}()
 
-	// The turn belongs to the session: ending the session ends the turn,
-	// and a turn that hangs is stopped rather than left running.
-	s.setTurnCmd(cmd)
 	timer := time.AfterFunc(agentTurnTimeout, func() {
 		s.emit("note", "The agent did not answer within "+agentTurnTimeout.String()+". The turn was stopped.")
 		killCmd(cmd)
@@ -321,10 +345,14 @@ func (m *Manager) runAgentTurn(s *session, runner agentRunner, message string) {
 	mu.Unlock()
 
 	switch {
+	case waitErr != nil && !said:
+		s.emit("note", "The agent did not answer: "+waitErr.Error())
+	case said && waitErr != nil:
+		// The agent answered, but the turn ended badly. The answer may
+		// be cut short, so the operator is told.
+		s.emit("note", "The agent turn ended with an error: "+waitErr.Error())
 	case said:
 		// The agent answered. Nothing more to say.
-	case waitErr != nil:
-		s.emit("note", "The agent did not answer: "+waitErr.Error())
 	default:
 		s.emit("note", "The agent did not answer. "+noise)
 	}

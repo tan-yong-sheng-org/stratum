@@ -126,6 +126,11 @@ func (s *Server) apiConfigSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(s.dir, configFileName)
+	// One save at a time. The file is read, compared and written under
+	// this lock, so two saves cannot both pass the comparison and then
+	// write over each other.
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	raw, readErr := os.ReadFile(path)
 	if readErr != nil {
 		writeError(w, http.StatusInternalServerError, "the fleet config could not be read: "+readErr.Error())
@@ -197,20 +202,30 @@ func (s *Server) shadowConfig(text string) (string, func(), *configError) {
 
 	kit := config.KitDir(s.dir)
 	for _, name := range []string{"origins", "components", "clients", "schema"} {
-		link(dir, name, filepath.Join(kit, name))
+		if err := link(dir, name, filepath.Join(kit, name)); err != nil {
+			cleanup()
+			return "", nil, &configError{code: http.StatusInternalServerError, msg: "the kit could not be prepared for the check: " + err.Error()}
+		}
 	}
-	link(dir, "stacks", filepath.Join(s.dir, "stacks"))
+	if err := link(dir, "stacks", filepath.Join(s.dir, "stacks")); err != nil {
+		cleanup()
+		return "", nil, &configError{code: http.StatusInternalServerError, msg: "the stacks could not be prepared for the check: " + err.Error()}
+	}
 	return dir, cleanup, nil
 }
 
 // link puts a directory from elsewhere into the shadow, when it is there.
 // A missing one is left out: the check then reports it the same way the
-// CLI would.
-func link(dir, name, from string) {
+// CLI would. A link that cannot be made is reported, because a shadow
+// without its kit would check the text against the wrong rules.
+func link(dir, name, from string) error {
 	if st, err := os.Stat(from); err != nil || !st.IsDir() {
-		return
+		return nil
 	}
-	os.Symlink(from, filepath.Join(dir, name))
+	if err := os.Symlink(from, filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	return nil
 }
 
 // hashBytes is the sha256 of a file's bytes, in hex.
@@ -255,6 +270,13 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(name, path)
 }
 
+// diffMaxCells is the largest comparison table the diff builds.
+//
+// A config file is a few hundred lines, so a table of a million cells is
+// more than enough. Past the cap the two texts are compared coarsely, so a
+// huge text cannot make the surface use a lot of memory.
+const diffMaxCells = 1_000_000
+
 // diffLines is the difference between two texts, line by line. The lines
 // that are the same come first, in order, so the operator reads it as one
 // list rather than two.
@@ -262,25 +284,28 @@ func diffLines(oldText, newText string) []DiffLine {
 	oldLines := strings.Split(oldText, "\n")
 	newLines := strings.Split(newText, "\n")
 
-	// The longest common subsequence table. The config file is a few
-	// hundred lines, so a plain table is enough.
-	if len(oldLines)*len(newLines) > 4_000_000 {
+	// The longest common subsequence table. The rows are the old lines
+	// and the columns are the new lines.
+	cols := len(newLines) + 1
+	if (len(oldLines)+1)*cols > diffMaxCells {
 		return coarseDiff(oldLines, newLines)
 	}
-	table := make([][]int, len(oldLines)+1)
-	for i := range table {
-		table[i] = make([]int, len(newLines)+1)
+	table := make([]int32, (len(oldLines)+1)*cols)
+	row := func(i int) []int32 {
+		return table[i*cols : (i+1)*cols]
 	}
 	for i := len(oldLines) - 1; i >= 0; i-- {
+		cur := row(i)
+		next := row(i + 1)
 		for j := len(newLines) - 1; j >= 0; j-- {
 			if oldLines[i] == newLines[j] {
-				table[i][j] = table[i+1][j+1] + 1
+				cur[j] = next[j+1] + 1
 				continue
 			}
-			if table[i+1][j] >= table[i][j+1] {
-				table[i][j] = table[i+1][j]
+			if next[j] >= cur[j+1] {
+				cur[j] = next[j]
 			} else {
-				table[i][j] = table[i][j+1]
+				cur[j] = cur[j+1]
 			}
 		}
 	}
@@ -293,7 +318,7 @@ func diffLines(oldText, newText string) []DiffLine {
 			out = append(out, DiffLine{Kind: "same", Text: oldLines[i]})
 			i++
 			j++
-		case table[i+1][j] >= table[i][j+1]:
+		case row(i + 1)[j] >= row(i)[j+1]:
 			out = append(out, DiffLine{Kind: "remove", Text: oldLines[i]})
 			i++
 		default:
