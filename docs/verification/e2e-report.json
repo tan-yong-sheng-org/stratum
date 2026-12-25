@@ -349,7 +349,7 @@
     {
       "name": "the app form offers the kit's apps",
       "ok": true,
-      "detail": "agent-browser,codex,herdr-core,magpie,orca,pi,t3,t3-transport,tailscale"
+      "detail": "agent-browser,agent-device,codex,herdr-core,magpie,orca,pi,t3,t3-transport,tailscale"
     },
     {
       "name": "the app proposal is shown",
@@ -399,7 +399,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config3"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config2"
     },
     {
       "name": "save is off for broken text",
@@ -434,7 +434,7 @@
     {
       "name": "the settings file on disk holds the edit",
       "ok": true,
-      "detail": "/tmp/stratum-e2e-KRjd6S/fleet/components/agent-browser/config.toml"
+      "detail": "/tmp/stratum-e2e-1ZBapr/fleet/components/agent-browser/config.toml"
     },
     {
       "name": "settings check refuses broken text",
@@ -484,7 +484,7 @@
     {
       "name": "the page does not show the key",
       "ok": true,
-      "detail": "stratum\nHome\nApps\n9\nMachines\n2\nSessions\n0\nDark\nApps\n\nApps are the things stratum puts on a machine. A program and a coding agent are both ap"
+      "detail": "stratum\nHome\nApps\n10\nMachines\n2\nSessions\n0\nDark\nApps\n\nApps are the things stratum puts on a machine. A program and a coding agent are both a"
     },
     {
       "name": "no answer the page reads carries the key",
@@ -527,14 +527,19 @@
       "detail": ""
     },
     {
+      "name": "the operator holds the session and can type",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "the terminal shows what the machine said",
       "ok": true,
-      "detail": "marker count 1 text \"FAKE-ORIGIN-READY\\nbash-5.2$ \\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\""
+      "detail": "marker count 1 text \"echo hello-from-the-terminalFAKE-ORIGIN-READY\\nhello-from-the-terminal\\n\""
     },
     {
       "name": "reconnect brings the transcript back",
       "ok": true,
-      "detail": "marker count 1 text \"FAKE-ORIGIN-READY\\nbash-5.2$ \\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\""
+      "detail": "marker count 1 text \"echo hello-from-the-terminalFAKE-ORIGIN-READY\\nhello-from-the-terminal\\n\""
     },
     {
       "name": "reconnect does not print the transcript twice",
@@ -545,6 +550,11 @@
       "name": "a late frame on the replaced connection does not move the place",
       "ok": true,
       "detail": "mark 2 after 2"
+    },
+    {
+      "name": "the session is sent again on the new connection",
+      "ok": true,
+      "detail": ""
     },
     {
       "name": "the live connection takes a frame",
@@ -565,6 +575,71 @@
       "name": "reconnect logs no console errors",
       "ok": true,
       "detail": ""
+    },
+    {
+      "name": "the CLI opens a session",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the CLI prints the session it opened",
+      "ok": true,
+      "detail": "ffa4767b72d3"
+    },
+    {
+      "name": "the CLI-opened session shows up in the web surface",
+      "ok": true,
+      "detail": "ffa4767b72d3"
+    },
+    {
+      "name": "the CLI-opened session opens in the work surface",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the CLI-opened session is held by another client",
+      "ok": true,
+      "detail": "the hold button read \"Take\""
+    },
+    {
+      "name": "the input line is closed while another client holds the session",
+      "ok": true,
+      "detail": "disabled=true"
+    },
+    {
+      "name": "input from a client that does not hold the session is refused",
+      "ok": true,
+      "detail": "status 409 body {\"error\":\"session ffa4767b72d3 is held by another client: the input was ignored\"}\n"
+    },
+    {
+      "name": "the refusal says who holds the session",
+      "ok": true,
+      "detail": "{\"error\":\"session ffa4767b72d3 is held by another client: the input was ignored\"}\n"
+    },
+    {
+      "name": "the refused input writes no input event",
+      "ok": true,
+      "detail": "the event file grew by 0 bytes"
+    },
+    {
+      "name": "the page takes the session and can type",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the terminal shows what the machine said",
+      "ok": true,
+      "detail": "the marker hello-from-the-cli-holder is on the screen"
+    },
+    {
+      "name": "the holder's input wrote one input event",
+      "ok": true,
+      "detail": "input events 1"
+    },
+    {
+      "name": "the input event carries the line that was typed",
+      "ok": true,
+      "detail": "{\"seq\":3,\"time\":\"2026-12-25T21:36:41Z\",\"type\":\"input\",\"command\":[\"bash\",\"-lc\",\"echo hello-from-the-cli-holder\"],\"exit_code\":0,\"stdout\":\"FAKE-ORIGIN-READY\\nhello"
     },
     {
       "name": "device sessions are blocked, not mocked",
@@ -606,7 +681,8 @@
     "docs/verification/shots/e2e-fleet-machine.png",
     "docs/verification/shots/e2e-fleet-app.png",
     "docs/verification/shots/e2e-overlay-editor.png",
-    "docs/verification/shots/e2e-gateway-form.png"
+    "docs/verification/shots/e2e-gateway-form.png",
+    "docs/verification/shots/cli-session-live.png"
   ],
   "console": [],
   "failures": []

@@ -59,7 +59,7 @@ stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
 stratum start [dir] --host NAME | --all   power on existing machines
 stratum stop [dir] --host NAME | --all    power off machines (asks first)
 stratum exec [dir] --host NAME -- COMMAND [ARG...]  run a command on one machine
-stratum web [dir] [--addr ADDR] [--session-ttl DUR]  open the local web surface
+stratum web [--addr ADDR] [--session-ttl DUR]  open the local web surface
 stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]  open a terminal on one machine
 stratum mcp [dir] [--host NAME]                      serve the machine tools to an MCP client
 ```

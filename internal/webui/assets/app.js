@@ -69,7 +69,6 @@ function setTheme(t) {
   try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* no storage, no theme memory */ }
   var btn = document.getElementById("theme-toggle");
   if (btn) btn.textContent = t === "dark" ? "Light" : "Dark";
-  if (live && live.term) live.term.options.theme = xtermTheme();
 }
 
 function initialTheme() {
@@ -78,13 +77,6 @@ function initialTheme() {
   if (stored === "light" || stored === "dark") return stored;
   if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) return "dark";
   return "light";
-}
-
-function xtermTheme() {
-  if (document.documentElement.dataset.theme !== "dark") {
-    return { background: "#ffffff", foreground: "#1b1d21", cursor: "#1b1d21", selectionBackground: "#cfe3ff" };
-  }
-  return { background: "#14161a", foreground: "#e6e8ec", cursor: "#e6e8ec", selectionBackground: "#2b3a4d" };
 }
 
 // ------------------------------------------------------------------- state
@@ -98,9 +90,13 @@ var SCREENS = [
 
 var KIND_LABEL = { terminal: "Terminal", agent: "Agent", browser: "Browser", device: "Device" };
 
+// The kinds of session the server knows about. The device kind is not built
+// yet, so the page says so plainly and offers no way to start one.
+var KINDS = ["terminal", "agent", "browser", "device"];
+
 var counts = {};
 var lastSessions = [];
-var live = null; // the session currently open in the overlay
+var live = null; // the session open in the work surface
 var picked = {}; // the machine the operator chose for each kind of session
 var appMachine = ""; // the machine whose apps the Apps screen is showing
 var pendingEnd = ""; // the session whose end the operator is confirming
@@ -173,6 +169,27 @@ function reachSentence(m) {
   }
 }
 
+// reachStep names the one thing to do about a machine that is not answering.
+// Every reach reads differently and every one of them says what to do next,
+// because a row that only says "not reachable" leaves the operator stuck.
+function reachStep(m) {
+  switch (m.reach) {
+    case "gone":
+      return "Remove it from the fleet config, or turn it on again at its origin.";
+    case "no_answer":
+      return "Check the origin's connection, then reload this page.";
+    case "unknown":
+      return "Check the origin's settings, then reload this page.";
+    case "stopped":
+      return "Turn it on at its origin, then reload this page.";
+    case "local":
+    case "running":
+      return "";
+    default:
+      return m.remote ? "Check " + m.remote + ", then reload this page." : "";
+  }
+}
+
 // runtimeWord says where apps run on a machine, in plain words. The
 // internal name of the runtime is not something the operator needs.
 function runtimeWord(runtime) {
@@ -201,26 +218,54 @@ function doctorDot(state) {
 }
 
 function timeLeft(sess) {
-  if (!sess) return "";
-  if (sess.state !== "running" && sess.state !== "starting") return "";
+  if (!sess || !isLive(sess)) return "";
+  // A session with no expiry has no clock to read, so it says nothing about
+  // time rather than "no time left", which reads as a session about to end.
+  if (!sess.expires_at) return "";
   var t = sess.time_left_seconds;
-  if (typeof t !== "number" || t <= 0) return "no time left";
+  if (typeof t !== "number") return "";
+  if (t <= 0) return "time is up";
   if (t < 60) return plural(t, "second", "seconds") + " left";
   return plural(Math.ceil(t / 60), "minute", "minutes") + " left";
 }
 
-function controlLabel(sess) {
-  // A session that broke is not the same as one that finished. Saying
-  // "Ended" over a failure hides the reason the operator needs.
-  if (!isLive(sess)) return sess.state === "failed" ? "Failed" : "Ended";
-  return sess.control === "agent" ? "The agent has control" : "You have control";
+// holderWord says who can type into a session right now. "you", "another
+// client" or "free".
+function holderWord(sess) {
+  if (!sess) return "";
+  if (sess.holder === "you") return "you";
+  if (sess.holder === "another client") return "another client";
+  return "free";
 }
 
-// startedAt says when a session began, so two rows that read the same can
+// holderNote says it in a sentence, so the input box can say why it is shut.
+function holderNote(sess) {
+  var h = holderWord(sess);
+  if (h === "you") return "You hold this session.";
+  if (h === "another client") return "Another client holds this session. Take it to send input.";
+  return "Nobody holds this session. Take it to send input.";
+}
+
+// sessionName is what the session is called. The server gives it a name;
+// the kind and the id are the fallback.
+function sessionName(sess) {
+  if (!sess) return "";
+  if (sess.name) return sess.name;
+  return kindLabel(sess.kind) + " " + (sess.id || "");
+}
+
+// endReason says how a session ended. An open session has no end reason yet.
+function endReason(sess) {
+  if (!sess) return "";
+  if (isLive(sess)) return "open";
+  return sess.end_reason || "closed";
+}
+
+// createdAt says when a session began, so two rows that read the same can
 // still be told apart.
-function startedAt(sess) {
-  if (!sess || !sess.started_at) return "";
-  var d = new Date(sess.started_at);
+function createdAt(sess) {
+  if (!sess || !sess.created_at) return "";
+  var d = new Date(sess.created_at);
   if (isNaN(d.getTime())) return "";
   var h = d.getHours();
   var m = d.getMinutes();
@@ -242,9 +287,26 @@ function observedSentence(observed) {
   }
 }
 
-// isLive says whether a session is still going.
+// observedStep names the next step for a machine that was not seen, or not
+// seen properly. Each of the three states is a different fact and each one
+// says what to do about it.
+function observedStep(observed) {
+  switch (observed) {
+    case "unreachable":
+      return "Check the network and the origin, then check the machine again.";
+    case "probe_failed":
+      return "Open the machine and read the checks below.";
+    case "not_probed":
+      return "Run a live check of this machine.";
+    default:
+      return "";
+  }
+}
+
+// isLive says whether a session is still open. A closed session is history:
+// it is read-only in the list and it is not a work surface.
 function isLive(sess) {
-  return !!sess && (sess.state === "running" || sess.state === "starting");
+  return !!sess && sess.state === "open";
 }
 
 function kindLabel(k) {
@@ -1351,11 +1413,24 @@ function renderMachines(d) {
   } else {
     h += '<p class="legend">An origin is where a machine lives: this computer, a cloud box, or a remote host. ' +
       "A green dot means the machine answered. An amber dot means its origin did not answer, " +
-      "so nobody knows whether it is there. A red dot means the origin does not list it any more, so the machine is gone.</p>";
+      "so nobody knows whether it is there. A red dot means the origin does not list it any more, so the machine is gone. " +
+      "A machine that needs something says what it is.</p>";
     h += '<div class="mlist">' + d.machines.map(machineRow).join("") + "</div>";
   }
   h += machineForm(d);
   main.innerHTML = h;
+}
+
+// machineStep names the one thing to do about a machine. A machine that is
+// gone, that did not answer, that is missing a value or that was never
+// checked reads differently, and each of them says what to do next.
+function machineStep(m) {
+  var reach = reachStep(m);
+  if (reach) return reach;
+  if (m.missing && m.missing.length) {
+    return "Set the missing values in the fleet config, then reload this page.";
+  }
+  return observedStep(m.observed);
 }
 
 function machineRow(m) {
@@ -1364,11 +1439,17 @@ function machineRow(m) {
   var missing = (m.missing && m.missing.length)
     ? " - waiting on " + m.missing.length + " secret" + (m.missing.length === 1 ? "" : "s") +
       " (" + m.missing.join(", ") + ")" : "";
+  // The list says how the machine reads and what to do about it, so the
+  // operator never has to open a machine to find out what is wrong with it.
+  var seen = (m.observed && m.observed !== "observed" && m.reach !== "gone" && m.reach !== "no_answer")
+    ? "<p>" + esc(observedSentence(m.observed)) + "</p>" : "";
+  var step = machineStep(m);
   return '<div class="mrow machine"><span class="dot ' + reachDot(m.reach) + '"></span>' +
     '<span class="mrow-main"><h3>' + esc(m.name) + "</h3>" +
     "<p>" + esc(reachSentence(m)) + "</p>" +
     "<p>" + esc((m.origin_name || "no origin") + " - " +
-      plural(m.components, "app", "apps") + missing) + "</p></span>" +
+      plural(m.components, "app", "apps") + missing) + "</p>" + seen +
+    (step ? '<p class="nextstep">' + esc(step) + "</p>" : "") + "</span>" +
     '<span class="row-act"><button type="button" class="btn small" data-act="nav" data-screen="machines" data-machine="' +
     esc(m.name) + '">Open</button></span></div>';
 }
@@ -1472,8 +1553,34 @@ function renderMachine(d) {
 
 // ---------------------------------------------------------------- sessions
 
+// DEVICE_NOTE is what the page says when the server does not say it itself.
+// The device kind is not built, and an operator has to be told that in plain
+// words instead of being left to find a button that does nothing.
+var DEVICE_NOTE = "No origin in this fleet offers a device screen to watch and type into yet.";
+
+// kindsOf is the list of kinds to offer, in a fixed order. The device kind is
+// always in it, even when the server leaves it out, because the page has to
+// say plainly that there is no device session yet.
+function kindsOf(d) {
+  var byKind = {};
+  (d.kinds || []).forEach(function (k) { byKind[k.kind] = k; });
+  var out = [];
+  KINDS.forEach(function (kind) {
+    var found = byKind[kind];
+    if (kind === "device") {
+      // The device kind is not built. It never gets a start button, whatever
+      // the server says about it, and it always says why in plain words.
+      out.push({ kind: kind, available: false, note: (found && found.note) || DEVICE_NOTE });
+      return;
+    }
+    if (found) out.push(found);
+  });
+  return out;
+}
+
 function renderSessions(d) {
   lastSessions = d.sessions || [];
+  d.machines = d.machines || [];
   // The count is of live sessions. A finished session is history, and the
   // number on the sidebar should not count history.
   counts.sessions = lastSessions.filter(function (s) { return isLive(s); }).length;
@@ -1493,36 +1600,27 @@ function renderSessions(d) {
   } else if (!usable.length) {
     h += emptyBox("Every machine in this fleet is gone. Bring one back, then reload this page.");
   } else {
-    h += '<div class="mlist">' + d.kinds.map(function (k) {
+    h += '<div class="mlist">' + kindsOf(d).map(function (k) {
+      // A kind that is not built gets no button. The device kind is not
+      // built, so it never gets one, whatever the server says about it.
       if (!k.available) {
         return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
-          "<p>" + esc(k.note) + "</p></span></div>";
-      }
-      // The browser kind needs a machine whose origin can show a screen. A
-      // machine without one is marked before it is picked, so the operator
-      // finds out here and not after waiting for a screen that never comes.
-      var needsScreen = k.kind === "browser";
-      var pickable = usable.filter(function (m) { return !needsScreen || m.screen; });
-      if (!pickable.length) {
-        return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
-          "<p>No machine in this fleet can show a screen. Add a machine whose origin offers one.</p></span></div>";
+          "<p>" + esc(k.note || DEVICE_NOTE) + "</p></span></div>";
       }
       var on = picked[k.kind] || d.preferred;
-      if (!pickable.some(function (m) { return m.name === on; })) {
-        on = pickable[0].name;
+      if (!usable.some(function (m) { return m.name === on; })) {
+        on = usable[0].name;
       }
       var opts = d.machines.map(function (m) {
         var gone = m.reach === "gone";
-        var noScreen = needsScreen && !m.screen;
         // A machine that will not answer is marked before it is picked,
         // so the operator finds out here and not after waiting.
         var mark = "";
         if (gone) mark = " - gone";
-        else if (noScreen) mark = " - no screen";
         else if (m.reach === "no_answer") mark = " - did not answer";
         else if (m.reach === "unknown") mark = " - state unknown";
         return '<option value="' + esc(m.name) + '"' + (m.name === on ? " selected" : "") +
-          (gone || noScreen ? " disabled" : "") + ">" + esc(m.name + mark) + "</option>";
+          (gone ? " disabled" : "") + ">" + esc(m.name + mark) + "</option>";
       }).join("");
       return '<div class="mrow"><span class="mrow-main"><h3>' + esc(kindLabel(k.kind)) + "</h3>" +
         "<p>" + esc(k.describe || "on one machine") + "</p></span>" +
@@ -1542,14 +1640,14 @@ function renderSessions(d) {
   main.innerHTML = h;
 }
 
-// sessionsBlocks draws the Running and Finished lists. It lives apart from
+// sessionsBlocks draws the Open and the Closed list. It lives apart from
 // renderSessions so the list can be redrawn on its own when a session ends
 // while its view is open.
 function sessionsBlocks() {
   var running = lastSessions.filter(isLive);
   var done = lastSessions.filter(function (s) { return !isLive(s); });
 
-  var h = '<div class="block"><div class="block-title">Running</div>';
+  var h = '<div class="block"><div class="block-title">Open</div>';
   if (!running.length) {
     h += emptyBox("No session is running right now.");
   } else {
@@ -1558,7 +1656,7 @@ function sessionsBlocks() {
   h += "</div>";
 
   if (done.length) {
-    h += '<div class="block"><div class="block-title">Finished</div>' +
+    h += '<div class="block"><div class="block-title">Closed</div>' +
       '<div class="slist">' + done.map(sessionRow).join("") + "</div></div>";
   }
   return h;
@@ -1576,19 +1674,24 @@ function repaintSessionList() {
 
 function sessionRow(s) {
   var running = isLive(s);
-  var when = startedAt(s);
-  // The title already names the machine, so the line under it does not
-  // say it a second time.
-  var tail = " on " + s.machine;
-  var where = s.title.slice(-tail.length) === tail ? "" : "on " + s.machine + " - ";
-  var detail = running
-    ? where + controlLabel(s) + " - " + timeLeft(s)
-    : where + (s.ended_reason || "It has ended.");
+  var when = createdAt(s);
+  // The row says what the session is, who holds it and how long is left.
+  // A closed session says how it ended, because that is all there is to say.
+  // A session with no time limit says nothing about time, so the line does
+  // not end in a dangling separator.
+  var detail = kindLabel(s.kind) + " on " + s.machine;
+  if (running) {
+    detail += " - " + holderWord(s);
+    var left = timeLeft(s);
+    if (left) detail += " - " + left;
+  } else {
+    detail += " - " + endReason(s);
+  }
   if (when) detail += " - " + when;
-  var buttons = '<button type="button" class="btn small" data-act="open" data-id="' + esc(s.id) + '">' +
-    (running ? "Watch" : "Open") + "</button>";
+  var buttons = "";
   var note = "";
   if (running) {
+    buttons = '<button type="button" class="btn small" data-act="open" data-id="' + esc(s.id) + '">Watch</button>';
     if (pendingEnd === s.id) {
       // Ending a session cannot be undone, so it asks first.
       note = '<p class="why">Ending it stops the session on the machine. Nothing is kept.</p>';
@@ -1600,415 +1703,551 @@ function sessionRow(s) {
       buttons += ' <button type="button" class="btn small" data-act="stop" data-id="' + esc(s.id) + '">End session</button>';
     }
   }
-  return '<div class="srow"><span class="dot ' + (s.state === "running" ? "ok" : "") + '"></span>' +
-    '<span class="srow-main"><h3>' + esc(s.title) + "</h3>" +
+  // A closed session is history. It gets no button, because there is
+  // nothing to open: it is read here.
+  return '<div class="srow"><span class="dot ' + (running ? "ok" : "") + '"></span>' +
+    '<span class="srow-main"><h3>' + esc(sessionName(s)) + "</h3>" +
     "<p>" + esc(detail) + "</p>" + note + "</span>" +
     '<span class="row-act">' + buttons + "</span></div>";
 }
 
-// ------------------------------------------------------------ session sheet
+// ------------------------------------------------------------ the work surface
 
+// The work surface is the whole window while a session is open. The sidebar,
+// the banner, the chip strip and the big meta row are gone: the operator
+// opened one session to watch one thing, and chrome around the answer is
+// still chrome. What is left is the viewer, one line of facts about the
+// session, and the input.
+
+// openSession puts the work surface up for one session.
 function openSession(id) {
   closeSheet();
   var sheet = document.getElementById("sheet");
   sheet.hidden = false;
   sheet.innerHTML =
-    '<div class="sheet-back full" data-act="close"></div>' +
-    '<div class="sheet full" role="dialog" aria-modal="true" aria-label="Session">' +
-    '<div class="full-head"><div><h2 id="s-title">Session</h2>' +
-    '<p class="full-sub" id="s-sub"></p></div>' +
-    '<div class="sess-actions"><span class="chip" id="s-control"></span>' +
-    '<span class="chip" id="s-time"></span>' +
+    '<div class="sheet full work" role="dialog" aria-modal="true" aria-label="Session">' +
+    '<div class="work-bar">' +
+    '<button type="button" class="btn small" data-act="close">Sessions</button>' +
+    '<span class="work-meta" id="w-meta"></span>' +
+    '<button type="button" class="btn small" id="w-hold" data-act="hold"></button>' +
     '<button type="button" class="btn small" data-act="reconnect">Reconnect</button>' +
-    '<button type="button" class="btn small" data-act="close">Close</button></div></div>' +
-    '<p class="full-note" id="s-note"></p>' +
-    '<div class="term-screen" id="s-out"></div>' +
-    '<div class="msg-row" id="s-input"></div>' +
-    '<p class="full-hint" id="s-hint"></p></div>';
+    "</div>" +
+    '<div class="work-view" id="w-view"></div>' +
+    '<div class="work-input" id="w-input"></div>' +
+    '<p class="work-err" id="w-err" role="status" aria-live="polite"></p>' +
+    "</div>";
+  document.body.classList.add("in-session");
 
-  live = { id: id, term: null, sock: null, kind: "terminal", session: null, lastSeq: 0, lastFocus: document.activeElement };
+  live = {
+    id: id,
+    kind: "terminal",
+    session: null,
+    sock: null,
+    lastSeq: 0,
+    seen: {},
+    items: [],
+    refs: [],
+    picURL: "",
+    browNote: "",
+    sig: "",
+    lastFocus: document.activeElement
+  };
+
+  // The session is on its way. The surface says so, so the operator reads a
+  // line and not an empty box.
+  paintWaiting();
 
   api("/api/sessions").then(function (d) {
+    if (!live || live.id !== id) return;
     lastSessions = d.sessions || [];
     var s = lastSessions.filter(function (x) { return x.id === id; })[0];
     if (!s) {
+      // The session is gone before it could be shown. The surface closes and
+      // the list says why, rather than the operator staring at nothing.
       closeSheet();
+      var f = document.getElementById("flash");
+      if (f) {
+        f.textContent = "That session is not in the list any more. It may have ended.";
+        f.className = "flash err";
+      }
       return;
     }
     live.kind = s.kind;
     live.session = s;
-    paintSession(s);
-    if (s.kind === "terminal") {
-      mountTerminal(s);
-    } else if (s.kind === "browser") {
-      mountPicture(s);
-    } else {
-      document.getElementById("s-out").innerHTML = '<pre class="out" id="s-log"></pre>';
-      mountMessageBox(s);
-    }
+    paintLive();
     openSocket(id);
+    if (s.kind === "browser") refreshPicture();
     tick();
-    focusInSheet();
+    focusWork();
   }).catch(function (err) {
-    var note = document.getElementById("s-note");
-    if (note) note.textContent = err.message;
+    setWorkError(err.message);
   });
 }
 
-// focusInSheet puts the caret where the operator works next: in the
-// terminal, or in the message box of an agent session.
-function focusInSheet() {
-  if (live && live.term) { live.term.focus(); return; }
-  var input = document.getElementById("s-msg");
-  if (input) { input.focus(); return; }
-  var hold = document.getElementById("s-hold");
-  if (hold) { hold.focus(); return; }
-  var btn = document.querySelector("#sheet button");
-  if (btn) btn.focus();
+// paintWaiting draws the surface for the moment before the session arrives.
+// It is the same shape as the live surface with one line of words in it, so
+// nothing jumps when the real thing lands.
+function paintWaiting() {
+  var meta = document.getElementById("w-meta");
+  if (meta) meta.textContent = "Opening the session...";
+  var hold = document.getElementById("w-hold");
+  if (hold) { hold.textContent = "Take"; hold.disabled = true; }
+  var view = document.getElementById("w-view");
+  if (view) view.innerHTML = '<div class="empty">Opening the session...</div>';
 }
 
-// inTerminal says whether the operator is typing in the terminal.
-function inTerminal() {
-  if (!live || !live.term || !live.term.textarea) return false;
-  var box = live.term.textarea;
-  return document.activeElement === box || box.contains(document.activeElement);
-}
-
-// trapTab keeps the keyboard inside the session sheet while it is open.
-function trapTab(ev) {
-  if (ev.key !== "Tab" || !live || inTerminal()) return;
-  var sheet = document.getElementById("sheet");
-  var items = sheet.querySelectorAll("button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])");
-  if (!items.length) return;
-  var first = items[0];
-  var last = items[items.length - 1];
-  if (ev.shiftKey && document.activeElement === first) {
-    ev.preventDefault();
-    last.focus();
-  } else if (!ev.shiftKey && document.activeElement === last) {
-    ev.preventDefault();
-    first.focus();
+// paintLive draws the work surface: the compact meta line and the viewer.
+// The input is drawn apart, because a redraw of the viewer must not throw
+// away what the operator has typed.
+function paintLive() {
+  if (!live) return;
+  var view = document.getElementById("w-view");
+  if (!view || !live.session) return;
+  // The input only changes when the kind or the holder changes, so it is
+  // redrawn then and not on every event.
+  var sig = live.kind + "|" + holderWord(live.session) + "|" + (isLive(live.session) ? "1" : "0");
+  if (sig !== live.sig) {
+    live.sig = sig;
+    paintWorkInput();
   }
+  var meta = document.getElementById("w-meta");
+  if (meta) meta.textContent = metaLine(live.session);
+  var hold = document.getElementById("w-hold");
+  if (hold) {
+    hold.textContent = holderWord(live.session) === "you" ? "Release" : "Take";
+    hold.disabled = !isLive(live.session);
+  }
+  var top = view.scrollTop;
+  var before = view.scrollHeight;
+  view.innerHTML = viewMarkup();
+  if (live.picURL) {
+    var img = document.getElementById("w-pic");
+    if (img) img.src = live.picURL;
+  }
+  // New output scrolls to the end. Otherwise the reader keeps their place.
+  if (view.scrollHeight > before) view.scrollTop = view.scrollHeight;
+  else view.scrollTop = top;
 }
 
-function paintSession(s) {
-  document.getElementById("s-title").textContent = s.title;
-  var when = startedAt(s);
-  var tail = " on " + s.machine;
-  var where = s.title.slice(-tail.length) === tail ? "" : "on " + s.machine + " - ";
-  document.getElementById("s-sub").textContent = where + kindLabel(s.kind) +
-    (when ? " - " + when : "");
-  var ctl = document.getElementById("s-control");
-  var time = document.getElementById("s-time");
-  if (isLive(s)) {
-    ctl.textContent = controlLabel(s);
-    ctl.className = "chip " + (s.control === "agent" ? "agent" : "operator");
-    time.textContent = timeLeft(s);
-  } else {
-    // A finished session has no controller and no time left, so the chips
-    // say what happened instead of saying it twice.
-    ctl.textContent = controlLabel(s);
-    ctl.className = "chip";
-    time.textContent = s.ended_reason || "It has ended.";
-  }
-  if (s.kind === "browser" && isLive(s)) {
-    ctl.textContent = s.control === "operator" ? "You have the screen" : "The agent has the screen";
-  }
-  var hint = isLive(s)
-    ? "Escape closes this view. The session keeps running."
-    : "Escape closes this view.";
-  hint = "Shift+Tab returns to the buttons. " + hint;
-  if (s.kind === "agent") {
-    hint = "A message takes control for that turn. " + hint;
-  }
-  if (s.kind === "browser") {
-    hint = "Shift+Tab returns to the buttons. " +
-      "Click the picture to click and type into the machine. " +
-      "The Close button leaves this view.";
-  }
-  document.getElementById("s-hint").textContent = hint;
-  if (s.kind === "browser") {
-    paintHold(s);
-  }
+// metaLine is the one line of facts about the session: the machine, the kind,
+// who holds it, how long is left and how it ended.
+function metaLine(s) {
+  var bits = [];
+  if (s.machine) bits.push(s.machine);
+  bits.push(kindLabel(s.kind));
+  bits.push(holderWord(s));
+  var left = timeLeft(s);
+  if (left) bits.push(left);
+  // An open session has no end reason yet, so the line does not carry one.
+  if (!isLive(s)) bits.push(endReason(s));
+  return bits.join(" - ");
 }
 
-// mountPicture shows the screen of a machine.
-//
-// The picture is served from this origin, so the browser sends the token
-// with it. The provider's signed link stays inside that document: the
-// page's own script never sees it.
-function mountPicture(s) {
-  var host = document.getElementById("s-out");
-  var row = document.getElementById("s-input");
-  host.className = "pic-stage";
-  host.innerHTML =
-    '<iframe class="pic-frame" id="s-pic" tabindex="0" title="The screen of ' + esc(s.machine) +
-    '" src="' + pictureURL(s.id) + '"></iframe>';
-  row.className = "pic-actions";
-  row.innerHTML =
-    '<button type="button" class="btn primary" id="s-hold"></button>' +
-    '<span class="pic-note" id="s-hold-note"></span>';
-  // The buttons move above the picture so the tab order and the eye agree:
-  // the operator takes the screen before reaching for the screen.
-  host.parentNode.insertBefore(row, host);
-  document.getElementById("s-hold").addEventListener("click", takeScreen);
-  paintHold(s);
+// paintWorkInput draws the input line and the note that says who may type.
+function paintWorkInput() {
+  var box = document.getElementById("w-input");
+  if (!box || !live || !live.session) return;
+  var s = live.session;
+  var mine = holderWord(s) === "you";
+  var open = isLive(s);
+  var usable = mine && open;
+  var h = "";
+  if (live.kind === "browser") {
+    h += '<div class="work-acts">' +
+      '<button type="button" class="btn small" data-act="browse" data-args="snapshot">Snapshot</button>' +
+      '<button type="button" class="btn small" data-act="browse" data-args="get text">Get text</button>' +
+      "</div>";
+  }
+  h += '<form class="workline" id="w-form">' +
+    '<input id="w-text" class="worktext" type="text" autocomplete="off" spellcheck="false" aria-label="' +
+    esc(inputLabel(live.kind)) + '" placeholder="' + esc(inputLabel(live.kind)) + '"' +
+    (usable ? "" : " disabled") + ">" +
+    '<button type="submit" class="btn primary"' + (usable ? "" : " disabled") + ">" +
+    esc(inputVerb(live.kind)) + "</button></form>";
+  if (!open) {
+    h += '<p class="work-hint">This session is closed. What it said is kept here for reading.</p>';
+  } else if (!mine) {
+    h += '<p class="work-hint">' + esc(holderNote(s)) + "</p>";
+  }
+  box.innerHTML = h;
 }
 
-// pictureURL is where the picture of a session is served from.
-//
-// The counter is there so a new picture is asked for, not the one the
-// browser kept from before.
-function pictureURL(id) {
-  return "/api/sessions/" + encodeURIComponent(id) + "/picture?t=" + Date.now();
+// inputLabel is the placeholder on the input line, and inputVerb is the
+// button on it. They differ by kind, because the kinds take different things.
+function inputLabel(kind) {
+  if (kind === "agent") return "Type a message, then press Enter";
+  if (kind === "browser") return "Type a command: open, snapshot, click, fill, get";
+  return "Type a line, then press Enter";
 }
 
-// paintHold says who holds the screen and what the button will do next.
-function paintHold(s) {
-  var btn = document.getElementById("s-hold");
-  var note = document.getElementById("s-hold-note");
-  if (!btn || !note) return;
-  var mine = s.control === "operator";
-  btn.textContent = mine ? "Give the screen back" : "Take the screen";
-  btn.disabled = !isLive(s);
-  note.textContent = mine
-    ? "You have the screen. The machine takes it back on its own after a while."
-    : "The agent has the screen. Take it to click and type into the machine.";
+function inputVerb(kind) {
+  if (kind === "terminal") return "Run";
+  return "Send";
 }
 
-// takeScreen hands the screen to the operator, or gives it back.
-//
-// The hold belongs to the machine: it ends on its own, so what the machine
-// answered, not what was asked for, decides what the button says next.
-function takeScreen() {
-  if (!live || !live.session) return;
-  var want = live.session.control === "operator" ? "agent" : "operator";
-  api("/api/sessions/" + encodeURIComponent(live.id) + "/control", {
-    method: "POST",
-    body: { control: want }
-  }).then(function (sess) {
-    if (!sess || !sess.id) return;
-    live.session = sess;
-    paintHold(sess);
-    paintSession(sess);
-    reloadPicture();
-  }).catch(function (err) {
-    var note = document.getElementById("s-note");
-    if (note) note.textContent = err.message;
+// viewMarkup draws the viewer for the kind of session. A terminal shows its
+// output, an agent shows the conversation, a browser shows the screen.
+function viewMarkup() {
+  if (live.kind === "agent") return agentMarkup();
+  if (live.kind === "browser") return browserMarkup();
+  return terminalMarkup();
+}
+
+// terminalMarkup shows what the machine said. The output is in the machine's
+// own font, because a line of shell output read in a proportional font is
+// hard to read.
+function terminalMarkup() {
+  var h = '<div class="term-out">';
+  if (!live.items.length) h += emptyBox("Nothing has come back yet.");
+  live.items.forEach(function (it) {
+    if (it.kind === "sent") h += '<pre class="term-block sent">' + esc(it.text) + "</pre>";
+    else if (it.kind === "err") h += '<pre class="term-block err">' + esc(it.text) + "</pre>";
+    else if (it.kind === "note") h += '<p class="term-note">' + esc(it.text) + "</p>";
+    else h += '<pre class="term-block">' + esc(it.text) + "</pre>";
   });
+  h += "</div>";
+  return h;
 }
 
-// reloadPicture asks for the picture again. The signed link changes when
-// the screen changes hands, so the frame is loaded anew.
-function reloadPicture() {
-  var frame = document.getElementById("s-pic");
-  if (frame) frame.src = pictureURL(live.id);
-}
-
-function mountTerminal(s) {
-  var host = document.getElementById("s-out");
-  if (!window.Terminal) {
-    host.innerHTML = '<pre class="out" id="s-log"></pre>';
-    document.getElementById("s-note").textContent =
-      "The terminal view could not start, so output is shown as plain text. Typing goes to the machine as a line.";
-    mountMessageBox(s);
-    return;
-  }
-  var term = new window.Terminal({
-    convertEol: true,
-    cursorBlink: true,
-    fontSize: 13,
-    theme: xtermTheme()
+// agentMarkup shows the conversation with the agent. The reply is a bubble.
+// The tool calls and the errors are smaller lines under it, because they are
+// the machinery and not the answer.
+function agentMarkup() {
+  var h = '<div class="chat">';
+  if (!live.items.length) h += emptyBox("The agent has not said anything yet.");
+  live.items.forEach(function (it) {
+    if (it.kind === "bubble") h += '<div class="bubble">' + esc(it.text) + "</div>";
+    else if (it.kind === "sent") h += '<div class="bubble sent">' + esc(it.text) + "</div>";
+    else if (it.kind === "tool") h += '<p class="tool-line">' + esc(it.text) + "</p>";
+    else if (it.kind === "error") h += '<p class="tool-line err">' + esc(it.text) + "</p>";
+    else h += '<pre class="term-block">' + esc(it.text) + "</pre>";
   });
-  term.open(host);
-  live.term = term;
-  fitTerm(term, host);
-  // The session view fills the window, so a window resize changes how wide
-  // the terminal is. The columns are worked out again on every resize.
-  var pending = null;
-  var onResize = function () {
-    if (pending) clearTimeout(pending);
-    pending = setTimeout(function () {
-      pending = null;
-      if (live && live.term === term) fitTerm(term, host);
-    }, 120);
-  };
-  window.addEventListener("resize", onResize);
-  live.offResize = function () {
-    window.removeEventListener("resize", onResize);
-    if (pending) { clearTimeout(pending); pending = null; }
-  };
-  term.onData(function (data) { sendFrame({ type: "input", text: data }); });
+  h += "</div>";
+  return h;
 }
 
-// fitTerm makes the terminal use the width it is given. The vendored
-// xterm has no fit addon, so the column count is worked out here from the
-// width of the box and the width of one character. A phone is 390 pixels
-// wide: at the default 80 columns the terminal scrolls sideways and the
-// operator cannot see the line they typed.
-function fitTerm(term, host) {
-  var style = window.getComputedStyle(host);
-  var width = host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  var cell = cellWidth(term);
-  if (!width || !cell) return;
-  var cols = Math.floor((width - 2) / cell);
-  if (cols < 20) cols = 20;
-  if (cols !== term.cols) term.resize(cols, term.rows);
+// browserMarkup shows the screen of the browser session and the elements the
+// operator can act on. The refs come from the last snapshot, so the list is
+// what the operator can click or type into right now.
+function browserMarkup() {
+  var h = '<div class="browser">';
+  h += '<img class="brow-pic" id="w-pic" alt="The screen of the browser session"';
+  if (live.picURL) h += ' src="' + live.picURL + '"';
+  h += ">";
+  h += '<div class="brow-bar">' +
+    '<button type="button" class="btn small" data-act="browse-pic">Refresh the screen</button>' +
+    '<span class="pic-note" id="w-brow-note">' + esc(live.browNote) + "</span></div>";
+  if (live.refs.length) {
+    h += '<div class="refs"><div class="block-title">Elements you can act on</div>';
+    h += '<div class="reflist">' + live.refs.map(function (r) {
+      return '<span class="ref"><button type="button" class="refbtn" data-act="browse-ref" data-ref="' +
+        esc(r.ref) + '">' + esc(r.ref) + "</button>" +
+        (r.label ? '<span class="reflabel">' + esc(r.label) + "</span>" : "") + "</span>";
+    }).join("") + "</div>";
+    h += '<div class="fillrow"><label for="w-fill-ref">Fill into</label>' +
+      '<select id="w-fill-ref" class="picker">' + live.refs.map(function (r) {
+        return '<option value="' + esc(r.ref) + '">' + esc(r.ref) + "</option>";
+      }).join("") + "</select>" +
+      '<input id="w-fill-text" class="worktext" type="text" placeholder="Text to type" ' +
+      'aria-label="Text to type into the element">' +
+      '<button type="button" class="btn small" data-act="browse-fill">Fill</button></div>';
+    h += "</div>";
+  }
+  h += "</div>";
+  return h;
 }
 
-// cellWidth measures one character the way the terminal draws it.
-function cellWidth(term) {
-  var opts = term.options || {};
-  var probe = document.createElement("span");
-  probe.style.position = "absolute";
-  probe.style.visibility = "hidden";
-  probe.style.whiteSpace = "pre";
-  probe.style.fontFamily = opts.fontFamily || "courier-new, courier, monospace";
-  probe.style.fontSize = (opts.fontSize || 13) + "px";
-  probe.textContent = "M";
-  document.body.appendChild(probe);
-  var w = probe.getBoundingClientRect().width;
-  probe.remove();
-  return w;
+// applyEvent puts one event into the viewer. Every event carries its place in
+// the session, so an event that was already seen is dropped and a replayed
+// history is not printed twice.
+function applyEvent(ev) {
+  if (!live || !ev) return;
+  var seq = ev.seq;
+  if (typeof seq === "number") {
+    if (live.seen[seq]) return;
+    live.seen[seq] = true;
+    if (seq > live.lastSeq) live.lastSeq = seq;
+    if (live.sock) live.sock.lastSeq = live.lastSeq;
+  }
+  eventItems(ev).forEach(function (it) { live.items.push(it); });
+  var type = ev.type || "";
+  if (live.kind === "browser" && ev.stdout) {
+    // A snapshot names the elements the operator can act on. A new snapshot
+    // replaces the old list, because the page it was taken on is gone.
+    if (isSnapshot(ev)) live.refs = parseRefs(ev.stdout);
+  }
+  if (live.kind === "browser" && type === "input") refreshPicture();
+  // The holder and the end of the session are the server's news, so the
+  // surface asks for them rather than guessing.
+  if (type === "take" || type === "release" || type === "close") refreshSession();
 }
 
-function mountMessageBox(s) {
-  var row = document.getElementById("s-input");
-  row.innerHTML = '<input class="msg-input" id="s-msg" type="text" placeholder="Type a message" aria-label="Message">' +
-    '<button type="button" class="btn primary" data-act="send">Send</button>';
-  var input = document.getElementById("s-msg");
-  input.addEventListener("keydown", function (ev) {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      sendMessage();
+// eventItems turns one event into the lines the viewer shows.
+function eventItems(ev) {
+  var items = [];
+  var type = ev.type || "";
+  var out = ev.stdout !== undefined && ev.stdout !== null ? ev.stdout : (ev.text || "");
+  if (type === "input") {
+    // What the operator sent is shown as it was sent, so the transcript
+    // reads as a conversation and not as output with no question.
+    var sent = sentText(ev);
+    if (sent) items.push({ kind: "sent", text: sent });
+  }
+  if (type === "error") {
+    items.push({ kind: "error", text: ev.stderr || ev.end_reason || "The session reported an error." });
+  }
+  if (type === "close") {
+    items.push({ kind: "note", text: "The session is closed." });
+  }
+  if (out) {
+    if (live.kind === "agent") {
+      agentItems(out).forEach(function (it) { items.push(it); });
+    } else {
+      items.push({ kind: "out", text: out });
     }
-  });
-  row.querySelector('[data-act="send"]').addEventListener("click", sendMessage);
-  function sendMessage() {
-    var text = input.value;
-    if (!text) return;
-    input.value = "";
-    sendFrame({ type: "input", text: text + "\n" });
   }
+  if (ev.stderr) {
+    // The error style is for output that failed. When the command worked,
+    // the same text is only a note.
+    var style = ev.exit_code ? "err" : "note";
+    if (live.kind === "agent") style = "error";
+    items.push({ kind: style, text: ev.stderr });
+  }
+  if (typeof ev.exit_code === "number" && ev.exit_code !== 0) {
+    items.push({ kind: "note", text: "The command failed with exit code " + ev.exit_code + "." });
+  }
+  if (ev.truncated) {
+    items.push({ kind: "note", text: "The output was cut short." });
+  }
+  return items;
 }
 
-function openSocket(id) {
-  var proto = location.protocol === "https:" ? "wss:" : "ws:";
-  var sock;
-  try {
-    sock = new WebSocket(proto + "//" + location.host + "/ws/sessions/" + encodeURIComponent(id));
-  } catch (e) {
-    return;
+// agentItems reads the JSON lines an agent turn writes. The reply is a chat
+// bubble, the tool calls and the errors are smaller lines under it, and a
+// line that is not JSON is shown as it came.
+function agentItems(text) {
+  var items = [];
+  String(text || "").split("\n").forEach(function (line) {
+    var t = line.trim();
+    if (!t) return;
+    var obj = null;
+    try { obj = JSON.parse(t); } catch (e) { obj = null; }
+    if (!obj || typeof obj !== "object") {
+      items.push({ kind: "out", text: t });
+      return;
+    }
+    var kind = obj.type || "";
+    // A message is a message whether the agent named it "message" or
+    // "message_end", and whether it put the role inside the object or beside
+    // it. The reply is the answer, so it is a bubble.
+    var msg = obj.message || (obj.role ? obj : null);
+    if (msg) {
+      var body = contentText(msg.content);
+      if (!body) return;
+      if (msg.role === "user") items.push({ kind: "sent", text: body });
+      else if (msg.role === "assistant") items.push({ kind: "bubble", text: body });
+      else items.push({ kind: "out", text: body });
+      return;
+    }
+    if (kind === "tool_execution_start") {
+      items.push({ kind: "tool", text: "tool: " + (obj.toolName || "tool") + " " + brief(obj.args) });
+      return;
+    }
+    if (kind === "tool_execution_end") {
+      var body2 = resultText(obj.result);
+      if (obj.isError) items.push({ kind: "error", text: body2 || "The tool failed." });
+      else if (body2) items.push({ kind: "tool", text: body2 });
+      return;
+    }
+    if (kind === "error") {
+      items.push({ kind: "error", text: errorText(obj) });
+      return;
+    }
+    // Any other line of the agent's own is not shown.
+  });
+  return items;
+}
+
+// contentText is the text of a message, which is a list of parts.
+function contentText(content) {
+  if (!content) return "";
+  if (typeof content === "string") return content;
+  if (Object.prototype.toString.call(content) === "[object Array]") {
+    return content.map(function (part) {
+      if (typeof part === "string") return part;
+      if (part && typeof part.text === "string") return part.text;
+      return "";
+    }).filter(Boolean).join("\n");
   }
-  live.sock = sock;
-  // The place in the session that is already on the page belongs to this
-  // connection. A frame that arrives on a connection that was replaced is
-  // dropped below, so it can never move the place past what the live
-  // connection still has to send.
+  if (typeof content.text === "string") return content.text;
+  return "";
+}
+
+// resultText is the text a tool gave back.
+function resultText(result) {
+  if (!result) return "";
+  if (typeof result === "string") return result;
+  if (result.content) return contentText(result.content);
+  return "";
+}
+
+// errorText is the words of an error the agent reported.
+function errorText(obj) {
+  if (typeof obj === "string") return obj;
+  if (obj.error) return errorText(obj.error);
+  if (obj.message) {
+    return typeof obj.message === "string" ? obj.message : contentText(obj.message.content);
+  }
+  return "The agent reported an error.";
+}
+
+// brief is a tool's arguments on one short line.
+function brief(args) {
+  if (!args) return "";
+  var text = "";
+  try { text = JSON.stringify(args); } catch (e) { return ""; }
+  if (text.length > 200) text = text.slice(0, 200) + "...";
+  return text;
+}
+
+// commandText is the command of an event as one line. The server sends it as
+// a list of words.
+function commandText(cmd) {
+  if (!cmd) return "";
+  if (typeof cmd === "string") return cmd;
+  if (Object.prototype.toString.call(cmd) === "[object Array]") return cmd.join(" ");
+  return String(cmd);
+}
+
+// sentText is what the operator sent, without the command the session runs.
+// The server records the whole command line, base and words together, so the
+// base the session was opened with is taken off the front. What is left is
+// the line the operator typed.
+function sentText(ev) {
+  var cmd = ev && ev.command;
+  var base = live && live.session ? live.session.command : null;
+  if (Object.prototype.toString.call(cmd) !== "[object Array]") return commandText(cmd);
+  if (Object.prototype.toString.call(base) === "[object Array]" && base.length && cmd.length >= base.length) {
+    var same = true;
+    for (var i = 0; i < base.length; i++) {
+      if (cmd[i] !== base[i]) { same = false; break; }
+    }
+    if (same) return cmd.slice(base.length).join(" ");
+  }
+  return cmd.join(" ");
+}
+
+// isSnapshot says whether an event is the answer to a snapshot. The refs the
+// operator can act on come from that answer.
+function isSnapshot(ev) {
+  return commandText(ev.command).toLowerCase().indexOf("snapshot") >= 0;
+}
+
+// parseRefs reads the elements a snapshot named.
+function parseRefs(text) {
+  var found = [];
+  var seen = {};
+  String(text || "").split("\n").forEach(function (line) {
+    var hits = line.match(/@[A-Za-z]?[0-9]+/g);
+    if (!hits) return;
+    hits.forEach(function (ref) {
+      if (seen[ref]) return;
+      seen[ref] = true;
+      var label = line.split(ref).join(" ").replace(/\s+/g, " ").trim();
+      found.push({ ref: ref, label: label });
+    });
+  });
+  return found;
+}
+
+// openSocket opens the live connection for a session. The server sends what
+// the session already said when a page connects, and then one frame for each
+// new event.
+function openSocket(id) {
+  if (!live) return;
+  var proto = location.protocol === "https:" ? "wss:" : "ws:";
+  var sock = new WebSocket(proto + "//" + location.host + "/ws/sessions/" + encodeURIComponent(id));
   sock.lastSeq = live.lastSeq;
-  sock.onmessage = function (m) {
+  live.sock = sock;
+  sock.onmessage = function (msg) {
+    // A frame from a connection that was replaced is not about this session
+    // any more, so it is dropped.
     if (!live || live.sock !== sock) return;
-    var ev;
-    try { ev = JSON.parse(m.data); } catch (e) { return; }
-    handleEvent(ev, sock);
+    var data = null;
+    try { data = JSON.parse(msg.data); } catch (e) { return; }
+    if (!data) return;
+    if (data.type === "history") {
+      // The server replays what the session already said. The view is drawn
+      // from scratch, so a reconnect does not print it twice.
+      live.items = [];
+      live.seen = {};
+      live.lastSeq = 0;
+      (data.events || []).forEach(function (ev) { applyEvent(ev); });
+      if (live.sock) live.sock.lastSeq = live.lastSeq;
+      paintLive();
+      return;
+    }
+    if (data.type === "event") {
+      applyEvent(data.event);
+      paintLive();
+      return;
+    }
+    // A frame that is an event on its own is taken as one.
+    if (typeof data.seq === "number") {
+      applyEvent(data);
+      paintLive();
+    }
   };
   sock.onclose = function () {
-    if (live && live.sock === sock) {
-      live.sock = null;
-      document.getElementById("s-note").textContent =
-        "The live connection closed. Press Reconnect to open it again.";
-    }
+    if (!live || live.sock !== sock) return;
+    setWorkError("The live connection closed. Reconnect to see more.");
+  };
+  sock.onerror = function () {
+    if (!live || live.sock !== sock) return;
+    setWorkError("The live connection failed. Reconnect to try again.");
   };
 }
 
-// reconnect opens the live connection again.
-//
-// The server replays what the session has already said when a page
-// connects. The view is not emptied first: the server keeps only a
-// bounded amount of what was said, so emptying the view can lose the
-// older part of a long session. Each event carries its place in the
-// session, so the events that are already on the page are skipped and
-// the replay only adds what was missed. The connection that was replaced
-// is closed, and a frame that still arrives on it is dropped, so it
-// cannot move the place past what the new connection has to send.
+// reconnect opens the live connection again. It is what the operator presses
+// when the connection dropped.
 function reconnect() {
   if (!live) return;
+  var id = live.id;
   var old = live.sock;
   live.sock = null;
   if (old) {
-    try { old.close(); } catch (e) { /* the socket was already gone */ }
+    try { old.close(); } catch (e) { /* it is already gone */ }
   }
-  openSocket(live.id);
-  document.getElementById("s-note").textContent = "Reconnecting to the live session.";
+  setWorkError("");
+  openSocket(id);
 }
 
-function handleEvent(ev, sock) {
-  if (!live) return;
-  // Every event carries the place it has in the session. A reconnect makes
-  // the server send what the session already said, so an event that is
-  // already on the page is skipped and the text that is there is kept.
-  // The place is kept per connection, so a frame from a connection that
-  // was replaced cannot move it past what the live connection still has
-  // to send.
-  if (typeof ev.seq === "number") {
-    var mark = sock && typeof sock.lastSeq === "number" ? sock.lastSeq : live.lastSeq;
-    if (ev.seq <= mark) return;
-    if (sock) sock.lastSeq = ev.seq;
-    live.lastSeq = ev.seq;
-  }
-  if (ev.type === "output") {
-    if (live.term) {
-      live.term.write(ev.text);
-    } else {
-      var log = document.getElementById("s-log");
-      if (log) {
-        log.textContent += ev.text;
-        log.scrollTop = log.scrollHeight;
-      }
-    }
-  } else if (ev.type === "say") {
-    appendLog("you: " + ev.text + "\n");
-  } else if (ev.type === "reply") {
-    appendLog("agent: " + ev.text + "\n");
-  } else if (ev.type === "tool_call") {
-    appendLog("tool: " + ev.text + "\n");
-  } else if (ev.type === "tool_output") {
-    appendLog(ev.text + "\n");
-  } else if (ev.type === "note") {
-    appendLog(ev.text + "\n");
-  } else if (ev.type === "picture") {
-    reloadPicture();
-  } else if (ev.type === "state" || ev.type === "control") {
-    if (ev.text) document.getElementById("s-note").textContent = ev.text;
-    if (live.kind === "browser") reloadPicture();
-    refreshSession();
-  } else if (ev.type === "error") {
-    document.getElementById("s-note").textContent = ev.text;
-  }
-}
-
-// appendLog adds one line to the conversation of an agent session.
-function appendLog(text) {
-  var log = document.getElementById("s-log");
-  if (!log) return;
-  log.textContent += text;
-  log.scrollTop = log.scrollHeight;
-}
-
+// refreshSession reads the session again. The holder and the end reason can
+// change while the operator is looking, so the surface follows them.
 function refreshSession() {
   if (!live) return;
   var id = live.id;
   api("/api/sessions").then(function (d) {
     if (!live || live.id !== id) return;
     lastSessions = d.sessions || [];
-    var was = live.session;
     var s = lastSessions.filter(function (x) { return x.id === id; })[0];
-    if (s) paintSession(s);
+    if (!s) return;
+    var was = live.session;
     live.session = s;
+    paintLive();
     // The list behind the open view has to follow the session. A session
     // that ended is history, not a running session.
-    if (was && isLive(was) && (!s || !isLive(s))) repaintSessionList();
+    if (was && isLive(was) && !isLive(s)) repaintSessionList();
   }).catch(function () { /* the next event will try again */ });
+}
+
+// refreshList reads the sessions again and redraws the list behind the page.
+function refreshList() {
+  return api("/api/sessions").then(function (d) {
+    if (live) return;
+    lastSessions = d.sessions || [];
+    repaintSessionList();
+  }).catch(function () { /* the list keeps what it has */ });
 }
 
 var tickTimer = null;
@@ -2021,48 +2260,191 @@ function tick() {
   }, 5000);
 }
 
+// closeSheet takes the work surface down and gives the page back.
 function closeSheet() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
-  var back = null;
-  if (live) {
-    if (live.offResize) live.offResize();
-    if (live.sock) { try { live.sock.close(); } catch (e) { /* already closed */ } }
-    if (live.term) { try { live.term.dispose(); } catch (e) { /* already gone */ } }
-    // The list behind the sheet may have been redrawn, so the button that
-    // opened it can be gone. Fall back to the row of this session.
-    back = live.lastFocus;
-    if (!back || back === document.body || !document.contains(back)) {
-      back = document.querySelector('[data-act="open"][data-id="' + live.id + '"]');
-    }
-    if (!back) back = document.querySelector('[data-act="nav"]');
+  var was = live;
+  if (was) {
+    if (was.sock) { try { was.sock.close(); } catch (e) { /* it is already gone */ } }
+    if (was.picURL) URL.revokeObjectURL(was.picURL);
   }
   live = null;
+  document.body.classList.remove("in-session");
   var sheet = document.getElementById("sheet");
   sheet.hidden = true;
   sheet.innerHTML = "";
-  if (back && back.focus) back.focus();
 }
 
-// ------------------------------------------------------------------ actions
+// closeWork takes the work surface down and puts the focus back on the row
+// it came from. The list is read again first, because the session behind the
+// view may have ended while the operator was looking at it.
+function closeWork() {
+  var id = live ? live.id : "";
+  closeSheet();
+  refreshList().then(function () {
+    var back = document.querySelector('#sess-lists button[data-act="open"][data-id="' + id + '"]');
+    if (back) back.focus();
+  });
+}
 
-function sendInput(id, text) {
-  api("/api/sessions/" + encodeURIComponent(id) + "/input", { method: "POST", body: { text: text } })
+// focusWork puts the keyboard on the input, because that is what the
+// operator came to the session to use.
+function focusWork() {
+  var box = document.getElementById("w-text");
+  if (box && !box.disabled) {
+    box.focus();
+    return;
+  }
+  var back = document.querySelector('#sheet button[data-act="close"]');
+  if (back) back.focus();
+}
+
+// trapTab keeps the keyboard inside the work surface. It is a dialog, so Tab
+// must not walk out of it into the page behind.
+function trapTab(ev) {
+  if (ev.key !== "Tab") return;
+  var sheet = document.getElementById("sheet");
+  if (!sheet) return;
+  var items = sheet.querySelectorAll("button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href]");
+  if (!items.length) return;
+  var first = items[0];
+  var last = items[items.length - 1];
+  var active = document.activeElement;
+  if (ev.shiftKey && active === first) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && active === last) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+
+// setWorkError puts a message under the input, where the operator is looking.
+function setWorkError(text) {
+  var box = document.getElementById("w-err");
+  if (box) box.textContent = text || "";
+}
+
+// holdSession takes the session or gives it up. One button does both, and
+// its label says which of the two it is about to do.
+function holdSession() {
+  if (!live || !live.session) return;
+  var action = holderWord(live.session) === "you" ? "release" : "take";
+  api("/api/sessions/" + encodeURIComponent(live.id) + "/control", {
+    method: "POST",
+    body: { action: action }
+  }).then(function (res) {
+    var s = res && (res.session || res);
+    if (s && s.id) {
+      live.session = s;
+      live.sig = "";
+      paintLive();
+    }
+  }).catch(function (err) {
+    setWorkError(err.message);
+  });
+}
+
+// sendWork sends what the operator typed. Each kind takes different things: a
+// terminal takes a line to run, an agent takes a message, and a browser takes
+// a command.
+function sendWork() {
+  if (!live) return;
+  var box = document.getElementById("w-text");
+  if (!box || box.disabled) return;
+  var line = box.value.trim();
+  if (!line) return;
+  var args = null;
+  if (live.kind === "browser") {
+    args = browserArgs(line);
+    if (!args) {
+      setWorkError("That is not a browser command. Use open, snapshot, click, fill or get.");
+      return;
+    }
+  } else {
+    args = [line];
+  }
+  box.value = "";
+  setWorkError("");
+  sendArgs(live.id, args);
+}
+
+// browserArgs turns a typed line into the arguments the browser tool takes.
+// The verb comes first, and the rest of the line is what the verb is given.
+function browserArgs(line) {
+  var parts = String(line).trim().split(/\s+/);
+  var verb = parts.shift().toLowerCase();
+  if (verb === "snapshot") return ["snapshot"];
+  if (verb === "open" || verb === "click" || verb === "get") {
+    if (!parts.length) return null;
+    return [verb].concat(parts);
+  }
+  if (verb === "fill") {
+    // The text to type is the rest of the line, spaces and all.
+    if (parts.length < 2) return null;
+    var ref = parts.shift();
+    return ["fill", ref, parts.join(" ")];
+  }
+  return null;
+}
+
+// sendArgs hands arguments to the session and puts the answer on the page.
+function sendArgs(id, args) {
+  return api("/api/sessions/" + encodeURIComponent(id) + "/input", {
+    method: "POST",
+    body: { args: args }
+  }).then(function (res) {
+    // The server answers with the event it recorded. A body that wraps it in
+    // "event" is read the same way, so either shape draws the same line.
+    var ev = res && (res.event || res);
+    if (ev && typeof ev.seq === "number") applyEvent(ev);
+    paintLive();
+    return res;
+  }).catch(function (err) {
+    setWorkError(err.message);
+    return null;
+  });
+}
+
+// refreshPicture asks for the screen of a browser session. The server gives
+// the picture as an image, or says in plain words why there is none.
+function refreshPicture() {
+  if (!live || live.kind !== "browser") return;
+  var id = live.id;
+  fetch("/api/sessions/" + encodeURIComponent(id) + "/picture", { credentials: "same-origin" })
+    .then(function (res) {
+      var type = res.headers.get("content-type") || "";
+      if (!res.ok || type.indexOf("image") < 0) {
+        return res.text().then(function (body) {
+          var message = "The screen is not available.";
+          try {
+            var parsed = JSON.parse(body);
+            if (parsed && parsed.error) message = parsed.error;
+          } catch (e) { /* the body was not the error the server sends */ }
+          throw new Error(message);
+        });
+      }
+      return res.blob();
+    })
+    .then(function (blob) {
+      if (!live || live.id !== id) return;
+      if (live.picURL) URL.revokeObjectURL(live.picURL);
+      live.picURL = URL.createObjectURL(blob);
+      live.browNote = "";
+      var img = document.getElementById("w-pic");
+      if (img) img.src = live.picURL;
+      var note = document.getElementById("w-brow-note");
+      if (note) note.textContent = "";
+    })
     .catch(function (err) {
-      var note = document.getElementById("s-note");
+      if (!live || live.id !== id) return;
+      live.browNote = err.message;
+      var note = document.getElementById("w-brow-note");
       if (note) note.textContent = err.message;
     });
 }
 
-// sendFrame hands input to the machine. The live connection carries it when
-// it is open, so a keystroke does not need a request of its own.
-function sendFrame(frame) {
-  if (!live) return;
-  if (live.sock && live.sock.readyState === 1) {
-    live.sock.send(JSON.stringify(frame));
-    return;
-  }
-  sendInput(live.id, frame.text);
-}
+// ------------------------------------------------------------------ actions
 
 function startSession(kind) {
   var pick = document.getElementById("pick-" + kind);
@@ -2070,10 +2452,15 @@ function startSession(kind) {
   var flash = document.getElementById("start-err");
   if (flash) { flash.textContent = ""; flash.className = "flash err"; }
   api("/api/sessions", { method: "POST", body: { kind: kind, machine: machine } })
-    .then(function (s) {
+    .then(function (res) {
+      // The server answers with the session it made. A body that wraps it in
+      // "session" is read the same way, so either shape starts the view.
+      var made = res && (res.session || res);
+      if (!made || !made.id) throw new Error("The session was not started.");
+      var id = made.id;
       return api("/api/sessions").then(function (d) {
         renderSessions(d);
-        openSession(s.id);
+        openSession(id);
       });
     })
     .catch(function (err) {
@@ -2150,9 +2537,18 @@ document.addEventListener("input", function (ev) {
 // it the same way the button does.
 document.addEventListener("submit", function (ev) {
   var el = ev.target;
-  if (!el || !el.classList || !el.classList.contains("gwblock")) return;
-  ev.preventDefault();
-  gatewaySave(el);
+  if (!el || !el.classList) return;
+  if (el.classList.contains("gwblock")) {
+    ev.preventDefault();
+    gatewaySave(el);
+    return;
+  }
+  // The input of the work surface is a real form, so the Enter key sends it
+  // the same way the button does.
+  if (el.id === "w-form") {
+    ev.preventDefault();
+    sendWork();
+  }
 });
 
 document.addEventListener("click", function (ev) {
@@ -2216,27 +2612,33 @@ document.addEventListener("click", function (ev) {
   } else if (act === "stop-confirm") {
     stopSession(el.getAttribute("data-id"));
   } else if (act === "close") {
-    closeSheet();
+    closeWork();
+  } else if (act === "hold") {
+    holdSession();
+  } else if (act === "browse") {
+    // The buttons of the browser viewer are one verb and its arguments.
+    var words = (el.getAttribute("data-args") || "").split(/\s+/).filter(Boolean);
+    if (live && words.length) sendArgs(live.id, words);
+  } else if (act === "browse-ref") {
+    if (live) sendArgs(live.id, ["click", el.getAttribute("data-ref")]);
+  } else if (act === "browse-fill") {
+    var ref = (document.getElementById("w-fill-ref") || {}).value || "";
+    var text = (document.getElementById("w-fill-text") || {}).value || "";
+    if (live && ref) sendArgs(live.id, ["fill", ref, text]);
+  } else if (act === "browse-pic") {
+    refreshPicture();
   }
 });
 
-// The sheet is a modal dialog, so Escape closes it. The terminal keeps Tab
-// for the shell, so Shift+Tab is the way back out of it. The handler sits in
-// the capture phase because xterm stops the propagation of the keys it
-// handles, and the document would never see them otherwise.
+// The work surface is a modal dialog, so Escape closes it and Tab stays
+// inside it. The handler sits in the capture phase so the keys are seen
+// before anything on the page can swallow them.
 document.addEventListener("keydown", function (ev) {
   if (!live) return;
   if (ev.key === "Escape") {
     ev.preventDefault();
     ev.stopPropagation();
-    closeSheet();
-    return;
-  }
-  if (ev.key === "Tab" && ev.shiftKey && inTerminal()) {
-    ev.preventDefault();
-    ev.stopPropagation();
-    var close = document.querySelector('#sheet button[data-act="close"]');
-    if (close) close.focus();
+    closeWork();
     return;
   }
   trapTab(ev);

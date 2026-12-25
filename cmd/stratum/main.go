@@ -191,10 +191,11 @@ Usage:
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
-  stratum web [dir] [--addr HOST:PORT] [--session-ttl DURATION]
+  stratum web [--addr HOST:PORT] [--session-ttl DURATION]
                                  serve the local web surface on 127.0.0.1 and
                                  print the link with its one-time token;
-                                 a session lives for DURATION (default 15m)
+                                 a session lives for DURATION (default 15m);
+                                 the config directory is $STRATUM_CONFIG_DIR
   stratum session open --host NAME --kind KIND --name LABEL [--command ARG] [--ttl DURATION] [--json]
                                  record a session and print its id and its
                                  holder token; the config directory is the one

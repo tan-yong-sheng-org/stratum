@@ -223,8 +223,15 @@ machine.
 
 ## Decided, not built
 
-Nothing yet. Every round-10 answer is built on this branch now, so this
-list is empty. No other write is guessed at.
+- Remote device use and remote browser use point at TailRemote
+  (https://github.com/LewisOrton/tailremote): a 0.5 MB native remote
+  desktop host (macOS/Windows/Linux) that streams the machine's actual
+  screen over Tailscale/LAN via WebRTC to any browser. It covers the
+  human-visible GUI surface the web UI's device and browser views need;
+  `agent-browser`/`agent-device` remain the agent-side drivers. Not yet
+  evaluated against a stratum origin - adopting it means either a new
+  component or an origin verb, decided when the device/browser views are
+  built.
 
 ## Session schema
 

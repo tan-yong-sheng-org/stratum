@@ -68,9 +68,11 @@ type ExecOptions struct {
 	// the tools a component installed found needs this.
 	LoginShell bool
 
-	// stdoutCap and stderrCap override execOutputCap for this call (a nil
-	// pointer means the package default).
-	stdoutCap, stderrCap *int
+	// StdoutCap and StderrCap override execOutputCap for this call (a nil
+	// pointer means the package default). A caller whose command writes
+	// more than the default - an agent's stream, which carries a whole
+	// tool catalog before its first reply - raises the window here.
+	StdoutCap, StderrCap *int
 }
 
 // ExecResult is what the remote command produced. Stdout and Stderr hold
@@ -182,11 +184,11 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 	argv := append([]string{"exec", opts.Host, "--"}, shellArgv...)
 
 	outCap, errCap := execOutputCap, execOutputCap
-	if opts.stdoutCap != nil {
-		outCap = *opts.stdoutCap
+	if opts.StdoutCap != nil {
+		outCap = *opts.StdoutCap
 	}
-	if opts.stderrCap != nil {
-		errCap = *opts.stderrCap
+	if opts.StderrCap != nil {
+		errCap = *opts.StderrCap
 	}
 	var stdout, stderr cappedBuffer
 	stdout.cap = outCap

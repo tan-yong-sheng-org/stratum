@@ -15,6 +15,7 @@ import (
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/session"
 	"github.com/tan-yong-sheng/stratum/internal/status"
 )
 
@@ -167,9 +168,9 @@ type ProbeItem struct {
 
 // SessionsPayload is the Sessions screen.
 type SessionsPayload struct {
-	Sessions []Session    `json:"sessions"`
-	Kinds    []KindInfo   `json:"kinds"`
-	Machines []MachineRef `json:"machines"`
+	Sessions []sessionView `json:"sessions"`
+	Kinds    []KindInfo    `json:"kinds"`
+	Machines []MachineRef  `json:"machines"`
 	// Preferred is the machine a session starts on when the operator has
 	// not chosen one. It is a machine on this computer when the fleet has
 	// one, because that machine always answers.
@@ -183,10 +184,10 @@ type SessionsPayload struct {
 type MachineRef struct {
 	Name  string `json:"name"`
 	Reach string `json:"reach"`
-	// Screen says whether this machine's origin can show a screen. A
-	// machine that cannot is not offered for a browser session, so the
-	// operator finds out before the click and not after it.
-	Screen bool `json:"screen"`
+	// Browser says whether this machine can open a browser session. It
+	// carries the agent-device component, which is what drives the
+	// browser, so the picker says so before the operator picks one.
+	Browser bool `json:"browser"`
 }
 
 // KindInfo says what the surface can do for one kind of session.
@@ -199,7 +200,7 @@ type KindInfo struct {
 }
 
 // homePayload builds the first screen.
-func homePayload(d *config.Doc, inv *status.Report, sessions []Session) HomePayload {
+func homePayload(d *config.Doc, inv *status.Report, sessions []sessionView) HomePayload {
 	p := HomePayload{
 		Dir:        d.Dir,
 		Machines:   len(d.Config.Machines),
@@ -244,13 +245,13 @@ func withoutTitle(issues []Issue, title string) []Issue {
 	return out
 }
 
-// liveSessions counts the sessions that are still running. A session that
+// liveSessions counts the sessions that are still open. A session that
 // has ended is history, not a live session, and the first screen says
 // "live" when it says it.
-func liveSessions(sessions []Session) int {
+func liveSessions(sessions []sessionView) int {
 	n := 0
 	for _, s := range sessions {
-		if s.State == StateRunning || s.State == StateStarting {
+		if s.State == session.StateOpen {
 			n++
 		}
 	}
@@ -259,7 +260,7 @@ func liveSessions(sessions []Session) int {
 
 // nextAction picks the one thing to do next, in the order that unblocks the
 // operator fastest.
-func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextAction {
+func nextAction(d *config.Doc, inv *status.Report, sessions []sessionView) NextAction {
 	if inv == nil {
 		inv = &status.Report{}
 	}
@@ -345,14 +346,14 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 			}
 		}
 	}
-	// Only a session that is still running is worth pointing at. A session
+	// Only a session that is still open is worth pointing at. A session
 	// that already ended is history, not a next action.
 	for _, s := range sessions {
-		if s.State != StateRunning && s.State != StateStarting {
+		if s.State != session.StateOpen {
 			continue
 		}
 		return NextAction{
-			Title:  "Look at " + s.Title,
+			Title:  "Look at " + s.Name,
 			Body:   "A session is live. It has " + minutesLeft(s) + " left.",
 			Screen: "sessions",
 		}
@@ -1042,11 +1043,11 @@ func machineNext(d MachineDetail) string {
 
 // sessionsPayload builds the Sessions screen. Every kind is listed, even the
 // ones this tree cannot open yet, so the operator is told why.
-func sessionsPayload(d *config.Doc, inv *status.Report, sessions []Session) SessionsPayload {
+func sessionsPayload(d *config.Doc, inv *status.Report, sessions []sessionView) SessionsPayload {
 	// A list the page reads must never come back as null. The screen that
 	// reads it would break on the length of a field that is not there, so
 	// an empty fleet has to answer with an empty list, not a missing one.
-	p := SessionsPayload{Sessions: []Session{}, Kinds: []KindInfo{}, Machines: []MachineRef{}, ObservedAt: time.Now()}
+	p := SessionsPayload{Sessions: []sessionView{}, Kinds: []KindInfo{}, Machines: []MachineRef{}, ObservedAt: time.Now()}
 	p.Sessions = append(p.Sessions, sessions...)
 	names := make([]string, 0, len(d.Config.Machines))
 	for name := range d.Config.Machines {
@@ -1055,26 +1056,31 @@ func sessionsPayload(d *config.Doc, inv *status.Report, sessions []Session) Sess
 	sort.Strings(names)
 	for _, name := range names {
 		p.Machines = append(p.Machines, MachineRef{
-			Name:   name,
-			Reach:  machineReach(inv, name),
-			Screen: hasScreen(d, name),
+			Name:    name,
+			Reach:   machineReach(inv, name),
+			Browser: hasAgentDevice(d, name),
 		})
 	}
 	p.Preferred = preferredMachine(d, names)
-	for _, kind := range []string{KindTerminal, KindAgent, KindBrowser, KindDevice} {
+	for _, kind := range []string{
+		string(session.KindTerminal),
+		string(session.KindAgent),
+		string(session.KindBrowser),
+		string(session.KindDevice),
+	} {
 		info := KindInfo{Kind: kind, Available: true}
 		switch kind {
-		case KindTerminal:
+		case string(session.KindTerminal):
 			info.Describe = "A shell on one machine. You type into it and see what comes back."
-		case KindAgent:
+		case string(session.KindAgent):
 			info.Describe = "A coding agent on one machine. You send it a message and read the answer. Each message runs a model, so it costs money."
-		case KindBrowser:
-			info.Describe = "A live picture of a machine's screen. You watch it, take the screen, and click or type into it."
-			if !anyDesktop(d) {
+		case string(session.KindBrowser):
+			info.Describe = "A live picture of a machine's browser. You watch it, click it, and type into it."
+			if !anyBrowser(d) {
 				info.Available = false
-				info.Note = "No origin in this fleet offers a machine screen to watch yet."
+				info.Note = "No machine in this fleet carries the agent-device component, so no browser can be driven yet."
 			}
-		case KindDevice:
+		case string(session.KindDevice):
 			info.Available = false
 			info.Describe = "A live picture of a phone or tablet that you can click and type into."
 			info.Note = "No origin in this fleet offers a device screen to watch and type into yet."
@@ -1082,6 +1088,37 @@ func sessionsPayload(d *config.Doc, inv *status.Report, sessions []Session) Sess
 		p.Kinds = append(p.Kinds, info)
 	}
 	return p
+}
+
+// anyBrowser says whether some machine in the fleet can drive a browser.
+//
+// The kind is offered only when there is something to open: a browser
+// session on a machine without agent-device on it would fail.
+func anyBrowser(d *config.Doc) bool {
+	for name := range d.Config.Machines {
+		if hasAgentDevice(d, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAgentDevice says whether one machine carries the agent-device
+// component.
+//
+// agent-device is what drives the browser, and it is a component, so the
+// question is about the machine's own component list.
+func hasAgentDevice(d *config.Doc, name string) bool {
+	m, ok := d.Config.Machines[name]
+	if !ok {
+		return false
+	}
+	for _, c := range m.Components {
+		if c == "agent-device" {
+			return true
+		}
+	}
+	return false
 }
 
 // machineReach says how well one machine answers, so the session picker can
@@ -1123,8 +1160,8 @@ func preferredMachine(d *config.Doc, machines []string) string {
 }
 
 // minutesLeft says how long a session has, in words a person can read.
-func minutesLeft(s Session) string {
-	if s.State != StateRunning && s.State != StateStarting {
+func minutesLeft(s sessionView) string {
+	if s.State != session.StateOpen {
 		return "no time"
 	}
 	if s.TimeLeft <= 0 {

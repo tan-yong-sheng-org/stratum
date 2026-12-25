@@ -25,6 +25,15 @@ rest of fleet admin stays out. The round-10 answer is now in the
 repository: it is recorded under "The round-10 answers" below and in
 `docs/plan/web-ui.md`.
 
+Amended on 2026-12-26: three things in this ADR are superseded by what
+was built. The session model is the one ADR-020 decides, in
+`internal/session`; the surface keeps no second shape. The screen of a
+browser session comes from the `agent-device` component on the machine,
+not from an origin's signed viewer. And the verb takes no directory
+argument: the config directory is the one the CLI reads, so a session
+opened in the terminal is live in the surface and one opened in the
+surface is drivable from the terminal.
+
 ## Context
 
 Issue #120 settles that stratum's human surface is local, read-only and
@@ -86,96 +95,125 @@ component kinds the kit already has. An agent is an app, a codebase is a
 sync source, and a package is shown under the agent it targets. The split
 adds no schema field, no component kind and no top-level area.
 
+The verb takes no directory argument. The config directory is the one the
+CLI reads - `$STRATUM_CONFIG_DIR`, else `$XDG_CONFIG_HOME/stratum`, else
+`~/.config/stratum` - so a session opened in the terminal is live in this
+surface, and one opened here is drivable from the terminal.
+
 ### The session schema
 
 A session is one live thing on one machine, with one holder of control.
 
+The shape is not decided here. ADR-020 decides it: one versioned
+schema, `config/schema/session.schema.json`, and one Go package,
+`internal/session`, that the CLI, the MCP server and this surface all
+read and write. The surface keeps no second store and no second shape.
+
 ```
 session:
-  id            string   # s-<random hex>
-  kind          string   # terminal | agent | browser | device
-  machine       string   # the machine it runs on
-  title         string   # what it is doing, in plain words
-  control       string   # agent | operator
-  state         string   # starting | running | ended | failed
-  started_at    string   # RFC 3339
-  ends_at       string   # RFC 3339, empty when the session has no end
-  ended_reason  string   # plain words, empty while it runs
-  input_mode    string   # bytes | line | none
+  id             string   # hex
+  schema_version string   # v1
+  kind           string   # terminal | agent | browser | device
+  name           string   # what it is doing, in plain words
+  host           string   # the machine it runs on
+  command        []string # the argv it was opened with
+  state          string   # open | closed
+  holder         string   # the token of the client that may drive it
+  end_reason     string   # closed | expired, empty while it runs
+  expires_at     string   # RFC 3339
+  created_at     string   # RFC 3339
+  updated_at     string   # RFC 3339
 ```
 
 The event envelope carries the session's life:
 
 ```
 event:
-  seq   number  # monotonic per session, starts at 1
-  t     string  # RFC 3339
-  type  string  # output | input | control | state | error
-  text  string  # the payload, absent for control events
+  seq        number  # monotonic per session, starts at 1
+  time       string  # RFC 3339
+  type       string  # open | input | take | release | close | error
+  command    []string
+  exit_code  number
+  stdout     string
+  stderr     string
+  truncated  bool
+  end_reason string
 ```
 
 Three rules hold the schema together:
 
 1. **Control is exclusive and visible.** Exactly one of the agent or the
-   operator holds a session. The surface always shows who holds it. Taking
-   control is an explicit act; releasing it is an explicit act.
+   operator holds a session. The surface always shows who holds it: the
+   holder token is never printed, and the page says `you`, `another
+   client` or `free`. Taking control is an explicit act; releasing it is
+   an explicit act.
 2. **Input goes to the holder.** While the agent holds a session, the
    operator's keystrokes are queued, not applied. While the operator holds
    it, the agent is paused.
-3. **The envelope says how it ended.** `ended_reason` is a sentence, not a
-   code. A session that timed out, that lost its machine, and that was
-   closed by the operator read differently.
+3. **The envelope says how it ended.** The end reason is a plain word -
+   `closed` or `expired` - and the page shows it next to the session. A
+   session that timed out and one the operator closed read differently.
 
 ### Operator input, by kind
 
 | Kind | The operator can | Substrate |
 | --- | --- | --- |
-| terminal | type; the keystrokes go to the shell's stdin | `origin exec` with a pipe |
-| agent | send a message; the message goes to the agent's stdin | `origin exec` with a pipe |
-| browser | click, type, take and release control | the origin's `desktop` verb and its signed viewer |
-| device | click, type, swipe, take and release control | a frame source |
+| terminal | type; the words go to the shell | the session's own command, run on the machine |
+| agent | send a message; the message goes to the agent | the session's own command, run on the machine |
+| browser | type a command for the browser, and watch the screen | `agent-device` on the machine |
+| device | nothing yet | nothing yet |
 
-`internal/remoteexec` and the origin `exec` verb are the substrate for the
-first two. The browser kind is built on the `desktop` verb that one origin
-in the kit (instabox) offers: it reports whether a machine has a screen
-running, takes and releases that screen for a person, and mints a signed
-link to a viewer that shows the screen and carries clicks and typing back
-to it. The device kind has no such substrate. The device-use and browser
-work in the repository (PR #154, `feat/agent-browser-mcp`) is a component
-and an MCP tool set, not a frame stream, and it is unmerged and stacked.
+Every kind is driven the same way. `internal/sessionrun` holds the rule once
+and the CLI and this surface both call it: the session names a command, the
+operator's words are appended to it, and `apply.Exec` runs it on the
+session's machine. The default command is per kind - `bash -lc` for a
+terminal, `pi --mode json -p` for an agent, `agent-device --platform web`
+for a browser - and the words are joined into one line for a terminal and an
+agent, and kept apart for a browser, which takes a command and its
+arguments. A session opened in the terminal and a session opened in this
+surface are the same kind of thing and run the same program.
+
+The browser kind adds the screen, and the screen comes from the same
+component that drives the browser: `agent-device` on the machine. The device
+kind has no substrate at all. The device-use and browser work in the
+repository (PR #154, `feat/agent-browser-mcp`) is a component and an MCP
+tool set, not a frame stream, and it is unmerged and stacked.
 **The device kind is therefore declared in the schema and not built.** The
 surface says so plainly, on the kind's own row, instead of offering a
 button that does nothing.
 
 ### The picture of a screen
 
-The browser kind is served as a nested same-origin document. The page's
-iframe points at `GET /api/sessions/{id}/picture`, which is this origin;
-that document holds an inner iframe whose source is the provider's signed
-viewer URL. Three things follow from that shape.
+The browser kind's screen is served as image bytes. The page fetches
+`GET /api/sessions/{id}/picture` and draws the bytes into an image element;
+the response is `image/png` and the page's JavaScript never holds a path to
+the machine. Three things follow from that shape.
 
-- **The signed link never reaches the page's script.** The Go layer writes
-  it into the picture document's HTML. The page's own JavaScript never
-  reads it, and it is not in the session JSON, so it is not in the DOM,
-  the console, or the browser's history. The account's API key never
-  leaves the Go layer either: it is read from the origin's `auth.json`
-  and used by the plugin script, so no secret is ever in a response body.
-- **The picture document is pinned to one origin.** Its
-  Content-Security-Policy names exactly the provider's origin in
-  `frame-src` and nothing else, and it sets `X-Frame-Options: SAMEORIGIN`
-  so only this surface may frame it. The main page may frame only its own
-  origin (`frame-src 'self'`).
-- **The token gets there the ordinary way.** The picture document is
-  same-origin, so the browser sends the `stratum_token` cookie with it
-  and the listener's guard accepts it.
+- **The picture never reaches the page's script.** The Go layer takes the
+  picture on the machine and returns the bytes. The page's own JavaScript
+  never reads them, and the file the machine wrote is a path on that
+  machine, not a URL the page could fetch. The account's API key never
+  leaves the Go layer either: it is read from the origin's `auth.json` and
+  used by the plugin script, so no secret is ever in a response body.
+- **The response is pinned to this origin.** Every response the listener
+  sends carries the same Content-Security-Policy - `default-src 'none'`,
+  `script-src 'self'`, `img-src 'self' data:` - and `X-Frame-Options: DENY`,
+  so nothing but this surface may load or frame the picture.
+- **The token gets there the ordinary way.** The picture is same-origin, so
+  the browser sends the `stratum_token` cookie with it and the listener's
+  guard accepts it.
 
-Who holds the screen is the machine's answer, not the surface's guess. The
-listener polls the origin's `status` verb and reads the controller from
-it; the hold lapses on its own after roughly half a minute, so the
-surface re-reads it, and mints a new link when the holder changes or the
-old link is close to expiry. The link is short-lived and bound to one
-machine. Asking for it again is what the surface does whenever the
-picture needs to be reloaded.
+The picture comes from the `agent-device` component on the machine: the
+listener runs `agent-device --platform web screenshot` there, reads the file
+back, and serves it as a PNG. The component is the one that drives the
+browser, so the screen and the clicks belong to the same thing. A machine
+with no `agent-device` component has no browser session to open, and the
+surface says so on the kind's own row.
+
+Who holds the screen is the session's own answer, not the surface's guess.
+The holder is the session's `holder` token in `internal/session`, and it
+follows the same rule as the terminal and agent kinds: exactly one client
+drives a session at a time, and the surface shows who that is.
 
 ### Where the state comes from (#130)
 

@@ -19,21 +19,20 @@ import (
 )
 
 func runWeb(args []string) error {
-	dirArg, rest := splitDir(args)
 	addr := webui.DefaultAddr
 	ttl := time.Duration(0)
-	for i := 0; i < len(rest); i++ {
-		arg := rest[i]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch {
-		case arg == "--addr" && i+1 < len(rest):
-			addr = rest[i+1]
+		case arg == "--addr" && i+1 < len(args):
+			addr = args[i+1]
 			i++
 		case strings.HasPrefix(arg, "--addr="):
 			addr = strings.TrimPrefix(arg, "--addr=")
-		case arg == "--session-ttl" && i+1 < len(rest):
-			d, err := time.ParseDuration(rest[i+1])
+		case arg == "--session-ttl" && i+1 < len(args):
+			d, err := time.ParseDuration(args[i+1])
 			if err != nil {
-				return fmt.Errorf("--session-ttl %q is not a duration: %w", rest[i+1], err)
+				return fmt.Errorf("--session-ttl %q is not a duration: %w", args[i+1], err)
 			}
 			ttl = d
 			i++
@@ -44,10 +43,20 @@ func runWeb(args []string) error {
 			}
 			ttl = d
 		default:
+			if !strings.HasPrefix(arg, "-") {
+				// The session verbs take no directory argument (ADR-017),
+				// so this one takes none either. One config directory holds
+				// the fleet, the credentials and the sessions, and it is the
+				// directory the CLI already uses.
+				return fmt.Errorf("stratum web takes no directory argument: set STRATUM_CONFIG_DIR to choose the config directory")
+			}
 			return fmt.Errorf("unexpected argument %q", arg)
 		}
 	}
-	srv, err := webui.New(config.Dir(dirArg), ttl)
+	// The surface reads the same config directory the session verbs read, so
+	// a session opened in the terminal is live here and one opened here is
+	// drivable from the terminal.
+	srv, err := webui.New(config.Dir(""), ttl)
 	if err != nil {
 		return err
 	}

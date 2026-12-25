@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/session"
 	"github.com/tan-yong-sheng/stratum/internal/status"
 )
 
@@ -61,7 +62,7 @@ func TestSessionsPayloadDescribesEveryKind(t *testing.T) {
 			t.Errorf("kind %s: no describe", k.Kind)
 		}
 		switch k.Kind {
-		case KindBrowser, KindDevice:
+		case string(session.KindBrowser), string(session.KindDevice):
 			if k.Available {
 				t.Errorf("kind %s: available, want not available", k.Kind)
 			}

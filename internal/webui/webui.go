@@ -20,7 +20,6 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -30,6 +29,7 @@ import (
 	"time"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/session"
 	"github.com/tan-yong-sheng/stratum/internal/status"
 )
 
@@ -51,13 +51,23 @@ const (
 
 	// maxBody is the largest request body the surface reads.
 	maxBody = 1 << 20
+
+	// sessionPollInterval is how often the live view asks the store for
+	// new events. The same interval the CLI uses to watch a session.
+	sessionPollInterval = 200 * time.Millisecond
 )
 
 // Server is the local surface.
 type Server struct {
 	dir   string
 	token string
-	mgr   *Manager
+	// sess is the handle on the session store. The store on disk is the
+	// one model: the CLI opens sessions there and this surface reads the
+	// same records.
+	sess *sessions
+	// ttl is how long a session opened from the page lives. Zero means it
+	// does not expire on its own.
+	ttl time.Duration
 
 	mu    sync.Mutex
 	inv   *status.Report
@@ -77,11 +87,12 @@ type Server struct {
 
 // New reads the fleet and mints the token for this run.
 //
-// The ttl is how long an ephemeral session lives before it ends on its own.
-// A ttl of zero means the default.
+// The ttl is how long a session opened from the page lives before it ends on
+// its own. A ttl of zero means it does not expire.
 func New(dir string, ttl time.Duration) (*Server, error) {
-	doc, err := config.Load(dir)
-	if err != nil {
+	// The fleet has to read cleanly before the surface starts: a broken
+	// config would show a broken page.
+	if _, err := config.Load(dir); err != nil {
 		return nil, err
 	}
 	token, err := mintToken()
@@ -91,7 +102,8 @@ func New(dir string, ttl time.Duration) (*Server, error) {
 	return &Server{
 		dir:   dir,
 		token: token,
-		mgr:   NewManager(doc, ttl),
+		sess:  newSessions(session.New(dir)),
+		ttl:   ttl,
 	}, nil
 }
 
@@ -128,9 +140,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	go func() {
 		<-ctx.Done()
-		// The sessions stop with the server, so nothing keeps running on
-		// a machine after the page is gone.
-		s.mgr.StopAll()
+		// The sessions this process holds are let go, so the CLI can pick
+		// them up. They are not closed: the operator may still want them.
+		s.sess.releaseHeld()
 		srv.Close()
 	}()
 	err := srv.Serve(ln)
@@ -147,8 +159,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /app.js", s.asset("app.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /xterm.js", s.asset("xterm.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /xterm.css", s.asset("xterm.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /api/home", s.apiHome)
 	mux.HandleFunc("GET /api/apps", s.apiApps)
 	mux.HandleFunc("GET /api/machines", s.apiMachines)
@@ -304,7 +314,10 @@ func securityHeaders(w http.ResponseWriter) {
 		"default-src 'none'; "+
 			"script-src 'self'; "+
 			"style-src 'self' 'unsafe-inline'; "+
-			"img-src 'self' data:; "+
+			// The page draws the screen of a browser session from a blob
+			// it fetched itself, so the blob source is allowed and
+			// nothing else is.
+			"img-src 'self' data: blob:; "+
 			"font-src 'self'; "+
 			"connect-src 'self' ws://127.0.0.1:* ws://localhost:*; "+
 			// The page frames the picture document, which is served
@@ -337,7 +350,6 @@ func (s *Server) snapshot() (*config.Doc, *status.Report, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	s.mgr.UseDoc(doc)
 	inv, err := s.inventory(doc)
 	if err != nil {
 		return nil, nil, err
@@ -405,12 +417,16 @@ func inventoryKey(doc *config.Doc) string {
 }
 
 // sessionCounts says how many live sessions each machine has.
-func (s *Server) sessionCounts() map[string]int {
+func (s *Server) sessionCounts() (map[string]int, error) {
 	counts := map[string]int{}
-	for _, sess := range s.mgr.List() {
+	list, err := s.sess.list()
+	if err != nil {
+		return nil, err
+	}
+	for _, sess := range list {
 		counts[sess.Machine]++
 	}
-	return counts
+	return counts, nil
 }
 
 func (s *Server) apiHome(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +435,12 @@ func (s *Server) apiHome(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, homePayload(doc, inv, s.mgr.List()))
+	list, err := s.sess.list()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, homePayload(doc, inv, list))
 }
 
 func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
@@ -437,7 +458,12 @@ func (s *Server) apiMachines(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, machinesPayload(doc, inv, s.sessionCounts()))
+	counts, err := s.sessionCounts()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, machinesPayload(doc, inv, counts))
 }
 
 func (s *Server) apiMachine(w http.ResponseWriter, r *http.Request) {
@@ -488,12 +514,19 @@ func (s *Server) apiSessions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		inv = nil
 	}
-	writeJSON(w, sessionsPayload(doc, inv, s.mgr.List()))
+	list, err := s.sess.list()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, sessionsPayload(doc, inv, list))
 }
 
 type startRequest struct {
-	Kind    string `json:"kind"`
-	Machine string `json:"machine"`
+	Kind    string   `json:"kind"`
+	Machine string   `json:"machine"`
+	Name    string   `json:"name"`
+	Command []string `json:"command"`
 }
 
 func (s *Server) apiStartSession(w http.ResponseWriter, r *http.Request) {
@@ -502,12 +535,24 @@ func (s *Server) apiStartSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	kind := session.Kind(req.Kind)
+	if !session.ValidKind(kind) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("%q is not a kind of session", req.Kind))
+		return
+	}
+	// The device kind is a separate goal. It is named here so the
+	// operator is told what is missing instead of being handed a session
+	// that could never show a screen.
+	if kind == session.KindDevice {
+		writeError(w, http.StatusNotImplemented,
+			"A device screen is not built yet, so a device session cannot be opened.")
+		return
+	}
 	doc, err := config.Load(s.dir)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.mgr.UseDoc(doc)
 	// A machine whose origin did not answer, or that the origin does not
 	// list any more, cannot run a session. Saying so here is cheaper than
 	// letting the operator wait for a shell that never comes.
@@ -523,106 +568,117 @@ func (s *Server) apiStartSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sess, err := s.mgr.Start(req.Kind, req.Machine)
+	view, err := s.sess.create(kind, req.Name, req.Machine, req.Command, s.ttl)
 	if err != nil {
-		var unsupported *UnsupportedKindError
-		if errors.As(err, &unsupported) {
-			writeError(w, http.StatusNotImplemented, unsupported.Detail)
-			return
-		}
-		writeError(w, http.StatusBadRequest, startFailure(err, doc, req.Machine))
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, sess)
+	writeJSON(w, view)
 }
 
 type inputRequest struct {
-	Text string `json:"text"`
+	Args []string `json:"args"`
 }
 
+// apiSessionInput puts the operator's words into the session.
+//
+// The words run on the machine, in the session's own command, and the result
+// lands in the session's event stream. A session held by another client
+// refuses the input and leaves no event behind.
 func (s *Server) apiSessionInput(w http.ResponseWriter, r *http.Request) {
 	var req inputRequest
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok := s.mgr.session(r.PathValue("id"))
-	if !ok {
-		writeError(w, http.StatusNotFound, "that session has ended")
+	doc, err := config.Load(s.dir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := sess.write(req.Text); err != nil {
+	ev, err := s.sess.input(doc, r.PathValue("id"), req.Args)
+	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	writeJSON(w, map[string]string{"ok": "sent"})
+	writeJSON(w, ev)
 }
 
 type controlRequest struct {
-	Control string `json:"control"`
+	Action string `json:"action"`
 }
 
+// apiSessionControl hands the session over or gives it back.
+//
+// One client drives a session at a time: taking rotates the holder token, so
+// the client that held it before cannot drive it any more.
 func (s *Server) apiSessionControl(w http.ResponseWriter, r *http.Request) {
 	var req controlRequest
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok := s.mgr.session(r.PathValue("id"))
-	if !ok {
-		writeError(w, http.StatusNotFound, "that session has ended")
+	var (
+		view sessionView
+		err  error
+	)
+	switch req.Action {
+	case "take":
+		view, err = s.sess.take(r.PathValue("id"))
+	case "release":
+		view, err = s.sess.release(r.PathValue("id"))
+	default:
+		writeError(w, http.StatusBadRequest,
+			fmt.Sprintf("%q is not something you can do to a session", req.Action))
 		return
 	}
-	if err := sess.setControl(req.Control); err != nil {
+	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	writeJSON(w, sess.snapshot())
+	writeJSON(w, view)
 }
 
+// apiStopSession ends a session.
 func (s *Server) apiStopSession(w http.ResponseWriter, r *http.Request) {
-	if err := s.mgr.Stop(r.PathValue("id")); err != nil {
+	view, err := s.sess.close(r.PathValue("id"))
+	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, map[string]string{"ok": "stopped"})
+	writeJSON(w, view)
 }
 
-// apiSessionPicture serves the document that frames a machine's screen.
+// apiSessionPicture serves the screen of a browser session.
 //
-// The document is served from this origin, so the operator's page can frame
-// it and the token cookie comes with it. It carries a policy that names only
-// the provider's origin, and the signed link stays inside the document: the
-// page's own JavaScript never sees it.
+// The picture is taken on the machine, where the browser is, and the bytes
+// come back to the page. The page never talks to the browser itself.
 func (s *Server) apiSessionPicture(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.mgr.session(r.PathValue("id"))
-	if !ok {
-		writeError(w, http.StatusNotFound, "that session has ended")
+	doc, err := config.Load(s.dir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	pic := sess.pictureNow()
-	frame := "'none'"
-	if pic != nil {
-		frame = pic.origin
+	data, err := s.sess.picture(doc, r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
 	}
 	h := w.Header()
-	h.Set("Content-Security-Policy",
-		"default-src 'none'; "+
-			"style-src 'unsafe-inline'; "+
-			"frame-src "+frame+"; "+
-			"frame-ancestors 'self'")
-	h.Set("X-Frame-Options", "SAMEORIGIN")
-	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Type", "image/png")
+	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, pictureBody(pic))
+	w.Write(data)
 }
 
-// wsSession streams one session to one page and takes the operator's
-// typing back.
+// wsSession streams one session to one page.
+//
+// The page gets the history first, so nothing that happened before it opened
+// is missed, and then every event as it happens.
 func (s *Server) wsSession(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.mgr.session(r.PathValue("id"))
-	if !ok {
-		http.Error(w, "that session has ended", http.StatusNotFound)
+	id := r.PathValue("id")
+	if _, err := s.sess.get(id); err != nil {
+		http.Error(w, "there is no session with that id", http.StatusNotFound)
 		return
 	}
 	conn, err := upgrade(w, r)
@@ -632,46 +688,61 @@ func (s *Server) wsSession(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
-	events, cancel := sess.subscribe()
-	defer cancel()
-
-	// What happened before the page opened, so nothing is missed.
-	for _, ev := range sess.history() {
-		if err := writeEvent(conn, ev); err != nil {
-			return
-		}
+	// The watcher starts first, so an event that lands while the history is
+	// being read is not lost.
+	watcher, err := s.sess.watch(id, 0)
+	if err != nil {
+		return
+	}
+	history, err := s.sess.events(id)
+	if err != nil {
+		return
+	}
+	if err := writeHistory(conn, history); err != nil {
+		return
+	}
+	var seen int64
+	if len(history) > 0 {
+		seen = history[len(history)-1].Seq
 	}
 
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
 		for {
-			op, payload, err := conn.ReadMessage()
+			op, _, err := conn.ReadMessage()
 			if err != nil {
 				return
 			}
-			switch op {
-			case opClose:
+			if op == opClose {
 				return
-			case opText, opBinary:
-				if err := applyIncoming(sess, payload); err != nil {
-					sess.emit("error", err.Error())
-				}
 			}
 		}
 	}()
 
-	tick := time.NewTicker(30 * time.Second)
-	defer tick.Stop()
+	poll := time.NewTicker(sessionPollInterval)
+	defer poll.Stop()
+	ping := time.NewTicker(30 * time.Second)
+	defer ping.Stop()
 	for {
 		select {
 		case <-closed:
 			return
-		case ev := <-events:
-			if err := writeEvent(conn, ev); err != nil {
+		case <-poll.C:
+			fresh, err := watcher.Next()
+			if err != nil {
 				return
 			}
-		case <-tick.C:
+			for _, ev := range fresh {
+				if ev.Seq <= seen {
+					continue
+				}
+				seen = ev.Seq
+				if err := writeEvent(conn, ev); err != nil {
+					return
+				}
+			}
+		case <-ping.C:
 			if err := conn.WriteMessage(opPing, nil); err != nil {
 				return
 			}
@@ -679,30 +750,24 @@ func (s *Server) wsSession(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type incomingMessage struct {
-	Type    string `json:"type"`
-	Text    string `json:"text"`
-	Control string `json:"control"`
+// writeHistory sends what happened before the page opened.
+func writeHistory(conn *wsConn, events []session.Event) error {
+	b, err := json.Marshal(struct {
+		Type   string          `json:"type"`
+		Events []session.Event `json:"events"`
+	}{Type: "history", Events: events})
+	if err != nil {
+		return err
+	}
+	return conn.WriteMessage(opText, b)
 }
 
-// applyIncoming takes one message from the page and puts it into the
-// session.
-func applyIncoming(sess *session, payload []byte) error {
-	var msg incomingMessage
-	if err := json.Unmarshal(payload, &msg); err != nil {
-		return fmt.Errorf("that message was not understood")
-	}
-	switch msg.Type {
-	case "input":
-		return sess.write(msg.Text)
-	case "control":
-		return sess.setControl(msg.Control)
-	}
-	return fmt.Errorf("that message was not understood")
-}
-
-func writeEvent(conn *wsConn, ev Event) error {
-	b, err := json.Marshal(ev)
+// writeEvent sends one event as it happens.
+func writeEvent(conn *wsConn, ev session.Event) error {
+	b, err := json.Marshal(struct {
+		Type  string        `json:"type"`
+		Event session.Event `json:"event"`
+	}{Type: "event", Event: ev})
 	if err != nil {
 		return err
 	}

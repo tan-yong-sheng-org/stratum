@@ -31,9 +31,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/tan-yong-sheng/stratum/internal/apply"
 	"github.com/tan-yong-sheng/stratum/internal/config"
 	"github.com/tan-yong-sheng/stratum/internal/session"
+	"github.com/tan-yong-sheng/stratum/internal/sessionrun"
 )
 
 // sessionInputTimeout bounds one input command. The same limit the
@@ -189,8 +189,19 @@ func runSessionOpen(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A session with no command of its own runs the kind's base command, so
+	// a session opened here runs the same program as one opened in the web
+	// surface.
+	command := a.Command
+	if len(command) == 0 {
+		base, ok := sessionrun.DefaultCommand(a.Kind)
+		if !ok {
+			return fmt.Errorf("a %s session has no command to run yet", a.Kind)
+		}
+		command = base
+	}
 	store := session.New(config.Dir(""))
-	rec, err := store.Create(a.Kind, a.Name, a.Host, a.Command, a.TTL)
+	rec, err := store.Create(a.Kind, a.Name, a.Host, command, a.TTL)
 	if err != nil {
 		return err
 	}
@@ -417,67 +428,31 @@ func runSessionInput(args []string) error {
 		return fmt.Errorf("session input needs the words to run")
 	}
 	store := session.New(config.Dir(""))
-	rec, err := store.Get(a.id)
-	if err != nil {
-		return err
-	}
-	if rec.State == session.StateClosed {
-		return fmt.Errorf("session %s is closed", a.id)
-	}
-	if err := session.Authorize(rec, a.holder); err != nil {
-		return fmt.Errorf("%w: the input was ignored", err)
-	}
 	doc, err := loadValidatedDoc("")
 	if err != nil {
 		return err
 	}
 	// The session's command is the base: the words are appended to it, so
-	// the same session runs the same program with different input.
-	argv := append(append([]string{}, rec.Command...), a.argv...)
-	res, err := apply.Exec(doc, apply.ExecOptions{
-		Host:    rec.Host,
-		Timeout: sessionInputTimeout,
-		Command: argv,
-	})
-	if err != nil {
-		// The command could not run. The stream says so, so a reader
-		// sees the attempt and not only the silence.
-		if _, aerr := store.Append(a.id, session.Event{
-			Type:    session.EventError,
-			Command: argv,
-			Stderr:  err.Error(),
-		}); aerr != nil {
-			return aerr
-		}
-		return err
-	}
-	exit := res.ExitCode
-	truncated := res.Truncated
-	ev, err := store.Append(a.id, session.Event{
-		Type:      session.EventInput,
-		Command:   argv,
-		ExitCode:  &exit,
-		Stdout:    res.Stdout,
-		Stderr:    res.Stderr,
-		Truncated: &truncated,
-	})
+	// the same session runs the same program with different input. The web
+	// surface runs a session the same way, through the same call.
+	out, err := sessionrun.Run(store, doc, a.id, a.holder, a.argv)
 	if err != nil {
 		return err
 	}
 	if a.asJSON {
 		// The event carries the remote's own bytes, so stdout holds the
 		// JSON and nothing else.
-		return printSessionJSON(ev)
+		return printSessionJSON(out.Event)
 	}
 	// The remote's own bytes go to the matching streams, so the operator
 	// sees what the session printed.
-	if _, err := os.Stdout.WriteString(res.Stdout); err != nil {
+	if _, err := os.Stdout.WriteString(out.Exec.Stdout); err != nil {
 		return fmt.Errorf("write the remote stdout: %w", err)
 	}
-	if _, err := os.Stderr.WriteString(res.Stderr); err != nil {
+	if _, err := os.Stderr.WriteString(out.Exec.Stderr); err != nil {
 		return fmt.Errorf("write the remote stderr: %w", err)
 	}
-	return execOutcome(rec.Host, sessionInputTimeout, res)
+	return execOutcome(out.Host, sessionInputTimeout, out.Exec)
 }
 
 // runSessionWatch follows the session's event stream as it grows.

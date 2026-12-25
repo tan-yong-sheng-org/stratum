@@ -114,6 +114,30 @@ func fleetText(t *testing.T, dir string) string {
 	return string(raw)
 }
 
+// tableBody returns the lines of the named table: its header and its own
+// keys, up to the blank line or the next table that follows it. It reads
+// the table as the file has it, so a test does not have to copy the file's
+// content into its expectation.
+func tableBody(text, name string) string {
+	lines := strings.Split(text, "\n")
+	want := "[" + name + "]"
+	for i, line := range lines {
+		if strings.TrimSpace(line) != want {
+			continue
+		}
+		out := []string{line}
+		for _, next := range lines[i+1:] {
+			trimmed := strings.TrimSpace(next)
+			if trimmed == "" || strings.HasPrefix(trimmed, "[") {
+				break
+			}
+			out = append(out, next)
+		}
+		return strings.Join(out, "\n")
+	}
+	return ""
+}
+
 // TestComposeMachinePutsTheNewTableAtTheEndOfTheMachinesSection pins where
 // the new table lands: after the last machine's own keys, and before the
 // table that follows the machines.
@@ -129,15 +153,22 @@ func TestComposeMachinePutsTheNewTableAtTheEndOfTheMachinesSection(t *testing.T)
 		t.Fatalf("composeMachine: %v", err)
 	}
 
-	want := "[machines.laptop]\n" +
-		"origin = \"here\"\n" +
-		"components = [\"pi\", \"codex\"]\n" +
-		"default_agent = \"pi\"\n" +
-		"\n" +
+	// The laptop's table as the file has it, and what follows it. The new
+	// table goes between the two.
+	laptop := tableBody(base, "machines.laptop")
+	if laptop == "" {
+		t.Fatal("the fixture has no laptop table")
+	}
+	at := strings.Index(base, laptop)
+	if at < 0 {
+		t.Fatal("the fixture has no laptop table")
+	}
+	tail := base[at+len(laptop):]
+
+	want := laptop + "\n\n" +
 		"[machines.new-box]\n" +
-		"origin = \"work\"\n" +
-		"\n" +
-		"# --- secrets"
+		"origin = \"work\"" +
+		tail
 	if !strings.Contains(edit.Text, want) {
 		t.Fatalf("the new table is not at the end of the machines section:\n%s", edit.Text)
 	}

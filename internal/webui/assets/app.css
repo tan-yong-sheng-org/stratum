@@ -377,12 +377,6 @@ code, .mono { font-family: var(--mono); }
 .picker-now { margin: -10px 0 22px; font-size: 13.5px; color: var(--dim); }
 .picker-now b { color: var(--fg); font-weight: 580; }
 
-.picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 22px;
-}
 .mpill {
   display: inline-flex;
   align-items: center;
@@ -579,7 +573,6 @@ code, .mono { font-family: var(--mono); }
  * them to look at one thing: a shell on a machine, or what an agent is doing.
  */
 
-.sheet-back.full { padding: 0; background: none; }
 .sheet.full {
   position: fixed;
   inset: 0;
@@ -595,108 +588,8 @@ code, .mono { font-family: var(--mono); }
   gap: 14px;
   overflow: auto;
 }
-.sheet .full-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--line);
-}
-.sheet .full-head h2 { font-size: 19px; margin: 0 0 6px; }
-.sheet .full-sub { margin: 0; max-width: 72ch; }
-.sheet .full-note { margin: 0; font-size: 13px; color: var(--faint); }
-.sheet .full-hint { margin: 0; font-size: 12px; color: var(--faint); }
-
-/* the terminal */
-.sheet .term-screen {
-  flex: 1 1 auto;
-  min-height: 220px;
-  overflow: auto;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel2);
-  font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.65;
-}
-.sheet .term-line {
-  margin: 0;
-  color: var(--dim);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.sheet .term-line.cmd { color: var(--fg); font-weight: 560; }
-.sheet .term-row { display: flex; align-items: center; gap: 10px; }
-.sheet .term-prompt {
-  font-family: var(--mono);
-  font-size: 13px;
-  color: var(--fg);
-  white-space: nowrap;
-}
-.sheet .term-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line2);
-  border-radius: 8px;
-  background: var(--panel);
-  font-family: var(--mono);
-  font-size: 13px;
-  color: var(--fg);
-}
-.sheet .term-input::placeholder { color: var(--faint); }
-
-/* the picture of a machine's screen */
-.sheet .pic-stage {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 260px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel2);
-}
-.sheet .pic-frame {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-.sheet .pic-frame:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.sheet .pic-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.pic-note { font-size: 13px; color: var(--faint); }
-
-/* the replay */
-.sheet .watch-stage { flex: 0 0 auto; }
-.sheet .watch-act { margin: 0 0 10px; font-size: 15px; font-weight: 560; color: var(--fg); }
-.sheet .live-screen.big { font-size: 13.5px; line-height: 1.6; }
-.sheet .watch-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.sheet .watch-count { font-size: 13px; color: var(--dim); }
-.sheet .watch-events { font-size: 13.5px; color: var(--dim); }
-.sheet .watch-events summary { cursor: pointer; color: var(--fg); font-weight: 560; }
-.sheet .watch-events ul {
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.sheet .watch-events li { display: flex; gap: 12px; }
-.sheet .ev-t {
-  flex: 0 0 auto;
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--faint);
-}
+/* The work surface takes the whole window, so the operator looks at one
+ * thing: what the session is doing right now. */
 
 /* ---------- misc ---------- */
 
@@ -756,9 +649,6 @@ code, .mono { font-family: var(--mono); }
   .mrow, .srow { flex-wrap: wrap; }
   .search { max-width: none; }
   .sheet.full { padding: 16px 14px; gap: 12px; }
-  .sheet .full-head { flex-direction: column; gap: 10px; }
-  .sheet .term-screen { min-height: 160px; }
-  .sheet .pic-stage { min-height: 200px; }
 }
 
 
@@ -812,16 +702,17 @@ code, .mono { font-family: var(--mono); }
 .mrow.machine { flex-wrap: nowrap; }
 .mrow.machine .mrow-main { flex: 1 1 0; min-width: 0; }
 
-/* A machine picker that is not inside a sheet. */
+/* A plain select: the machine a session runs on, or the element to type
+   into. */
 .picker {
   border: 1px solid var(--line2);
   background: var(--panel);
   color: var(--fg);
-  border-radius: 6px;
-  padding: 6px 8px;
+  border-radius: 8px;
+  padding: 7px 10px;
   font: inherit;
-  font-size: 13px;
-  max-width: 160px;
+  font-size: 13.5px;
+  max-width: 100%;
 }
 
 /* Chips: who has control, and how much time is left. */
@@ -840,38 +731,6 @@ code, .mono { font-family: var(--mono); }
 }
 .chip.operator { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .chip.agent { border-color: var(--line2); background: var(--panel2); color: var(--fg); }
-
-/* The header of a session. */
-.sess-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-/* Plain text output, for a session whose terminal view did not start. */
-.out {
-  margin: 0;
-  padding: 10px 12px;
-  font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* xterm.js fills the box it is given. */
-.term-screen .xterm { height: 100%; }
-
-/* The message box under a session. */
-.msg-row { display: flex; gap: 8px; padding-top: 10px; }
-.msg-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r);
-  background: var(--panel);
-  color: var(--fg);
-  font: inherit;
-  font-size: 14px;
-}
-.msg-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* A short line that reports the last action. */
 .flash { font-size: 13.5px; color: var(--dim); }
@@ -1060,4 +919,201 @@ code, .mono { font-family: var(--mono); }
   margin: 3px 0 0;
   color: var(--faint);
   font-size: 12.5px;
+}
+
+/* ---------- the work surface ----------
+ * An open session is the whole window. The sidebar, the banner, the chip
+ * strip and the big meta row are gone, so what is left is the viewer, one
+ * line of facts about the session, and the input.
+ */
+
+body.in-session .side { display: none; }
+body.in-session .main { margin-left: 0; padding: 0; }
+
+.sheet.full.work {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* The bar holds the way back, the facts and the two things the operator can
+ * do to the session. It is one row, and it wraps when the window is narrow. */
+.work-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.work-meta {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--dim);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.work-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+.work-input {
+  flex: 0 0 auto;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.work-err {
+  margin: 0;
+  padding: 0 16px 12px;
+  background: var(--panel);
+  color: var(--bad);
+  font-size: 13px;
+}
+.work-err:empty { display: none; }
+
+/* The input line is one row: the box and the button that sends it. */
+.workline { display: flex; align-items: center; gap: 8px; }
+.worktext {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+}
+.worktext[disabled] { opacity: 0.6; cursor: default; }
+.work-hint {
+  margin: 8px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+}
+.work-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* The terminal viewer. The output keeps the machine's own font, because a
+ * line of shell output read in a proportional font is hard to read. */
+.term-out {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.term-block {
+  margin: 0 0 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.term-block.sent { color: var(--accent); }
+.term-block.err { color: var(--bad); border-color: var(--bad); }
+.term-note {
+  margin: 0 0 8px;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+/* The agent viewer. The reply is a bubble. The tool calls and the errors are
+ * smaller lines under it, because they are the machinery and not the answer. */
+.chat { display: flex; flex-direction: column; gap: 10px; max-width: 100%; }
+.bubble {
+  width: fit-content;
+  max-width: 78ch;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bubble.sent {
+  margin-left: auto;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.tool-line {
+  margin: 0;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.tool-line.err { color: var(--bad); }
+
+/* The browser viewer: the screen, and the elements the operator can act on. */
+.browser { display: flex; flex-direction: column; gap: 12px; max-width: 100%; }
+.brow-pic {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--panel);
+}
+.brow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.pic-note { color: var(--dim); font-size: 13px; }
+.refs { display: flex; flex-direction: column; gap: 8px; max-width: 100%; }
+.reflist { display: flex; flex-wrap: wrap; gap: 8px; }
+.ref { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.refbtn {
+  padding: 4px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.refbtn:hover { border-color: var(--accent); }
+.reflabel {
+  max-width: 32ch;
+  color: var(--dim);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fillrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fillrow label { color: var(--dim); font-size: 13px; }
+.fillrow .worktext { flex: 1 1 160px; }
+
+@media (max-width: 600px) {
+  .work-bar { padding: 8px 12px; }
+  .work-view { padding: 12px; }
+  .work-input { padding: 10px 12px; }
+  .work-err { padding: 0 12px 10px; }
+  .reflabel { max-width: 18ch; }
 }

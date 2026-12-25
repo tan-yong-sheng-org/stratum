@@ -37,6 +37,7 @@ changes nothing about how components are deployed.
 | `snapshot save\|restore\|list` | optional capability |
 | `secrets select <name> ...` | optional: origin-side secret delivery |
 | `usage [--json]` | optional: the account's current usage, for the quota preflight |
+| `desktop status\|ensure\|takeover\|handback\|stream\|revoke <name>` | the machine's screen: its state, a viewing link, and who holds control of it |
 | `auth-check <instance>` | optional: is this instance's credential still accepted? Exit 0 accepted, 1 rejected (expired, revoked, wrong scope), any other code means the plugin could not tell. `stratum doctor` runs it and fails the check on a rejected credential. An instance with no credential is named in the details but not checked - `stratum apply` preflight is what stops a deploy there |
 
 A plugin lists the verbs it implements in `origin.toml`. The kit

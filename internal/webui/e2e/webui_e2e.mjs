@@ -136,6 +136,20 @@ verbs = ["exists", "list", "exec", "info", "desktop"]
   );
 }
 
+// cliEnv is the environment the CLI and the surface run in.
+//
+// The config directory is the one the checks use, so both read the same
+// fleet, the same credentials and the same session store. The surface
+// takes no directory argument (ADR-017): the environment picks it.
+function cliEnv() {
+  return {
+    ...process.env,
+    STRATUM_CONFIG_DIR: fleetDir,
+    STRATUM_KIT_DIR: "",
+    STRATUM_USER_HOME: path.join(work, "home"),
+  };
+}
+
 // ------------------------------------------------------------- the binary
 
 function buildBinary() {
@@ -259,7 +273,13 @@ async function evaluate(cdp, expression) {
     returnByValue: true,
     awaitPromise: true,
   });
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || "evaluate failed");
+  if (r.exceptionDetails) {
+    // The text of an exception is the word "Uncaught". The reason the page
+    // threw is in the exception itself, so that is what is reported.
+    const why = (r.exceptionDetails.exception && r.exceptionDetails.exception.description)
+      || r.exceptionDetails.text || "evaluate failed";
+    throw new Error(String(why));
+  }
   return r.result ? r.result.value : undefined;
 }
 
@@ -888,33 +908,70 @@ async function sessionPass(cdp) {
   // view keeps what it has, and each event carries its place in the
   // session, so the replay does not print the transcript twice.
   await click(cdp, sel);
-  await sleep(1200);
-  const opened = await evaluate(cdp, `!!document.querySelector('#sheet .xterm')`);
-  check("the terminal view opens", opened, opened ? "" : "no terminal in the sheet");
-  // The screen is read through the xterm API: the buffer holds lines, and
-  // each line is read with getLine, so what is read here is the text on
-  // the screen and not the number of rows it has.
+  // The work surface draws the terminal view when the session arrives, so
+  // the box is polled for instead of waited on with a fixed sleep.
+  const viewUp = await waitFor(cdp, `document.querySelector('#sheet #w-view .term-out')`);
+  check("the terminal view opens", viewUp, viewUp ? "" : "no terminal output in the sheet");
+
+  // The input line is only live for the holder of the session. A session
+  // opened from this page is already held by this page, so the button reads
+  // "Release" and pressing it would give the session away. Only a session
+  // held by somebody else is taken.
+  const holdLabel = await evaluate(cdp,
+    `(() => { const b = document.querySelector('#sheet button[data-act="hold"]');
+      return b ? b.textContent.trim() : ""; })()`);
+  if (holdLabel === "Take") await click(cdp, `#sheet button[data-act="hold"]`);
+  const canType = await waitFor(
+    cdp,
+    `document.querySelector('#sheet #w-text') && !document.querySelector('#sheet #w-text').disabled`,
+  );
+  check("the operator holds the session and can type", canType,
+    canType ? "" : "the input line stayed disabled (hold button read " + holdLabel + ")");
+
+  // The line is typed into the input the way an operator types it, and the
+  // form is sent with the keyboard.
+  await evaluate(cdp, `document.querySelector('#sheet #w-text').focus()`);
+  await cdp.send("Input.insertText", { text: "echo hello-from-the-terminal" });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r",
+  });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
+  });
+  const MARKER = `document.querySelector('#sheet #w-view .term-out') &&
+    document.querySelector('#sheet #w-view .term-out').textContent.indexOf("FAKE-ORIGIN-READY") >= 0`;
+  let sawMarker = await waitFor(cdp, MARKER, 8000);
+  if (!sawMarker) {
+    // The Enter key did not send the form on this browser, so the button
+    // the operator would press is used instead.
+    await click(cdp, `#sheet #w-form button[type="submit"]`);
+    sawMarker = await waitFor(cdp, MARKER, 8000);
+  }
+
+  // The screen is read as text: the output the machine gave is in the
+  // terminal box, so what is read here is what the operator sees.
   const terminalText = `(() => {
-    const t = live && live.term;
-    if (!t || !t.buffer) return "";
-    const b = t.buffer.active;
-    let out = "";
-    for (let i = 0; i < b.length; i++) {
-      const l = b.getLine ? b.getLine(i) : null;
-      if (l && l.translateToString) out += l.translateToString(true) + "\\n";
-    }
-    return out;
+    const box = document.querySelector('#sheet #w-view .term-out');
+    return box ? box.textContent : "";
   })()`;
   const countOf = function (text, needle) { return text.split(needle).length - 1; };
   const beforeText = await evaluate(cdp, terminalText);
   const beforeCount = countOf(beforeText, "FAKE-ORIGIN-READY");
-  check("the terminal shows what the machine said", beforeCount === 1,
+  check("the terminal shows what the machine said", sawMarker && beforeCount === 1,
     "marker count " + beforeCount + " text " + JSON.stringify(beforeText.slice(0, 200)));
-  await click(cdp, `button[data-act="reconnect"]`);
-  await sleep(1800);
+
+  // The view is marked before the connection is opened again. The view is
+  // drawn from scratch when the session is sent again, so the mark says
+  // when the replay has landed and the transcript is read after that.
+  await evaluate(cdp, `document.querySelector('#sheet #w-view .term-out').setAttribute("data-old", "1")`);
+  await click(cdp, `#sheet button[data-act="reconnect"]`);
+  const replayed = await waitFor(
+    cdp,
+    `!document.querySelector('#sheet #w-view .term-out[data-old="1"]')`,
+  );
   const afterText = await evaluate(cdp, terminalText);
   const afterCount = countOf(afterText, "FAKE-ORIGIN-READY");
-  check("reconnect brings the transcript back", afterCount >= 1,
+  check("reconnect brings the transcript back", replayed && afterCount >= 1,
     "marker count " + afterCount + " text " + JSON.stringify(afterText.slice(0, 200)));
   // The view keeps what it has and the replay adds only what was missed,
   // so the line the machine said is on the screen once, not twice.
@@ -925,13 +982,16 @@ async function sessionPass(cdp) {
   // the place in the session. The live connection still has to send what
   // the session said, and a place that moved past that would make it skip
   // it, so the text would be lost.
+  // The view is marked before the connection is opened again, so the wait
+  // below says when the replay has been drawn.
+  await evaluate(cdp, `document.querySelector('#sheet #w-view .term-out').setAttribute("data-old", "1")`);
   const stale = await evaluate(cdp, `(() => {
     const old = live.sock;
     if (!old) return { ok: false, why: "no live connection" };
     const mark = live.lastSeq;
     reconnect();
     try {
-      old.onmessage({ data: JSON.stringify({ seq: mark + 1000, type: "output", text: "LATE-FRAME-MARKER" }) });
+      old.onmessage({ data: JSON.stringify({ type: "event", event: { seq: mark + 1000, type: "input", stdout: "LATE-FRAME-MARKER\\n" } }) });
     } catch (e) {
       return { ok: false, why: String(e && e.message) };
     }
@@ -940,6 +1000,15 @@ async function sessionPass(cdp) {
   check("a late frame on the replaced connection does not move the place",
     !!stale.ok && stale.after === stale.mark,
     "mark " + stale.mark + " after " + stale.after + (stale.why ? " " + stale.why : ""));
+  // The session is sent again on the new connection and the view is drawn
+  // again from it. The frame below is read on that view and not on the one
+  // that came before it.
+  const redrawn = await waitFor(
+    cdp,
+    `!document.querySelector('#sheet #w-view .term-out[data-old="1"]')`,
+  );
+  check("the session is sent again on the new connection", redrawn,
+    redrawn ? "" : "the view was not drawn again");
 
   // The connection that is live is still the one that takes frames. The
   // place is read and put back in one go, because the server sends the
@@ -949,55 +1018,178 @@ async function sessionPass(cdp) {
   // before the frame was sent, so the next frame from the server is still
   // newer than the place and is not skipped.
   const liveFrame = await evaluate(cdp, `(() => {
-    const sock = live.sock;
-    if (!sock) return { ok: false, why: "no live connection" };
-    const mark = live.lastSeq;
-    sock.onmessage({ data: JSON.stringify({ seq: mark + 1, type: "output", text: "LIVE-FRAME-MARKER" }) });
-    const after = live.lastSeq;
-    live.lastSeq = mark;
-    sock.lastSeq = mark;
-    return { ok: true, mark: mark, after: after };
+    try {
+      const sock = live.sock;
+      if (!sock) return { ok: false, why: "no live connection" };
+      const mark = live.lastSeq;
+      sock.onmessage({ data: JSON.stringify({ type: "event", event: { seq: mark + 1, type: "input", stdout: "LIVE-FRAME-MARKER\\n" } }) });
+      const after = live.lastSeq;
+      live.lastSeq = mark;
+      sock.lastSeq = mark;
+      return { ok: true, mark: mark, after: after };
+    } catch (e) {
+      return { ok: false, why: "the page threw: " + String(e && e.message ? e.message : e) };
+    }
   })()`);
   check("the live connection takes a frame",
     !!liveFrame.ok && liveFrame.after === liveFrame.mark + 1,
     "mark " + liveFrame.mark + " after " + liveFrame.after + (liveFrame.why ? " " + liveFrame.why : ""));
-  await sleep(800);
-  const diag = await evaluate(cdp, `(() => {
-    const out = { hasLive: !!live };
-    if (!live) return out;
-    out.hasTerm = !!live.term;
-    out.lastSeq = live.lastSeq;
-    if (!live.term) return out;
-    const t = live.term;
-    out.rows = t.rows;
-    out.cols = t.cols;
-    const b = t.buffer && t.buffer.active;
-    out.hasBuffer = !!b;
-    if (!b) return out;
-    // The buffer holds lines, not rows: each line is read with getLine and
-    // not by index, so the text of the screen is what is read here.
-    const n = typeof b.length === "number" ? b.length : 0;
-    out.len = n;
-    out.lines = [];
-    out.filled = 0;
-    for (let i = 0; i < n; i++) {
-      const l = b.getLine ? b.getLine(i) : null;
-      const text = l && l.translateToString ? l.translateToString(true) : "";
-      if (text.trim().length > 0) out.filled++;
-      out.lines.push(text);
-    }
-    return out;
-  })()`);
-  const screen = (diag.lines || []).join("\\n");
-  const tail = screen.slice(-300);
+  await sleep(500);
+  // The screen is read as text: the terminal box holds what the operator
+  // sees, so a marker is on the screen when it is in the box.
+  const screen = await evaluate(cdp, terminalText);
   check("the late frame is not on the screen", screen.indexOf("LATE-FRAME-MARKER") < 0,
     screen.indexOf("LATE-FRAME-MARKER") < 0 ? "not there" : "it is there");
   check("the live connection still takes frames", screen.indexOf("LIVE-FRAME-MARKER") >= 0,
     screen.indexOf("LIVE-FRAME-MARKER") >= 0 ? "there"
-      : "not there; filled=" + diag.filled + " tail: " + tail);
+      : "not there; tail: " + screen.slice(-200));
 
   const errs = consoleErrors(cdp);
   check("reconnect logs no console errors", errs.length === 0, errs.slice(0, 3).join(" | "));
+}
+
+// cliSessionPass opens a session in the terminal and watches it in the
+// browser.
+//
+// There is one session model, so the session the CLI wrote to the store is
+// the session the page reads. The holder rules are the same on both sides:
+// a session held by another client takes no input, and the page takes the
+// session before it can type.
+async function cliSessionPass(cdp, bin) {
+  // The work surface of the last session is taken down first, so the list
+  // is drawn again and the machine picker is readable.
+  await click(cdp, `button[data-act="nav"][data-screen="home"]`);
+  await sleep(600);
+  await click(cdp, `button[data-act="nav"][data-screen="sessions"]`);
+  await sleep(800);
+  // The machine the page would use for a terminal session is the one the
+  // CLI session runs on, so both drive the same host.
+  const machine = await evaluate(
+    cdp,
+    `(() => { const p = document.querySelector('#pick-terminal');
+      return p ? p.value : ""; })()`,
+  );
+  if (!machine) {
+    check("the terminal session has a machine to run on", false, "no machine picker");
+    return;
+  }
+
+  const opened = spawnSync(
+    bin,
+    ["session", "open", "--host", machine, "--kind", "terminal", "--name", "cli-opened", "--json"],
+    { cwd: repoRoot, env: cliEnv(), encoding: "utf8" },
+  );
+  check("the CLI opens a session", opened.status === 0,
+    opened.status === 0 ? "" : (opened.stderr || "").trim());
+  if (opened.status !== 0) return;
+
+  let rec = null;
+  try {
+    rec = JSON.parse(opened.stdout);
+  } catch (e) {
+    rec = null;
+  }
+  const id = rec && rec.id ? rec.id : "";
+  check("the CLI prints the session it opened", !!id,
+    id || (opened.stdout || "").trim().slice(0, 120));
+  if (!id) return;
+
+  // The list is read again when the screen is drawn, so the page goes away
+  // and comes back to pick up the session the CLI just wrote.
+  await click(cdp, `button[data-act="nav"][data-screen="home"]`);
+  await sleep(600);
+  await click(cdp, `button[data-act="nav"][data-screen="sessions"]`);
+  await sleep(800);
+  const listed = await waitFor(
+    cdp,
+    `document.querySelector('button[data-act="open"][data-id="${id}"]')`,
+    10000,
+  );
+  check("the CLI-opened session shows up in the web surface", listed === true,
+    listed === true ? id : "not listed: " + id);
+  if (!listed) return;
+
+  await click(cdp, `button[data-act="open"][data-id="${id}"]`);
+  const viewUp = await waitFor(cdp, `document.querySelector('#sheet #w-view .term-out')`);
+  check("the CLI-opened session opens in the work surface", viewUp === true,
+    viewUp === true ? "" : "no terminal output in the sheet");
+
+  // The CLI made the session with its own holder, so the page does not hold
+  // it: the button reads "Take" and the input line stays closed.
+  const holdLabel = await evaluate(
+    cdp,
+    `(() => { const b = document.querySelector('#sheet button[data-act="hold"]');
+      return b ? b.textContent.trim() : ""; })()`,
+  );
+  check("the CLI-opened session is held by another client", holdLabel === "Take",
+    "the hold button read " + JSON.stringify(holdLabel));
+  const inputOff = await evaluate(
+    cdp,
+    `(() => { const t = document.querySelector('#sheet #w-text');
+      return !!t && t.disabled; })()`,
+  );
+  check("the input line is closed while another client holds the session",
+    inputOff === true, "disabled=" + inputOff);
+
+  // A page that does not hold the session cannot drive it: the request is
+  // refused and nothing is written to the session's event stream.
+  const eventsFile = path.join(fleetDir, "sessions", id + ".events.jsonl");
+  const before = existsSync(eventsFile) ? readFileSync(eventsFile, "utf8") : "";
+  const refused = await evaluate(
+    cdp,
+    `(async () => {
+      const r = await fetch("/api/sessions/${id}/input", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ args: ["echo should-not-run"] }),
+      });
+      return { status: r.status, body: await r.text() };
+    })()`,
+  );
+  const after = existsSync(eventsFile) ? readFileSync(eventsFile, "utf8") : "";
+  check("input from a client that does not hold the session is refused",
+    refused.status === 409, "status " + refused.status + " body " + (refused.body || "").slice(0, 120));
+  check("the refusal says who holds the session",
+    /held by another client/i.test(refused.body || ""), (refused.body || "").slice(0, 160));
+  check("the refused input writes no input event", after === before,
+    "the event file grew by " + (after.length - before.length) + " bytes");
+
+  // Taking the session is what the page does before it can type.
+  await click(cdp, `#sheet button[data-act="hold"]`);
+  const canType = await waitFor(
+    cdp,
+    `document.querySelector('#sheet #w-text') && !document.querySelector('#sheet #w-text').disabled`,
+  );
+  check("the page takes the session and can type", canType === true,
+    canType === true ? "" : "the input line stayed disabled");
+
+  const marker = "hello-from-the-cli-holder";
+  await evaluate(cdp, `document.querySelector('#sheet #w-text').focus()`);
+  await cdp.send("Input.insertText", { text: "echo " + marker });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r",
+  });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  const shown = await waitFor(
+    cdp,
+    `(document.querySelector('#sheet #w-view .term-out') || {}).innerText &&
+      (document.querySelector('#sheet #w-view .term-out').innerText || "").indexOf(${JSON.stringify(marker)}) >= 0`,
+    30000,
+  );
+  check("the terminal shows what the machine said", shown === true,
+    shown === true ? "the marker " + marker + " is on the screen"
+      : "the marker never showed up");
+  await shot(cdp, "cli-session-live.png");
+
+  // The event stream is the record of what happened: one input event for
+  // the line that was typed.
+  const lines = readFileSync(eventsFile, "utf8");
+  const inputs = lines.split("\n").filter(function (l) { return l.indexOf('"type":"input"') >= 0; });
+  check("the holder's input wrote one input event", inputs.length === 1,
+    "input events " + inputs.length);
+  check("the input event carries the line that was typed",
+    inputs.length === 1 && inputs[0].indexOf(marker) >= 0,
+    inputs.length === 1 ? inputs[0].slice(0, 160) : "no input event");
 }
 
 async function devicePass(cdp) {
@@ -1019,12 +1211,13 @@ async function devicePass(cdp) {
 async function main() {
   writeFleet();
   const bin = buildBinary();
-  const port = await freePort();
-  // The fleet dir comes first: the CLI reads the first bare argument as the
-  // config dir and everything after it as flags.
-  const child = spawn(bin, ["web", fleetDir, "--addr", `127.0.0.1:${port}`], {
+  const port = await freePort();  // The config directory holds the fleet, the credentials and the sessions.
+  // The CLI and the surface read the same one, so a session opened in the
+  // terminal is live in the surface and one opened here is drivable from the
+  // terminal.
+  const child = spawn(bin, ["web", "--addr", `127.0.0.1:${port}`], {
     cwd: repoRoot,
-    env: { ...process.env, STRATUM_KIT_DIR: "", STRATUM_USER_HOME: path.join(work, "home") },
+    env: cliEnv(),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let token = "";
@@ -1082,6 +1275,7 @@ async function main() {
   await overlayPass(cdp);
   await gatewayPass(cdp);
   await sessionPass(cdp);
+  await cliSessionPass(cdp, bin);
   await devicePass(cdp);
 
   report.failures = failures;

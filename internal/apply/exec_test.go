@@ -255,8 +255,8 @@ func TestExecTruncatesEachStreamAtItsOwnCap(t *testing.T) {
 	res, err := Exec(d, ExecOptions{
 		Host:      "box",
 		Command:   []string{"sh", "-c", "printf '0123456789abcdefghij'; printf 'ABCDEFGHIJKL' >&2"},
-		stdoutCap: &outCap,
-		stderrCap: &errCap,
+		StdoutCap: &outCap,
+		StderrCap: &errCap,
 	})
 	if err != nil {
 		t.Fatalf("Exec: %v", err)
@@ -280,7 +280,7 @@ func TestExecTruncatesEachStreamAtItsOwnCap(t *testing.T) {
 func TestExecShortOutputIsNotTruncated(t *testing.T) {
 	d, _ := fakeExecDoc(t, "exec")
 	n := 5
-	res, err := Exec(d, ExecOptions{Host: "box", Command: []string{"printf", "12345"}, stdoutCap: &n, stderrCap: &n})
+	res, err := Exec(d, ExecOptions{Host: "box", Command: []string{"printf", "12345"}, StdoutCap: &n, StderrCap: &n})
 	if err != nil {
 		t.Fatalf("Exec: %v", err)
 	}
