@@ -6,8 +6,8 @@ remote browser use and ephemeral sandbox bash.
 
 Status: written 2026-12-25 against the integration branch
 `integration/merges` at `0a592c5`. Repo facts come from GitHub
-(`tan-yong-sheng/stratum`, the repository's current address - it moved
-from `tan-yong-sheng-org/stratum`), re-read on 2026-12-25: 28 pull
+(`tan-yong-sheng-org/stratum`, the canonical address; the shorter
+`tan-yong-sheng/stratum` address redirects to it), re-read on 2026-12-25: 28 pull
 requests and 12 issues are open, and the verdicts below cover that
 exact set.
 
