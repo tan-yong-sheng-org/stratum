@@ -184,7 +184,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config2"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config3"
     },
     {
       "name": "save is off for broken text",
@@ -207,14 +207,39 @@
       "detail": ""
     },
     {
+      "name": "the terminal shows what the machine said",
+      "ok": true,
+      "detail": "marker count 1 text \"FAKE-ORIGIN-READY\\nbash-5.2$ \\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\""
+    },
+    {
       "name": "reconnect brings the transcript back",
       "ok": true,
-      "detail": "before 24 after 24"
+      "detail": "marker count 1 text \"FAKE-ORIGIN-READY\\nbash-5.2$ \\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\""
     },
     {
       "name": "reconnect does not print the transcript twice",
       "ok": true,
-      "detail": "before 24 after 24"
+      "detail": "marker count 1"
+    },
+    {
+      "name": "a late frame on the replaced connection does not move the place",
+      "ok": true,
+      "detail": "mark 2 after 2"
+    },
+    {
+      "name": "the live connection takes a frame",
+      "ok": true,
+      "detail": "mark 2 after 3"
+    },
+    {
+      "name": "the late frame is not on the screen",
+      "ok": true,
+      "detail": "not there"
+    },
+    {
+      "name": "the live connection still takes frames",
+      "ok": true,
+      "detail": "there"
     },
     {
       "name": "reconnect logs no console errors",

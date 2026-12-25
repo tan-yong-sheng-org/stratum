@@ -49,6 +49,11 @@ case "$verb" in
   exec)
     shift || true
     [ "\${1:-}" = "--" ] && shift || true
+    # A terminal session runs a shell with --norc. It prints one line
+    # first, so the transcript a check reads is text the machine said.
+    case " $* " in
+      *--norc*) echo "FAKE-ORIGIN-READY" ;;
+    esac
     exec "$@"
     ;;
   desktop)
@@ -444,15 +449,35 @@ async function sessionPass(cdp) {
   await sleep(1200);
   const opened = await evaluate(cdp, `!!document.querySelector('#sheet .xterm')`);
   check("the terminal view opens", opened, opened ? "" : "no terminal in the sheet");
-  const rows = `(() => { const t = live && live.term; if (!t || !t.buffer) return -1; return t.buffer.active.length; })()`;
-  const before = await evaluate(cdp, rows);
+  // The screen is read through the xterm API: the buffer holds lines, and
+  // each line is read with getLine, so what is read here is the text on
+  // the screen and not the number of rows it has.
+  const terminalText = `(() => {
+    const t = live && live.term;
+    if (!t || !t.buffer) return "";
+    const b = t.buffer.active;
+    let out = "";
+    for (let i = 0; i < b.length; i++) {
+      const l = b.getLine ? b.getLine(i) : null;
+      if (l && l.translateToString) out += l.translateToString(true) + "\\n";
+    }
+    return out;
+  })()`;
+  const countOf = function (text, needle) { return text.split(needle).length - 1; };
+  const beforeText = await evaluate(cdp, terminalText);
+  const beforeCount = countOf(beforeText, "FAKE-ORIGIN-READY");
+  check("the terminal shows what the machine said", beforeCount === 1,
+    "marker count " + beforeCount + " text " + JSON.stringify(beforeText.slice(0, 200)));
   await click(cdp, `button[data-act="reconnect"]`);
   await sleep(1800);
-  const after = await evaluate(cdp, rows);
-  check("reconnect brings the transcript back", before > 0 && after > 0, "before " + before + " after " + after);
+  const afterText = await evaluate(cdp, terminalText);
+  const afterCount = countOf(afterText, "FAKE-ORIGIN-READY");
+  check("reconnect brings the transcript back", afterCount >= 1,
+    "marker count " + afterCount + " text " + JSON.stringify(afterText.slice(0, 200)));
   // The view keeps what it has and the replay adds only what was missed,
-  // so the line count does not grow by the length of the whole transcript.
-  check("reconnect does not print the transcript twice", before > 0 && after <= before + 6, "before " + before + " after " + after);
+  // so the line the machine said is on the screen once, not twice.
+  check("reconnect does not print the transcript twice", afterCount === 1,
+    "marker count " + afterCount);
 
   // A frame that arrives on the connection that was replaced must not move
   // the place in the session. The live connection still has to send what
@@ -475,36 +500,59 @@ async function sessionPass(cdp) {
     "mark " + stale.mark + " after " + stale.after + (stale.why ? " " + stale.why : ""));
 
   // The connection that is live is still the one that takes frames. The
-  // place is put back afterwards, so the frame that is sent for the check
-  // does not take the place of a frame the server sends later.
-  const premark = JSON.stringify(stale.ok ? stale.mark : 0);
-  await evaluate(cdp, `(() => {
+  // place is read and put back in one go, because the server sends the
+  // session again on a new connection and that moves the place. The frame
+  // that is sent for the check therefore does not take the place of a
+  // frame the server sends later: the place is put back to what it was
+  // before the frame was sent, so the next frame from the server is still
+  // newer than the place and is not skipped.
+  const liveFrame = await evaluate(cdp, `(() => {
     const sock = live.sock;
-    if (!sock) return false;
-    sock.onmessage({ data: JSON.stringify({ seq: ${premark} + 1, type: "output", text: "LIVE-FRAME-MARKER" }) });
-    return true;
+    if (!sock) return { ok: false, why: "no live connection" };
+    const mark = live.lastSeq;
+    sock.onmessage({ data: JSON.stringify({ seq: mark + 1, type: "output", text: "LIVE-FRAME-MARKER" }) });
+    const after = live.lastSeq;
+    live.lastSeq = mark;
+    sock.lastSeq = mark;
+    return { ok: true, mark: mark, after: after };
   })()`);
+  check("the live connection takes a frame",
+    !!liveFrame.ok && liveFrame.after === liveFrame.mark + 1,
+    "mark " + liveFrame.mark + " after " + liveFrame.after + (liveFrame.why ? " " + liveFrame.why : ""));
   await sleep(800);
-  const screen = await evaluate(cdp, `(() => {
-    const mark = ${premark};
-    if (live.lastSeq === mark + 1) {
-      live.lastSeq = mark;
-      if (live.sock) live.sock.lastSeq = mark;
-    }
-    const t = live && live.term;
-    if (!t || !t.buffer) return "";
-    const lines = t.buffer.active;
-    let out = "";
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      out += l && l.translateToString ? l.translateToString(true) + "\\n" : "";
+  const diag = await evaluate(cdp, `(() => {
+    const out = { hasLive: !!live };
+    if (!live) return out;
+    out.hasTerm = !!live.term;
+    out.lastSeq = live.lastSeq;
+    if (!live.term) return out;
+    const t = live.term;
+    out.rows = t.rows;
+    out.cols = t.cols;
+    const b = t.buffer && t.buffer.active;
+    out.hasBuffer = !!b;
+    if (!b) return out;
+    // The buffer holds lines, not rows: each line is read with getLine and
+    // not by index, so the text of the screen is what is read here.
+    const n = typeof b.length === "number" ? b.length : 0;
+    out.len = n;
+    out.lines = [];
+    out.filled = 0;
+    for (let i = 0; i < n; i++) {
+      const l = b.getLine ? b.getLine(i) : null;
+      const text = l && l.translateToString ? l.translateToString(true) : "";
+      if (text.trim().length > 0) out.filled++;
+      out.lines.push(text);
     }
     return out;
   })()`);
+  const screen = (diag.lines || []).join("\\n");
+  const tail = screen.slice(-300);
   check("the late frame is not on the screen", screen.indexOf("LATE-FRAME-MARKER") < 0,
     screen.indexOf("LATE-FRAME-MARKER") < 0 ? "not there" : "it is there");
   check("the live connection still takes frames", screen.indexOf("LIVE-FRAME-MARKER") >= 0,
-    screen.indexOf("LIVE-FRAME-MARKER") >= 0 ? "there" : "not there");
+    screen.indexOf("LIVE-FRAME-MARKER") >= 0 ? "there"
+      : "not there; filled=" + diag.filled + " tail: " + tail);
 
   const errs = consoleErrors(cdp);
   check("reconnect logs no console errors", errs.length === 0, errs.slice(0, 3).join(" | "));
