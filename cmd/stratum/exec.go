@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ type execArgs struct {
 	Host    string
 	Cwd     string
 	Timeout time.Duration
+	JSON    bool
 	Command []string
 }
 
@@ -27,6 +29,10 @@ type execArgs struct {
 // code becomes this process's exit code. A timeout exits 124 after one
 // line on stderr; a local or origin failure exits 1 with the usual
 // "stratum: ..." line.
+//
+// With --json the remote's streams are not written to this process's
+// streams at all: one JSON object carries them, and the exit code is the
+// one the plain mode gives.
 func runExec(args []string) error {
 	a, err := parseExecArgs(args)
 	if err != nil {
@@ -45,6 +51,11 @@ func runExec(args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	// The JSON mode carries the remote's streams in the object it writes,
+	// so they are not written to this process's streams as well.
+	if a.JSON {
+		return execJSONOutcome(a.Host, a.Timeout, res)
 	}
 	// Everything the remote printed is written even when the command
 	// timed out: it is the evidence of what ran before the cut-off.
@@ -139,23 +150,77 @@ func execStdin() *os.File {
 // error): os.Exit would cut that to a meaningless 255, so it is exit 1
 // with a line of its own.
 func execOutcome(host string, timeout time.Duration, res apply.ExecResult) error {
-	if res.TimedOut {
-		return exitStatus{Code: 124, Msg: "remote command timed out after " + timeout.String()}
+	code, msg := execExit(host, timeout, res)
+	if code == 0 {
+		return nil
 	}
-	if res.ExitCode < 0 {
-		return fmt.Errorf("remote command on %s ended without an exit status", host)
-	}
-	if res.ExitCode != 0 {
-		// No message: the remote's own stderr already says why it failed.
-		return exitStatus{Code: res.ExitCode}
-	}
-	return nil
+	return exitStatus{Code: code, Msg: msg}
 }
 
-// parseExecArgs reads `[dir] --host NAME [--cwd DIR] [--timeout SECONDS] --
-// COMMAND [ARG...]`. The first literal `--` ends the flags, and every word
-// after it is part of the remote command untouched, even when it starts
-// with a dash.
+// execExit maps a finished command to the CLI's exit code and the line that
+// explains it.
+func execExit(host string, timeout time.Duration, res apply.ExecResult) (int, string) {
+	if res.TimedOut {
+		return 124, "remote command timed out after " + timeout.String()
+	}
+	if res.ExitCode < 0 {
+		return 1, "remote command on " + host + " ended without an exit status"
+	}
+	// No message: the remote's own stderr already says why it failed.
+	return res.ExitCode, ""
+}
+
+// execJSONResult is the object `stratum exec --json` writes: the host that
+// ran the command, what the remote printed, and how it ended.
+//
+// The field names are the ones the MCP server's exec tool already uses, so
+// a script reads the same shape whichever way it runs the command.
+type execJSONResult struct {
+	Host      string `json:"host"`
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	ExitCode  int    `json:"exit_code"`
+	TimedOut  bool   `json:"timed_out"`
+	Truncated bool   `json:"truncated"`
+}
+
+// execJSONOutcome writes the one JSON object that describes the run and
+// returns the CLI's error for it.
+//
+// The exit code is the one the plain mode gives: the remote's own code, 124
+// on a timeout, 1 when the run ended without a status. The timeout line is
+// dropped: the object already says the run timed out, and a script reads
+// the object.
+func execJSONOutcome(host string, timeout time.Duration, res apply.ExecResult) error {
+	out := execJSONResult{
+		Host:      host,
+		Stdout:    res.Stdout,
+		Stderr:    res.Stderr,
+		ExitCode:  res.ExitCode,
+		TimedOut:  res.TimedOut,
+		Truncated: res.Truncated,
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode the exec result: %w", err)
+	}
+	if _, err := fmt.Fprintln(os.Stdout, string(b)); err != nil {
+		return fmt.Errorf("write the exec result: %w", err)
+	}
+	code, msg := execExit(host, timeout, res)
+	if res.TimedOut {
+		msg = ""
+	}
+	if code == 0 {
+		return nil
+	}
+	return exitStatus{Code: code, Msg: msg}
+}
+
+// parseExecArgs reads `[dir] --host NAME [--cwd DIR] [--timeout SECONDS]
+// [--json] -- COMMAND [ARG...]`. The first literal `--` ends the flags, and
+// every word after it is part of the remote command untouched, even when it
+// starts with a dash.
 func parseExecArgs(args []string) (execArgs, error) {
 	var a execArgs
 	var rest []string
@@ -215,6 +280,13 @@ func parseExecArgs(args []string) (execArgs, error) {
 				return a, fmt.Errorf("--timeout is too large: %q seconds overflows the limit", v)
 			}
 			a.Timeout = time.Duration(secs) * time.Second
+		case "--json":
+			// The flag has no value, so "--json=true" is refused rather
+			// than read as the flag with a value nobody looks at.
+			if hasInline {
+				return a, fmt.Errorf("--json takes no value")
+			}
+			a.JSON = true
 		default:
 			return a, fmt.Errorf("unexpected argument %q", arg)
 		}

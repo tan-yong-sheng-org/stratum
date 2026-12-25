@@ -167,11 +167,16 @@ Usage:
                                  power on existing machines
   stratum stop [dir] --host NAME | --all [--yes]
                                  power off machines (asks first)
-  stratum exec [dir] --host NAME [--cwd DIR] [--timeout SECONDS] -- COMMAND [ARG...]
+  stratum exec [dir] --host NAME [--cwd DIR] [--timeout SECONDS] [--json] -- COMMAND [ARG...]
                                  run a command on one machine over the origin's
                                  exec verb and pass on its
                                  stdout, stderr and exit code; exit 124 means
                                  the command timed out
+                                 --json writes one JSON object instead of the
+                                 raw streams: the host, the remote's stdout
+                                 and stderr, its exit_code (the remote's own
+                                 status, -1 when there is none), timed_out
+                                 and truncated
   stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]
                                  open an interactive session on one machine with
                                  the operator's own ssh client, using the
