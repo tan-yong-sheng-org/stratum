@@ -156,6 +156,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/config", s.apiConfig)
 	mux.HandleFunc("POST /api/config/validate", s.apiConfigValidate)
 	mux.HandleFunc("POST /api/config/save", s.apiConfigSave)
+	mux.HandleFunc("POST /api/fleet/machine", s.apiFleetMachine)
+	mux.HandleFunc("POST /api/fleet/app", s.apiFleetApp)
 	mux.HandleFunc("GET /api/sessions", s.apiSessions)
 	mux.HandleFunc("POST /api/sessions", s.apiStartSession)
 	mux.HandleFunc("POST /api/sessions/{id}/input", s.apiSessionInput)
@@ -426,12 +428,12 @@ func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiMachines(w http.ResponseWriter, r *http.Request) {
-	_, inv, err := s.snapshot()
+	doc, inv, err := s.snapshot()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, machinesPayload(inv, s.sessionCounts()))
+	writeJSON(w, machinesPayload(doc, inv, s.sessionCounts()))
 }
 
 func (s *Server) apiMachine(w http.ResponseWriter, r *http.Request) {

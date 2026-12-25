@@ -167,6 +167,101 @@
       "detail": "13 of 13 stops showed a focus ring"
     },
     {
+      "name": "the machines screen has the add form",
+      "ok": true,
+      "detail": "form=true"
+    },
+    {
+      "name": "the form offers the fleet's origins",
+      "ok": true,
+      "detail": "here"
+    },
+    {
+      "name": "the form offers the kit's agents",
+      "ok": true,
+      "detail": "codex,pi"
+    },
+    {
+      "name": "the machine proposal is shown",
+      "ok": true,
+      "detail": "This adds e2e-box to the fleet config with codex as its agent. The machine is not created until you run the commands below.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion "
+    },
+    {
+      "name": "the proposal shows the new table",
+      "ok": true,
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines.laptop] | origin = \"here\" | components = [\"pi\"] | default_agent = \"pi\" |  | +\n[machines.e2e-box] | +\nori"
+    },
+    {
+      "name": "the proposal names the CLI command",
+      "ok": true,
+      "detail": "This adds e2e-box to the fleet config with codex as its agent. The machine is not created until you run the commands below.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion = 1\n \n \n[origins.here]\n \ntype = \"local\"\n"
+    },
+    {
+      "name": "the proposal can be saved",
+      "ok": true,
+      "detail": "save=true"
+    },
+    {
+      "name": "the proposal wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "saving the proposal writes the machine",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle ="
+    },
+    {
+      "name": "saving the proposal keeps the machine that was there",
+      "ok": true,
+      "detail": "laptop=72"
+    },
+    {
+      "name": "the new machine shows on the machines screen",
+      "ok": true,
+      "detail": "Machines\n\nThe computers stratum knows about.\n\nAn origin is where a machine lives: this computer, a cloud box, or a remote host. A green dot means the machine an"
+    },
+    {
+      "name": "the apps screen has the add form",
+      "ok": true,
+      "detail": "e2e-box,laptop"
+    },
+    {
+      "name": "the app form offers the kit's apps",
+      "ok": true,
+      "detail": "agent-browser,codex,herdr-core,magpie,orca,pi,t3,t3-transport,tailscale"
+    },
+    {
+      "name": "the app proposal is shown",
+      "ok": true,
+      "detail": "This puts orca on laptop.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion = 1\n \n \n[origins.here]\n \ntype = \"local\"\n \nlifecycle = \"adopted\"\n \n \n[machines.laptop]\n \norigin = \""
+    },
+    {
+      "name": "the app proposal shows the new item",
+      "ok": true,
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines.laptop] | origin = \"here\" | -\ncomponents = [\"pi\"] | +\ncomponents = [\"pi\", \"orca\"] | default_agent = \"pi\""
+    },
+    {
+      "name": "the app proposal wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "saving the app proposal writes the app",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle ="
+    },
+    {
+      "name": "the app proposal kept the other machines",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the guided edits log no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "config editor shows the file",
       "ok": true,
       "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype ="
@@ -184,7 +279,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config3"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config4"
     },
     {
       "name": "save is off for broken text",
@@ -276,7 +371,9 @@
     "docs/verification/shots/e2e-1280-dark-home.png",
     "docs/verification/shots/e2e-1280-dark-machines.png",
     "docs/verification/shots/e2e-1280-dark-apps.png",
-    "docs/verification/shots/e2e-1280-dark-sessions.png"
+    "docs/verification/shots/e2e-1280-dark-sessions.png",
+    "docs/verification/shots/e2e-fleet-machine.png",
+    "docs/verification/shots/e2e-fleet-app.png"
   ],
   "console": [],
   "failures": []

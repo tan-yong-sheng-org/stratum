@@ -94,10 +94,30 @@ type MachineItem struct {
 	Gone       bool     `json:"gone"`
 }
 
+// OriginChoice is one origin the operator can put a machine on.
+type OriginChoice struct {
+	// Name is the origin instance's name, as it is written in the config.
+	Name string `json:"name"`
+	// Type is the kind of origin, "instabox" or "local" for instance.
+	Type string `json:"type"`
+	// Label says the origin the way the operator says it.
+	Label string `json:"label"`
+}
+
+// AgentChoice is one agent the operator can put on a machine.
+type AgentChoice struct {
+	// Name is the agent's name, as it is written in the config.
+	Name string `json:"name"`
+	// Description is one line about what the agent is.
+	Description string `json:"description,omitempty"`
+}
+
 // MachinesPayload is the Machines screen.
 type MachinesPayload struct {
-	Machines   []MachineItem `json:"machines"`
-	ObservedAt time.Time     `json:"observed_at"`
+	Machines   []MachineItem  `json:"machines"`
+	Origins    []OriginChoice `json:"origins"`
+	Agents     []AgentChoice  `json:"agents"`
+	ObservedAt time.Time      `json:"observed_at"`
 }
 
 // MachineDetail is one machine, opened.
@@ -237,7 +257,7 @@ func nextAction(d *config.Doc, inv *status.Report, sessions []Session) NextActio
 	if len(d.Config.Machines) == 0 {
 		return NextAction{
 			Title:  "Add your first machine",
-			Body:   "This fleet has no machine yet. Add one to the fleet's config.toml, then reload this page.",
+			Body:   "This fleet has no machine yet. Fill in the form on this page to add one to the fleet config, then run stratum plan and stratum apply to bring it up.",
 			Screen: "machines",
 		}
 	}
@@ -809,8 +829,26 @@ func appGroup(c *config.Component) string {
 }
 
 // machinesPayload builds the Machines screen from the provider's own list.
-func machinesPayload(inv *status.Report, counts map[string]int) MachinesPayload {
-	p := MachinesPayload{Machines: []MachineItem{}, ObservedAt: time.Now()}
+//
+// The origins and the agents come from the config, not from the provider:
+// they are what the operator can choose from when they add a machine, and
+// they are known even when the provider cannot be asked.
+func machinesPayload(d *config.Doc, inv *status.Report, counts map[string]int) MachinesPayload {
+	p := MachinesPayload{Machines: []MachineItem{}, Origins: []OriginChoice{}, Agents: []AgentChoice{}, ObservedAt: time.Now()}
+	if d != nil && d.Config != nil {
+		for name, o := range d.Config.Origins {
+			p.Origins = append(p.Origins, OriginChoice{Name: name, Type: o.Type, Label: originLabel(o.Type + "/" + name)})
+		}
+		sort.Slice(p.Origins, func(i, j int) bool { return p.Origins[i].Name < p.Origins[j].Name })
+
+		for name, c := range d.Components {
+			if c == nil || c.Kind != config.KindAgent {
+				continue
+			}
+			p.Agents = append(p.Agents, AgentChoice{Name: name, Description: c.Description})
+		}
+		sort.Slice(p.Agents, func(i, j int) bool { return p.Agents[i].Name < p.Agents[j].Name })
+	}
 	if inv == nil {
 		return p
 	}

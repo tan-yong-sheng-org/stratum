@@ -167,6 +167,13 @@ func (s *Server) checkConfig(text string) (ConfigCheck, *configError) {
 	if err != nil {
 		return ConfigCheck{}, &configError{code: http.StatusInternalServerError, msg: "the fleet config could not be read: " + err.Error()}
 	}
+	return s.checkConfigAgainst(raw, text)
+}
+
+// checkConfigAgainst is checkConfig against bytes the caller has already
+// read. A proposal is composed from the file it was read from, so the
+// difference and the hash it is checked against belong to the same file.
+func (s *Server) checkConfigAgainst(raw []byte, text string) (ConfigCheck, *configError) {
 	check := ConfigCheck{
 		Problems: []string{},
 		Diff:     diffLines(string(raw), text),

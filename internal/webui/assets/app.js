@@ -118,6 +118,29 @@ var cfg = {
   saved: false
 };
 
+// A guided change to the fleet config. The server composes the text and
+// hands it back; nothing is written until the operator saves it.
+var prop = {
+  note: "", // what the change does, in one sentence
+  text: "", // the file's text with the change in it
+  hash: "", // the hash of the file it was composed against
+  diff: [], // the difference against the file on disk
+  problems: [], // what is wrong with the change
+  commands: [], // the CLI commands that carry the change out
+  ok: false, // whether the change passes the checks
+  error: "" // the last thing the server refused
+};
+
+// What the operator typed into the guided forms. The forms are redrawn
+// when the screen changes, so the values are kept here.
+var form = {
+  fmName: "", // the name of the machine being added
+  fmOrigin: "", // the origin it goes on
+  fmAgent: "", // the agent it starts with
+  faMachine: "", // the machine an app goes on
+  faApp: "" // the app being added
+};
+
 // ------------------------------------------------------------------ wording
 
 // reachSentence keeps "the origin did not answer" and "the machine is gone"
@@ -559,6 +582,227 @@ function reloadConfig() {
   });
 }
 
+// --------------------------------------------------------- guided fleet edits
+
+// emptyProposal is a proposal with nothing in it.
+function emptyProposal() {
+  return { note: "", text: "", hash: "", diff: [], problems: [], commands: [], ok: false, error: "" };
+}
+
+// proposalFrom reads the server's answer into the proposal.
+function proposalFrom(p) {
+  return {
+    note: p.note || "",
+    text: p.text || "",
+    hash: p.hash || "",
+    diff: p.diff || [],
+    problems: p.problems || [],
+    commands: p.commands || [],
+    ok: !!p.ok,
+    error: ""
+  };
+}
+
+// machineForm draws the form that adds a machine to the fleet.
+//
+// The form writes nothing. It asks the server to compose the change, shows
+// the difference, and the operator saves that change. The machine itself is
+// not created here: that is stratum plan and stratum apply, in the CLI.
+function machineForm(d) {
+  var origins = d.origins || [];
+  var agents = d.agents || [];
+  var h = '<div class="block"><div class="block-title">Add a machine</div>';
+  if (!origins.length) {
+    h += '<p class="block-note">This config has no origin, so there is nowhere to put a machine. ' +
+      "Write an <code>[origins.NAME]</code> table in the fleet config on the Home screen first.</p></div>";
+    return h;
+  }
+  h += '<p class="block-hint">This changes the fleet config only. The machine is not created ' +
+    "until you run <code>stratum plan</code> and then <code>stratum apply</code>.</p>";
+  h += '<div class="field"><label for="fm-name">Name</label>' +
+    '<input id="fm-name" type="text" autocomplete="off" spellcheck="false" value="' + esc(form.fmName) + '">' +
+    '<p class="hint">Letters, digits, dashes and underscores. It becomes the ' +
+    "<code>[machines.NAME]</code> table.</p></div>";
+  h += '<div class="field"><label for="fm-origin">Where it lives</label><select id="fm-origin">' +
+    origins.map(function (o) {
+      return '<option value="' + esc(o.name) + '"' + (o.name === form.fmOrigin ? " selected" : "") + ">" +
+        esc(o.label || o.name) + "</option>";
+    }).join("") + "</select>" +
+    '<p class="hint">An origin is where a machine lives: this computer, a cloud box, or a remote host.</p></div>';
+  h += '<div class="field"><label for="fm-agent">Agent</label><select id="fm-agent">' +
+    '<option value="">None yet</option>' +
+    agents.map(function (a) {
+      return '<option value="' + esc(a.name) + '"' + (a.name === form.fmAgent ? " selected" : "") + ">" +
+        esc(a.name) + "</option>";
+    }).join("") + "</select>" +
+    '<p class="hint">An agent is an app: the program that does the work on the machine. ' +
+    "You can leave this empty and add one later.</p></div>";
+  h += '<div class="cfgbar"><button type="button" class="btn" data-act="fleet-machine">Show the change</button></div>';
+  h += '<div id="fleet-result" class="cfgresult" tabindex="-1" role="status"></div>';
+  h += "</div>";
+  return h;
+}
+
+// appForm draws the form that puts an app on a machine.
+//
+// Like the machine form, it changes the fleet config and nothing else. The
+// app is installed when the operator runs stratum apply.
+function appForm(d) {
+  var machines = d.machines || [];
+  var h = '<div class="block"><div class="block-title">Put an app on a machine</div>';
+  if (!machines.length) {
+    h += '<p class="block-note">There is no machine yet, so there is nowhere to put an app. ' +
+      "Add one on the Machines screen first.</p></div>";
+    return h;
+  }
+  var apps = d.apps.filter(function (a) { return (a.view || "apps") === "apps"; });
+  if (!apps.length) {
+    h += '<p class="block-note">This config defines no apps yet.</p></div>';
+    return h;
+  }
+  h += '<p class="block-hint">This adds the app to the machine in the fleet config. ' +
+    "The app is installed when you run <code>stratum plan</code> and then <code>stratum apply</code>.</p>";
+  h += '<div class="field"><label for="fa-machine">Machine</label><select id="fa-machine">' +
+    machines.map(function (m) {
+      return '<option value="' + esc(m) + '"' + (m === form.faMachine ? " selected" : "") + ">" + esc(m) + "</option>";
+    }).join("") + "</select></div>";
+  h += '<div class="field"><label for="fa-app">App</label><select id="fa-app">' +
+    apps.map(function (a) {
+      return '<option value="' + esc(a.name) + '"' + (a.name === form.faApp ? " selected" : "") + ">" +
+        esc(a.name) + "</option>";
+    }).join("") + "</select>" +
+    '<p class="hint">An agent is an app too: a program that does the work on the machine.</p></div>';
+  h += '<div class="cfgbar"><button type="button" class="btn" data-act="fleet-app">Show the change</button></div>';
+  h += '<div id="fleet-result" class="cfgresult" tabindex="-1" role="status"></div>';
+  h += "</div>";
+  return h;
+}
+
+// fleetResult is the proposal on the page: what the change does, what it
+// changes, and the command that carries it out.
+function fleetResult() {
+  if (prop.error) return '<div class="cfgmsg bad">' + esc(prop.error) + "</div>";
+  if (!prop.note) return "";
+  var h = "";
+  if (prop.ok) {
+    h += '<div class="cfgmsg ok">' + esc(prop.note) + "</div>";
+  } else {
+    h += '<div class="cfgmsg bad">This change does not pass the checks, so it cannot be saved.</div>';
+    if (prop.problems.length) {
+      h += '<ul class="probs">' + prop.problems.map(function (p) {
+        return "<li>" + esc(p) + "</li>";
+      }).join("") + "</ul>";
+    }
+  }
+  if (prop.diff && prop.diff.length) {
+    h += '<div class="cfgtitle">What would change</div><div class="diff">' +
+      prop.diff.map(function (l) {
+        var sign = l.kind === "add" ? "+" : l.kind === "remove" ? "-" : " ";
+        return '<div class="diffline ' + l.kind + '"><span class="sign">' + sign +
+          '</span><span class="dtext">' + esc(l.text) + "</span></div>";
+      }).join("") + "</div>";
+  }
+  if (prop.commands && prop.commands.length) {
+    h += '<p class="count-note">Then, in the CLI: ' +
+      prop.commands.map(function (c) { return "<code>" + esc(c) + "</code>"; }).join(" then ") + "</p>";
+  }
+  if (prop.ok) {
+    h += '<div class="cfgbar">' +
+      '<button type="button" class="btn primary" data-act="fleet-save">Save to the fleet config</button>' +
+      '<button type="button" class="btn" data-act="fleet-cancel">Discard</button></div>';
+  }
+  return h;
+}
+
+// fleetPaint puts the proposal on the page and moves the focus to it, so
+// the operator's eyes go where the answer is.
+function fleetPaint(focus) {
+  var res = document.getElementById("fleet-result");
+  if (!res) return;
+  res.innerHTML = fleetResult();
+  if (focus) res.focus();
+}
+
+// proposeMachine asks the server what the fleet config would look like with
+// the new machine in it. Nothing is written.
+function proposeMachine() {
+  var name = (document.getElementById("fm-name") || {}).value || "";
+  var origin = (document.getElementById("fm-origin") || {}).value || "";
+  var agent = (document.getElementById("fm-agent") || {}).value || "";
+  form.fmName = name;
+  form.fmOrigin = origin;
+  form.fmAgent = agent;
+  api("/api/fleet/machine", { method: "POST", body: { name: name, origin: origin, agent: agent } })
+    .then(function (p) {
+      prop = proposalFrom(p);
+      fleetPaint(true);
+    })
+    .catch(function (err) {
+      prop = emptyProposal();
+      prop.error = err.message;
+      fleetPaint(true);
+    });
+}
+
+// proposeApp asks the server what the fleet config would look like with the
+// app on the machine. Nothing is written.
+function proposeApp() {
+  var machine = (document.getElementById("fa-machine") || {}).value || "";
+  var component = (document.getElementById("fa-app") || {}).value || "";
+  form.faMachine = machine;
+  form.faApp = component;
+  api("/api/fleet/app", { method: "POST", body: { machine: machine, component: component } })
+    .then(function (p) {
+      prop = proposalFrom(p);
+      fleetPaint(true);
+    })
+    .catch(function (err) {
+      prop = emptyProposal();
+      prop.error = err.message;
+      fleetPaint(true);
+    });
+}
+
+// fleetSave writes the proposed text to the fleet config. It goes through
+// the same path as every other config save, so the checks and the refusal
+// to overwrite a file that changed are the same.
+function fleetSave() {
+  api("/api/config/save", { method: "POST", body: { text: prop.text, hash: prop.hash } })
+    .then(function () {
+      prop = emptyProposal();
+      return api("/api/config").then(function (c) {
+        if (!cfg.payload) {
+          // The editor was never opened, so there is nothing to bring back
+          // into line with the file.
+        } else if (cfg.text === cfg.payload.text) {
+          // The operator has not typed anything into the editor, so it can
+          // show the file as it is on disk now.
+          cfg.payload = c;
+          cfg.text = c.text;
+          cfg.hash = c.hash;
+          cfg.checked = null;
+          cfg.checkedText = "";
+          cfg.error = "";
+        } else {
+          // The operator has typed something. Their text was composed
+          // against the file as it was before this change, so the save path
+          // refuses it until they reload.
+          cfg.error = "The fleet config changed on disk while you were editing it. " +
+            "Reload it before you save.";
+        }
+        cfg.saved = false;
+        form.fmName = "";
+        form.faMachine = "";
+        form.faApp = "";
+        render();
+      });
+    })
+    .catch(function (err) {
+      prop.error = err.message;
+      fleetPaint(true);
+    });
+}
+
 // -------------------------------------------------------------------- apps
 
 // The Apps screen has three views. A view is a way of looking at the same
@@ -614,6 +858,7 @@ function renderApps(d) {
     main.innerHTML = h;
     return;
   }
+  if (appView === "apps") h += appForm(d);
   h += '<div class="block"><div class="block-title">Machines</div>' +
     '<p class="block-hint">Pick a machine to see only the apps that go on it. Pick it again to show all.</p>' +
     '<div class="chiprow">' +
@@ -696,14 +941,14 @@ function renderMachines(d) {
 
   var h = pageHead("Machines", "The computers stratum knows about.");
   if (!d.machines.length) {
-    h += emptyBox("There are no machines in this fleet yet. Add one to the fleet's config.toml, then reload this page.");
-    main.innerHTML = h;
-    return;
+    h += emptyBox("This fleet has no machine yet. The form below adds the first one to the fleet config.");
+  } else {
+    h += '<p class="legend">An origin is where a machine lives: this computer, a cloud box, or a remote host. ' +
+      "A green dot means the machine answered. An amber dot means its origin did not answer, " +
+      "so nobody knows whether it is there. A red dot means the origin does not list it any more, so the machine is gone.</p>";
+    h += '<div class="mlist">' + d.machines.map(machineRow).join("") + "</div>";
   }
-  h += '<p class="legend">An origin is where a machine lives: this computer, a cloud box, or a remote host. ' +
-    "A green dot means the machine answered. An amber dot means its origin did not answer, " +
-    "so nobody knows whether it is there. A red dot means the origin does not list it any more, so the machine is gone.</p>";
-  h += '<div class="mlist">' + d.machines.map(machineRow).join("") + "</div>";
+  h += machineForm(d);
   main.innerHTML = h;
 }
 
@@ -1465,11 +1710,27 @@ function redrawSessions(focusAct) {
 }
 
 // rememberPick keeps the machine the operator chose for each kind of session,
-// so a re-render does not put the choice back to the first machine.
+// so a re-render does not put the choice back to the first machine. The
+// guided forms keep their values the same way.
 document.addEventListener("change", function (ev) {
   var el = ev.target;
-  if (!el || !el.id || el.id.indexOf("pick-") !== 0) return;
-  picked[el.id.slice(5)] = el.value;
+  if (!el || !el.id) return;
+  if (el.id.indexOf("pick-") === 0) {
+    picked[el.id.slice(5)] = el.value;
+  } else if (el.id === "fm-origin") {
+    form.fmOrigin = el.value;
+  } else if (el.id === "fm-agent") {
+    form.fmAgent = el.value;
+  } else if (el.id === "fa-machine") {
+    form.faMachine = el.value;
+  } else if (el.id === "fa-app") {
+    form.faApp = el.value;
+  }
+});
+
+document.addEventListener("input", function (ev) {
+  var el = ev.target;
+  if (el && el.id === "fm-name") form.fmName = el.value;
 });
 
 document.addEventListener("click", function (ev) {
@@ -1496,6 +1757,15 @@ document.addEventListener("click", function (ev) {
     saveConfig();
   } else if (act === "cfg-reload") {
     reloadConfig();
+  } else if (act === "fleet-machine") {
+    proposeMachine();
+  } else if (act === "fleet-app") {
+    proposeApp();
+  } else if (act === "fleet-save") {
+    fleetSave();
+  } else if (act === "fleet-cancel") {
+    prop = emptyProposal();
+    fleetPaint(true);
   } else if (act === "start") {
     startSession(el.getAttribute("data-kind"));
   } else if (act === "open") {
