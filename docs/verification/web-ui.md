@@ -197,7 +197,7 @@ These are open, not fixed:
 - The write scope is the one Round 10 names: the operator-edited fleet config,
   plus the control of a live session. Apply, create, delete, lifecycle and
   secrets are not built, because the full Round 10 answer is not in the
-  repository. `docs/adr/ADR-015-web-surface-and-operator-sessions.md` records
+  repository. `docs/adr/ADR-021-web-surface-and-operator-sessions.md` records
   this.
 - The first-time-user repeat by a fresh subagent was run. It could not open a
   page, because Chrome would not start under its sandbox and the run had no

@@ -11,7 +11,7 @@ package webui
 //   - the check is against the file the operator was shown. A file that
 //     changed since is never overwritten.
 //
-// Everything else that changes the fleet stays in the CLI. See ADR-015.
+// Everything else that changes the fleet stays in the CLI. See ADR-021.
 
 import (
 	"crypto/sha256"

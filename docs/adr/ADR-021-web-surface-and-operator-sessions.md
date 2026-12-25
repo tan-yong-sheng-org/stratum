@@ -1,6 +1,10 @@
-# ADR-015: A local web surface, and operator input to a session
+# ADR-021: A local web surface, and operator input to a session
 
 ## Status
+
+Renumbered on 2026-12-25, from ADR-015. The develop branch already
+carries an ADR-015 (live verification before shipping), so two decisions
+would have shared a number. The decision itself is unchanged.
 
 Proposed, and being built. The decision is in force on the `feat/web-ui`
 branch: the surface, the session schema and the operator input it allows

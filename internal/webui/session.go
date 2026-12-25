@@ -26,7 +26,7 @@ import (
 // terminal and agent are backed by a real process on a real machine.
 // browser is backed by the origin plugin's screen: the plugin brings the
 // screen up, says who holds it, and mints a link to watch it. device is
-// declared by the schema (ADR-015) but no origin in the tree offers a
+// declared by the schema (ADR-021) but no origin in the tree offers a
 // device frame, so the surface says so instead of pretending.
 const (
 	KindTerminal = "terminal"
