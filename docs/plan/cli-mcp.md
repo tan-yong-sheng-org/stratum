@@ -56,7 +56,7 @@ base and a merge, so it is not closed by that fact alone.
 | #178 | land | Merged into the branch. |
 | #179 | land | Cloud agent path. Merged into the branch. |
 | #181 | land | Read cap and secret redaction. Merged into the branch as `5a867c9`; its read-path semantics were ported onto #152's structured server in `c3fe92e`. |
-| #182 | rework | Local web surface, 61 files, ~10k lines. Holds the duplicate ADR-015 (`ADR-015-web`) that has to be renumbered around #160's ADR-015, and it must wait for the session schema (item 2). UI tier: a human reviews it. |
+| #182 | rework | Local web surface, 66 files, ~11k lines. The duplicate ADR-015 is fixed: the web ADR is renumbered ADR-021 on the branch. It must still be rewired onto `internal/session` (ADR-020), because it still keeps its own session store and its own session schema. UI tier: a human reviews it. |
 | #183 | rework | CI merge queue: `docs/process/merge-queue.md` plus a `ci.yml` change. The doc is fine; the CI change and the merge policy are the owner's call. |
 
 ## 3. The fixed order
@@ -203,6 +203,14 @@ an ADR.
 3. **The origin error text is scrubbed.** `internal/apply/scrub.go` redacts
    origin setting values and secret-shaped text out of error text, so a
    failing origin call cannot print a credential. Recorded in ADR-019.
+4. **One session model for the CLI, the MCP server and the web.** The
+   record and the event stream are published as a versioned JSON schema,
+   `config/schema/session.schema.json`, and implemented in one Go package,
+   `internal/session`. The kinds are `terminal`, `agent`, `browser` and
+   `device`; the holder is a token; the end reason is `closed` or
+   `expired`; expiry is a field. ADR-017 is extended, not undone, and the
+   web surface's own session ADR is renumbered ADR-021 and folded in.
+   Recorded in ADR-020.
 
 ## 5. Evidence so far
 

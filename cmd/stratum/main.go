@@ -184,17 +184,29 @@ Usage:
                                  capture a prepared machine as a snapshot and
                                  print its id, or list the account's snapshots;
                                  creating from one stays origin_settings.snapshot
-  stratum session open --host NAME --kind KIND --name LABEL [--command ARG]
-                                 record a session and print its id; the config
-                                 directory is the one $STRATUM_CONFIG_DIR names
+  stratum session open --host NAME --kind KIND --name LABEL [--command ARG] [--ttl DURATION] [--json]
+                                 record a session and print its id and its
+                                 holder token; the config directory is the one
+                                 $STRATUM_CONFIG_DIR names
   stratum session list [--json]
                                  list the session records, newest first
   stratum session show <id> [--json]
                                  show one session and its event stream
-  stratum session input <id> <arg>...
+  stratum session input <id> [--holder TOKEN] [--json] [--] <arg>...
                                  run the session's command with the words
-                                 appended, on the session's machine
-  stratum session close <id>
+                                 appended, on the session's machine; put --
+                                 before the words that start with a dash;
+                                 the input is ignored when the caller does
+                                 not hold the session
+  stratum session watch <id> [--from SEQ] [--once] [--timeout DURATION] [--json]
+                                 follow the session's event stream as it grows
+  stratum session take <id> [--json]
+                                 hand the session to a new holder and print
+                                 the new token
+  stratum session release <id> --holder TOKEN [--json]
+                                 drop the holder, so any client may drive the
+                                 session again
+  stratum session close <id> [--holder TOKEN] [--json]
                                  close a session
   stratum version
 

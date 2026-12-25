@@ -1,10 +1,14 @@
 package session
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // newStore returns a store over a scratch directory.
@@ -18,7 +22,7 @@ func newStore(t *testing.T) *Store {
 // event that starts the stream.
 func TestCreateWritesRecordAndOpenEvent(t *testing.T) {
 	s := newStore(t)
-	rec, err := s.Create(KindBrowser, "demo", "box", []string{"agent-browser", "--session", "demo"})
+	rec, err := s.Create(KindBrowser, "demo", "box", []string{"agent-browser", "--session", "demo"}, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -57,7 +61,7 @@ func TestCreateWritesRecordAndOpenEvent(t *testing.T) {
 // not have to tell the two apart.
 func TestCreateWithoutCommandKeepsAnEmptyArgv(t *testing.T) {
 	s := newStore(t)
-	rec, err := s.Create(KindTerminal, "tty", "box", nil)
+	rec, err := s.Create(KindTerminal, "tty", "box", nil, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -85,11 +89,11 @@ func TestListIsNewestFirst(t *testing.T) {
 	if len(empty) != 0 {
 		t.Errorf("list = %+v, want it empty", empty)
 	}
-	first, err := s.Create(KindBrowser, "first", "box", nil)
+	first, err := s.Create(KindBrowser, "first", "box", nil, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	second, err := s.Create(KindAgent, "second", "box", nil)
+	second, err := s.Create(KindAgent, "second", "box", nil, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -114,7 +118,7 @@ func TestListIsNewestFirst(t *testing.T) {
 // sessions directory: it is not a session, so it is not listed.
 func TestListSkipsFilesThatAreNotSessions(t *testing.T) {
 	s := newStore(t)
-	rec, err := s.Create(KindBrowser, "demo", "box", nil)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -149,7 +153,7 @@ func TestGetRejectsAnUnknownOrUnsafeID(t *testing.T) {
 // with it.
 func TestAppendRecordsTheResult(t *testing.T) {
 	s := newStore(t)
-	rec, err := s.Create(KindAgent, "demo", "box", []string{"agent-browser"})
+	rec, err := s.Create(KindAgent, "demo", "box", []string{"agent-browser"}, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -200,7 +204,7 @@ func TestAppendRecordsTheResult(t *testing.T) {
 // whole cannot be trusted.
 func TestEventsRefuseAMalformedLine(t *testing.T) {
 	s := newStore(t)
-	rec, err := s.Create(KindBrowser, "demo", "box", nil)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -240,11 +244,11 @@ func TestEventsOfAnUnknownSessionAreEmpty(t *testing.T) {
 // close writes nothing new.
 func TestCloseMarksTheRecordAndIsIdempotent(t *testing.T) {
 	s := newStore(t)
-	rec, err := s.Create(KindBrowser, "demo", "box", nil)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, 0)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	closed, err := s.Close(rec.ID)
+	closed, err := s.Close(rec.ID, rec.Holder)
 	if err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -258,7 +262,7 @@ func TestCloseMarksTheRecordAndIsIdempotent(t *testing.T) {
 	if len(events) != 2 || events[1].Type != EventClose {
 		t.Fatalf("events = %+v, want the open event and one close event", events)
 	}
-	again, err := s.Close(rec.ID)
+	again, err := s.Close(rec.ID, rec.Holder)
 	if err != nil {
 		t.Fatalf("the second Close: %v", err)
 	}
@@ -277,7 +281,7 @@ func TestCloseMarksTheRecordAndIsIdempotent(t *testing.T) {
 // TestCloseOfAnUnknownSessionFails covers a close with nothing to close.
 func TestCloseOfAnUnknownSessionFails(t *testing.T) {
 	s := newStore(t)
-	if _, err := s.Close("abcdef012345"); err == nil {
+	if _, err := s.Close("abcdef012345", ""); err == nil {
 		t.Error("Close on an unknown id: want an error")
 	}
 }
@@ -318,4 +322,211 @@ func TestValidKind(t *testing.T) {
 	if ValidKind(Kind("robot")) {
 		t.Error("ValidKind(\"robot\") = true, want false")
 	}
+}
+
+// TestTakeRotatesTheHolder covers a handover: the token changes, the old
+// holder loses the session, the new one gets it, and the stream says so.
+func TestTakeRotatesTheHolder(t *testing.T) {
+	s := newStore(t)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, 0)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	old := rec.Holder
+	taken, err := s.Take(rec.ID)
+	if err != nil {
+		t.Fatalf("Take: %v", err)
+	}
+	if taken.Holder == old {
+		t.Error("the holder token did not change")
+	}
+	if err := Authorize(taken, old); err == nil {
+		t.Error("the old holder still drives the session: want an error")
+	}
+	if err := Authorize(taken, taken.Holder); err != nil {
+		t.Errorf("the new holder cannot drive the session: %v", err)
+	}
+	events, err := s.Events(rec.ID)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 2 || events[1].Type != EventTake {
+		t.Fatalf("events = %+v, want the open event and one take event", events)
+	}
+}
+
+// TestReleaseDropsTheHolder covers a release: the holder goes, so any
+// client may drive the session again, and a release by a client that
+// does not hold the session is refused.
+func TestReleaseDropsTheHolder(t *testing.T) {
+	s := newStore(t)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, 0)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := s.Release(rec.ID, "someone-else"); err == nil {
+		t.Error("a release by a client that does not hold the session: want an error")
+	}
+	released, err := s.Release(rec.ID, rec.Holder)
+	if err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if released.Holder != "" {
+		t.Errorf("holder = %q, want it empty after a release", released.Holder)
+	}
+	if err := Authorize(released, ""); err != nil {
+		t.Errorf("an unheld session refuses a client that does not hold it: %v", err)
+	}
+	events, err := s.Events(rec.ID)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 2 || events[1].Type != EventRelease {
+		t.Fatalf("events = %+v, want the open event and one release event", events)
+	}
+}
+
+// TestAuthorizeRefusesAnotherClient covers the rule every surface uses:
+// one client drives a session at a time.
+func TestAuthorizeRefusesAnotherClient(t *testing.T) {
+	held := Record{ID: "abcdef012345", Holder: "the-token"}
+	if err := Authorize(held, "another-token"); err == nil {
+		t.Error("Authorize with another token: want an error")
+	}
+	if err := Authorize(held, "the-token"); err != nil {
+		t.Errorf("Authorize with the holder's own token: %v", err)
+	}
+	free := Record{ID: "abcdef012345"}
+	if err := Authorize(free, ""); err != nil {
+		t.Errorf("Authorize on a session nobody holds: %v", err)
+	}
+}
+
+// TestExpiredSessionReadsAsClosed covers the expiry: the record says it
+// expired, and the stream carries one close event that says why.
+func TestExpiredSessionReadsAsClosed(t *testing.T) {
+	s := newStore(t)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, time.Millisecond)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if rec.ExpiresAt == "" {
+		t.Fatal("expires_at is empty, want the expiry the ttl asked for")
+	}
+	time.Sleep(10 * time.Millisecond)
+	got, err := s.Get(rec.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.State != StateClosed {
+		t.Errorf("state = %q, want %q", got.State, StateClosed)
+	}
+	if got.EndReason != EndReasonExpired {
+		t.Errorf("end_reason = %q, want %q", got.EndReason, EndReasonExpired)
+	}
+	if _, err := s.Close(rec.ID, rec.Holder); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	events, err := s.Events(rec.ID)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 2 || events[1].Type != EventClose || events[1].EndReason != EndReasonExpired {
+		t.Fatalf("events = %+v, want the open event and one close event that says it expired", events)
+	}
+}
+
+// TestWatchFollowsTheStream covers a reader that starts at the
+// beginning and sees the later events as they arrive, and a reader that
+// starts at the end and sees nothing until there is something.
+func TestWatchFollowsTheStream(t *testing.T) {
+	s := newStore(t)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, 0)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	w, err := s.Watch(rec.ID, 0)
+	if err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	events, err := w.Next()
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if len(events) != 1 || events[0].Type != EventOpen {
+		t.Fatalf("events = %+v, want the open event", events)
+	}
+	if w.Seq() != 1 {
+		t.Errorf("seq = %d, want 1", w.Seq())
+	}
+	if _, err := s.Append(rec.ID, Event{Type: EventInput, Command: []string{"ls"}}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	events, err = w.Next()
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if len(events) != 1 || events[0].Type != EventInput {
+		t.Fatalf("events = %+v, want the input event", events)
+	}
+	tail, err := s.Watch(rec.ID, w.Seq())
+	if err != nil {
+		t.Fatalf("Watch: %v", err)
+	}
+	events, err = tail.Next()
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("events = %+v, want none: the cursor is at the end", events)
+	}
+}
+
+// TestRecordAndEventMatchThePublishedSchema covers the published
+// contract: what the store writes is what the schema says, so a reader
+// in any surface can rely on the shape.
+func TestRecordAndEventMatchThePublishedSchema(t *testing.T) {
+	raw, err := os.ReadFile("../../config/schema/session.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft7)
+	url := "https://stratum.local/schema/session.schema.json"
+	if err := compiler.AddResource(url, doc); err != nil {
+		t.Fatal(err)
+	}
+	sch, err := compiler.Compile(url)
+	if err != nil {
+		t.Fatalf("the published schema does not compile: %v", err)
+	}
+	s := newStore(t)
+	rec, err := s.Create(KindBrowser, "demo", "box", []string{"ls"}, 0)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	check := func(what string, v any) {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var instance any
+		if err := json.Unmarshal(raw, &instance); err != nil {
+			t.Fatal(err)
+		}
+		if err := sch.Validate(instance); err != nil {
+			t.Errorf("the %s does not match the published schema: %v", what, err)
+		}
+	}
+	check("record", rec)
+	ev, err := s.Append(rec.ID, Event{Type: EventInput, Command: []string{"ls"}})
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	check("event", ev)
 }

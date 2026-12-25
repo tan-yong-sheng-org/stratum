@@ -13,8 +13,23 @@ That is what a UI needs: it observes the sessions and sends input to
 them, and it cannot do that through the stdio MCP server, which carries
 one request at a time.
 
-The decision is in
-[`../../adr/ADR-017-session-record-and-event-stream.md`](../../adr/ADR-017-session-record-and-event-stream.md).
+The decisions are in
+[`../../adr/ADR-017-session-record-and-event-stream.md`](../../adr/ADR-017-session-record-and-event-stream.md)
+and
+[`../../adr/ADR-020-one-session-model-for-cli-mcp-and-web.md`](../../adr/ADR-020-one-session-model-for-cli-mcp-and-web.md).
+
+## One model, three surfaces
+
+The record shape is published as a JSON schema,
+`config/schema/session.schema.json`, and implemented in one Go package,
+`internal/session`. The CLI, the MCP server and the web surface read and
+write that shape. No surface keeps a second store, so a session opened by
+the CLI is visible to the web and one opened in the web is drivable from
+the terminal.
+
+The schema is versioned. Every record carries `schema_version`, and a
+reader that does not know the version refuses the record rather than
+guessing at the fields. The version is `v1`.
 
 ## Where the files live
 
@@ -42,188 +57,88 @@ One session, as `internal/session.Record` writes it:
 | field | type | what it is |
 | --- | --- | --- |
 | `id` | string | the session id, 12 hex characters; also the file name |
+| `schema_version` | string | the version of this shape, `v1` |
 | `kind` | string | `browser`, `device`, `terminal` or `agent` |
-| `name` | string | the label the operator picked |
+| `name` | string | the label the operator gave it |
 | `host` | string | the machine the session is on |
-| `command` | array of strings | the argv prefix that input is appended to; may be empty |
+| `command` | array of string | the argv its input is appended to |
 | `state` | string | `open` or `closed` |
-| `created_at` | string | RFC 3339 UTC |
-| `updated_at` | string | RFC 3339 UTC, the last time the session moved |
+| `holder` | string | the token of the client that may drive it; empty when nobody holds it |
+| `end_reason` | string | `closed`, `expired`, or empty while the session is open |
+| `expires_at` | string | when an open session expires; empty when it has no lifetime |
+| `created_at` | string | when the session was opened |
+| `updated_at` | string | when the record last changed |
 
-The record as it was written when the session opened:
-
-```json
-{
-  "id": "c8479c502b38",
-  "kind": "browser",
-  "name": "demo",
-  "host": "box",
-  "command": [
-    "/bin/echo"
-  ],
-  "state": "open",
-  "created_at": "2026-12-23T15:01:54Z",
-  "updated_at": "2026-12-23T15:01:54Z"
-}
-```
+The holder is a secret. `open` prints it once, `take` prints the new one
+it mints, and every other verb and every view masks it as `[redacted]`.
+The event stream does not carry it at all.
 
 ## The event stream
 
-One line per event, appended to `<id>.events.jsonl`. The stream is
-append only: a reader can follow it while it grows.
+One event per line, in order, each with a sequence number and a time:
 
 | field | type | what it is |
 | --- | --- | --- |
-| `time` | string | RFC 3339 UTC |
-| `type` | string | `open`, `input`, `close` or `error` |
-| `command` | array of strings | the argv that was run; only for `input` and `error` |
-| `exit_code` | number | the command's exit status; only for `input` |
-| `stdout` | string | what the command printed; only for `input` |
-| `stderr` | string | what the command printed on stderr; only for `input` and `error` |
-| `truncated` | boolean | the output hit the exec path's cap; only for `input` |
+| `seq` | integer | the position in the stream, from 1 |
+| `time` | string | when it happened, in UTC |
+| `type` | string | `open`, `input`, `take`, `release`, `close` or `error` |
+| `command` | array of string | the argv of an `input` event |
+| `exit_code` | integer | the exit code of an `input` event |
+| `stdout` | string | what the command wrote to standard output |
+| `stderr` | string | what it wrote to standard error |
+| `truncated` | boolean | whether either stream was cut short |
+| `end_reason` | string | `closed` or `expired`, on the closing event |
 
-`exit_code` and `truncated` are omitted when they do not apply, so an
-`open` event is only a time and a type, and an `input` event always
-carries its exit code - including the zero that says the command
-worked.
+An `input` event is written only when the input was accepted. The input
+of a client that does not hold the session is refused and leaves no trace
+in the stream.
 
-The three lines of this session's stream, as they sit on disk:
+## The verbs
 
-```
-{"time":"2026-12-23T15:01:54Z","type":"open"}
-{"time":"2026-12-23T15:02:07Z","type":"input","command":["/bin/echo","hello","world"],"exit_code":0,"stdout":"hello world\n","truncated":false}
-{"time":"2026-12-23T15:02:07Z","type":"close"}
-```
+`stratum session` has eight verbs:
 
-An `error` event is written when the command could not be run at all: the
-machine is not in the config, the origin refused, the config does not
-validate. Its `stderr` says why, and the CLI also fails, so the failure
-is not only in the stream.
+| verb | what it does |
+| --- | --- |
+| `open` | records a session and prints its id and its holder token |
+| `list` | lists the session records, newest first |
+| `show` | shows one session and its event stream |
+| `input` | runs the session's command with the words appended, on the session's machine |
+| `watch` | follows the session's event stream as it grows |
+| `take` | hands the session to a new holder and prints the new token |
+| `release` | drops the holder, so any client may drive the session again |
+| `close` | closes the session |
 
-## The commands
+Every verb takes `--json`, which prints the machine-readable shape
+instead of the table. `list --json` prints an array of records, `show
+--json` prints the record and its events, and `watch --json` prints one
+event object per line.
 
-```
-stratum session open --host NAME --kind KIND --name LABEL [--command ARG]
-stratum session list [--json]
-stratum session show <id> [--json]
-stratum session input <id> <arg>...
-stratum session close <id>
-```
-
-`open` writes the record and the `open` event and prints the new id.
-`--command` may be repeated, and each one adds a word to the argv, so
-`--command agent-browser --command=--session --command demo` records
-`["agent-browser", "--session", "demo"]`. A word that starts with a dash
-is written inline (`--command=--session`), because a value that looks
-like a flag is refused. The first literal `--` ends the flags, and the
-words after it join the argv.
-
-`input` runs `record.command` with the given words appended, on
-`record.host`, through the exec path. The words after the id are argv,
-even when they start with a dash; a leading `--` is the separator and is
-dropped. The command is bounded by the exec path's own limits: 64 KiB per
-stream, and 120 seconds for one input. The remote's stdout and stderr
-go to the matching streams, and the remote's exit code becomes the
-CLI's, the way `stratum exec` does it. An input to a closed session is
-refused.
-
-`close` appends the `close` event and marks the record closed. Closing a
-closed session writes nothing new, so a retried close is not a second
-event in the stream.
-
-## What the commands print
-
-`stratum session list --json` prints a JSON array of the records, newest
-first:
+`input` takes the words to run after the id and the flags. A word that
+starts with a dash goes after a `--`:
 
 ```
-[
-  {
-    "id": "c8479c502b38",
-    "kind": "browser",
-    "name": "demo",
-    "host": "box",
-    "command": [
-      "/bin/echo"
-    ],
-    "state": "open",
-    "created_at": "2026-12-23T15:01:54Z",
-    "updated_at": "2026-12-23T15:01:54Z"
-  }
-]
+stratum session input abc123 --holder 7f3c... -- ls -la
 ```
 
-`stratum session show <id> --json` prints the record and its event
-stream:
+## The holder rule
 
-```
-{
-  "session": {
-    "id": "c8479c502b38",
-    "kind": "browser",
-    "name": "demo",
-    "host": "box",
-    "command": [
-      "/bin/echo"
-    ],
-    "state": "open",
-    "created_at": "2026-12-23T15:01:54Z",
-    "updated_at": "2026-12-23T15:02:07Z"
-  },
-  "events": [
-    {
-      "time": "2026-12-23T15:01:54Z",
-      "type": "open"
-    },
-    {
-      "time": "2026-12-23T15:02:07Z",
-      "type": "input",
-      "command": [
-        "/bin/echo",
-        "hello",
-        "world"
-      ],
-      "exit_code": 0,
-      "stdout": "hello world\n",
-      "truncated": false
-    }
-  ]
-}
-```
+A session is held by one client at a time. `open` mints the token, `take`
+rotates it and prints the new one, `release` drops it, and `close` needs
+it too. A client that does not hold the session cannot drive it: the
+input is refused, the command does not run, and the stream does not
+change.
 
-Without `--json`, `list` prints a table of the records and `show` prints
-the record's fields and its events:
+One rule governs all of it, in `internal/session.Authorize`: a session
+with no holder is open to any client, and a session with a holder is
+open to that holder.
 
-```
-$ stratum session list
-ID            KIND     NAME  HOST  STATE   CREATED               UPDATED
-c8479c502b38  browser  demo  box   closed  2026-12-23T15:01:54Z  2026-12-23T15:02:07Z
+## Watching from another process
 
-$ stratum session show c8479c502b38
-id       c8479c502b38
-kind     browser
-name     demo
-host     box
-state    closed
-command  /bin/echo
-created  2026-12-23T15:01:54Z
-updated  2026-12-23T15:02:07Z
+The stream is a file, so the process that watches it is not the process
+that writes it. `watch` follows the file, polling it every 200
+milliseconds, and `--from` resumes from a sequence number the caller
+already saw. `--once` prints what is there and stops; `--timeout` gives
+up after a duration.
 
-events
-TIME                  TYPE   EXIT  COMMAND
-2026-12-23T15:01:54Z  open   -     -
-2026-12-23T15:02:07Z  input  0     /bin/echo hello world
-2026-12-23T15:02:07Z  close  -     -
-```
-
-## What is not there
-
-- stratum does not hold a session open. It records what it was asked to
-  do and what came back; the bytes belong to the machine and to whoever
-  is driving them.
-- `session open` does not check that the machine exists. The record says
-  which machine the session is on; the machine is checked when the first
-  input runs.
-- There is no way to delete a session. A record and its stream are files
-  in the config directory, and the operator can remove them by hand.
-- The stream is never compacted, and there is no cursor in it.
+A second process that runs `stratum session watch <id>` sees the events
+as they are written, whether or not it is the client that made them.
