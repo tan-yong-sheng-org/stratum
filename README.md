@@ -135,12 +135,16 @@ contract is [config/README.md](config/README.md).
 - [docs/design/open-questions.md](docs/design/open-questions.md) - questions
   raised and not yet answered
 - [docs/design/implemented.md](docs/design/implemented.md) - what landed, and why
+- [docs/quickstart/README.md](docs/quickstart/README.md) - how to drive each
+  capability from the CLI: cloud agent, remote device, remote browser,
+  ephemeral bash
 
 Proposals and design rationale that are not built behavior live under
 [docs/design/proposals/](docs/design/proposals/): headless pairing,
 stacks, component update, CLI surface, runtime secrets,
-accounts-and-origins, ephemeral bash (a short-lived owned machine,
-blocked on its live free-plan test) and the
+accounts-and-origins, ephemeral bash (a short-lived owned machine; the
+Sandscale half is live-proven, the InstaBox half is still blocked on its
+adapter) and the
 [source axis](docs/design/proposals/source-axis.md). Decisions live in
 [docs/adr/](docs/adr/).
 

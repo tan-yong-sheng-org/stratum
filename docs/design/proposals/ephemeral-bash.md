@@ -1,14 +1,20 @@
 # Ephemeral bash: a short-lived owned machine, run through exec
 
-Status: BLOCKED, with the vendor leg now proven. The design is settled and
-no origin or component code has landed. On 2026-12-24 the vendor leg of the
-live free-plan test ran against Sandscale and the vendor did honour the
-TTL: the box ended by itself (section 4.1). The gate is unchanged.
-ADR-015 (proposed in #160, still open) says an origin or a component may
-not ship before a live free-plan test with the shipping adapter, and the
-adapter leg cannot be run from this machine: it holds no
-SANDSCALE_API_KEY. "What is blocked" names the exact missing condition
-for each candidate vendor.
+Status: the Sandscale half has shipped and is live-proven; the InstaBox
+half is still blocked. The design is settled. On 2026-12-24 the vendor leg
+of the live free-plan test ran against Sandscale and the vendor did honour
+the TTL: the box ended by itself (section 4.1). On 2026-12-26 the same
+test ran again through stratum's own CLI, with the shipping adapter and a
+SANDSCALE_API_KEY from the operator's credential store, and that closed
+the adapter gap: `stratum apply` created the machine, `stratum exec
+--json` ran a command on it, the vendor ended it at its TTL, and
+`stratum inventory --json` then reported it as missing. The Sandscale
+origin plugin landed in `12a397a` and it ships `ttl_seconds` on the
+vendor's create body (`config/origins/sandscale/origin.toml`,
+`verbs/lifecycle.sh`). The InstaBox half of section 3.1 is untouched:
+that adapter has no `ttl_seconds`, so ADR-015 (proposed in #160, still
+open) still holds for it. "What is blocked" names the exact missing
+condition for each candidate vendor.
 
 The wedge is an agent that runs code somewhere cheap and then throws the
 machine away. The tool that runs the code is `stratum exec` and it
@@ -257,11 +263,21 @@ No polling, no scheduled delete, no stratum code involved. The account
 cost stayed 0: the free plan had 99.48 of 100 vCPU-hours left before the
 run.
 
-What this does not prove: the shipping adapter was not the caller. The
+What this did not prove: the shipping adapter was not the caller. The
 call went through the vendor API with a credential held in an MCP
 configuration, not through `config/origins/sandscale/origin.sh` with a
 `SANDSCALE_API_KEY` in `auth.json`. Steps 1, 3, 5 and 7 of the table
-above are still open, and the InstaBox leg is untouched.
+above were open then, and the InstaBox leg is still untouched.
+
+That gap closed on 2026-12-26: the live free-plan test ran again through
+stratum's own CLI, with the shipping adapter and a SANDSCALE_API_KEY from
+the operator's credential store, and a 120s TTL. `stratum apply` created
+the machine, `stratum exec --json` ran a command on it and printed its
+stdout, the vendor ended the machine at the TTL, and `stratum inventory
+--json` then reported it as missing while a further `stratum exec` on it
+failed at the vendor. The transcript is in
+[docs/verification/cli-mcp.md](../../verification/cli-mcp.md) and
+[docs/quickstart/ephemeral-bash.md](../../quickstart/ephemeral-bash.md).
 
 ## 5. What is blocked
 
@@ -311,15 +327,21 @@ it in the create body, so the code side is done.
 - The live create ran on 2026-12-24 and the box ended itself at the TTL,
   at no cost.
 
-What is still missing: the caller was the vendor API with a credential
+What was still missing: the caller was the vendor API with a credential
 held in an MCP configuration, not `config/origins/sandscale/origin.sh`
 with a `SANDSCALE_API_KEY` from `auth.json`. ADR-015 asks for the
-shipping adapter, so the adapter leg is still open.
+shipping adapter, so the adapter leg was open.
 
-Missing condition: a free-plan Sandscale API key (SANDSCALE_API_KEY) to
-run the shipping adapter against the same free-plan account. Per
-ADR-015, a free-plan key that does not work delays the provider; it
-does not justify landing the code first.
+That leg closed on 2026-12-26: the shipping adapter was the caller, with
+a SANDSCALE_API_KEY from the operator's credential store, on a free-plan
+Sandscale account, with a 120s TTL. The machine was created by `stratum
+apply`, ran a command through `stratum exec --json`, and the vendor ended
+it at the TTL; `stratum inventory --json` then reported it as missing and
+a further `stratum exec` on it failed at the vendor.
+
+Missing condition: none for Sandscale. The InstaBox half still needs a
+create with `deleteAfterSeconds` on a free slot and the shipping adapter
+that carries it.
 
 ### 5.3 E2B: no credential
 

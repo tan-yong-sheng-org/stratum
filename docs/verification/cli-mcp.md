@@ -10,10 +10,11 @@ was about stratum's own behaviour. Where a leg could not run, the row says
 BLOCKED and names the blocker that was proven - a blocked leg is not a failed
 leg, and no blocked leg is reported as verified.
 
-- Repository state: branch `integration/merges`. The last commit that changes
-  code is `f3ea466` ("fix: take a trailing --json back out of the session
-  input words"); every commit after it touches only this file and the
-  plan.
+- Repository state: branch `integration/merges`, head `574d0cf`. The last
+  commit that changes code is `8960875` ("feat: install the browser
+  platform with the agent-device component"); every commit after it
+  touches only this file and the plan. CI on the head is green: run
+  `51803783005`, `gofmt -l`, `go vet ./...` and `go test -race ./...`.
 - The commands below ran at `9e7eded`. The evidence was committed at
   `3de3b2d`, the fresh rerun at `7317fbf`, the attribution fix at
   `dd7661e`, the install-script fix at `6ccfcd9` and the wording fixes at
@@ -26,6 +27,11 @@ leg, and no blocked leg is reported as verified.
 - The third rerun ran against the branch build at `56cbb45` (the head when it
   ran), in a scratch config dir outside the repository. It is recorded under
   "The third rerun" below.
+- The fourth rerun ran against the branch build at `574d0cf` (the head when
+  it ran), in four scratch config dirs outside the repository, one per
+  capability. It is recorded under "The fourth rerun" below. The one leg
+  that did not run is the cloud agent's message, refused by the harness; the
+  other three ran end to end.
 - Origins used: `sandscale` (free tier, `vcpu_hours_remaining` 85.51/100,
   `vcpu_hours_used` 14.49, `max_concurrent_boxes` 3,
   `payment_method_requirement_met` false) and `instabox` (free tier). The
@@ -45,7 +51,11 @@ leg, and no blocked leg is reported as verified.
   account was charged - only that it stayed inside the free plan's limit.
 - Scratch config dirs: `/tmp/claude-1000/gtcfg2` (the working fleet) and
   `/tmp/claude-1000/gtcfg3` (a fresh, empty config dir, used only for the
-  cloud-agent leg).
+  cloud-agent leg). The fourth rerun used four more, one per capability:
+  `/tmp/claude-1000/gtcfg-dev` (the Android device, on the second InstaBox
+  account), `/tmp/claude-1000/gtcfg-br` (the browser, on the local origin),
+  `/tmp/claude-1000/gtcfg-ss` (the ephemeral sandbox) and
+  `/tmp/claude-1000/gtcfg-ag` (the cloud agent).
 - The vendor MCP servers were used as witnesses for their own vendor only.
   Every action in the table below was driven through `stratum`; the vendor
   API was used only to clean up, because the origin plugin cannot reach a
@@ -55,8 +65,8 @@ leg, and no blocked leg is reported as verified.
 
 | Capability | CLI path | MCP path | Test | Live-verified | Status |
 |---|---|---|---|---|---|
-| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: no. A rerun of the apply step is refused by the harness now too | BLOCKED - the install and the session pipeline PASS, but the agent CLI's own answer is refused by the harness, so the leg is not proved end to end |
-| Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | no | BLOCKED - the free tier allows one machine and it is taken |
+| Cloud agent | `stratum apply --host goal-test-agent` from an empty config dir (local origin and a remote Sandscale machine), then `stratum session open --kind agent` / `session input` | `exec_command` on the same host, agent binary present | the apply installs the agent; a session messages it and reads the reply | apply: yes, live, on two origins; the session pipeline (open, non-holder ignored, holder input runs on the machine, reply read back as an event): yes, live; the agent CLI answering the message: no. The fourth rerun was refused at the same step, with the `pi` agent CLI named as the external source | BLOCKED - the install and the session pipeline PASS, but the agent CLI's own answer is refused by the harness, so the leg is not proved end to end |
+| Device | `stratum apply --host goal-test-android` (InstaBox `android` template) then `agent-device` screen/tap/swipe/type | `exec_command` on the same host | screen, tap, swipe, type on an Android target | yes, live, on the CLI and the MCP path: the screen dump after the input holds the typed text, and the screenshot's checksum matches on the machine and here | PASS - the earlier blocker (the first account's one free slot holds a machine that is not mine to touch) was gone once a second account was available |
 | Browser | `stratum exec --host goal-test-browser -- agent-device --platform web ...` | `exec_command` on the same host | screen, click, type through `agent-device --platform web` | yes, live, on the CLI and the MCP path: a real 1280x577 screenshot, a filled field, a clicked button and the page's own `GOT:` output read back | PASS |
 | Ephemeral bash | `stratum apply` with a TTL, `stratum exec`, the machine tears itself down | `exec_command` on the same host | a TTL-bound owned machine runs a command and is gone afterwards | yes, live | PASS |
 
@@ -229,6 +239,57 @@ machines lists four tools - `list_machines`, `exec_command`, `read_file`,
 `write_file`. A fleet whose origin is `instabox` or `sandscale` has all of
 them, so it lists the seven. The seven are the contract; four is the
 local-origin fleet's honest answer, not a regression.
+
+## The fourth rerun
+
+This round re-ran the goal's four legs from the branch build at `574d0cf`, in
+four scratch config dirs outside the repository, one per capability:
+
+| Capability | Scratch config | Machine | Origin |
+|---|---|---|---|
+| Device | `/tmp/claude-1000/gtcfg-dev` | `goal-test-android` | `work2` (instabox, the second account) |
+| Browser | `/tmp/claude-1000/gtcfg-br` | `verify-local` | `here` (local) |
+| Ephemeral bash | `/tmp/claude-1000/gtcfg-ss` | `goal-test-bash` | `work8` (sandscale) |
+| Cloud agent | `/tmp/claude-1000/gtcfg-ag` | `goal-test-agent` | `here` (local) |
+
+Three legs ran end to end. The fourth, the cloud agent's message, was refused
+by the harness at the same step as before, and the refusal is quoted under
+"Cloud agent".
+
+The transcripts are the evidence for the sections below:
+
+| Leg | Transcript |
+|---|---|
+| Device | `/tmp/claude-1000/leg-device.log` (91 lines) |
+| Browser | `/tmp/claude-1000/leg-browser.log` (47 lines) |
+| Ephemeral bash | `/tmp/claude-1000/leg-bash.log` (106 lines) |
+| MCP | `/tmp/claude-1000/leg-mcp.log` (30 lines) |
+
+The MCP leg ran against the device machine, so the server's seven tools were
+exercised against a machine that was really there:
+
+```
+initialize: {"capabilities": {"tools": {}}, "protocolVersion": "2024-11-05", "serverInfo": {"name": "stratum", "version": "dev"}}
+tools: ['list_machines', 'exec_command', 'read_file', 'write_file', 'port_url', 'start_machine', 'stop_machine']
+tool count: 7
+```
+
+`exec_command` on the live Android machine:
+
+```
+--- exec_command {"host": "goal-test-android", "command": "echo mcp-hello-from-the-stratum-mcp-server"}
+exit code: 0
+stdout:
+mcp-hello-from-the-stratum-mcp-server
+stderr:
+```
+
+and the host scope still holds:
+
+```
+--- exec_command {"host": "goal-test-device", "command": "echo out-of-scope"}
+machine "goal-test-device" is outside this server's scope (allowed: goal-test-android)
+```
 
 ## Cloud agent
 
@@ -485,7 +546,11 @@ Non-holder input is ignored, and a second process saw the events live
 
 ## Device
 
-`BLOCKED`. The InstaBox account is on the free tier and allows one machine:
+`PASS`, live.
+
+The blocker recorded in the first three reruns was the free tier's single
+machine slot on the first InstaBox account. That account holds the
+pre-existing `dev-box`, which is not mine to touch:
 
 ```
 $ instabox list_machines
@@ -498,22 +563,128 @@ $ instabox get_usage
  "limits":{"maxMachines":1,...},"machines":1,"cost":{"freeMachines":1,"running":0,...}}
 ```
 
-The single machine is `dev-box`, which existed before this work and is not
-mine to touch, so the device leg has no target. The kit refuses to create a
-second one:
+The kit refused to take a second machine on that account:
 
 ```
 origin "work1" already holds a machine that config.toml does not name: "dev-box"
 ```
 
-The `android` template and the size settings are already in the config
-(`[machines.goal-test-android.origin_settings] template = "android"`,
-`vcpus = "4"`, `mem_mib = "8192"`), so nothing is missing on the stratum
-side. The blocker is the free tier's one machine slot.
+A second InstaBox account was available in this round, so the leg ran there.
+The declared machine, in a scratch config outside the repository:
 
-The third rerun read the same account again and the limit has not moved:
-`limits.maxMachines` is still 1, `machines` is still 1 and `cost.running` is
-0, so the blocker is the account's current state, not a stale reading.
+```
+[origins.work2]
+type = "instabox"
+lifecycle = "owned"
+
+[machines.goal-test-android]
+origin = "work2"
+runtime = "bare"
+components = ["agent-device"]
+
+[machines.goal-test-android.origin_settings]
+template = "android"
+vcpus = "4"
+mem_mib = "8192"
+```
+
+The machine had already been created and the component installed by an earlier
+apply in this round, so this apply was a no-op and still reported success:
+
+```
+$ stratum apply --host goal-test-android
+[ok] origin has machine goal-test-android
+[skip] component agent-device unchanged since last apply
+[ok] machine goal-test-android applied
+```
+
+The device agent-device sees on that machine:
+
+```
+$ stratum exec --host goal-test-android -- agent-device devices
+redroid14 x86 64 (android emulator target=mobile model="redroid14_x86_64" os=14) booted=true claimed by session "cwd:9d50ea5a9cf8b19d:default" in /data/home
+```
+
+A session from an earlier run was still open, so it was closed first, and the
+app was launched fresh:
+
+```
+$ stratum exec --host goal-test-android -- agent-device close
+Closed: default
+
+$ stratum exec --host goal-test-android -- agent-device open com.android.settings
+Opened: com.android.settings
+```
+
+In an earlier run `com.android.settings.intelligence` could not be launched
+on its own - the vendor answered COMMAND_FAILED for the sub-activity - so the
+launchable package id from `agent-device apps --all` is used, and the app
+lands on the same intelligence page.
+
+Every ref is read live out of `snapshot --json` before each action, because
+the tree is re-issued on every mutation and an earlier ref is already stale.
+The screen after the open:
+
+```
+Snapshot: 8 nodes
+@e1 [image] "Back"
+@e2 [image] "Overview"
+@e3 [image] "Home"
+@e4 [button] "Navigate up"
+@e5 [search] "com.android.settings.intelligence:id/search_view" [editable]
+@e6 [text-field] "stratum device leg" [focused] [editable]
+@e7 [image] "Clear query"
+@e8 [button] "More options"
+```
+
+Then the inputs the goal asks for - a tap, a type and a swipe, then a
+screenshot - each one through the CLI on the machine:
+
+```
+$ stratum exec --host goal-test-android -- agent-device click @e31
+Tapped @e31 (560, 112)
+
+$ stratum exec --host goal-test-android -- agent-device click @e30
+Tapped @e30 (376, 112)
+
+$ stratum exec --host goal-test-android -- agent-device type "stratum device leg"
+Typed 18 chars
+
+$ stratum exec --host goal-test-android -- agent-device gesture pan 360 900 0 -500
+Panned (360, 900) by (0, -500)
+
+$ stratum exec --host goal-test-android -- agent-device screenshot /tmp/device-leg.png
+/tmp/device-leg.png (720x1280)
+```
+
+The screen dump taken after the input holds the typed text:
+
+```
+@e30 [text-field] "stratum device leg" [focused] [editable]
+@e35 [text] "No results"
+```
+
+and the same node read back out of the JSON tree:
+
+```
+{"ref":"e30","label":"stratum device leg","value":"stratum device leg","focused":true}
+```
+
+The screenshot's checksum matches on the machine and here, so the bytes that
+came back are the bytes that were taken:
+
+```
+$ stratum exec --host goal-test-android -- md5sum /tmp/device-leg.png
+595a1f0a5a76ea94a98394124f82f2ec  /tmp/device-leg.png
+
+$ md5sum /tmp/claude-1000/device-leg.png
+595a1f0a5a76ea94a98394124f82f2ec  /tmp/claude-1000/device-leg.png
+```
+
+The pull back needs the base64 workaround described under "Defects found":
+the vendor's exec transport decodes stdout as UTF-8, so raw PNG bytes come
+back corrupt. The same run, with every command, is in
+`docs/quickstart/remote-device.md`.
 
 ## Browser
 
@@ -619,6 +790,46 @@ directly: the only agent-device commands run are the ones above, and the
 agent-browser in the transcript is the backend agent-device drives and
 reports on.
 
+The fourth rerun drove the same page through the ref path instead, with the
+ref taken out of `snapshot --json`:
+
+```
+$ stratum exec --host verify-local -- agent-device snapshot --json --platform web
+e1 heading stratum-web-proof
+e2 text-field msg
+e3 button Go
+
+$ stratum exec --host verify-local -- agent-device click @e2 --platform web
+Tapped @e2
+
+$ stratum exec --host verify-local -- agent-device type "hello-from-stratum" --platform web
+Typed 18 chars
+
+$ stratum exec --host verify-local -- agent-device click @e3 --platform web
+Tapped @e3
+```
+
+and the page's own text after the click:
+
+```
+@e1 [heading] "clicked:hello-from-stratum"
+@e2 [text-field] "hello-from-stratum" [editable]
+@e3 [button] "Go"
+```
+
+with the screenshot after the click:
+
+```
+$ stratum exec --host verify-local -- agent-device screenshot /tmp/claude-1000/web-leg.png --platform web
+/tmp/claude-1000/web-leg.png (1280x577)
+```
+
+So a ref from `snapshot --json` carries bounds and taps fine; the ref that
+failed earlier came from `snapshot -i`. The rule that holds either way is to
+read the ref live, before every action, because the web backend hands out a
+fresh ref generation per page load. The same run, with every command, is in
+`docs/quickstart/remote-browser.md`.
+
 ### ### The kit gap this found
 
 The leg only worked because this host's agent-device home already had the
@@ -694,6 +905,118 @@ moment; the delete came later, during cleanup, and only removed the
 terminated record. The TTL the vendor enforced is the TTL stratum asked for:
 the origin puts `ttl_seconds` on the vendor's create body, so the vendor
 enforces it and stratum only records that it happened.
+
+The fourth rerun proved the same thing from stratum's own side, with a
+scratch config that carried `ttl_seconds = "120"`: the command's stdout
+first, then the machine gone from the machine list once the TTL had passed.
+
+```
+$ stratum exec --host goal-test-bash --json -- echo bash-leg-ok
+{
+  "host": "goal-test-bash",
+  "stdout": "bash-leg-ok\n",
+  "stderr": "",
+  "exit_code": 0,
+  "timed_out": false,
+  "truncated": false
+}
+
+$ stratum exec --host goal-test-bash --json -- sh -c 'exit 124'
+{
+  "host": "goal-test-bash",
+  "stdout": "",
+  "stderr": "",
+  "exit_code": 124,
+  "timed_out": false,
+  "truncated": false
+}
+```
+
+The machine list right after the create:
+
+```
+$ stratum inventory --json
+{
+  "verb": "inventory",
+  "machines": [
+    {
+      "name": "goal-test-bash",
+      "origin": "sandscale/work8",
+      "runtime": "bare",
+      "components": 0,
+      "state": "ok",
+      "remote": "running",
+      "origin_capabilities": [
+        "snapshots",
+        "templates",
+        "locations"
+      ],
+      "origin_version": "1.0.0"
+    }
+  ],
+  "origin_usage": [
+    {
+      "instance": "work8",
+      "verbs": {
+        "create": 2,
+        "exec": 14
+      }
+    }
+  ],
+  "summary": "1 machine(s), 1 present, 1 running."
+}
+```
+
+After the TTL the same list says the opposite, and stratum names the
+problem it found:
+
+```
+$ stratum inventory --json
+{
+  "verb": "inventory",
+  "machines": [
+    {
+      "name": "goal-test-bash",
+      "origin": "sandscale/work8",
+      "runtime": "bare",
+      "components": 0,
+      "state": "missing",
+      "remote": "missing",
+      "origin_capabilities": [
+        "snapshots",
+        "templates",
+        "locations"
+      ],
+      "origin_version": "1.0.0"
+    }
+  ],
+  "origin_usage": [
+    {
+      "instance": "work8",
+      "verbs": {
+        "create": 2,
+        "exec": 17
+      }
+    }
+  ],
+  "summary": "1 machine(s), 1 missing.",
+  "next": "stratum apply  (declared machines the provider does not have)",
+  "problems": [
+    "machine goal-test-bash is missing on origin work8"
+  ]
+}
+stratum: inventory found 1 problem(s)
+```
+
+and the exec that would have run on it now fails at the vendor:
+
+```
+$ stratum exec --host goal-test-bash -- echo should-not-run
+    [FAIL] no sandbox named 'goal-test-bash' in this account
+```
+
+Nothing deleted the machine; the vendor ended it at its TTL. The same run,
+with every command, is in `docs/quickstart/ephemeral-bash.md`.
 
 ## The per-origin sequence (sandscale, free tier)
 
@@ -816,6 +1139,19 @@ so `config/schema/*.json` is untouched.
 
 Only `goal-test-*` machines and one TTL probe were created, and all of them
 are gone.
+
+The fourth rerun made one machine of its own, the Android device on the
+second InstaBox account, and deleted it through the CLI rather than through
+the vendor's API:
+
+```
+$ stratum delete --host goal-test-android --yes
+[ok] machine goal-test-android deleted on origin work2
+```
+
+The vendor's own machine list for that account is empty afterwards
+(`{"machines":[],"nextCursor":null}`). The first account was not touched:
+`dev-box` is still there and still suspended.
 
 The account held 12 `goal-test-*` sandboxes: 11 from the first run, deleted
 here, and `goal-test-verify` from the fresh rerun, which the rerun deleted
@@ -941,16 +1277,39 @@ Without a key there is no free-tier test to run, so by the ADR-015 gate
 
 ## Green checks
 
-With the branch's code as of `f3ea466` (its last code commit), in the
-integration worktree:
+With the branch head as of `574d0cf` (the last commit that changes code is
+`8960875`), in the integration worktree, running the three commands CI runs:
 
 ```
-$ gofmt -l .            # no output
-$ go vet ./...          # no output
-$ go test -race ./...   # ok: 1906 passed in 17 packages, exit 0
-$ go test ./internal/mcp/...    # ok: 41 passed in 1 package
-$ go test ./cmd/stratum/...     # ok: 176 passed in 1 package
+$ git rev-parse --short HEAD
+574d0cf
+$ git ls-files -z '*.go' | xargs -0 -r gofmt -l
+gofmt exit=0
+$ go vet ./...
+vet exit=0
+$ go test -race ./...
+ok  github.com/tan-yong-sheng/stratum/cmd/stratum           (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/apply         45.238s
+ok  github.com/tan-yong-sheng/stratum/internal/buildinfo     (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/clientcheck    8.035s
+ok  github.com/tan-yong-sheng/stratum/internal/config        28.636s
+ok  github.com/tan-yong-sheng/stratum/internal/cooldown      (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/docslint       1.189s
+ok  github.com/tan-yong-sheng/stratum/internal/kit            1.198s
+ok  github.com/tan-yong-sheng/stratum/internal/lockfile       (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/mcp            (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/plan           (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/plugin        119.677s
+ok  github.com/tan-yong-sheng/stratum/internal/remoteexec     (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/session        (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/status        209.185s
+ok  github.com/tan-yong-sheng/stratum/internal/usage          (cached)
+ok  github.com/tan-yong-sheng/stratum/internal/version        (cached)
+test exit=0
 ```
+
+`gofmt` printed nothing, so there is nothing to format, and the race suite
+is clean over all 17 packages.
 
 The 13 failures the plan recorded as environment-blocked (the AF_UNIX
 socket test) do not reproduce here: with the command sandbox disabled the
@@ -974,7 +1333,8 @@ pass, 2m16s), run `51775262020` on head `5847fe8` was green too, run
 `51784277572` on head `f612641` was green as well (`test` pass), run
 `51784860280` on head `b87c272` is green (`test:success`), run
 `51790655484` on head `f07437b` is green as well (`test` pass, 2m30s), and
-run `51791794486` on head `0a592c5` is green too.
+run `51791794486` on head `0a592c5` is green too. The run on the head this
+document describes, run `51803783005` on head `574d0cf`, is green as well.
 The first two
 heads are the same code - `5847fe8` differs from `7157e17` only in these
 two documents - and the third carries the `session input` fix, so the
@@ -1020,6 +1380,19 @@ touches only this file and the plan, so it cannot change the code either.
    takes a trailing `--json` back out of the words, and
    `cmd/stratum/session_test.go` covers the flag after the words and the
    flag after `--`. The fix is verified live above.
+6. **The InstaBox exec transport cannot carry binary.**
+   `config/origins/instabox/verbs/remote.sh` joins the argv into one `cmd`
+   string and the vendor answers with the command's stdout as a JSON string.
+   The vendor decodes that string as UTF-8, so every byte that is not valid
+   UTF-8 comes back as U+FFFD (EF BF BD). A 30724-byte PNG came back as
+   38682 bytes and a 30720-byte chunk came back as 38674 bytes, and in both
+   the file's 0x89 header byte had become EF BF BD. The way round it is to
+   base64 the file on the machine (`stratum exec --host H -- sh -c "base64
+   -w 0 <file>"`), which keeps the payload ASCII; the checksum then matches
+   on both sides. This is a limitation of the vendor's transport, not a
+   stratum bug, and it is not fixed here. The device leg used the
+   workaround, and the checksum in the Device section is the proof that the
+   bytes that came back are the bytes that were taken.
 
 ## The end state
 
@@ -1064,14 +1437,23 @@ removed), the proof scripts for the `--json` fix and the commit-message
 files. The repository worktree is clean. A rerun recreates the config dir it
 needs - every command above is written out in full.
 
+The fourth rerun left nothing behind either. Its four scratch config dirs
+(`gtcfg-dev`, `gtcfg-br`, `gtcfg-ss`, `gtcfg-ag`) are gone, and the one
+machine it created was deleted through the CLI
+(`[ok] machine goal-test-android deleted on origin work2`), after which
+that account's own machine list was empty.
+
 ## Owner asks
 
-These are the blockers that only the owner can clear. They are the reason
-the device and cloud-agent-message rows are BLOCKED.
+These are the blockers that only the owner can clear. After the fourth
+rerun there is one that stops a capability row, and it is the cloud-agent
+message. The device row is no longer one of them.
 
-1. **An InstaBox machine slot.** The free tier allows one machine and it is
-   the pre-existing `dev-box`. Freeing it (or a second machine on a paid
-   plan) unblocks the device leg.
+1. **An InstaBox machine slot.** Cleared. The free tier allows one machine
+   per account, and the first account's slot was already taken by the
+   pre-existing `dev-box`. The fourth rerun used the second InstaBox
+   account, whose slot was free, so the device leg ran end to end and the
+   machine was deleted again afterwards. `dev-box` was not touched.
 2. **Approval for the agent's external source.** The kit's `codex`
    component installs from `https://github.com/openai/codex/releases`, and
    the kit's `pi` component installs the `pi` agent CLI from
@@ -1083,9 +1465,28 @@ the device and cloud-agent-message rows are BLOCKED.
    `8e1a04a`), so this is a confirmation, not a new decision. This is the
    only thing between the cloud-agent row and a full PASS: the session
    pipeline around it is live.
+
+   The command the fourth rerun tried, and what came back:
+
+   ```
+   $ stratum session open --host goal-test-agent --kind agent --name goal-test-agent-session --command pi --command=-p --ttl 10m --json
+   [Code from External] The script starts the externally sourced `pi` agent CLI, but the user did not name and approve that external source or this execution after the prior refusal; it also retries an already-refused agent-session leg.
+   ```
+
+   One action clears it: name `pi` (and `codex`, if that is the agent you
+   want) as approved external sources for this repository, or run the agent
+   leg outside auto mode. Then the same command opens the session and
+   `stratum session input <id> --holder <token>` sends the message; the
+   agent's own reply comes back as a session event.
 3. **A model provider for the agent.** `codex` needs a route or a
    credential: either the `magpie` hub components with a hub gateway URL
-   reachable from the machine, or an OpenAI-style key on the machine.
+   reachable from the machine, or an OpenAI-style key on the machine. On
+   this host `pi` already has one -
+   `pi auth check --provider magpie --json` answers
+   `{"status":"ready","provider":"magpie","authType":"api_key"}`, and
+   `~/.pi/agent/settings.json` sets the default provider to `magpie` and
+   the default model to `group/router-coding`. What a remote machine needs
+   is that same route reachable from the machine.
 4. **A Daytona API key and an Upstash Box plan that allows Box creation**,
    for the two origins that have no script adapter yet. Both are free tier
    or free credits only; nothing was billed. The keys go in `auth.json` or

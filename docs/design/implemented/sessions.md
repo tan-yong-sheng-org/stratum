@@ -142,3 +142,27 @@ up after a duration.
 
 A second process that runs `stratum session watch <id>` sees the events
 as they are written, whether or not it is the client that made them.
+
+## For a web consumer
+
+A web front end reads the same two files the CLI reads, so it does not
+need a new API. The record at `<config-dir>/sessions/<id>.json` is
+replaced whole: stratum writes a temporary file and renames it over the
+old one, so a reader sees either the old record or the new one and never
+half of either. The event stream at `<id>.events.jsonl` only grows;
+stratum opens it in append mode and writes one JSON object per line.
+
+A consumer can therefore read the record whenever it likes and tail the
+stream for the events after it. Every event carries a `seq` that starts
+at 1 and only goes up within one session, so a consumer keeps the last
+`seq` it saw and asks for the rest with `stratum session watch <id>
+--from <seq>`. `--once` returns a snapshot instead of following the
+stream.
+
+The holder token is the one thing a consumer cannot read back. `open` and
+`take` print it once, and every view masks it as `[redacted]`, so a
+consumer that drives a session has to keep the token it was given and
+send it with every `stratum session input <id> --holder <token>`.
+
+The field names and their types are in
+[config/schema/session.schema.json](../../config/schema/session.schema.json).
