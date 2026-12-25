@@ -1,20 +1,22 @@
 # Verification: the `stratum web` surface
 
-Code under test: `ec4807eb53d8da50dcf7d89513603357b0dd1ccb` (branch
-`feat/web-ui`, base `develop`, pull request #182, not merged). The commits
+Code under test: `038a83f` (branch `feat/web-ui`, base `develop`, pull request
+#182, not merged). The commits before it change the shipped code; the commits
 after it change only documentation - this file, `docs/plan/web-ui.md` and
 `docs/adr/ADR-021-web-surface-and-operator-sessions.md` - so the code that
-ships is the code at `ec4807e`. The pull request's own `test` check passed on
+ships is the code at `038a83f`. The pull request's own `test` check passed on
 `d3984d8` (GitHub Actions run 51694195878), on every branch head from
-`100b895` (run 51696764564) to `08c272e` (run 51708049047), and on `ec4807e`
-(GitHub Actions run 51770627309); the intermediate heads were `81e9ae0`
-(run 51697601198), `9b0f27d` (run 51704889466), `51fe76a` (run 51706510767)
-and `607ea00` (run 51707836363).
+`100b895` (run 51696764564) to `08c272e` (run 51708049047), on `ec4807e`
+(run 51770627309), on `b973d41` (run 51771400681) and on `d2c60b0` (run
+51774901675); the intermediate heads were `81e9ae0` (run 51697601198),
+`9b0f27d` (run 51704889466), `51fe76a` (run 51706510767) and `607ea00`
+(run 51707836363).
 
 Everything below was observed on this branch. The build checks ran in a
-Linux sandbox at `ec4807e`; the browser check ran on the host at `ec4807e`,
-the last commit that changes the shipped code. Where a check did not run,
-the row says so and says why. Nothing here is a plan or an intention.
+Linux sandbox at `ec4807e` and again on the host at `038a83f`, the last
+commit that changes the shipped code; the browser check ran on the host at
+`038a83f`. Where a check did not run, the row says so and says why. Nothing
+here is a plan or an intention.
 
 ## How to run it
 
@@ -57,6 +59,12 @@ Go test: 1605 passed in 14 packages
 ./...` passed 1605 tests in 14 packages. All of these ran in a Linux sandbox
 at `ec4807e`.
 
+The same three checks were run again on the host at `038a83f`: `gofmt`
+printed nothing, `go vet` was clean, `go test -race ./internal/webui/...` was
+`ok` and `go test -race ./...` was `ok` in all 14 packages. No Go file
+changed between `ec4807e` and `038a83f` (`git diff --stat ec4807e..038a83f --
+'*.go'` is empty), so the Go code under test is the same in both runs.
+
 Assets are embedded: `internal/webui/webui.go` has `//go:embed assets`, and
 `internal/webui/assets/` holds `index.html`, `app.js`, `app.css`, `xterm.js`
 and `xterm.css`. A grep for `http://` or `https://` in the assets found
@@ -70,18 +78,36 @@ It starts the real binary against a scratch fleet, opens Chrome over the
 DevTools protocol, and checks the surface at three widths (360, 768, 1280) in
 both themes.
 
-Result written to `docs/verification/e2e-report.json`, at `ec4807e` on the
+Result written to `docs/verification/e2e-report.json`, at `038a83f` on the
 host (Chrome, Node v24.18.1):
 
-- 69 checks, 0 failures
-- 26 screenshots in `docs/verification/shots/`
+- 87 checks, 0 failures
+- 31 screenshots in `docs/verification/shots/`
 - 0 console messages of any kind
+
+The fleet the check drives starts empty, so the first run is part of the
+check rather than something it starts from.
 
 What the checks covered:
 
 | Check | Result |
 | --- | --- |
 | the surface loads with the token | passed |
+| the first screen names one next action | passed, one action on the first screen |
+| the first screen says there is no machine yet | passed |
+| the first screen says the fleet has no machine | passed |
+| the first screen logs no error | passed |
+| the machines screen on an empty fleet lists no machine | passed, 0 rows |
+| the machines screen on an empty fleet says so | passed |
+| the machines screen on an empty fleet has the add form | passed |
+| the empty fleet screen does not overflow at 360 | passed, `scrollWidth` equals `innerWidth` |
+| the empty fleet screen logs no error at 360 | passed |
+| the empty fleet form offers the fleet's origins and the kit's agents | passed, origin `here`, agents `codex` and `pi` |
+| the first machine proposal is shown with the new table | passed, `[machines.laptop]` with `origin`, `components` and `default_agent` |
+| the first machine proposal names the CLI command | passed, `stratum plan` and `stratum apply` |
+| the first machine proposal wrote nothing | passed, the file on disk is unchanged after the proposal |
+| saving the first machine writes it into the fleet config | passed, the file holds `[machines.laptop]` |
+| the machines screen then lists the machine | passed |
 | no overflow at 360, 768, 1280 in light and dark, on Home, Machines, Apps and Sessions | passed, 24 checks, `scrollWidth` equals `innerWidth` at every width |
 | no console errors at every width and theme | passed, 6 checks, 0 console entries |
 | the keyboard reaches the controls | passed, 13 stops |
@@ -111,6 +137,17 @@ Screenshots were read by eye as well: `docs/verification/shots/e2e-360-light-hom
 at 360 and 768 pixels with no overflow, the Apps screen with its
 Apps/Setup/Code views, a machine card with its state dot, and the two
 guided fleet forms with their proposals.
+
+The first run has its own five: `docs/verification/shots/e2e-first-run-home.png`
+shows the Home screen of an empty fleet naming one next action,
+`docs/verification/shots/e2e-first-run-machines.png` shows the Machines
+screen with its empty note and the add form,
+`docs/verification/shots/e2e-first-run-machines-360.png` is the same screen
+at 360 pixels,
+`docs/verification/shots/e2e-first-run-proposal.png` shows the proposed
+`[machines.laptop]` table with the diff and the CLI command, and
+`docs/verification/shots/e2e-first-run-saved.png` shows the machine listed
+after the save.
 
 ## Live checks against a real machine
 
@@ -220,9 +257,11 @@ than the surface: an empty directory fails with
 first two are written down under "How to run it" above and the third is in
 the README, so a first-time user is not left to find them.
 
-What this run did not cover: the rendered page on an empty fleet. The browser
-check drives a fleet that already has one machine, so the first-run screen on
-a fleet with nothing in it is still unproven.
+What this run did not cover itself: the rendered page on an empty fleet. That
+agent walked the API, not the page. The browser check covers it instead: the
+check drives a fleet that starts empty, and the rendered first screen, the
+empty Machines screen and the form that adds the first machine are all in the
+browser run above.
 
 ## Evidence table
 
@@ -243,7 +282,7 @@ inventories, is in `docs/verification/live-mcp.md`.
 | # | Condition | State |
 | --- | --- | --- |
 | 1 | `docs/plan/web-ui.md` lists the screens, states, API calls and source pull requests | done |
-| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | partly. Each screen names one next action, and the actions outside the write scope show the CLI command. The Machines screen adds a machine and the Apps screen puts an app on one, both through the fleet config edit: the page shows the diff and the CLI command, and the save is the same validated path. A first-time user walked that path on an empty fleet at the API level - add a machine, put an app on it, open a terminal session on the machine just added, see the marker come back, stop the session (see above). The rendered first-run screen on an empty fleet is still unproven: the browser check drives a fleet that already has a machine. |
+| 2 | First run: empty fleet to a machine, an agent, a session; one next action per screen | done. Each screen names one next action, and the actions outside the write scope show the CLI command. The Machines screen adds a machine and the Apps screen puts an app on one, both through the fleet config edit: the page shows the diff and the CLI command, and the save is the same validated path. The browser check now drives a fleet that starts empty, so the rendered first screen, the empty Machines screen and the form that adds the first machine are in the run, and the check adds the first machine through that form and sees it land in the fleet config. A first-time user walked the same path at the API level - add a machine, put an app on it, open a terminal session on the machine just added, see the marker come back, stop the session (see above). |
 | 3 | Per machine: plan, status, doctor, with distinct states and a next step | done. `unreachable`, `missing`, `not_probed` and a failed probe read differently, and each machine page carries its plan and next step. |
 | 4 | Terminal: xterm, resize, paste, reconnect, time left | done. xterm is vendored and served by the binary, the column count is worked out again on every resize, the time left is shown, and a paste goes through xterm's own paste handler into the machine's stdin. The session sheet has a Reconnect button: it keeps the view, opens the live connection again, and the server replays the session history. Every event carries its place in the session, and the place is kept per connection, so a frame that arrives on the connection that was replaced cannot move it, and the events already on the page are skipped and only what was missed is added; the older part of a long session is not lost. The browser check reads the text on the screen through xterm's own API and confirms the line the machine said comes back after the reconnect and is on the screen once, so the replay does not print it a second time. |
 | 5 | Cloud agent: conversation view, send a message, tool calls and output | done, with the tool-call part covered by a test double. The conversation view, the send and the answer are live-verified. The runner reads the tool events the agent CLI already prints (the tool name, what it was given, what it printed, and whether it failed) and the conversation shows them as they happen. That part is proved by unit tests against a fake runner, because a live run needs paid model usage that was not authorised; the parser follows the event shape a real run of the agent CLI was observed to print. |
@@ -251,7 +290,7 @@ inventories, is in `docs/verification/live-mcp.md`.
 | 7 | Device: live screen, tap, swipe, type | blocked. No origin offers a device screen. The kind answers 501 and the screen says so. |
 | 8 | Live sessions show the holder, Take and Release, ignore non-holder input, keep the last frame and the end reason | done for the holder, Take, Release, the last frame and the end reason. Non-holder input is ignored while the agent holds the session. |
 | 9 | Security: 127.0.0.1 only, a token per run, a foreign Origin refused over HTTP and WebSocket, no viewer links or keys in page scripts or logs | done, with one gap in the evidence: the HTTP refusals were observed live (401, 403, 403 above), the WebSocket refusal was observed in the unit tests. The token is minted per run and kept in memory. It is printed once on the operator's own terminal when the surface starts, because that line is the link the operator opens. It is not written into the page, into any asset, or into any log file: the first load moves it into an HttpOnly cookie and redirects to a clean URL. |
-| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 69 checks and 0 failures. |
+| 10 | Browser checks at 360, 768 and 1280, light and dark, keyboard only, visible focus, no overflow, no console errors | done, 87 checks and 0 failures, including the first run on an empty fleet. |
 | 11 | `gofmt -l`, `go vet`, `go test -race` pass; assets served by the binary, no CDN | done, see the build checks above. |
 | 12 | Config editing: edit, validate, diff, save; invalid or stale edits never overwrite the file | done. Broken text is refused and the save button stays closed; a stale edit is refused with 409 and the file on disk is untouched. The guided forms on the Machines and Apps screens produce the same file's text: a proposal writes nothing, and the save is the same path. The edits were made against a copy of the fleet config, never the repo's own file. |
 | 13 | Evidence table with one row per capability | done, see above. |
