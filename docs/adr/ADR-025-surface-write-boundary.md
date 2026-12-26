@@ -2,12 +2,20 @@
 
 ## Status
 
-Proposed - needs the owner's approval. This ADR supersedes one clause of
-ADR-021 and nothing else. It is not Accepted, and no part of it is in
-force until the owner approves it. The work that follows it spends no
-model run and no money.
+Accepted 2026-12-26. This ADR supersedes one clause of ADR-021 and
+nothing else. The owner's approval is recorded below.
 
-Approval: ________ (pending)
+The scope is approved, not built. At this branch no web route writes a
+fleet apply, a machine create, a delete, a start, a stop, an app
+install, an app update or an app uninstall, and no check that would
+prove one has run. The decision fixes the boundary the surface must
+meet; the implementation and its checks are separate work, tracked in
+`docs/plan/web-ui.md`. The work that follows it spends no model run and
+no money.
+
+Approval: I approve the web-write scope in ADR-025: apply, create,
+delete, start, stop, install, update, and uninstall. (owner,
+2026-12-26)
 
 ## Context
 
@@ -256,7 +264,7 @@ spends no model run and no money.
 
 ## Consequences
 
-What becomes possible once this ADR is approved and built:
+What becomes possible once this ADR's scope is built:
 
 - The operator can create, start, stop and delete machines from the
   web surface, and install, update and uninstall apps on them, without
@@ -299,7 +307,7 @@ Open issues this decision touches:
   web-ui plan (`docs/plan/web-ui.md`) names the screens this boundary
   lands on; the plan's "What stays in the CLI" table
   (`docs/plan/web-ui.md:300-305`) is superseded in the same clause as
-  ADR-021's, pending the plan doc's own update.
+  ADR-021's, and the plan doc now records that on 2026-12-26.
 
 ## Out of scope
 

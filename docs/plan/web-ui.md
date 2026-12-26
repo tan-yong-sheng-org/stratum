@@ -1,8 +1,15 @@
 # The `stratum web` plan
 
 Status: being built on `feat/web-ui` (PR #182, base `develop`). This file
-describes what the surface does today. Anything marked "proposed in
-ADR-025" or "planned" is not built yet.
+describes what the surface does today. Anything marked "planned" is not
+built yet.
+
+ADR-025 (`docs/adr/ADR-025-surface-write-boundary.md`) is Accepted as of
+2026-12-26. It approves the fleet-write scope: apply, create, delete,
+start, stop, install, update, uninstall. The scope is approved, not
+built. No web route writes any of those today, and no check proves one
+has run. The two sections near the end of this file say what the surface
+does instead, and what the CLI still owns.
 
 `stratum web` is a local GUI. It starts from the stratum binary, serves
 127.0.0.1 only, and reads the same Go layer the CLI reads. There is no second
@@ -22,8 +29,8 @@ JavaScript embedded in the binary (`internal/webui/webui.go:36-37`).
 | Issue #120 | the local, loopback-only, read-only surface this extends |
 | PR #175 | the CLI/MCP session package (`internal/session`, `internal/sessionrun`, `cmd/stratum/session.go`). It is on this branch but not yet on `origin/develop`; see "Session schema" below |
 | ADR-020 | the one session model the CLI, the MCP server and this surface share |
-| ADR-021 | the write boundary: the surface writes config text, it never applies |
-| ADR-025 (proposed) | the fleet-write boundary: apply, create, delete, start, stop, install, update, uninstall |
+| ADR-021 | the write boundary: the surface writes config text, it never applies. Superseded on 2026-12-26 by ADR-025 for the apply, create, delete and lifecycle clause only |
+| ADR-025 (Accepted 2026-12-26) | the fleet-write boundary: apply, create, delete, start, stop, install, update, uninstall. Approved, not built |
 
 ## Screens
 
@@ -139,8 +146,9 @@ Both refuse to write. The operator saves the proposed text through
 
 ### The apply chain
 
-The surface writes config text. It never applies it. The chain from an
-edit to a machine that exists is:
+Today the surface writes config text and never applies it. ADR-025 approves
+the surface applying it; that work is not built, so the chain from an edit
+to a machine that exists is still:
 
 1. The operator edits the fleet `config.toml` (Home editor,
    `internal/webui/assets/app.js:487-502`), or a machine/app form composes
@@ -163,9 +171,13 @@ the CLI commands for a machine that is missing, drifted or blocked
 (`internal/webui/state.go:1019-1043`), but that is per-machine guidance,
 not a warning at the point of edit.
 
-This is deliberate. ADR-021 records that the surface writes and the CLI
-applies: "no apply, no create, no delete and no lifecycle, ever. Those are
-the CLI's job" (`docs/adr/ADR-021-web-surface-and-operator-sessions.md:297-298`).
+This was deliberate under ADR-021, which recorded that the surface writes
+and the CLI applies: "no apply, no create, no delete and no lifecycle,
+ever. Those are the CLI's job"
+(`docs/adr/ADR-021-web-surface-and-operator-sessions.md:297-298`). ADR-025
+supersedes exactly that clause, and round-10 answer E, as of 2026-12-26:
+the surface is allowed to apply once the scope is built. Until then the
+chain above stays as it is.
 
 ## The jargon, in plain names
 
@@ -275,14 +287,15 @@ and line that proves it.
   (`internal/webui/assets/app.js:1750`), so the operator has to decide
   whether the session is still alive.
 
-## Proposed in ADR-025, not built
+## Approved in ADR-025, not built
 
-ADR-025 (`docs/adr/ADR-025-surface-write-boundary.md`) proposes a fleet-write
-boundary: apply, create, delete, start, stop, install, update, uninstall.
-None of these are built today. The surface writes config text and the CLI
-applies it. The table below says what the surface does instead.
+ADR-025 (`docs/adr/ADR-025-surface-write-boundary.md`) was accepted on
+2026-12-26 and approves a fleet-write boundary: apply, create, delete,
+start, stop, install, update, uninstall. None of these are built today.
+The surface writes config text and the CLI applies it. The table below
+says what the surface does instead.
 
-| Proposed capability | What the surface does today |
+| Approved capability | What the surface does today |
 | --- | --- |
 | Apply a plan from the page | Shows the diff and the CLI command; the operator runs `stratum plan` and `stratum apply` in a terminal (`internal/webui/state.go:1019-1043`) |
 | Create a machine from the page | Composes the config text; the operator saves it and runs the CLI (`internal/webui/fleetedit.go:90-121`) |
@@ -290,14 +303,16 @@ applies it. The table below says what the surface does instead.
 | Start, stop, restart services | Not built; `stratum apply <machine>` does it |
 | Install, update, uninstall an app | Not built; edit the config and run `stratum plan` then `stratum apply` |
 
-## What stays in the CLI
+## What the CLI owns today
 
-Answer E (Round 10) settles these: the surface writes, it never applies.
-The page shows the diff and the command, and the operator runs it in the
-CLI, because that is where a human checks what a change does to a remote
-machine.
+ADR-025 supersedes ADR-021's round-10 answer E as of 2026-12-26: the
+surface is allowed to apply, create, delete and drive lifecycle, once
+that scope is built. Until then the CLI still owns all of it, because
+that is where a human checks what a change does to a remote machine. The
+page shows the diff and the command, and the operator runs it in the
+CLI.
 
-| Not built, and never will be | The CLI command that does it |
+| Not built in the surface yet | The CLI command that does it |
 | --- | --- |
 | Apply the plan to a machine | `stratum apply <machine>` |
 | Create a machine, an origin or a component | edit the config, then `stratum plan` |
