@@ -6,6 +6,13 @@ Manage a fleet of coding-agent hosts from one configuration.
 replaces a bash kit (`remote-agent-bootstrap`) that did the same thing in
 shell; this is the Go rewrite of it.
 
+## Supported hosts
+
+stratum manages Linux hosts only, and the kit ships only apps that run
+on Linux. A component whose upstream publishes no Linux build is not
+shipped. See
+[docs/adr/ADR-014-linux-only-hosts.md](docs/adr/ADR-014-linux-only-hosts.md).
+
 ## The shape
 
 Three plugin axes, named for **where the code runs**:
@@ -52,7 +59,23 @@ stratum doctor [dir] [--host NAME] check config, tools, secrets and machines
 stratum start [dir] --host NAME | --all   power on existing machines
 stratum stop [dir] --host NAME | --all    power off machines (asks first)
 stratum exec [dir] --host NAME -- COMMAND [ARG...]  run a command on one machine
+stratum web [--addr ADDR] [--session-ttl DUR]  open the local web surface
+stratum ssh [dir] --host NAME [--print] [-- SSH OPTION...]  open a terminal on one machine
+stratum mcp [dir] [--host NAME]                      serve the machine tools to an MCP client
 ```
+
+`web` serves the local surface on `127.0.0.1:8790` and prints the URL once,
+with a token that is minted for that run and dies with the process. It only
+listens on the loopback address. Open the URL it prints, and the first screen
+says the one thing to do next.
+
+The fleet directory is the first positional argument, and it must hold a
+working fleet: a `config.toml` the schema accepts (it wants a `machines`
+table even when the fleet is empty) and the built-in plugins, either in that
+directory or through `STRATUM_KIT_DIR`. With no directory, the verb uses the
+default config path: `$STRATUM_CONFIG_DIR`, else `$XDG_CONFIG_HOME/stratum`,
+else `~/.config/stratum`. The verbs take no `--help`; run `stratum` on its
+own to see the list.
 
 `exec` also takes `--cwd DIR` (the working directory on the machine) and
 `--timeout SECONDS` (the wall-clock limit; exit 124 means the command was
@@ -63,6 +86,28 @@ stderr; a remote command that exits 124 itself gets no such line. On the
 API-backed origins (instabox, sandscale) output the adapter has not
 returned yet is lost when the cut fires, and `--timeout` is forwarded to
 the adapter so it does not cut the command first.
+
+`ssh` opens a terminal instead of running a command: it asks the machine's
+origin for the ssh_config block the origin already hands out, and runs the
+system `ssh` against it with your own terminal. The terminal is your ssh
+process, so stratum keeps no session of its own and ssh's exit code is the
+exit code. `--print` writes the block to stdout instead of connecting.
+Options after `--` go to ssh unchanged (`-- -L 8080:localhost:3000`); they
+are placed before the destination, because that is where ssh reads them
+from. The block is rebuilt from the directives a plain terminal needs: a
+block that carries a command of its own (a `ProxyCommand`, an `Include`) is
+refused rather than run, so the sandscale origin, whose block depends on a
+`ProxyCommand`, is not reachable this way. Use the origin's own client for
+that, or pass your own `-o ProxyCommand=...` after `--`.
+
+`mcp` serves the same machine work to an MCP client over stdio. stdout
+carries the JSON-RPC protocol and nothing else; every diagnostic, including
+a config the server refuses to serve, goes to stderr. The tool list is
+filtered by what the origins in scope can do, so a client never sees a tool
+the fleet cannot run: a tool whose origin verb is missing from an origin in
+scope is not offered at all. `--host NAME` narrows the scope to one
+machine. The tools are `list_machines`, `exec_command`, `read_file`,
+`write_file`, `port_url`, `start_machine` and `stop_machine`.
 
 Read-only verbs share `--json` (the report as data) and `-q` (summary only).
 `status` adds `--live` to probe each machine over its origin and `--wide`
@@ -107,8 +152,11 @@ contract is [config/README.md](config/README.md).
 
 Proposals and design rationale that are not built behavior live under
 [docs/design/proposals/](docs/design/proposals/): headless pairing,
-stacks, component update, CLI surface, runtime secrets, and
-accounts-and-origins. Decisions live in [docs/adr/](docs/adr/).
+stacks, component update, CLI surface, runtime secrets,
+accounts-and-origins, ephemeral bash (a short-lived owned machine,
+blocked on its live free-plan test) and the
+[source axis](docs/design/proposals/source-axis.md). Decisions live in
+[docs/adr/](docs/adr/).
 
 ## Verified
 

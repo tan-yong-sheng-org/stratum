@@ -61,16 +61,56 @@ func (d *Doc) SortedAgents(m Machine) []string {
 // namespaced user plugin ("user/pi") still installs the "pi" executable, so
 // naming the agent by its CLI name keeps working when a plugin is ejected.
 func (d *Doc) hasAgentByCLIName(m Machine, cli string) bool {
+	_, ok := d.agentKeyByCLIName(m, cli)
+	return ok
+}
+
+// agentKeyByCLIName returns the component key of the machine's agent whose
+// executable is called cli.
+//
+// The first agent in the machine's component order wins: two components that
+// install the same executable are the same agent wearing different keys.
+func (d *Doc) agentKeyByCLIName(m Machine, cli string) (string, bool) {
 	for _, name := range d.AgentsOnMachine(m) {
 		c := d.Components[name]
 		if c == nil {
 			continue
 		}
 		if c.Agent.EffectiveCLI(c.Name) == cli {
-			return true
+			return name, true
 		}
 	}
-	return false
+	return "", false
+}
+
+// agentComponentKey resolves an agent name on a machine to the component key
+// that installs it.
+//
+// The name may be the component's key ("pi", "user/pi") or the agent's CLI
+// name ("pi"): both name the same agent, so both resolve to the key that
+// carries it.
+//
+// The CLI name is checked first, matching the validator: an agent's identity
+// is its executable name, and a component key that collides with it must not
+// shadow that. The component key is only accepted when the machine installs
+// it, so a built-in the machine does not carry cannot be picked by name.
+//
+// A name that is neither form is an error that names both, so a config that
+// names the wrong one says so.
+func (d *Doc) agentComponentKey(m Machine, name string) (string, error) {
+	if key, ok := d.agentKeyByCLIName(m, name); ok {
+		return key, nil
+	}
+	c, ok := d.Components[name]
+	switch {
+	case !ok:
+		return "", fmt.Errorf("%q names neither an agent component key nor the CLI name of an agent installed on this machine", name)
+	case c.Kind != KindAgent:
+		return "", fmt.Errorf("%q is a %q component, not an agent", name, c.Kind)
+	case !contains(m.Components, name):
+		return "", fmt.Errorf("%q is an agent component, but it is not installed on this machine", name)
+	}
+	return name, nil
 }
 
 // ResolveAgent picks the agent to use on a machine.
@@ -87,6 +127,10 @@ func (d *Doc) hasAgentByCLIName(m Machine, cli string) bool {
 // silently, which is worse than an error on a verb the operator types
 // deliberately.
 //
+// The result is a component key. The default agent may be named by its
+// component key or by its CLI name, and both resolve to the key that
+// installs it, so the caller can look the agent up without guessing.
+//
 // An explicit name is returned as-is; the caller decides whether to check
 // it against the machine's agents.
 func (d *Doc) ResolveAgent(m Machine, explicit string) (string, error) {
@@ -94,7 +138,11 @@ func (d *Doc) ResolveAgent(m Machine, explicit string) (string, error) {
 		return explicit, nil
 	}
 	if m.DefaultAgent != "" {
-		return m.DefaultAgent, nil
+		key, err := d.agentComponentKey(m, m.DefaultAgent)
+		if err != nil {
+			return "", fmt.Errorf("default_agent %w", err)
+		}
+		return key, nil
 	}
 	agents := d.AgentsOnMachine(m)
 	switch len(agents) {

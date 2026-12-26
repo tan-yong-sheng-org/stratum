@@ -27,9 +27,6 @@ func applyComponent(mc *ctx, c *config.Component, runDir, secretsDir string) err
 	if runtime == "" {
 		runtime = mc.d.Config.Kit.DefaultRuntime
 	}
-	if runtime == "podman" || runtime == "docker" {
-		return applyContainer(mc, c, runtime)
-	}
 	if runtime != "bare" {
 		return fmt.Errorf("runtime %q is not supported by apply", runtime)
 	}
@@ -167,8 +164,11 @@ func packageCommand(d *config.Doc, m config.Machine, c *config.Component, verb s
 		return "", nil
 	}
 	target := d.Components[agentName]
-	if target == nil || target.Agent == nil {
-		return "", fmt.Errorf("package target %q is not an agent component", agentName)
+	if target == nil {
+		return "", fmt.Errorf("package target %q names neither an agent component key nor the CLI name of an agent installed on this machine", agentName)
+	}
+	if target.Agent == nil {
+		return "", fmt.Errorf("package target %q is an agent component with no [agent] contract", agentName)
 	}
 
 	template := target.Agent.Package
@@ -275,7 +275,7 @@ func stringList(items []any) []string {
 func buildRemoteScript(compDir string, c *config.Component, secretsDir string) string {
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
-	sb.WriteString("export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n")
+	sb.WriteString(kitPathExport + "\n")
 	sb.WriteString("cd " + shellQuote(compDir) + "\n")
 	sb.WriteString("if [ -f " + shellQuote(secretsDir+"/exec.env") + " ]; then . " + shellQuote(secretsDir+"/exec.env") + "; fi\n")
 	sb.WriteString("bash " + shellQuote(c.Install))

@@ -20,6 +20,9 @@ type ctx struct {
 	m      config.Machine
 	script string
 	env    map[string]string
+	// scrub holds the values of the origin environment that must not leave
+	// the kit in a message an agent reads.
+	scrub scrubSet
 	// originType is the plugin type of the machine's origin (ssh, local,
 	// ...). remoteexec needs it to pick the argv shape the origin can
 	// deliver: a shell-parsed origin takes the env-clearing program, a
@@ -46,7 +49,8 @@ func newCtx(d *config.Doc, name string, m config.Machine) (*ctx, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ctx{d: d, name: name, m: m, script: script, env: env, originType: inst.Type}, nil
+	return &ctx{d: d, name: name, m: m, script: script, env: env, originType: inst.Type,
+		scrub: originScrubSet(d, env)}, nil
 }
 
 func (c *ctx) mkdir(dirs []string) error {
@@ -84,7 +88,7 @@ func (c *ctx) push(local, remote string) error {
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
-		out, code, err = runCapture(c.script, []string{"push", c.name, local, remote}, c.env)
+		out, code, err = c.captureOrigin([]string{"push", c.name, local, remote})
 		if err == nil && code == 0 {
 			return nil
 		}
@@ -103,7 +107,68 @@ func (c *ctx) push(local, remote string) error {
 	if cerr := c.cooldownErr(out, "push "+remote); cerr != nil {
 		return cerr
 	}
+	// The origin's own output says why the push failed ("no such
+	// directory", a permission error). Keeping the exit code as the
+	// prefix leaves the message readable for a caller that only wants to
+	// know the transfer did not happen.
+	if msg := strings.TrimSpace(out); msg != "" {
+		return fmt.Errorf("origin push exited %d: %s", code, msg)
+	}
 	return fmt.Errorf("origin push exited %d", code)
+}
+
+// pull copies a file from the machine to a local path.
+//
+// There is no retry here, unlike push: the push retry exists because the
+// origin's files API is briefly inconsistent with the mkdir that precedes
+// it, and a pull has no such race. A file that is not there fails the same
+// way every time, so the origin's message is what the caller needs.
+func (c *ctx) pull(remote, local string) error {
+	out, code, err := c.captureOrigin([]string{"pull", c.name, remote, local})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		if cerr := c.cooldownErr(out, "pull "+remote); cerr != nil {
+			return cerr
+		}
+		return errors.New(pullMessage(code, out))
+	}
+	return nil
+}
+
+// originCallTimeout bounds one origin call. A push or a pull can
+// legitimately run for a long time, but an origin script that never
+// returns must not wedge the caller: the MCP server's tool loop is
+// synchronous, so a hung origin would stall every later call too.
+var originCallTimeout = 10 * time.Minute
+
+// captureOrigin runs one origin verb and keeps what the origin said.
+//
+// The origin's own words are how the operator learns why a transfer
+// failed, so they are kept. They are bounded all the same: each stream
+// keeps execOutputCap bytes and gets a truncation marker, the same cap
+// Exec uses, so an origin that prints without limit cannot grow the
+// error without limit.
+func (c *ctx) captureOrigin(args []string) (string, int, error) {
+	var stdout, stderr cappedBuffer
+	stdout.cap = execOutputCap
+	stdout.overlap = c.scrub.overlap()
+	stderr.cap = execOutputCap
+	stderr.overlap = c.scrub.overlap()
+	code, err := runCaptureSplitTo(c.script, args, c.env, originCallTimeout, nil, &stdout, &stderr)
+	// The script ran, so the origin saw the call. Count it whatever the exit
+	// code was: the provider metered the invocation either way. A call that
+	// was cut short after the script started still counts.
+	if len(args) > 0 && originRan(err) {
+		c.countVerb(args[0])
+	}
+	if err != nil {
+		return "", code, err
+	}
+	// The origin's own words are kept, but a value from its environment in
+	// them is not: the words travel into the transcript an agent reads.
+	return stdout.answer(c.scrub) + stderr.answer(c.scrub), code, nil
 }
 
 // cooldownErr turns an origin's failed output into a cooldown when the
@@ -166,6 +231,7 @@ func (c *ctx) execRun(cmd string, extraEnv map[string]string, run func(string, [
 	if err != nil {
 		return err
 	}
+	c.countVerb("exec")
 	if code != 0 {
 		if cerr := c.cooldownErr(out, "exec"); cerr != nil {
 			return cerr
@@ -198,6 +264,7 @@ func (c *ctx) capture(cmd string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	c.countVerb("exec")
 	if code != 0 {
 		return "", fmt.Errorf("remote command exited %d", code)
 	}
@@ -211,11 +278,12 @@ func (c *ctx) probe(comp *config.Component) (bool, string, error) {
 	if comp.Probe == "" {
 		return false, "", fmt.Errorf("component %s has no probe", comp.Name)
 	}
-	cmd := "export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"; " + comp.Probe
+	cmd := kitPathExport + "; " + comp.Probe
 	out, code, err := runCapture(c.script, append([]string{"exec", c.name, "--"}, c.loginBashArgv(cmd)...), c.env)
 	if err != nil {
 		return false, "", err
 	}
+	c.countVerb("exec")
 	return code == 0, out, nil
 }
 

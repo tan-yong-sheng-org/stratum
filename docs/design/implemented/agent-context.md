@@ -7,11 +7,13 @@ context on every agent": each agent keeps its own skills directory and its
 own dotfiles tree, and nothing copies between them.
 
 `config/components/agent-context` is a `kind = "configure"` component that
-converges the control plane's portable tree into each targeted agent.
+converges the control plane's portable tree into each targeted agent. The
+dotfiles tree converges by default. The skills copy does not: one writer owns
+`skills_dir`.
 
 Which agents get the context, and which categories, are per-machine
 settings: `agents`, `skills` and `dotfiles` are declared `per_machine`, so
-a machine can narrow the wildcard or switch a category off through
+a machine can narrow the wildcard or switch a category off or on through
 `[machines.<name>.overrides.agent-context]` without failing validation.
 
 ## Portable paths come from the agent contract
@@ -28,10 +30,14 @@ the agent that reads it.
 
 ## What converges, and what is preserved
 
-- **skills**: the portable tree under `portable/skills` is copied into the
-  agent's `skills_dir`. Copy, never mirror-delete: a skill the agent added
-  itself survives, and a same-name file is overwritten (the control plane
-  wins for content it owns).
+- **skills**: off by default, so one writer owns `skills_dir`. The kit's
+  portable tree under `portable/skills` is not copied into the agent's
+  `skills_dir` unless a machine turns the category on. The operator's own
+  repo is the source, and a sync component (`kind = "sync"`, `destination =
+  "{target.skills_dir}"`) ships that tree into the agent. The copy code
+  stays as the off-switch: when it is on, it copies, never mirror-deletes,
+  so a skill the agent added itself survives, and a same-name file is
+  overwritten (the control plane wins for content it owns).
 - **dotfiles/AGENTS.md**: merged by replacing only the managed marked
   block (`<!-- stratum:agent-context -->` ... `<!-- stratum:agent-context:end -->`).
   Foreign content outside the block is preserved; re-running replaces the

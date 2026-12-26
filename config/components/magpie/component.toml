@@ -20,8 +20,7 @@ kind = "install"
 # on it.
 after = ["tailscale"]
 
-# bare     -> install.sh runs on the host
-# podman / docker -> the [container] recipe below is used instead
+# install.sh runs on the host.
 runtime = "bare"
 
 # [config] keys a machine may override via
@@ -34,8 +33,7 @@ daemon = true
 # Alive check, run on the machine by the kit.
 probe = "magpie --version"
 
-# Install scripts, relative to this directory. Required for runtime="bare";
-# ignored for container runtimes (pull/run/rm is the runtime's job).
+# Install scripts, relative to this directory.
 install = "install.sh"
 uninstall = "uninstall.sh"
 update = "update.sh"
