@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# fake/agent-device - a stand-in for the `agent-device` CLI.
+#
+# The real CLI drives adb devices and a browser backend, and the npm
+# package is not something a check can rely on being installed. This
+# script stands in for it: it answers the verbs a session drives, writes
+# a real (tiny) PNG where a screenshot was asked for, and records every
+# action in a state file so a check can read back what was driven.
+#
+# Contract:
+#   $@ = the verb and its arguments
+#   stdout = what the verb reports
+#   stderr = diagnostics
+#   exit 0 for a known verb, 2 for an unknown one
+#
+# Two modes, chosen by whether the arguments carry the pair
+# "--platform web". In web mode the browser backend answers; in device
+# mode the adb device answers. The verbs differ, so the mode is read
+# first and the verb is read after it.
+#
+# The verbs are the ones the product uses. The browser session drives
+# the browser with open, snapshot, click, fill, type, get text and
+# screenshot (internal/webui/assets/app.js offers exactly those). The
+# device surface drives the device with snapshot, click, type, gesture
+# and screenshot (docs/quickstart/remote-device.md).
+#
+# State: every action appends ONE line to the state file - the action
+# words joined by single spaces, e.g. "click @e2". The file is the
+# memory of the fixture: the text last typed or filled is read back from
+# it, so the answer to "get text" survives between invocations.
+#
+# The state file is $STRATUM_FAKE_DEVICE_STATE when that is set, and
+# $HOME/.stratum-fake-device.state otherwise, with the mode appended, so
+# a browser session and a device session do not share one screen.
+#
+# The screen: "snapshot" prints the page and every action that changed
+# it, so a check can see that a click or a typed text changed the
+# screen, and not only that the command was accepted. The read-only
+# verbs (snapshot, get text, screenshot) do not change the screen, so
+# they are left out of it.
+#
+# This is a check fixture. It drives nothing and reads no secret.
+
+set -euo pipefail
+
+base_state="${STRATUM_FAKE_DEVICE_STATE:-}"
+if [ -z "$base_state" ]; then
+  base_state="${HOME:-/tmp}/.stratum-fake-device.state"
+fi
+
+# A 1x1 PNG, written from base64 so the fixture needs no image tool.
+png_b64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+
+# A PNG is a PNG: a check that looks at the file must find an image, not
+# a file that merely claims to be one.
+write_png() {
+  local path="$1"
+  printf '%s' "$png_b64" | base64 -d > "$path"
+}
+
+# action prints the action words joined by single spaces: the verb first,
+# then the arguments that were given.
+action() {
+  local out="$1"
+  shift
+  local a
+  for a in "$@"; do
+    [ -n "$a" ] || continue
+    out="$out $a"
+  done
+  printf '%s\n' "$out"
+}
+
+# record appends one line to the state file: the action words joined by
+# single spaces.
+record() {
+  action "$@" >> "$state_file"
+}
+
+# current_text is the text most recently typed or filled. It is read back
+# from the state file, so a "get text" that runs in its own process sees
+# what an earlier "type" or "fill" recorded.
+current_text() {
+  awk '
+    /^type / { text = substr($0, 6) }
+    /^fill / { text = substr($0, 6); sub(/^[^ ]+ /, "", text) }
+    END { print text }
+  ' "$state_file"
+}
+
+# screen prints the actions that changed the screen, one per line and
+# indented. The read-only verbs are left out: they read the screen, they
+# do not change it.
+screen() {
+  awk '
+    /^(snapshot|get text|screenshot)( |$)/ { next }
+    NF { print "  " $0 }
+  ' "$state_file"
+}
+
+# The mode is read from the arguments: the pair "--platform web" means
+# the browser backend answers.
+args=("$@")
+web=0
+i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+  if [ "${args[$i]}" = "--platform" ] \
+    && [ $((i + 1)) -lt "${#args[@]}" ] \
+    && [ "${args[$((i + 1))]}" = "web" ]; then
+    web=1
+    i=$((i + 1))
+    break
+  fi
+  i=$((i + 1))
+done
+
+if [ "$web" -eq 1 ]; then
+  # The verb is the first argument after the pair.
+  verb="${args[$((i + 1))]:-}"
+  rest=("${args[@]:$((i + 2))}")
+  state_file="$base_state.web"
+else
+  verb="${args[0]:-}"
+  rest=("${args[@]:1}")
+  state_file="$base_state.device"
+fi
+
+# The session runner sends a browser or device session's words as separate
+# arguments, so "get text" arrives as "get" "text". The two-word verb is
+# rejoined here; every other verb is its first word.
+if [ "$verb" = "get" ] && [ "${rest[0]:-}" = "text" ]; then
+  verb="get text"
+  rest=("${rest[@]:1}")
+fi
+
+# The positional parameters are the verb's arguments from here on, so a
+# branch reads "$1" and "$*" as the arguments of the verb and not of the
+# whole command line. The mode pair is not part of them.
+set -- "${rest[@]}"
+
+# The state file is created if it is missing, so a check that only reads
+# it does not have to create it first.
+mkdir -p "$(dirname "$state_file")"
+[ -f "$state_file" ] || : > "$state_file"
+
+if [ "$web" -eq 1 ]; then
+  case "$verb" in
+    screenshot)
+      path="${rest[0]:-}"
+      [ -n "$path" ] || { echo "fake agent-device: screenshot needs a path" >&2; exit 2; }
+      write_png "$path"
+      printf 'SCREENSHOT %s\n' "$path"
+      record "screenshot"
+      ;;
+    snapshot)
+      printf 'SNAPSHOT fake browser page\n'
+      screen
+      record "snapshot"
+      ;;
+    get\ text)
+      printf 'TEXT %s\n' "$(current_text)"
+      record "get text"
+      ;;
+    get)
+      what="${rest[0]:-}"
+      echo "fake agent-device: cannot get $what" >&2
+      exit 2
+      ;;
+    click)
+      ref="${rest[0]:-}"
+      [ -n "$ref" ] || { echo "fake agent-device: click needs a ref" >&2; exit 2; }
+      printf 'CLICKED %s\n' "$ref"
+      record "click" "$ref"
+      ;;
+    fill)
+      ref="${rest[0]:-}"
+      shift || true
+      [ -n "$ref" ] || { echo "fake agent-device: fill needs a ref" >&2; exit 2; }
+      printf 'FILLED %s %s\n' "$ref" "$*"
+      record "fill" "$ref" "$*"
+      ;;
+    type)
+      printf 'TYPED %s\n' "$*"
+      record "type" "$*"
+      ;;
+    open)
+      url="${rest[0]:-}"
+      [ -n "$url" ] || { echo "fake agent-device: open needs a url" >&2; exit 2; }
+      printf 'OPENED %s\n' "$url"
+      record "open" "$url"
+      ;;
+    *)
+      echo "fake agent-device: unknown verb $verb" >&2
+      exit 2
+      ;;
+  esac
+else
+  case "$verb" in
+    screenshot)
+      path="${rest[0]:-}"
+      [ -n "$path" ] || { echo "fake agent-device: screenshot needs a path" >&2; exit 2; }
+      write_png "$path"
+      printf 'SCREENSHOT %s\n' "$path"
+      record "screenshot"
+      ;;
+    snapshot)
+      printf 'SNAPSHOT fake device screen\n'
+      screen
+      record "snapshot"
+      ;;
+    get\ text)
+      printf 'TEXT %s\n' "$(current_text)"
+      record "get text"
+      ;;
+    get)
+      what="${rest[0]:-}"
+      echo "fake agent-device: cannot get $what" >&2
+      exit 2
+      ;;
+    click)
+      ref="${rest[0]:-}"
+      [ -n "$ref" ] || { echo "fake agent-device: click needs a ref" >&2; exit 2; }
+      printf 'CLICKED %s\n' "$ref"
+      record "click" "$ref"
+      ;;
+    type)
+      printf 'TYPED %s\n' "$*"
+      record "type" "$*"
+      ;;
+    gesture)
+      what="${rest[0]:-}"
+      shift || true
+      [ -n "$what" ] || { echo "fake agent-device: gesture needs a kind" >&2; exit 2; }
+      printf 'GESTURE %s %s\n' "$what" "$*"
+      record "gesture" "$what" "$*"
+      ;;
+    open)
+      app="${rest[0]:-}"
+      [ -n "$app" ] || { echo "fake agent-device: open needs an app id" >&2; exit 2; }
+      printf 'OPENED %s\n' "$app"
+      record "open" "$app"
+      ;;
+    close)
+      printf 'CLOSED\n'
+      record "close"
+      ;;
+    devices)
+      printf 'DEVICES fake-device-1\n'
+      record "devices"
+      ;;
+    *)
+      echo "fake agent-device: unknown verb $verb" >&2
+      exit 2
+      ;;
+  esac
+fi

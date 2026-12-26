@@ -56,6 +56,43 @@ real session.
 .agents/skills/verify-stratum/scripts/verify-ssh.sh
 ```
 
+The feature map is the owner's list of what stratum should do, one row
+per ID with the surfaces it is used from and the end state that proves
+it. `scripts/verify-feature-map.sh` turns every row into a check that
+runs here and prints a table: ID, surface, PASS / FAIL / BLOCKED, and
+whether the check ran against a real provider (live) or a stand-in on
+this host (fake). A BLOCKED row is a case that did not run, and it never
+counts as a PASS.
+
+```
+.agents/skills/verify-stratum/scripts/verify-feature-map.sh
+```
+
+`run-all.sh` runs the feature scripts and then the map, and prints the
+map's table after the feature verdicts. A FAIL row in the map is a
+finding about stratum, not a broken check, so it is shown but never
+fails the run. The map script exits non-zero only when the harness
+itself could not run.
+
+The CLI and MCP rows run the built binary against disposable fleets
+whose origin is a stand-in provider (`scripts/fake/fakebox`). The web
+rows are driven by `scripts/web-map-checks.mjs`, which opens a real
+browser against the real web surface and saves a screenshot for every
+row it drives. The stand-ins stand in for a provider, not for the
+product: the checks drive the real CLI, the real MCP server and the
+real web surface, and only the far side of the wire is a stand-in.
+
+Live mode is opt-in and never runs in CI:
+
+```
+STRATUM_VERIFY_MODE=live STRATUM_LIVE_FLEET=<fleet dir> \
+  STRATUM_LIVE_HOST=<machine name> \
+  .agents/skills/verify-stratum/scripts/verify-feature-map.sh
+```
+
+A row that needs the stand-in says BLOCKED in live mode rather than
+pretending to have run. CI runs the fake mode only.
+
 The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
 artifacts. There is nothing to install first. The fixture lives in a

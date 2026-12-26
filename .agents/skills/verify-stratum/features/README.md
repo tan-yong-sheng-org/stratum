@@ -152,6 +152,39 @@ order.
 | [plugins-kit.md](plugins-kit.md) | take ownership of a plugin, compare it, put it back |
 | [origin-verbs.md](origin-verbs.md) | the local origin's shell verbs and their exit codes |
 | [ssh.md](ssh.md) | open a terminal on one machine with the operator's own ssh client |
+| [mcp.md](mcp.md) | drive the MCP server over JSON-RPC: list machines, exec, files, start and stop |
+| [session.md](session.md) | open a browser, device, terminal or agent session and send input to it |
+| [web.md](web.md) | drive the local web UI in a real browser: fleet, sessions, apps, agent chat |
+
+## The feature map
+
+`docs/feature-map.md` is the owner's list of what stratum should do, one
+row per ID with the surfaces it is used from and the end state that
+proves it. `scripts/verify-feature-map.sh` turns every row into a check
+that runs here and prints one line per ID and surface:
+
+```
+ID      SURFACE  VERDICT  MODE   NOTE
+DEP-1   CLI      PASS     fake   plan, apply and status --live agree on mapbox
+```
+
+- `VERDICT` is PASS, FAIL or BLOCKED. A BLOCKED row is a case that did
+  not run, and it never counts as a PASS.
+- `MODE` says what the check ran against: a real provider (live) or a
+  stand-in on this host (fake). CI runs the fake mode only; live mode is
+  opt-in and never runs in CI.
+- The CLI and MCP rows run the built binary against disposable fleets
+  whose origin is a stand-in provider (`scripts/fake/fakebox`). The web
+  rows are driven by `scripts/web-map-checks.mjs`, which opens a real
+  browser against the real web surface and saves a screenshot for every
+  row it drives.
+- The stand-ins stand in for a provider, not for the product: the checks
+  drive the real CLI, the real MCP server and the real web surface, and
+  only the far side of the wire is a stand-in.
+- `scripts/run-all.sh` runs the feature scripts and then the map, and
+  prints the map's table after the feature verdicts. A FAIL row in the
+  map is a finding about stratum, not a broken check, so it is shown but
+  never fails the run.
 
 ## Not covered here
 
@@ -161,5 +194,9 @@ order.
   local pass.
 - The client axis (`t3`, `herdr-app`): linking needs the vendor CLI and a
   Labs gate, so it is not part of the local pass.
-- `stratum delete`: it prompts, and it destroys a machine. It is driven by
-  hand, never in the automated pass.
+- `stratum delete`: it prompts, and it destroys a machine. The feature
+  map's DEP-2 row drives it against the stand-in provider with `--yes`,
+  never against a real host.
+- Live mode of the feature map: it needs a real fleet and a real host
+  (`STRATUM_LIVE_FLEET`, `STRATUM_LIVE_HOST`), so it is opt-in and never
+  runs in CI.

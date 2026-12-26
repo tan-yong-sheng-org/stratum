@@ -1,0 +1,941 @@
+#!/usr/bin/env bash
+# verify-feature-map.sh - one check per ID in docs/feature-map.md, per surface.
+#
+# The feature map is the owner's list of what stratum should do. Every row
+# of it names an ID, the surfaces that ID is used from, and the end state
+# that proves it. This script turns each of those into a check that runs
+# here and prints one line per ID and surface:
+#
+#   ID     SURFACE  VERDICT  MODE  NOTE
+#   DEP-1  CLI      PASS      fake  plan, apply and status --live agree
+#
+# MODE says what the check ran against: a real provider (live) or a
+# stand-in on this host (fake). VERDICT is PASS, FAIL or BLOCKED, and a
+# BLOCKED row never counts as a PASS: the case did not run.
+#
+# A FAIL here is a finding about stratum, not a broken check, so this
+# script exits 0 whenever every row produced a verdict. It exits
+# non-zero only when the harness itself could not run.
+#
+# How the rows are driven:
+#
+#   - the CLI rows run the binary against disposable fleets whose origin
+#     is a stand-in provider (scripts/fake/fakebox). The stand-in answers
+#     the way a real provider does, so a check reads the provider's own
+#     fleet file rather than stratum's own bookkeeping.
+#   - the MCP rows speak JSON-RPC 2.0 over stdio to `stratum mcp`, the
+#     way a client would, with no client library.
+#   - the web rows are driven by scripts/web-map-checks.mjs, which opens a
+#     real browser against the real web surface and saves a screenshot
+#     for every row it drives.
+#
+# The stand-ins stand in for a provider, not for the product: the checks
+# drive the real CLI, the real MCP server and the real web surface, and
+# only the far side of the wire is a stand-in.
+#
+# Live mode is opt-in: STRATUM_VERIFY_MODE=live with STRATUM_LIVE_FLEET
+# and STRATUM_LIVE_HOST names a real fleet. No row is wired to a real
+# fleet yet, so live mode reports every surface BLOCKED rather than
+# running a stand-in and calling it live. CI runs the fake mode only.
+
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=harness.sh
+STRATUM_VERIFY_SCRIPT=1 . "$SCRIPT_DIR/harness.sh"
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
+
+MAP=feature-map
+
+# fake (the default) or live. Live is opt-in and never runs in CI.
+MODE="${STRATUM_VERIFY_MODE:-fake}"
+LIVE_FLEET="${STRATUM_LIVE_FLEET:-}"
+LIVE_HOST="${STRATUM_LIVE_HOST:-}"
+
+# The three disposable fleets and the stand-in provider's fleet file for
+# each. The provider keeps one fleet per file, so each fleet here gets
+# its own: the checks must not see each other's machines.
+MAP_ROOT="$RUN_DIR/map"
+CLI_FLEET="$MAP_ROOT/cli"
+LIFE_FLEET="$MAP_ROOT/life"
+WEB_FLEET="$MAP_ROOT/web"
+CLI_STATE="$MAP_ROOT/cli.state"
+LIFE_STATE="$MAP_ROOT/life.state"
+WEB_STATE="$MAP_ROOT/web.state"
+CLI_HOST=mapbox
+LIFE_HOST=othernode
+MARKER_DIR="$MAP_ROOT/marker"
+
+# STRATUM_MAP_ONLY limits the run to the named rows ("ID" or "ID SURFACE"),
+# for a mutation check that needs one row's verdict. With no filter every
+# row runs.
+MAP_ONLY="${STRATUM_MAP_ONLY:-}"
+map_wanted() {
+  [ -z "$MAP_ONLY" ] && return 0
+  local id="$1" surface="${2:-}" m=" $MAP_ONLY "
+  # An "ID SURFACE" entry selects exactly that surface.
+  if [ -n "$surface" ]; then
+    case "$m" in
+      *" $id $surface "*) return 0 ;;
+    esac
+  fi
+  # An ID followed by a surface word was qualified, so the surfaces it
+  # did not name stay out; a bare ID selects every surface.
+  case "$m" in
+    *" $id CLI "*|*" $id MCP "*|*" $id WEB "*)
+      return 1 ;;
+    *" $id "*)
+      return 0 ;;
+  esac
+  return 1
+}
+
+VERDICT=""
+NOTE=""
+MAP_OUT=""
+MAP_CODE=0
+STEP_N=0
+
+# The rows, collected as they are decided and printed at the end.
+ROWS_ID=()
+ROWS_SURFACE=()
+ROWS_VERDICT=()
+ROWS_MODE=()
+ROWS_NOTE=()
+
+verdict_pass() { VERDICT=PASS; NOTE="$1"; }
+verdict_fail() { VERDICT=FAIL; NOTE="$1"; }
+verdict_blocked() { VERDICT=BLOCKED; NOTE="$1"; }
+
+# row <id> <surface> - finish the row that is being decided. A row the
+# filter leaves out is not recorded at all, so the table only holds the
+# rows that ran.
+row() {
+  map_wanted "$1" "$2" || { VERDICT=""; NOTE=""; return 0; }
+  ROWS_ID+=("$1")
+  ROWS_SURFACE+=("$2")
+  ROWS_VERDICT+=("$VERDICT")
+  ROWS_MODE+=("$MODE")
+  ROWS_NOTE+=("$NOTE")
+  VERDICT=""
+  NOTE=""
+}
+
+# map_out_is <text> - true when the last command's stdout holds the text.
+map_out_is() { case "$MAP_OUT" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
+
+# map_run <step> -- <cmd...> - run a command and keep its stdout in
+# MAP_OUT and its exit code in MAP_CODE. The command, its stdout, its
+# stderr and its exit code all land in the evidence directory.
+map_run() {
+  local step="$1"; shift
+  [ "${1:-}" = "--" ] && shift
+  MAP_CODE=0
+  MAP_OUT="$(run "$MAP" "$step" -- "$@" 2>/dev/null)" || MAP_CODE=$?
+  return 0
+}
+
+# map_provider_state <state-file> <name> - the state the stand-in
+# provider holds for one machine, or "absent".
+map_provider_state() {
+  local file="$1" name="$2" line
+  if [ ! -f "$file" ]; then
+    printf 'absent'
+    return 0
+  fi
+  line="$(grep -E "^${name} " "$file" | tail -1 || true)"
+  if [ -z "$line" ]; then
+    printf 'absent'
+  else
+    printf '%s' "${line#* }"
+  fi
+}
+
+# map_write_agentdevice <dir> - the stand-in for the agent-device
+# component.
+#
+# The real component installs an npm package, which a check cannot do
+# offline and does not need to: the web rows check the web surface, not
+# the installer. This one is named agent-device because that is the name
+# the web surface looks for, and its install script leaves a file behind
+# so a check can see that it ran.
+map_write_agentdevice() {
+  local dir="$1"
+  mkdir -p "$dir/components/agent-device"
+  cat > "$dir/components/agent-device/component.toml" <<'EOF' || return 1
+name = "agent-device"
+description = "Verification fixture component: the stand-in for the agent-device installer."
+version = "1.0.0"
+min_kit_version = 1
+kind = "install"
+runtime = "bare"
+install = "install.sh"
+uninstall = "uninstall.sh"
+probe = "true"
+EOF
+  cat > "$dir/components/agent-device/install.sh" <<'EOF' || return 1
+#!/usr/bin/env bash
+set -euo pipefail
+echo "agent-device installed" > "$STRATUM_MARKER_DIR/agent-device.txt"
+EOF
+  cat > "$dir/components/agent-device/uninstall.sh" <<'EOF' || return 1
+#!/usr/bin/env bash
+set -euo pipefail
+rm -f "$STRATUM_MARKER_DIR/agent-device.txt"
+EOF
+  chmod +x "$dir/components/agent-device/install.sh" "$dir/components/agent-device/uninstall.sh" || return 1
+}
+
+# map_build_fleet <dir> <machine> <component> - a fleet config directory
+# whose one machine sits on the stand-in origin.
+#
+# The component is "marker" for a fleet that only has to install
+# something offline, and "agent-device" for the fleet the web surface
+# reads: the web surface offers a browser session only for a machine
+# that declares agent-device.
+map_build_fleet() {
+  local dir="$1" machine="$2" component="$3"
+  mkdir -p "$dir"/{origins,components,clients,schema} || return 1
+  cp -R "$STRATUM_REPO/config/schema/." "$dir/schema/" || return 1
+  cp -R "$SCRIPT_DIR/fake/fakebox" "$dir/origins/" || return 1
+  if [ "$component" = "agent-device" ]; then
+    map_write_agentdevice "$dir" || return 1
+  else
+    cp -R "$FIXTURE/components/marker" "$dir/components/" || return 1
+  fi
+  cat > "$dir/config.toml" <<EOF || return 1
+[kit]
+version = 1
+default_runtime = "bare"
+
+[origins.lab]
+type = "fakebox"
+
+[machines.$machine]
+origin = "lab"
+components = ["$component"]
+
+[secrets]
+EOF
+  echo '{}' > "$dir/auth.json" || return 1
+}
+
+# map_fake_path <state-dir> - put the stand-ins for pi and agent-device on
+# the PATH that the binary, the origin plugin and the machine inherit.
+# The stand-ins keep their own state, so it gets a directory of its own
+# that no other fleet reads.
+map_fake_path() {
+  local bin="$RUN_DIR/fakebin" state="$1"
+  mkdir -p "$bin" "$state" || return 1
+  cp "$SCRIPT_DIR/fake/pi" "$bin/pi" || return 1
+  cp "$SCRIPT_DIR/fake/agent-device" "$bin/agent-device" || return 1
+  chmod +x "$bin/pi" "$bin/agent-device" || return 1
+  export PATH="$bin:$PATH"
+  export STRATUM_FAKE_DEVICE_STATE="$state/device.state"
+}
+
+# map_use <fleet> <state-file> - point the CLI at a fleet and at the
+# stand-in provider's fleet file for it.
+map_use() {
+  export STRATUM_CONFIG_DIR="$1"
+  export STRATUM_FAKE_FLEET_STATE="$2"
+  export STRATUM_MARKER_DIR="$MARKER_DIR"
+}
+
+# map_session_open <kind> <name> [extra args...] - open a session and
+# print "<id> <holder>". The holder is what lets the caller feed the
+# session: the input is ignored for a caller that does not hold it.
+map_session_open() {
+  local kind="$1" name="$2"; shift 2
+  STEP_N=$((STEP_N + 1))
+  map_run "session-open-$kind-$STEP_N" -- "$STRATUM_BIN" session open \
+    --host "$CLI_HOST" --kind "$kind" --name "$name" "$@"
+  if [ "$MAP_CODE" != 0 ]; then
+    return 1
+  fi
+  printf '%s %s' "$(printf '%s\n' "$MAP_OUT" | sed -n 1p)" "$(printf '%s\n' "$MAP_OUT" | sed -n 2p)"
+}
+
+# map_session_input <id> <holder> <words...> - feed a session and leave
+# what the command printed in MAP_OUT.
+map_session_input() {
+  local id="$1" holder="$2"; shift 2
+  STEP_N=$((STEP_N + 1))
+  map_run "session-input-$STEP_N" -- "$STRATUM_BIN" session input "$id" \
+    --holder "$holder" -- "$@"
+}
+
+# map_mcp <step> <fleet> - feed JSON-RPC requests (on stdin) to the MCP
+# server and keep the answers in MAP_OUT, one JSON object per line.
+map_mcp() {
+  local step="$1" fleet="$2"
+  local req="$RUN_DIR/mcp-$step.req.jsonl"
+  cat > "$req"
+  map_run "$step" -- "$STRATUM_BIN" mcp "$fleet" < "$req"
+}
+
+# mcp_answer <id> - the answer to request <id> from the last MCP run.
+mcp_answer() {
+  local id="$1" line
+  line="$(printf '%s\n' "$MAP_OUT" | sed -n "${id}p")"
+  case "$line" in
+    *"\"id\":$id"*) printf '%s' "$line" ;;
+    *) printf '%s\n' "$MAP_OUT" | grep -F "\"id\":$id" | tail -1 ;;
+  esac
+}
+
+# map_live_or_blocked <what> - in live mode a row that needs the
+# stand-in says so and stops. It never counts as a pass.
+map_live_or_blocked() {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "$1"
+    return 1
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------
+# The rows.
+# ---------------------------------------------------------------------
+
+# DEP-1, CLI: plan then apply succeeds and status --live agrees.
+row_dep1_cli() {
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_run dep1-plan -- "$STRATUM_BIN" plan "$CLI_FLEET"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "plan exited $MAP_CODE"
+    return
+  fi
+  if ! map_out_is "$CLI_HOST"; then
+    verdict_fail "plan did not name $CLI_HOST"
+    return
+  fi
+
+  map_run dep1-apply -- "$STRATUM_BIN" apply "$CLI_FLEET"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "apply exited $MAP_CODE"
+    return
+  fi
+  if [ ! -f "$MARKER_DIR/marker.txt" ]; then
+    verdict_fail "apply exited 0 but the marker component left no file"
+    return
+  fi
+
+  map_run dep1-status -- "$STRATUM_BIN" status --live
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "status --live exited $MAP_CODE"
+    return
+  fi
+  if ! map_out_is "1 machine(s), 1 ok."; then
+    verdict_fail "status --live did not agree with the applied fleet"
+    return
+  fi
+  verdict_pass "plan, apply and status --live agree on $CLI_HOST"
+}
+
+# DEP-2, CLI: start, stop and delete, against the provider's own list.
+row_dep2_cli() {
+  map_use "$LIFE_FLEET" "$LIFE_STATE"
+  map_run dep2-apply -- "$STRATUM_BIN" apply "$LIFE_FLEET"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "apply exited $MAP_CODE"
+    return
+  fi
+
+  map_run dep2-start -- "$STRATUM_BIN" start "$LIFE_FLEET" --host "$LIFE_HOST"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "start exited $MAP_CODE"
+    return
+  fi
+  if [ "$(map_provider_state "$LIFE_STATE" "$LIFE_HOST")" != running ]; then
+    verdict_fail "the provider does not hold $LIFE_HOST as running after start"
+    return
+  fi
+
+  map_run dep2-stop -- "$STRATUM_BIN" stop "$LIFE_FLEET" --host "$LIFE_HOST" --yes
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "stop exited $MAP_CODE"
+    return
+  fi
+  if [ "$(map_provider_state "$LIFE_STATE" "$LIFE_HOST")" != stopped ]; then
+    verdict_fail "the provider does not hold $LIFE_HOST as stopped after stop"
+    return
+  fi
+
+  map_run dep2-inventory -- "$STRATUM_BIN" inventory "$LIFE_FLEET" --host "$LIFE_HOST"
+  if ! map_out_is "1 machine(s), 1 present."; then
+    verdict_fail "stratum's own inventory does not hold $LIFE_HOST as present"
+    return
+  fi
+
+  map_run dep2-delete -- "$STRATUM_BIN" delete "$LIFE_FLEET" --host "$LIFE_HOST" --yes
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "delete exited $MAP_CODE"
+    return
+  fi
+  if [ "$(map_provider_state "$LIFE_STATE" "$LIFE_HOST")" != absent ]; then
+    verdict_fail "the provider still holds $LIFE_HOST after delete"
+    return
+  fi
+  map_run dep2-inventory-after -- "$STRATUM_BIN" inventory "$LIFE_FLEET" --host "$LIFE_HOST"
+  if ! map_out_is "1 machine(s), 1 missing."; then
+    verdict_fail "stratum's own inventory does not report $LIFE_HOST as missing"
+    return
+  fi
+  verdict_pass "start, stop and delete agree with the provider's own list"
+}
+
+# DEP-2, MCP: start and stop work, create and delete are refused.
+row_dep2_mcp() {
+  local tools started stopped created deleted
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_mcp dep2-mcp "$CLI_FLEET" <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"start_machine","arguments":{"host":"mapbox"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stop_machine","arguments":{"host":"mapbox"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_machine","arguments":{"host":"mapbox"}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"delete_machine","arguments":{"host":"mapbox"}}}
+EOF
+  tools="$(mcp_answer 2)"
+  started="$(mcp_answer 3)"
+  stopped="$(mcp_answer 4)"
+  created="$(mcp_answer 5)"
+  deleted="$(mcp_answer 6)"
+
+  case "$tools" in
+    *start_machine*stop_machine*) ;;
+    *)
+      verdict_fail "the MCP server does not offer start and stop"
+      return
+      ;;
+  esac
+  case "$started" in
+    *'"isError":true'*) verdict_fail "start_machine came back as an error"; return ;;
+  esac
+  case "$stopped" in
+    *'"isError":true'*) verdict_fail "stop_machine came back as an error"; return ;;
+  esac
+  case "$created" in
+    *'"isError":true'*) ;;
+    *) verdict_fail "the MCP server answered create_machine instead of refusing it"; return ;;
+  esac
+  case "$deleted" in
+    *'"isError":true'*) ;;
+    *) verdict_fail "the MCP server answered delete_machine instead of refusing it"; return ;;
+  esac
+  verdict_pass "start and stop work, and create and delete are refused"
+}
+
+# AGT-1, CLI: send a message, the agent on that machine replies.
+row_agt1_cli() {
+  local pair id holder
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  pair="$(map_session_open agent mapagent)" || {
+    verdict_fail "the CLI refused to open an agent session"
+    return
+  }
+  id="${pair%% *}"
+  holder="${pair#* }"
+
+  map_session_input "$id" "$holder" "hello from the map check"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the agent session's input exited $MAP_CODE"
+    return
+  fi
+  if ! map_out_is "AGENT-REPLY: hello from the map check"; then
+    verdict_fail "the agent did not reply with the message it was sent"
+    return
+  fi
+
+  map_run agt1-show -- "$STRATUM_BIN" session show "$id" --json
+  if ! map_out_is "AGENT-REPLY: hello from the map check"; then
+    verdict_fail "the reply is not recorded in the session's event stream"
+    return
+  fi
+  verdict_pass "the agent replied and the reply is recorded in the session"
+}
+
+# BRW-1, CLI: see the screen, click, type and see the change.
+row_brw1_cli() {
+  local pair id holder shot
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  pair="$(map_session_open browser mapbrowse)" || {
+    verdict_fail "the CLI refused to open a browser session"
+    return
+  }
+  id="${pair%% *}"
+  holder="${pair#* }"
+
+  map_session_input "$id" "$holder" snapshot
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the browser session's snapshot exited $MAP_CODE"
+    return
+  fi
+  if ! map_out_is "SNAPSHOT fake browser page"; then
+    verdict_fail "the browser session did not report the screen"
+    return
+  fi
+
+  map_session_input "$id" "$holder" click "@e2"
+  if ! map_out_is "CLICKED @e2"; then
+    verdict_fail "the click did not report the element it hit"
+    return
+  fi
+
+  map_session_input "$id" "$holder" type "hello browser"
+  map_session_input "$id" "$holder" "get text"
+  if ! map_out_is "TEXT hello browser"; then
+    verdict_fail "the typed text did not come back"
+    return
+  fi
+
+  map_session_input "$id" "$holder" snapshot
+  if ! map_out_is "click @e2"; then
+    verdict_fail "the click is not visible in the screen the session reads back"
+    return
+  fi
+
+  shot="$RUN_DIR/brw1-screen.png"
+  map_session_input "$id" "$holder" screenshot "$shot"
+  if [ ! -s "$shot" ]; then
+    verdict_fail "the screen was not captured to a file"
+    return
+  fi
+  verdict_pass "the screen is readable, a click and a typed text both change it"
+}
+
+# BRW-1, MCP: the same actions, over MCP.
+row_brw1_mcp() {
+  local tools
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_mcp brw1-mcp "$CLI_FLEET" <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+EOF
+  tools="$(mcp_answer 2)"
+  case "$tools" in
+    *browser*|*screenshot*|*screen*)
+      verdict_pass "the MCP server offers a tool that drives the browser"
+      return
+      ;;
+  esac
+  verdict_fail "the MCP server has no browser tool, so it cannot show or drive a screen"
+}
+
+# DEV-1, CLI: see the screen, tap, swipe, type and see the change.
+row_dev1_cli() {
+  local pair id holder shot
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  # The device surface drives the device with the same CLI as the browser
+  # one, without the browser platform: the verb is the first word.
+  pair="$(map_session_open device mapdev --command agent-device)" || {
+    verdict_fail "the CLI refused to open a device session"
+    return
+  }
+  id="${pair%% *}"
+  holder="${pair#* }"
+
+  map_session_input "$id" "$holder" snapshot
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the device session's snapshot exited $MAP_CODE"
+    return
+  fi
+  if ! map_out_is "SNAPSHOT fake device screen"; then
+    verdict_fail "the device session did not report the screen"
+    return
+  fi
+
+  map_session_input "$id" "$holder" click "@e30"
+  if ! map_out_is "CLICKED @e30"; then
+    verdict_fail "the tap did not report the element it hit"
+    return
+  fi
+
+  map_session_input "$id" "$holder" gesture pan 360 900 0 -500
+  if ! map_out_is "GESTURE pan 360 900 0 -500"; then
+    verdict_fail "the swipe did not report the gesture it made"
+    return
+  fi
+
+  map_session_input "$id" "$holder" type "hello device"
+  map_session_input "$id" "$holder" "get text"
+  if ! map_out_is "TEXT hello device"; then
+    verdict_fail "the typed text did not come back"
+    return
+  fi
+
+  map_session_input "$id" "$holder" snapshot
+  if ! map_out_is "gesture pan 360 900 0 -500"; then
+    verdict_fail "the swipe is not visible in the screen the session reads back"
+    return
+  fi
+
+  shot="$RUN_DIR/dev1-screen.png"
+  map_session_input "$id" "$holder" screenshot "$shot"
+  if [ ! -s "$shot" ]; then
+    verdict_fail "the screen was not captured to a file"
+    return
+  fi
+  verdict_pass "the screen is readable, a tap, a swipe and a typed text all change it"
+}
+
+# DEV-1, MCP: the same actions, over MCP.
+row_dev1_mcp() {
+  local tools
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_mcp dev1-mcp "$CLI_FLEET" <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+EOF
+  tools="$(mcp_answer 2)"
+  case "$tools" in
+    *device*|*adb*|*screenshot*|*screen*)
+      verdict_pass "the MCP server offers a tool that drives a device"
+      return
+      ;;
+  esac
+  verdict_fail "the MCP server has no device tool, so it cannot show or drive a device screen"
+}
+
+# DSK-1, CLI: open or link a remote Linux desktop.
+row_dsk1_cli() {
+  local usage
+  map_run dsk1-usage -- "$STRATUM_BIN"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the CLI printed no usage, so the verbs could not be read"
+    return
+  fi
+  usage="$MAP_OUT"
+  if printf '%s' "$usage" | grep -qiE 'desktop|vnc'; then
+    verdict_pass "the CLI has a verb that opens a remote desktop"
+    return
+  fi
+  verdict_fail "there is no desktop verb in the CLI: the instabox origin plugin has one below the CLI, but nothing opens or links it"
+}
+
+# DSK-1, WEB: the whole desktop in a web view.
+row_dsk1_web() {
+  local detail
+  detail="$(web_detail DSK-1)"
+  verdict_fail "$detail"
+}
+
+# BOX-1, CLI: a throwaway bash sandbox, one action.
+row_box1_cli() {
+  local usage
+  map_run box1-usage -- "$STRATUM_BIN"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the CLI printed no usage, so the verbs could not be read"
+    return
+  fi
+  usage="$MAP_OUT"
+  if printf '%s' "$usage" | grep -qiE 'sandbox'; then
+    verdict_pass "the CLI has a verb that runs a throwaway sandbox"
+    return
+  fi
+  verdict_fail "there is no sandbox verb in the CLI: plan, apply and exec all run on a machine that already exists"
+}
+
+# BOX-1, WEB: a throwaway sandbox, one action.
+row_box1_web() {
+  local detail
+  detail="$(web_detail BOX-1)"
+  verdict_fail "$detail"
+}
+
+# GUI-1, MCP: a screenshot returns as image content.
+row_gui1_mcp() {
+  local tools answer
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_mcp gui1-mcp "$CLI_FLEET" <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"exec_command","arguments":{"host":"mapbox","command":["echo","hello"]}}}
+EOF
+  tools="$(mcp_answer 2)"
+  case "$tools" in
+    *screenshot*|*image*|*screen*)
+      verdict_pass "the MCP server offers a tool that returns a screenshot"
+      return
+      ;;
+  esac
+  answer="$(mcp_answer 3)"
+  case "$answer" in
+    *'"type":"image"'*) verdict_pass "the MCP server returns image content"; return ;;
+  esac
+  verdict_fail "the MCP server returns text only: no tool offers a screenshot and no answer carries image content"
+}
+
+# UX-1, WEB: a junior developer finishes the flows unaided. This one
+# needs a person, so it is never a pass here.
+row_ux1_web() {
+  verdict_blocked "needs a person: an unaided junior run cannot be automated"
+}
+
+# ---------------------------------------------------------------------
+# The web rows, driven by a real browser.
+# ---------------------------------------------------------------------
+
+WEB_TSV=""
+
+# web_run - drive the web surface in a real browser and keep the report
+# as a TSV of "id ok detail", one line per row.
+web_run() {
+  local driver="$SCRIPT_DIR/web-map-checks.mjs"
+  local json="$EVIDENCE_DIR/$MAP/web.json"
+  WEB_TSV="$EVIDENCE_DIR/$MAP/web.tsv"
+  : > "$WEB_TSV"
+  if [ ! -f "$driver" ]; then
+    return 1
+  fi
+  if ! command -v node > /dev/null 2>&1; then
+    return 1
+  fi
+  map_use "$WEB_FLEET" "$WEB_STATE"
+  map_run web-driver -- node "$driver" \
+    --repo "$STRATUM_REPO" \
+    --fleet "$WEB_FLEET" \
+    --kit "$WEB_FLEET" \
+    --bin "$STRATUM_BIN" \
+    --out "$json" \
+    --shots "$EVIDENCE_DIR/$MAP/screenshots" > /dev/null
+  if [ "$MAP_CODE" != 0 ]; then
+    return 1
+  fi
+  node -e '
+    const fs = require("fs");
+    const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    for (const c of report.checks || []) {
+      const detail = String(c.detail || "").replace(/[\t\n\r]+/g, " ").trim();
+      process.stdout.write([c.id, c.ok ? "ok" : "no", detail].join("\t") + "\n");
+    }
+  ' "$json" > "$WEB_TSV"
+  [ -s "$WEB_TSV" ]
+}
+
+# web_detail <id> - what the browser driver saw for one row.
+web_detail() {
+  local id="$1" line
+  line="$(grep -F "$id" "$WEB_TSV" 2>/dev/null | head -1 || true)"
+  if [ -z "$line" ]; then
+    printf 'the browser driver did not report this row'
+    return
+  fi
+  printf '%s' "${line#*	}" | cut -f3-
+}
+
+# web_row <id> <surface> - a row the browser drove. The surface is the
+# second argument the caller already names in the table, so the check
+# only needs the id and the driver report.
+web_row() {
+  local id="$1" line ok detail
+  line="$(grep -F "$id" "$WEB_TSV" 2>/dev/null | head -1 || true)"
+  if [ -z "$line" ]; then
+    verdict_fail "the browser driver did not reach this row"
+    return
+  fi
+  ok="$(printf '%s' "$line" | cut -f2)"
+  detail="$(printf '%s' "$line" | cut -f3-)"
+  if [ "$ok" = ok ]; then
+    verdict_pass "$detail"
+  else
+    verdict_fail "$detail"
+  fi
+}
+
+# ---------------------------------------------------------------------
+# The run.
+# ---------------------------------------------------------------------
+
+printf 'feature map: %s mode\n' "$MODE"
+
+mkdir -p "$MARKER_DIR"
+
+if [ "$MODE" = live ]; then
+  if [ -z "$LIVE_FLEET" ] || [ -z "$LIVE_HOST" ]; then
+    printf 'live mode needs STRATUM_LIVE_FLEET and STRATUM_LIVE_HOST\n'
+    exit 2
+  fi
+else
+  map_fake_path "$MAP_ROOT/cli"
+  map_build_fleet "$CLI_FLEET" "$CLI_HOST" marker || exit 2
+  map_build_fleet "$LIFE_FLEET" "$LIFE_HOST" marker || exit 2
+  map_build_fleet "$WEB_FLEET" "$CLI_HOST" agent-device || exit 2
+  # The CLI fleet is applied once up front so the session and MCP rows
+  # find their machine however the filter selects them. DEP-1 still runs
+  # its own plan, apply and status as the check.
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_run map-setup-apply -- "$STRATUM_BIN" apply "$CLI_FLEET" >/dev/null
+fi
+
+if [ "$MODE" = live ]; then
+  # No row is wired to a real fleet yet, so every surface reports
+  # BLOCKED. A stand-in run labeled live would be a false PASS, and a
+  # BLOCKED row never counts as one.
+  while read -r map_id map_surface; do
+    map_wanted "$map_id" "$map_surface" || continue
+    ROWS_ID+=("$map_id")
+    ROWS_SURFACE+=("$map_surface")
+    ROWS_VERDICT+=(BLOCKED)
+    ROWS_MODE+=("$MODE")
+    ROWS_NOTE+=("live mode is not wired to a real fleet yet")
+  done <<'MAPROWS'
+DEP-1 CLI
+DEP-1 WEB
+DEP-2 CLI
+DEP-2 MCP
+DEP-2 WEB
+AGT-1 CLI
+AGT-1 WEB
+BRW-1 CLI
+BRW-1 MCP
+BRW-1 WEB
+DEV-1 CLI
+DEV-1 MCP
+DEV-1 WEB
+DSK-1 CLI
+DSK-1 WEB
+BOX-1 CLI
+BOX-1 WEB
+GUI-1 MCP
+UX-1 WEB
+MAPROWS
+else
+# The browser driver runs once, before the rows, and only when a WEB row
+# is wanted. Its report is read by every WEB row.
+WEB_RAN=0
+WEB_WANTED=0
+for map_id in DEP-1 DEP-2 AGT-1 BRW-1 DEV-1 DSK-1 BOX-1; do
+  if map_wanted "$map_id" WEB; then
+    WEB_WANTED=1
+    break
+  fi
+done
+if [ "$MODE" != live ] && [ "$WEB_WANTED" = 1 ]; then
+  WEB_RAN=1
+  if ! web_run; then
+    WEB_RAN=2
+  fi
+fi
+
+# The rows, in the order of the map. Each surface gets its own row call:
+# a check that runs is recorded once, under the surface it ran on. The
+# filter is applied by `map_wanted`, so a row that is not wanted does not
+# run at all.
+map_wanted DEP-1 CLI && { row_dep1_cli; row DEP-1 CLI; }
+map_wanted DEP-1 WEB && {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "live mode does not drive a browser against a real fleet yet"
+  elif [ "$WEB_RAN" = 2 ]; then
+    verdict_fail "the browser driver could not run"
+  else
+    web_row DEP-1 WEB
+  fi
+  row DEP-1 WEB
+}
+
+map_wanted DEP-2 CLI && { row_dep2_cli; row DEP-2 CLI; }
+map_wanted DEP-2 MCP && { row_dep2_mcp; row DEP-2 MCP; }
+map_wanted DEP-2 WEB && {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "live mode does not drive a browser against a real fleet yet"
+  elif [ "$WEB_RAN" = 2 ]; then
+    verdict_fail "the browser driver could not run"
+  else
+    web_row DEP-2 WEB
+  fi
+  row DEP-2 WEB
+}
+
+map_wanted AGT-1 CLI && { row_agt1_cli; row AGT-1 CLI; }
+map_wanted AGT-1 WEB && {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "live mode does not drive a browser against a real fleet yet"
+  elif [ "$WEB_RAN" = 2 ]; then
+    verdict_fail "the browser driver could not run"
+  else
+    web_row AGT-1 WEB
+  fi
+  row AGT-1 WEB
+}
+
+map_wanted BRW-1 CLI && { row_brw1_cli; row BRW-1 CLI; }
+map_wanted BRW-1 MCP && { row_brw1_mcp; row BRW-1 MCP; }
+map_wanted BRW-1 WEB && {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "live mode does not drive a browser against a real fleet yet"
+  elif [ "$WEB_RAN" = 2 ]; then
+    verdict_fail "the browser driver could not run"
+  else
+    web_row BRW-1 WEB
+  fi
+  row BRW-1 WEB
+}
+
+map_wanted DEV-1 CLI && { row_dev1_cli; row DEV-1 CLI; }
+map_wanted DEV-1 MCP && { row_dev1_mcp; row DEV-1 MCP; }
+map_wanted DEV-1 WEB && {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "live mode does not drive a browser against a real fleet yet"
+  elif [ "$WEB_RAN" = 2 ]; then
+    verdict_fail "the browser driver could not run"
+  else
+    web_row DEV-1 WEB
+  fi
+  row DEV-1 WEB
+}
+
+map_wanted DSK-1 CLI && { row_dsk1_cli; row DSK-1 CLI; }
+map_wanted DSK-1 WEB && {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "live mode does not drive a browser against a real fleet yet"
+  elif [ "$WEB_RAN" = 2 ]; then
+    verdict_fail "the browser driver could not run"
+  else
+    web_row DSK-1 WEB
+  fi
+  row DSK-1 WEB
+}
+
+map_wanted BOX-1 CLI && { row_box1_cli; row BOX-1 CLI; }
+map_wanted BOX-1 WEB && {
+  if [ "$MODE" = live ]; then
+    verdict_blocked "live mode does not drive a browser against a real fleet yet"
+  elif [ "$WEB_RAN" = 2 ]; then
+    verdict_fail "the browser driver could not run"
+  else
+    web_row BOX-1 WEB
+  fi
+  row BOX-1 WEB
+}
+
+map_wanted GUI-1 MCP && { row_gui1_mcp; row GUI-1 MCP; }
+map_wanted UX-1 WEB && { row_ux1_web; row UX-1 WEB; }
+fi
+
+# The table.
+printf '\n%-7s %-8s %-8s %-6s %s\n' ID SURFACE VERDICT MODE NOTE
+for i in "${!ROWS_ID[@]}"; do
+  printf '%-7s %-8s %-8s %-6s %s\n' \
+    "${ROWS_ID[$i]}" "${ROWS_SURFACE[$i]}" "${ROWS_VERDICT[$i]}" \
+    "${ROWS_MODE[$i]}" "${ROWS_NOTE[$i]}"
+done
+
+pass=0
+fail=0
+blocked=0
+for v in "${ROWS_VERDICT[@]}"; do
+  case "$v" in
+    PASS) pass=$((pass + 1)) ;;
+    FAIL) fail=$((fail + 1)) ;;
+    BLOCKED) blocked=$((blocked + 1)) ;;
+  esac
+done
+
+printf '\n%s: %s passed, %s failed, %s blocked\n' "$MAP" "$pass" "$fail" "$blocked"
+
+# A FAIL here is a finding about stratum, so it does not fail the run.
+# Only a row that produced no verdict at all would mean the harness
+# itself did not run.
+[ "${#ROWS_VERDICT[@]}" -eq 19 ]

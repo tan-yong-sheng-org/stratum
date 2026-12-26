@@ -4,20 +4,21 @@ This is the list of what stratum must do. Goals and checks refer to these
 IDs. Agents may update "Today", with evidence. Only the owner changes "Done
 when".
 
-"Today" is as of 26 Dec 2026, from PRs #182 and #184 (both unmerged).
-"Recorded" means the repo's docs say it ran; it was not re-run for this file.
+"Today" is as of 26 Dec 2026. The verify-stratum feature-map checks ran in
+fake mode on 26 Dec 2026; "pass" and "fail" below are those check results,
+not live provider runs.
 
 | ID | I want to | Surfaces | Done when | Today |
 |----|-----------|----------|-----------|-------|
-| DEP-1 | Deploy what a machine should have | CLI; web shows the command | `plan` then `apply` succeeds and `status --live` agrees | CLI exists. Web edits config only |
-| DEP-2 | See, start, stop and delete machines | CLI; MCP start/stop; web view | State matches the provider's own list. MCP cannot create or delete | CLI and MCP exist. Web does not start, stop or delete |
-| AGT-1 | Use a cloud agent on a remote machine | CLI, web | Send a message, the agent on that machine replies | Reply recorded on the local machine only |
-| BRW-1 | Use a remote browser | CLI, MCP, web view | In a web view, see the browser screen, click, type and see the change; CLI and MCP can do the same actions | CLI/exec run recorded locally. Web view code exists, not tried live |
-| DEV-1 | Use a remote Android device | CLI, MCP, web | See the screen, tap, swipe, type, see the change | CLI run recorded on InstaBox. Web not built |
-| DSK-1 | Use a remote Linux desktop | CLI opens or links it, web view | In a web view, see the whole desktop, use mouse and keyboard, see the change; Stop ends access | Not found in the plans or UI I checked |
-| BOX-1 | Run a throwaway bash sandbox | CLI, web | One action creates it, runs a command, shows expiry; it is gone after the TTL | TTL run recorded on Sandscale. No one-step command, no web |
-| GUI-1 | Let an MCP agent see screens (needed by BRW-1, DEV-1) | MCP | A screenshot returns as image content | Not built |
-| UX-1 | Learn the web UI without docs | Web | A junior developer finishes AGT-1, BRW-1, DEV-1, DSK-1 and BOX-1 unaided | Not tested |
+| DEP-1 | Deploy what a machine should have | CLI; web shows the command | `plan` then `apply` succeeds and `status --live` agrees | Pass on the fake origin (26 Dec): plan, apply and status --live agree on CLI; the web page shows the deploy command and does not deploy |
+| DEP-2 | See, start, stop and delete machines | CLI; MCP start/stop; web view | State matches the provider's own list. MCP cannot create or delete | Pass on the fake origin (26 Dec): CLI start, stop and delete match the provider's own list; MCP start/stop work and create/delete are refused; the web view offers Open only |
+| AGT-1 | Use a cloud agent on a remote machine | CLI, web | Send a message, the agent on that machine replies | Pass on the fake origin (26 Dec): the CLI session and the web chat both show the agent's reply; the reply is recorded on the local machine only |
+| BRW-1 | Use a remote browser | CLI, MCP, web view | In a web view, see the browser screen, click, type and see the change; CLI and MCP can do the same actions | CLI passes on the fake origin (26 Dec): screen readable, click and typed text change it. MCP fails: no browser tool. Web fails: the view shows the screen but no transcript, so typed text never appears |
+| DEV-1 | Use a remote Android device | CLI, MCP, web | See the screen, tap, swipe, type, see the change | CLI passes on the fake device (26 Dec). MCP fails: no device tool. Web fails: POST /api/sessions kind=device answers 501, the device screen is not built |
+| DSK-1 | Use a remote Linux desktop | CLI opens or links it, web view | In a web view, see the whole desktop, use mouse and keyboard, see the change; Stop ends access | Fail (26 Dec): no desktop verb in the CLI and no desktop view in the web UI |
+| BOX-1 | Run a throwaway bash sandbox | CLI, web | One action creates it, runs a command, shows expiry; it is gone after the TTL | Fail (26 Dec): no one-step sandbox command in the CLI and no sandbox action in the web UI |
+| GUI-1 | Let an MCP agent see screens (needed by BRW-1, DEV-1) | MCP | A screenshot returns as image content | Fail (26 Dec): the MCP server returns text only; no tool offers a screenshot and no answer carries image content |
+| UX-1 | Learn the web UI without docs | Web | A junior developer finishes AGT-1, BRW-1, DEV-1, DSK-1 and BOX-1 unaided | BLOCKED (26 Dec): needs a person; an unaided junior run cannot be automated |
 
 ## Not decided
 
@@ -41,3 +42,9 @@ own; "Done when" is the owner's.
   script and the map, and prints the same table.
 
 A check that could not run is reported as BLOCKED and never as PASS.
+
+Live mode is opt-in (`STRATUM_VERIFY_MODE=live` with
+`STRATUM_LIVE_FLEET` and `STRATUM_LIVE_HOST`) but no row is wired to a real
+fleet yet, so every live row reports BLOCKED. On 26 Dec 2026 no live run
+happened: the instabox account's one machine slot is taken by dev-box, and
+no Sandscale credential is available to stratum.

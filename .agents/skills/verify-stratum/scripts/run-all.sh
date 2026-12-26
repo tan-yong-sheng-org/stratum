@@ -223,6 +223,20 @@ for v in "${verdicts[@]}"; do
   printf '%s\n' "$v"
 done
 
+# The feature map is reported after the feature verdicts and does not
+# change the exit code: a FAIL row in the map is a finding about
+# stratum, not a broken check, so it is shown but never fails the run.
+# The map script exits non-zero only when the harness itself could not
+# run, and that is the one case that does fail the run.
+printf '\n=== feature map\n'
+map_script="$SCRIPT_DIR/verify-feature-map.sh"
+if [ -x "$map_script" ]; then
+  "$map_script" || overall=1
+else
+  printf 'feature map: MISSING (%s is not executable)\n' "$map_script"
+  overall=1
+fi
+
 if [ "$failed_features" -gt 0 ]; then
   printf '\nsome features failed\n'
 elif [ "$blocked_features" -gt 0 ]; then
