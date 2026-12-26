@@ -8,22 +8,24 @@ run of its own, and that run is the gate for the file.
 
 ## Where this branch sits against PR #184
 
-The branch forks at `574d0cf`, which is also where both pull requests start.
-PR #184's head is `7aae2ea`, and that is `574d0cf` plus three commits:
-`5acad69` and `5f56d36` are docs, `7aae2ea` removes the pi-packages
-component. None of the three touches a `.go` file.
+The branches fork at `574d0cf`. The web branch contains the CLI/MCP session
+work that was already present there, including `internal/session`. The web
+surface and CLI use that one session model and share the `internal/sessionrun`
+runner; `internal/webui` has no second session model.
 
-`git diff --shortstat 7aae2ea 8047259 -- '*.go'` is 42 files changed, 9540
-insertions and 72 deletions: that is the Go code this branch carries on top of
-PR #184's head. `git diff --name-only 7aae2ea 8047259 -- internal/session
-internal/mcp` is empty, so both packages are identical to PR #184's head. The
-one session model is already the one in `internal/session`, and this branch
-adds no second one.
+PR #184 is still open at `7aae2ea`. Since `574d0cf`, it adds four commits:
+`8960875` installs the browser platform for the agent-device component,
+`5acad69` and `5f56d36` update docs, and `7aae2ea` removes the pi-packages
+component. None changes Go files. The web branch does not contain those four
+commits. Relative to `7aae2ea`, the web branch adds its UI and shared session
+runner work. `internal/session` and `internal/mcp` match PR #184's head; the
+CLI session command is refactored here to use `internal/sessionrun`, which is
+also used by the web surface.
 
-Neither head is an ancestor of the other (`git merge-base --is-ancestor 7aae2ea
-8047259` and the same call with the two heads swapped both exit 1), so the two
-pull requests are siblings and the order they merge in is the owner's call.
-Neither merge is done here.
+The branches both change `README.md`, so that file needs attention when the
+PRs are integrated. Neither head is an ancestor of the other. The merge-base
+is `574d0cf`; the order they merge in is the owner's call. Neither merge is
+done here.
 
 Everything below was observed on this branch.
 
