@@ -28,7 +28,7 @@
         "enum": [
           "exists", "list", "create", "start", "stop", "delete", "info",
           "exec", "push", "pull", "ssh-config", "url", "snapshot", "secrets",
-          "usage", "auth-check"
+          "usage", "desktop", "auth-check"
         ]
       },
       "description": "Canonical verbs this plugin implements. The kit refuses a verb that is absent here. auth-check is optional: it verifies the credential for one origin instance, with exit 0 accepted, 1 rejected (expired, revoked or wrong scope) and any other code meaning the kit could not tell."

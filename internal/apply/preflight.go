@@ -72,7 +72,7 @@ func preflightSecret(d *config.Doc, name string) error {
 	if err != nil {
 		return err
 	}
-	if isPlaceholder(v) {
+	if IsPlaceholder(v) {
 		return fmt.Errorf("secret %q is still the template placeholder, not a real credential (config dir: %s)", name, d.Dir)
 	}
 	return nil
@@ -115,7 +115,7 @@ func preflightOrigin(d *config.Doc, name string, m config.Machine) error {
 		switch {
 		case !present || !isString || strings.TrimSpace(s) == "":
 			missing = append(missing, key)
-		case isPlaceholder(s):
+		case IsPlaceholder(s):
 			placeholders = append(placeholders, key)
 		}
 	}

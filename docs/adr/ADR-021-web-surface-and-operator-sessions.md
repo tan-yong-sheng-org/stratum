@@ -2,9 +2,11 @@
 
 ## Status
 
-Renumbered on 2026-12-25, from ADR-015. The develop branch already
-carries an ADR-015 (live verification before shipping), so two decisions
-would have shared a number. The decision itself is unchanged.
+Renumbered on 2026-12-25, from ADR-015. Another ADR-015 (live
+verification before shipping) is carried by the branches that hold it, so
+two decisions would have shared a number. Develop carries ADR-001 to
+ADR-012 only, so the collision is not with develop. The decision itself is
+unchanged.
 
 Proposed, and being built. The decision is in force on the `feat/web-ui`
 branch: the surface, the session schema and the operator input it allows
@@ -19,9 +21,18 @@ and type into, so the surface says so plainly instead of pretending.
 
 Amended on 2026-12-25: the read-only rule is retired. Round 10 of the
 boundary work retires it, and the surface now edits the fleet config. The
-rest of fleet admin stays out, and the full Round 10 answer is not in the
-repository, so the amendments below build the two writes that are named
-and mark the rest as blocked. The plan is `docs/plan/web-ui.md`.
+rest of fleet admin stays out. The round-10 answer is now in the
+repository: it is recorded under "The round-10 answers" below and in
+`docs/plan/web-ui.md`.
+
+Amended on 2026-12-26: three things in this ADR are superseded by what
+was built. The session model is the one ADR-020 decides, in
+`internal/session`; the surface keeps no second shape. The screen of a
+browser session comes from the `agent-device` component on the machine,
+not from an origin's signed viewer. And the verb takes no directory
+argument: the config directory is the one the CLI reads, so a session
+opened in the terminal is live in the surface and one opened in the
+surface is drivable from the terminal.
 
 ## Context
 
@@ -74,106 +85,135 @@ screen, was found in the origin plugin rather than in this tree.
 `apps`, `machines`, `sessions` - and a small JSON API that reads the same
 Go layer the CLI reads: `internal/status` for what is there, `internal/config`
 for what is declared, `internal/plan` for what a machine should have. The
-surface adds no second source of truth and no fleet-admin operation: the
-only button that changes anything outside a live session is "Save" on the
-fleet config, and there is no apply, create or delete button anywhere in
-it.
+surface adds no second source of truth: its buttons write files an
+operator already edits - the fleet config, and later a component's own
+overlay and a gateway key's three places - and there is no apply, create
+or delete button anywhere in it.
 
 `apps` is one screen with three views - Apps, Setup and Code - over the
 component kinds the kit already has. An agent is an app, a codebase is a
 sync source, and a package is shown under the agent it targets. The split
 adds no schema field, no component kind and no top-level area.
 
+The verb takes no directory argument. The config directory is the one the
+CLI reads - `$STRATUM_CONFIG_DIR`, else `$XDG_CONFIG_HOME/stratum`, else
+`~/.config/stratum` - so a session opened in the terminal is live in this
+surface, and one opened here is drivable from the terminal.
+
 ### The session schema
 
 A session is one live thing on one machine, with one holder of control.
 
+The shape is not decided here. ADR-020 decides it: one versioned
+schema, `config/schema/session.schema.json`, and one Go package,
+`internal/session`, that the CLI, the MCP server and this surface all
+read and write. The surface keeps no second store and no second shape.
+
 ```
 session:
-  id            string   # s-<random hex>
-  kind          string   # terminal | agent | browser | device
-  machine       string   # the machine it runs on
-  title         string   # what it is doing, in plain words
-  control       string   # agent | operator
-  state         string   # starting | running | ended | failed
-  started_at    string   # RFC 3339
-  ends_at       string   # RFC 3339, empty when the session has no end
-  ended_reason  string   # plain words, empty while it runs
-  input_mode    string   # bytes | line | none
+  id             string   # hex
+  schema_version string   # v1
+  kind           string   # terminal | agent | browser | device
+  name           string   # what it is doing, in plain words
+  host           string   # the machine it runs on
+  command        []string # the argv it was opened with
+  state          string   # open | closed
+  holder         string   # the token of the client that may drive it
+  end_reason     string   # closed | expired, empty while it runs
+  expires_at     string   # RFC 3339
+  created_at     string   # RFC 3339
+  updated_at     string   # RFC 3339
 ```
 
 The event envelope carries the session's life:
 
 ```
 event:
-  seq   number  # monotonic per session, starts at 1
-  t     string  # RFC 3339
-  type  string  # output | input | control | state | error
-  text  string  # the payload, absent for control events
+  seq        number  # monotonic per session, starts at 1
+  time       string  # RFC 3339
+  type       string  # open | input | take | release | close | error
+  command    []string
+  exit_code  number
+  stdout     string
+  stderr     string
+  truncated  bool
+  end_reason string
 ```
 
 Three rules hold the schema together:
 
 1. **Control is exclusive and visible.** Exactly one of the agent or the
-   operator holds a session. The surface always shows who holds it. Taking
-   control is an explicit act; releasing it is an explicit act.
+   operator holds a session. The surface always shows who holds it: the
+   holder token is never printed, and the page says `you`, `another
+   client` or `free`. Taking control is an explicit act; releasing it is
+   an explicit act.
 2. **Input goes to the holder.** While the agent holds a session, the
    operator's keystrokes are queued, not applied. While the operator holds
    it, the agent is paused.
-3. **The envelope says how it ended.** `ended_reason` is a sentence, not a
-   code. A session that timed out, that lost its machine, and that was
-   closed by the operator read differently.
+3. **The envelope says how it ended.** The end reason is a plain word -
+   `closed` or `expired` - and the page shows it next to the session. A
+   session that timed out and one the operator closed read differently.
 
 ### Operator input, by kind
 
 | Kind | The operator can | Substrate |
 | --- | --- | --- |
-| terminal | type; the keystrokes go to the shell's stdin | `origin exec` with a pipe |
-| agent | send a message; the message goes to the agent's stdin | `origin exec` with a pipe |
-| browser | click, type, take and release control | the origin's `desktop` verb and its signed viewer |
-| device | click, type, swipe, take and release control | a frame source |
+| terminal | type; the words go to the shell | the session's own command, run on the machine |
+| agent | send a message; the message goes to the agent | the session's own command, run on the machine |
+| browser | type a command for the browser, and watch the screen | `agent-device` on the machine |
+| device | nothing yet | nothing yet |
 
-`internal/remoteexec` and the origin `exec` verb are the substrate for the
-first two. The browser kind is built on the `desktop` verb that one origin
-in the kit (instabox) offers: it reports whether a machine has a screen
-running, takes and releases that screen for a person, and mints a signed
-link to a viewer that shows the screen and carries clicks and typing back
-to it. The device kind has no such substrate. The device-use and browser
-work in the repository (PR #154, `feat/agent-browser-mcp`) is a component
-and an MCP tool set, not a frame stream, and it is unmerged and stacked.
+Every kind is driven the same way. `internal/sessionrun` holds the rule once
+and the CLI and this surface both call it: the session names a command, the
+operator's words are appended to it, and `apply.Exec` runs it on the
+session's machine. The default command is per kind - `bash -lc` for a
+terminal, `pi --mode json -p` for an agent, `agent-device --platform web`
+for a browser - and the words are joined into one line for a terminal and an
+agent, and kept apart for a browser, which takes a command and its
+arguments. A session opened in the terminal and a session opened in this
+surface are the same kind of thing and run the same program.
+
+The browser kind adds the screen, and the screen comes from the same
+component that drives the browser: `agent-device` on the machine. The device
+kind has no substrate at all. The device-use and browser work in the
+repository (PR #154, `feat/agent-browser-mcp`) is a component and an MCP
+tool set, not a frame stream, and it is unmerged and stacked.
 **The device kind is therefore declared in the schema and not built.** The
 surface says so plainly, on the kind's own row, instead of offering a
 button that does nothing.
 
 ### The picture of a screen
 
-The browser kind is served as a nested same-origin document. The page's
-iframe points at `GET /api/sessions/{id}/picture`, which is this origin;
-that document holds an inner iframe whose source is the provider's signed
-viewer URL. Three things follow from that shape.
+The browser kind's screen is served as image bytes. The page fetches
+`GET /api/sessions/{id}/picture` and draws the bytes into an image element;
+the response is `image/png` and the page's JavaScript never holds a path to
+the machine. Three things follow from that shape.
 
-- **The signed link never reaches the page's script.** The Go layer writes
-  it into the picture document's HTML. The page's own JavaScript never
-  reads it, and it is not in the session JSON, so it is not in the DOM,
-  the console, or the browser's history. The account's API key never
-  leaves the Go layer either: it is read from the origin's `auth.json`
-  and used by the plugin script, so no secret is ever in a response body.
-- **The picture document is pinned to one origin.** Its
-  Content-Security-Policy names exactly the provider's origin in
-  `frame-src` and nothing else, and it sets `X-Frame-Options: SAMEORIGIN`
-  so only this surface may frame it. The main page may frame only its own
-  origin (`frame-src 'self'`).
-- **The token gets there the ordinary way.** The picture document is
-  same-origin, so the browser sends the `stratum_token` cookie with it
-  and the listener's guard accepts it.
+- **The picture never reaches the page's script.** The Go layer takes the
+  picture on the machine and returns the bytes. The page's own JavaScript
+  never reads them, and the file the machine wrote is a path on that
+  machine, not a URL the page could fetch. The account's API key never
+  leaves the Go layer either: it is read from the origin's `auth.json` and
+  used by the plugin script, so no secret is ever in a response body.
+- **The response is pinned to this origin.** Every response the listener
+  sends carries the same Content-Security-Policy - `default-src 'none'`,
+  `script-src 'self'`, `img-src 'self' data:` - and `X-Frame-Options: DENY`,
+  so nothing but this surface may load or frame the picture.
+- **The token gets there the ordinary way.** The picture is same-origin, so
+  the browser sends the `stratum_token` cookie with it and the listener's
+  guard accepts it.
 
-Who holds the screen is the machine's answer, not the surface's guess. The
-listener polls the origin's `status` verb and reads the controller from
-it; the hold lapses on its own after roughly half a minute, so the
-surface re-reads it, and mints a new link when the holder changes or the
-old link is close to expiry. The link is short-lived and bound to one
-machine. Asking for it again is what the surface does whenever the
-picture needs to be reloaded.
+The picture comes from the `agent-device` component on the machine: the
+listener runs `agent-device --platform web screenshot` there, reads the file
+back, and serves it as a PNG. The component is the one that drives the
+browser, so the screen and the clicks belong to the same thing. A machine
+with no `agent-device` component has no browser session to open, and the
+surface says so on the kind's own row.
+
+Who holds the screen is the session's own answer, not the surface's guess.
+The holder is the session's `holder` token in `internal/session`, and it
+follows the same rule as the terminal and agent kinds: exactly one client
+drives a session at a time, and the surface shows who that is.
 
 ### Where the state comes from (#130)
 
@@ -244,11 +284,78 @@ The config edit is a write with three rules:
 
 The file is written atomically, in the same directory, with its mode kept.
 
-Everything else in fleet admin stays out: no apply, no create, no delete,
-no lifecycle, no secrets, no component overlay. Those need the full Round
-10 answer, which is not in this repository. Until it is given, the surface
-shows the CLI command for each of them instead of a button that does
+Two screens carry a form that produces that text, and neither adds a write
+path. The Machines screen composes it for a new machine - its name, the
+origin it lives on, and its default agent - and the Apps screen composes it
+for an app on a machine. Proposing writes nothing at all: the server
+returns the text it would write, its diff and the hash it checked against,
+and the page shows the diff and the CLI command. Saving is the same check,
+diff and atomic write described above, so a form cannot land a text the
+file's own rules refuse. A form that cannot compose a valid answer says
+what is wrong in plain words and writes nothing.
+
+Everything else in fleet admin stays out: no apply, no create, no delete
+and no lifecycle, ever. Those are the CLI's job, because a human checks
+what a change does to a remote machine there. The surface shows the diff
+and the CLI command for each of them, instead of a button that does
 nothing.
+
+### The round-10 answers
+
+Round 10 asked seven questions about the write path. The answers are
+recorded here so this ADR and the plan cannot drift apart.
+
+| # | The question | The answer |
+| --- | --- | --- |
+| A | Where does the write-path decision get recorded? | In this ADR, on the web-ui branch, while it is still Proposed and unmerged. |
+| D | Where does the surface write the config? | In the files an operator already edits: the fleet `config.toml` and the component's own `config.toml` overlay, edited in place so comments survive. |
+| E | Does the surface apply, or only write? | Write only. The page shows the diff, and the operator runs plan then apply in the CLI. |
+| F | What does the gateway form write for one key? | The url into the provider's config, the secret name into the fleet table, and the value into `auth.json`. The page shows where a value comes from, never the value itself. |
+| G | How is the "never on a cloud VM" rule enforced? | The form warns and asks for a confirm on any machine that is not the laptop. A machine kind field is a follow-up. |
+| H | A sync with `targets = "*"` meets an agent that declares no `skills_dir`. What happens? | That agent is skipped, and the surface says so, so only the agents that declare a `skills_dir` receive the tree. |
+| I | The kit's portable tree and the operator's own repo both want to write `skills_dir`. Which model? | One writer: the operator's repo is the source, a sync component ships it into `skills_dir`, and `agent-context` stops copying skills. |
+
+D, F, G, H and I are built on this branch. D is the fleet config edit, plus the
+two forms that compose its text for a new machine and for an app on a
+machine, plus a component's own `config.toml` overlay. The overlay names
+its component on the page and takes the path from the kit, so a request
+cannot point the editor at a file of its choosing, and it goes through the
+same check, diff and save path as the fleet file, so comments in either
+file survive the edit. G is the guard on that write: a machine that is not
+the operator's own laptop asks for a confirm before anything is composed, so
+a gateway or a secret cannot land on a cloud VM by accident. H is a
+wildcard sync that skips an agent with no `skills_dir`, with the plan
+naming the agents it skipped. I is a kit change rather than a page change:
+the shipped `agent-context` component carries its skills copy off, so the
+control plane does not write an agent's `skills_dir` at all. One writer
+owns it - the operator's own repo is the source, and a sync component
+(`kind = "sync"`, `destination = "{target.skills_dir}"`) ships that tree
+into the agent - while the copy code stays as the off-switch a machine can
+turn the category back on. F is the gateway form, on the Apps screen: for one
+key it writes the url into the provider's own `config.toml` overlay, the
+secret name into the fleet table `[secrets.<name>]`, and the value into
+`auth.json` under `secrets.<name>`, with that file at mode 0600. The page
+shows where a value comes from, as `auth.json://secrets.<name>`, and never
+the value itself: it is in no answer, no page and no log line. The three
+texts are composed in memory and checked before anything is written, and the
+write order is the fleet config, then the overlay, then `auth.json` last, so
+a refusal leaves the files as they were. The form refuses an address that is
+not an address, refuses to replace a value that is already there, and adds
+the secret table when the fleet config has none.
+
+One deliberate deviation: the form takes no stale hash from the page. The
+compose layers onto the files as they are at write time, so an edit made
+elsewhere is kept rather than reported as a conflict it never had.
+
+Answer E is why apply, create, delete and lifecycle never get a button
+here.
+
+Answer A was given while this file was still ADR-015. It was renumbered
+to ADR-021 by commit `100b895`, after the question was asked; the answer
+points at this file.
+
+The questions round 8 left open (Q22 to Q26) are not answered by round 10
+and stay open.
 
 ## Consequences
 
@@ -274,11 +381,16 @@ nothing.
   CLI's file, in the CLI's format, with its comments intact, and the same
   `config validate` rules decide whether a text is allowed to land. The
   surface does not become a second place to declare a fleet: it edits the
-  one file the CLI reads, so the CLI and the page cannot disagree.
+  one file the CLI reads, so the CLI and the page cannot disagree. The
+  guided forms compose that file's text for a new machine or for an app on
+  one; they never apply, create, delete or write a secret value, and the page
+  shows the CLI command that does. The one form that writes a secret value is
+  the gateway form, and it writes it into `auth.json`, never into the config.
 - What the surface does not build is as much a decision as what it builds.
-  Apply, create, delete, lifecycle, secrets and component overlays stay in
-  the CLI until the full Round 10 answer says otherwise, and the page says
-  so with the command to run.
+  Apply, create, delete and lifecycle stay in the CLI for good, because a
+  human checks what a change does to a remote machine there, and the page
+  says so with the command to run. A secret value is the surface's job, and
+  the gateway form is where it lands: in `auth.json`, out of sight.
 - The token rules mean a restart invalidates bookmarked cookies. The cost
   is one copy and paste; the benefit is that no token sits on disk.
 - Two claims this ADR makes are proposed, not observed: the session schema

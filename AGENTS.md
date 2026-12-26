@@ -63,7 +63,7 @@ Module `github.com/tan-yong-sheng/stratum`.
   false` — a new agent-contract field needs a schema property, a Go field
   on `AgentContract` (`internal/config/agentcontract.go`), validation in
   `ValidateAgentContract`, and a `{target.*}` entry in
-  `internal/apply/sync.go` if a sync destination should reach it.
+  `internal/config/syncdest.go` if a sync destination should reach it.
 - Agent contract directory fields today: `config_dir`, `config_path`,
   `extensions_dir`, `dotfiles_dir`, `skills_dir`, plus `route`/`package`
   command templates. Capabilities are free-form names (ADR-009); validation

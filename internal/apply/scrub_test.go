@@ -304,7 +304,7 @@ func TestTheScrubReplacesAValueSplitByTheCap(t *testing.T) {
 	cap := 40
 	opts := ExecOptions{Host: "box", Command: []string{"bash", "-c",
 		`printf '%s%s' ` + strings.Repeat("x", 25) + ` "$FAKE_API_KEY"`}}
-	opts.stdoutCap = &cap
+	opts.StdoutCap = &cap
 
 	res, err := Exec(d, opts)
 	if err != nil {
@@ -328,7 +328,7 @@ func TestTheScrubDoesNotGrowTheAnswerPastTheCap(t *testing.T) {
 	d := scrubDocWith(t, "abcd", nil, "exec")
 	cap := 64
 	opts := ExecOptions{Host: "box", Command: []string{"bash", "-c", "printf 'abcd%.0s' {1..100}"}}
-	opts.stdoutCap = &cap
+	opts.StdoutCap = &cap
 
 	res, err := Exec(d, opts)
 	if err != nil {

@@ -1,0 +1,689 @@
+{
+  "repoRoot": "/home/tys203831/Documents/Coding/stratum/.worktrees/web-ui",
+  "checks": [
+    {
+      "name": "the surface loads with the token",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the first screen names one next action",
+      "ok": true,
+      "detail": "actions=1"
+    },
+    {
+      "name": "the first screen says there is no machine yet",
+      "ok": true,
+      "detail": "Add your first machine This fleet has no machine yet. Fill in the form on this page to add one to the fleet config, then run stratum plan and stratum apply to b"
+    },
+    {
+      "name": "the first screen says the fleet has no machine",
+      "ok": true,
+      "detail": "Home Stratum sets up coding agents on your own computers. This is where you watch them, talk to them, and open a shell. Add your first machine This fleet has no machine yet. Fill in the form on this p"
+    },
+    {
+      "name": "the first screen logs no error",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the machines screen on an empty fleet lists no machine",
+      "ok": true,
+      "detail": "rows=0"
+    },
+    {
+      "name": "the machines screen on an empty fleet says so",
+      "ok": true,
+      "detail": "Machines The computers stratum knows about. This fleet has no machine yet. The form below adds the first one to the fleet config. ADD A MACHINE This changes the"
+    },
+    {
+      "name": "the machines screen on an empty fleet has the add form",
+      "ok": true,
+      "detail": "form=true"
+    },
+    {
+      "name": "the empty fleet screen does not overflow at 360",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "the empty fleet screen logs no error at 360",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the empty fleet form offers the fleet's origins",
+      "ok": true,
+      "detail": "here"
+    },
+    {
+      "name": "the empty fleet form offers the kit's agents",
+      "ok": true,
+      "detail": "codex,pi"
+    },
+    {
+      "name": "the first machine proposal is shown",
+      "ok": true,
+      "detail": "This adds laptop to the fleet config with pi as its agent. The machine is not created until you run the commands below. WHAT WOULD CHANGE [kit] version = 1 [ori"
+    },
+    {
+      "name": "the first machine proposal shows the new table",
+      "ok": true,
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines] |  | +\n[machines.laptop] | +\norigin = \"here\" | +\ncomponents = [\"pi\"] | +\ndefault_agent = \"pi\" | + | [se"
+    },
+    {
+      "name": "the first machine proposal names the CLI command",
+      "ok": true,
+      "detail": "This adds laptop to the fleet config with pi as its agent. The machine is not created until you run the commands below. WHAT WOULD CHANGE [kit] version = 1 [origins.here] type = \"local\" lifecycle = \"a"
+    },
+    {
+      "name": "the first machine proposal wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "saving the first machine writes it into the fleet config",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle = \"adopted\"\n\n[machines]\n\n[machines.laptop]\norigin = \"here\"\nco"
+    },
+    {
+      "name": "the first machine shows on the machines screen",
+      "ok": true,
+      "detail": "Machines The computers stratum knows about. An origin is where a machine lives: this computer, a cloud box, or a remote host. A green dot means the machine answ"
+    },
+    {
+      "name": "the first machine lists its agent",
+      "ok": true,
+      "detail": "Machines The computers stratum knows about. An origin is where a machine lives: this computer, a cloud box, or a remote host. A green dot means the machine answ"
+    },
+    {
+      "name": "360-light no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-light no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "360-dark no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 360 scrollWidth 360"
+    },
+    {
+      "name": "360-dark no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "768-light no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-light no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "768-dark no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 768 scrollWidth 768"
+    },
+    {
+      "name": "768-dark no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1280-light no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-light no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1280-dark no overflow on home",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no overflow on machines",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no overflow on apps",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no overflow on sessions",
+      "ok": true,
+      "detail": "innerWidth 1280 scrollWidth 1280"
+    },
+    {
+      "name": "1280-dark no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "keyboard keyboard reaches controls",
+      "ok": true,
+      "detail": "13 stops"
+    },
+    {
+      "name": "keyboard focus is visible",
+      "ok": true,
+      "detail": "13 of 13 stops showed a focus ring"
+    },
+    {
+      "name": "the machines screen has the add form",
+      "ok": true,
+      "detail": "form=true"
+    },
+    {
+      "name": "the form offers the fleet's origins",
+      "ok": true,
+      "detail": "here"
+    },
+    {
+      "name": "the form offers the kit's agents",
+      "ok": true,
+      "detail": "codex,pi"
+    },
+    {
+      "name": "the add button is on the page",
+      "ok": true,
+      "detail": "clicked=true buttons=1 hash=#machines"
+    },
+    {
+      "name": "the machine proposal is shown",
+      "ok": true,
+      "detail": "arrived=true page=Machines The computers stratum knows about. An origin is w This adds e2e-box to the fleet config with codex as its agent. The machine is not created until you run the commands bel"
+    },
+    {
+      "name": "the proposal shows the new table",
+      "ok": true,
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines] |  | [machines.laptop] | origin = \"here\" | components = [\"pi\"] | default_agent = \"pi\" |  | +\n[machines."
+    },
+    {
+      "name": "the proposal names the CLI command",
+      "ok": true,
+      "detail": "This adds e2e-box to the fleet config with codex as its agent. The machine is not created until you run the commands below.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion = 1\n \n \n[origins.here]\n \ntype = \"local\"\n"
+    },
+    {
+      "name": "the proposal can be saved",
+      "ok": true,
+      "detail": "save=true"
+    },
+    {
+      "name": "the proposal wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the operator's unsaved text is in the editor",
+      "ok": true,
+      "detail": "# typed by the operator\n[kit]\nversion = "
+    },
+    {
+      "name": "the change can be shown again",
+      "ok": true,
+      "detail": "save=true"
+    },
+    {
+      "name": "a guided save is refused while the editor holds unsaved text",
+      "ok": true,
+      "detail": "You have unsaved changes in the config editor on the Home screen. Save them there, or reload the editor to drop them, then show this change again. Nothing was w"
+    },
+    {
+      "name": "the refused save wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reloading the editor drops the pending text",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype ="
+    },
+    {
+      "name": "saving the proposal writes the machine",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle ="
+    },
+    {
+      "name": "saving the proposal keeps the machine that was there",
+      "ok": true,
+      "detail": "laptop=84"
+    },
+    {
+      "name": "the new machine shows on the machines screen",
+      "ok": true,
+      "detail": "Machines\n\nThe computers stratum knows about.\n\nAn origin is where a machine lives: this computer, a cloud box, or a remote host. A green dot means the machine an"
+    },
+    {
+      "name": "the apps screen has the add form",
+      "ok": true,
+      "detail": "e2e-box,laptop"
+    },
+    {
+      "name": "the app form offers the kit's apps",
+      "ok": true,
+      "detail": "agent-browser,agent-device,codex,herdr-core,magpie,orca,pi,t3,t3-transport,tailscale"
+    },
+    {
+      "name": "the app proposal is shown",
+      "ok": true,
+      "detail": "This puts orca on laptop.\nWHAT WOULD CHANGE\n \n[kit]\n \nversion = 1\n \n \n[origins.here]\n \ntype = \"local\"\n \nlifecycle = \"adopted\"\n \n \n[machines]\n \n \n[machines.lapto"
+    },
+    {
+      "name": "the app proposal shows the new item",
+      "ok": true,
+      "detail": "[kit] | version = 1 |  | [origins.here] | type = \"local\" | lifecycle = \"adopted\" |  | [machines] |  | [machines.laptop] | origin = \"here\" | -\ncomponents = [\"pi\"] | +\ncomponents = [\"pi\", \"orca\"] | defa"
+    },
+    {
+      "name": "the app proposal wrote nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "saving the app proposal writes the app",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle ="
+    },
+    {
+      "name": "the app proposal kept the other machines",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the guided edits log no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "config editor shows the file",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype ="
+    },
+    {
+      "name": "config check accepts a valid edit",
+      "ok": true,
+      "detail": "This text passes the checks.\nWHAT WOULD CHANGE\n+\n# added by the e2e check"
+    },
+    {
+      "name": "config check shows a diff",
+      "ok": true,
+      "detail": "1 diff lines"
+    },
+    {
+      "name": "config check refuses broken text",
+      "ok": true,
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config1"
+    },
+    {
+      "name": "save is off for broken text",
+      "ok": true,
+      "detail": "disabled=true"
+    },
+    {
+      "name": "a component with settings of its own offers an editor",
+      "ok": true,
+      "detail": "key=agent-browser"
+    },
+    {
+      "name": "the settings editor opens on the file",
+      "ok": true,
+      "detail": "# Your values for the agent-browser service. # Created on de"
+    },
+    {
+      "name": "settings check accepts a valid edit",
+      "ok": true,
+      "detail": "This text passes the checks.\nWHAT WOULD CHANGE\n+\n# added by the e2e check"
+    },
+    {
+      "name": "settings check shows what would change",
+      "ok": true,
+      "detail": "1 diff lines"
+    },
+    {
+      "name": "the settings save says so",
+      "ok": true,
+      "detail": "Saved. The file on disk holds this text now."
+    },
+    {
+      "name": "the settings file on disk holds the edit",
+      "ok": true,
+      "detail": "/tmp/stratum-e2e-VXv83n/fleet/components/agent-browser/config.toml"
+    },
+    {
+      "name": "settings check refuses broken text",
+      "ok": true,
+      "detail": "This text does not pass the checks.\nthis is not valid TOML: toml: expected character =\nWHAT WOULD CHANGE\n-\n# added by th"
+    },
+    {
+      "name": "save is off for broken settings",
+      "ok": true,
+      "detail": "disabled=true"
+    },
+    {
+      "name": "the settings file on disk still holds the good text",
+      "ok": true,
+      "detail": "changed=false"
+    },
+    {
+      "name": "a provider with a gateway offers the form",
+      "ok": true,
+      "detail": "form=true"
+    },
+    {
+      "name": "the form takes an address and a key",
+      "ok": true,
+      "detail": "typed"
+    },
+    {
+      "name": "the save is answered",
+      "ok": true,
+      "detail": "Saved. The address is in this app's config.toml and the key is in auth.json under secrets.gateway-key."
+    },
+    {
+      "name": "the answer does not carry the key back",
+      "ok": true,
+      "detail": "Saved. The address is in this app's config.toml and the key is in auth.json under secrets.gateway-key."
+    },
+    {
+      "name": "the key lands in auth.json",
+      "ok": true,
+      "detail": "{\n  \"origins\": {},\n  \"secrets\": {\n    \"gateway-key\": \"e2e-gateway-value-71c4\"\n  }\n}\n"
+    },
+    {
+      "name": "the address lands in the provider's own config",
+      "ok": true,
+      "detail": "# Your values for the magpie service.\n#\n# The kit merges, in order:\n#   service.toml [config] defaults  <-  this file  <-  per-machine overrides\n# Only list keys you actually change. This file is your"
+    },
+    {
+      "name": "the page does not show the key",
+      "ok": true,
+      "detail": "stratum\nHome\nApps\n10\nMachines\n2\nSessions\n0\nDark\nApps\n\nApps are the things stratum puts on a machine. A program and a coding agent are both a"
+    },
+    {
+      "name": "no answer the page reads carries the key",
+      "ok": true,
+      "detail": "seen=false"
+    },
+    {
+      "name": "the fleet config does not carry the key",
+      "ok": true,
+      "detail": "[kit]\nversion = 1\n\n[origins.here]\ntype = \"local\"\nlifecycle = \"adopted\"\n\n[machines]\n\n[machines.laptop]\norigin = \"here\"\ncomponents = [\"pi\", \"o"
+    },
+    {
+      "name": "the form no longer offers a key field",
+      "ok": true,
+      "detail": "gone"
+    },
+    {
+      "name": "the page says the key is saved",
+      "ok": true,
+      "detail": "A value for gateway-key is saved. This page does not replace one."
+    },
+    {
+      "name": "the server reports the key as saved and the form closed",
+      "ok": true,
+      "detail": "set/false"
+    },
+    {
+      "name": "a terminal session can be started",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the session list shows the started session",
+      "ok": true,
+      "detail": "started=true new sessions=1 listed=true"
+    },
+    {
+      "name": "the terminal view opens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the operator holds the session and can type",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the terminal shows what the machine said",
+      "ok": true,
+      "detail": "marker count 1 text \"echo hello-from-the-terminalFAKE-ORIGIN-READY\\nhello-from-the-terminal\\n\""
+    },
+    {
+      "name": "reconnect brings the transcript back",
+      "ok": true,
+      "detail": "marker count 1 text \"echo hello-from-the-terminalFAKE-ORIGIN-READY\\nhello-from-the-terminal\\n\""
+    },
+    {
+      "name": "reconnect does not print the transcript twice",
+      "ok": true,
+      "detail": "marker count 1"
+    },
+    {
+      "name": "a late frame on the replaced connection does not move the place",
+      "ok": true,
+      "detail": "mark 2 after 2"
+    },
+    {
+      "name": "the session is sent again on the new connection",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the live connection takes a frame",
+      "ok": true,
+      "detail": "mark 2 after 3"
+    },
+    {
+      "name": "the late frame is not on the screen",
+      "ok": true,
+      "detail": "not there"
+    },
+    {
+      "name": "the live connection still takes frames",
+      "ok": true,
+      "detail": "there"
+    },
+    {
+      "name": "reconnect logs no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the CLI opens a session",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the CLI prints the session it opened",
+      "ok": true,
+      "detail": "7a9b22a6d570"
+    },
+    {
+      "name": "the CLI-opened session shows up in the web surface",
+      "ok": true,
+      "detail": "7a9b22a6d570"
+    },
+    {
+      "name": "the CLI-opened session opens in the work surface",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the CLI-opened session is held by another client",
+      "ok": true,
+      "detail": "the hold button read \"Take\""
+    },
+    {
+      "name": "the input line is closed while another client holds the session",
+      "ok": true,
+      "detail": "disabled=true"
+    },
+    {
+      "name": "input from a client that does not hold the session is refused",
+      "ok": true,
+      "detail": "status 409 body {\"error\":\"session 7a9b22a6d570 is held by another client: the input was ignored\"}\n"
+    },
+    {
+      "name": "the refusal says who holds the session",
+      "ok": true,
+      "detail": "{\"error\":\"session 7a9b22a6d570 is held by another client: the input was ignored\"}\n"
+    },
+    {
+      "name": "the refused input writes no input event",
+      "ok": true,
+      "detail": "the event file grew by 0 bytes"
+    },
+    {
+      "name": "the page takes the session and can type",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "the terminal shows what the machine said",
+      "ok": true,
+      "detail": "the marker hello-from-the-cli-holder is on the screen"
+    },
+    {
+      "name": "the holder's input wrote one input event",
+      "ok": true,
+      "detail": "input events 1"
+    },
+    {
+      "name": "the input event carries the line that was typed",
+      "ok": true,
+      "detail": "{\"seq\":3,\"time\":\"2026-12-26T00:44:26Z\",\"type\":\"input\",\"command\":[\"bash\",\"-lc\",\"echo hello-from-the-cli-holder\"],\"exit_code\":0,\"stdout\":\"FAKE-ORIGIN-READY\\nhello"
+    },
+    {
+      "name": "device sessions are blocked, not mocked",
+      "ok": true,
+      "detail": "start button=false reason given=true"
+    }
+  ],
+  "screenshots": [
+    "docs/verification/shots/e2e-first-run-home.png",
+    "docs/verification/shots/e2e-first-run-machines.png",
+    "docs/verification/shots/e2e-first-run-machines-360.png",
+    "docs/verification/shots/e2e-first-run-proposal.png",
+    "docs/verification/shots/e2e-first-run-saved.png",
+    "docs/verification/shots/e2e-360-light-home.png",
+    "docs/verification/shots/e2e-360-light-machines.png",
+    "docs/verification/shots/e2e-360-light-apps.png",
+    "docs/verification/shots/e2e-360-light-sessions.png",
+    "docs/verification/shots/e2e-360-dark-home.png",
+    "docs/verification/shots/e2e-360-dark-machines.png",
+    "docs/verification/shots/e2e-360-dark-apps.png",
+    "docs/verification/shots/e2e-360-dark-sessions.png",
+    "docs/verification/shots/e2e-768-light-home.png",
+    "docs/verification/shots/e2e-768-light-machines.png",
+    "docs/verification/shots/e2e-768-light-apps.png",
+    "docs/verification/shots/e2e-768-light-sessions.png",
+    "docs/verification/shots/e2e-768-dark-home.png",
+    "docs/verification/shots/e2e-768-dark-machines.png",
+    "docs/verification/shots/e2e-768-dark-apps.png",
+    "docs/verification/shots/e2e-768-dark-sessions.png",
+    "docs/verification/shots/e2e-1280-light-home.png",
+    "docs/verification/shots/e2e-1280-light-machines.png",
+    "docs/verification/shots/e2e-1280-light-apps.png",
+    "docs/verification/shots/e2e-1280-light-sessions.png",
+    "docs/verification/shots/e2e-1280-dark-home.png",
+    "docs/verification/shots/e2e-1280-dark-machines.png",
+    "docs/verification/shots/e2e-1280-dark-apps.png",
+    "docs/verification/shots/e2e-1280-dark-sessions.png",
+    "docs/verification/shots/e2e-fleet-save-refused.png",
+    "docs/verification/shots/e2e-fleet-machine.png",
+    "docs/verification/shots/e2e-fleet-app.png",
+    "docs/verification/shots/e2e-overlay-editor.png",
+    "docs/verification/shots/e2e-gateway-form.png",
+    "docs/verification/shots/cli-session-live.png"
+  ],
+  "console": [],
+  "failures": []
+}

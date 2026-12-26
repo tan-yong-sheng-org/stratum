@@ -501,6 +501,50 @@ func TestRunSessionListEmptyIsAnEmptyArray(t *testing.T) {
 	}
 }
 
+// TestRunSessionOpenGivesTheKindItsBaseCommand covers the command a
+// session runs when the operator names none. The web surface gives a
+// session the same base command, so a session opened here runs the same
+// program as one opened there.
+func TestRunSessionOpenGivesTheKindItsBaseCommand(t *testing.T) {
+	sessionFixture(t)
+
+	out := captureStdout(t, func() {
+		if err := runSession([]string{"open", "--host", "testbox", "--kind", "terminal", "--name", "demo"}); err != nil {
+			t.Fatalf("session open: %v", err)
+		}
+	})
+	id := strings.Fields(out)[0]
+
+	shown := captureStdout(t, func() {
+		if err := runSession([]string{"show", id, "--json"}); err != nil {
+			t.Fatalf("session show: %v", err)
+		}
+	})
+	var detail session.Detail
+	if err := json.Unmarshal([]byte(shown), &detail); err != nil {
+		t.Fatalf("session show --json is not json: %v", err)
+	}
+	want := []string{"bash", "-lc"}
+	if strings.Join(detail.Session.Command, " ") != strings.Join(want, " ") {
+		t.Fatalf("the session command = %v, want %v", detail.Session.Command, want)
+	}
+}
+
+// TestRunSessionOpenRefusesAKindWithNoCommand covers the kind that has no
+// program to run yet: the session is refused rather than opened with
+// nothing to run.
+func TestRunSessionOpenRefusesAKindWithNoCommand(t *testing.T) {
+	sessionFixture(t)
+
+	err := runSession([]string{"open", "--host", "testbox", "--kind", "device", "--name", "demo"})
+	if err == nil {
+		t.Fatal("session open --kind device was accepted, want it refused")
+	}
+	if !strings.Contains(err.Error(), "no command to run yet") {
+		t.Fatalf("session open --kind device says %v, want it to name the missing command", err)
+	}
+}
+
 // TestRunSessionNamesItsSubcommands covers the verbs the session verb
 // answers to. The list needs no arguments, so it is not in the set.
 func TestRunSessionNamesItsSubcommands(t *testing.T) {

@@ -45,13 +45,16 @@ cli = "instabox"
 #   snapshot save|restore|list
 #   secrets select <name> ...  provider-side secret delivery
 #   usage [--json]             account usage and limits (normalized JSON)
+#   desktop status|ensure|takeover|handback|stream|revoke <name>
+#                              the machine's screen: its state, a viewing
+#                              link, and who holds control of it
 #   auth-check <instance>      is this instance's API key still accepted?
 #                              exit 0 accepted / 1 rejected (expired,
 #                              revoked, wrong scope) / 2 could not tell
 verbs = [
   "exists", "list", "create", "start", "stop", "delete", "info",
   "exec", "push", "pull", "ssh-config", "url",
-  "snapshot", "secrets", "usage", "auth-check",
+  "snapshot", "secrets", "usage", "desktop", "auth-check",
 ]
 
 # Capabilities beyond the core lifecycle. Informational: status.sh shows

@@ -19,6 +19,21 @@ const (
 	StateFailed  State = "fail"
 )
 
+// Observed says how much of a machine the surface actually saw. It is a
+// separate axis from State on purpose: "the hosting provider did not answer"
+// is not the same fact as "the machine is gone", and the two must never be
+// collapsed into one word on screen.
+const (
+	// ObservedNotProbed means nobody asked the machine yet.
+	ObservedNotProbed = "not_probed"
+	// ObservedSeen means the machine answered and was probed.
+	ObservedSeen = "observed"
+	// ObservedUnreachable means the hosting provider did not answer.
+	ObservedUnreachable = "unreachable"
+	// ObservedProbeFailed means the machine answered but a probe failed.
+	ObservedProbeFailed = "probe_failed"
+)
+
 // Probe is one component health check run on the machine.
 type Probe struct {
 	Component string `json:"component"`
@@ -64,14 +79,17 @@ type ClientLinkHealth struct {
 // "which machine, what state"; Notes, Drift, Missing and Probes answer
 // "why" and stay out of the default table.
 type MachineRow struct {
-	Name       string   `json:"name"`
-	Origin     string   `json:"origin"`
-	Runtime    string   `json:"runtime"`
-	Components int      `json:"components"`
-	State      State    `json:"state"`
-	Remote     string   `json:"remote,omitempty"`
-	Missing    []string `json:"missing_secrets,omitempty"`
-	Drift      []string `json:"drift,omitempty"`
+	Name       string `json:"name"`
+	Origin     string `json:"origin"`
+	Runtime    string `json:"runtime"`
+	Components int    `json:"components"`
+	State      State  `json:"state"`
+	// Observed says how much of the machine was actually seen. It travels
+	// next to State and never replaces it.
+	Observed string   `json:"observed"`
+	Remote   string   `json:"remote,omitempty"`
+	Missing  []string `json:"missing_secrets,omitempty"`
+	Drift    []string `json:"drift,omitempty"`
 	// Unapplied is config that was never applied: no lockfile, or a
 	// component missing from it. Kept apart from Drift so "never ran"
 	// and "ran, then config changed" read differently.
