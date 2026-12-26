@@ -62,8 +62,8 @@ The four domains are the ones the product keeps apart:
 | A timeout is its own outcome, not a failure | implemented | `internal/apply/exec.go` (`ExecResult.TimedOut`) |
 | Bounded output per stream | implemented | `execOutputCap` in `internal/apply/exec.go` |
 | A command that reads input | partial | `internal/apply/exec.go`: the input is forwarded as a file when the origin declares the `exec-stdin` capability (`config/origins/local`, `config/origins/ssh`); an origin without it is refused by name. The MCP path passes no input, and the API-backed origins cannot carry any |
-| An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); stratum owns no pty and no session - the terminal is the operator's ssh process; a block that carries a command is refused, so the `sandscale` origin is not reachable through it; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused too |
-| A session that outlives the command that started it | unsupported | no session record, no attach, no detach |
+| An interactive terminal on a machine | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`, `internal/apply/ssh.go`); a session's terminal kind runs `bash -lc` and captures the output as events (`internal/sessionrun/sessionrun.go:47`) but there is no pty, so a program that needs a terminal does not get one; a block that carries a command is refused, so the `sandscale` origin is not reachable through it; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused too |
+| A session that outlives the command that started it | implemented | `internal/session` holds the record and its event stream; `stratum session open/input/watch/take/release/close` is the CLI verb (`cmd/stratum/session.go`) and the web surface drives the same package (`internal/sessionrun`, `internal/webui/sessions.go:139`); ADR-020 makes it the one model |
 | A session an agent can open and keep | unsupported | no session tool: the server offers `exec_command`, `read_file`, `write_file` and `list_machines`, plus `port_url`, `start_machine` and `stop_machine` where the machines in scope have the verbs (`internal/mcp/tools.go`) |
 | An isolated, temporary environment | partial | the sandscale origin is a sandbox with a lifetime (`config/origins/README.md`), but the sandbox lifecycle lives in the provider, not in stratum |
 | Save a snapshot of a machine | implemented | `stratum snapshot save`, `internal/apply/snapshot.go` |
@@ -84,7 +84,7 @@ The four domains are the ones the product keeps apart:
 | A local tool linked to a machine | implemented | `internal/apply/clientlink.go`, `docs/design/implemented/client-links.md` |
 | A browser an agent drives | implemented | `config/components/agent-browser` (headless Chromium over CDP plus the browser MCP server) |
 | A remote browser a human can watch | partial | the t3 components publish one (`config/components/t3`, `config/components/t3-mcp-endpoint`, `docs/design/implemented/t3-browser-host-setup.md`); it is one provider's feature, not a stratum capability |
-| An interactive terminal a human can type into | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`); the terminal is the operator's ssh process, so stratum keeps no session of its own; the `sandscale` origin is not reachable through it, because its block carries the `ProxyCommand` that reaches the machine; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused |
+| An interactive terminal a human can type into | partial | `stratum ssh` opens one with the operator's own ssh client (`cmd/stratum/ssh.go`); a session's terminal kind is a `bash -lc` command whose output is captured as events (`internal/sessionrun/sessionrun.go:47`) and there is no pty, so it is not an interactive shell; the `sandscale` origin is not reachable through it, because its block carries the `ProxyCommand` that reaches the machine; a block that turns the host key check off, or that names a known hosts source which turns it off, is refused |
 | Authentication for a remote MCP endpoint | partial | the t3 endpoint authenticates through the vendor's own OAuth (`docs/design/t3-mcp-endpoint.md`); the local `stratum mcp` server is a stdio process with no authentication of its own |
 | Access control beyond the vendor's | unsupported | no role, group or capability model over who may reach a machine |
 
@@ -99,7 +99,7 @@ The three product outcomes, read off the matrix:
 2. **Remote access** - one-shot command, file transfer and agent-driven
    browser work are implemented. Interactive human access is now a
    session the operator's own ssh client runs (`stratum ssh`), but
-   stratum still owns no session: no pty, no session record, no attach
+   Stratum now owns a session: a record, an event stream and a holder rule, in `internal/session` and behind `stratum session` and the web surface (ADR-020). What it does not own is a pty, so a session's terminal is a captured `bash -lc` rather than an interactive shell - `stratum ssh` is still what gives a human one.
    or detach. One origin stays outside it: its block carries the
    `ProxyCommand` that reaches the machine, and stratum refuses a block
    that carries a command.
@@ -108,7 +108,12 @@ The three product outcomes, read off the matrix:
    template or a snapshot by config alone, but stratum has no sandbox
    session, no sandbox lifecycle and no restore verb of its own.
 
-The interactive-session gap still runs through both the Executions and the
-Access domain, but it is half a gap now: a human can hold a shell open
-on a machine, and that shell belongs to the operator's ssh process rather
-than to stratum, so an agent still cannot open one and keep it.
+The interactive-session gap now runs through both the Executions and the
+Access domain, but it is a narrower gap than it was: stratum keeps the
+record, the events and the holder, so a session outlives the command that
+opened it, and the web surface shows it live. Two things are still
+missing. There is no pty, so the session's terminal is a captured
+`bash -lc` and not a shell a human can type into - that is still
+`stratum ssh`'s job. And the MCP server has no session tool at all
+(`internal/mcp/tools.go`), so an agent can drive `exec_command` but cannot
+open a session and keep it.

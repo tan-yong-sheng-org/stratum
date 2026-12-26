@@ -7,6 +7,10 @@ responsibility so each part can grow on its own:
   today, per domain**, with the file that proves each row: implemented,
   partial, planned or unsupported.
 
+- [`surfaces.md`](surfaces.md) - **what the code does today, per use
+  case**: the index of the four feature maps for cloud agents, remote
+  browser use, remote device use and the ephemeral terminal.
+
 - [`implemented/components.md`](implemented/components.md) - the component
   model: kinds, the ported baseline, preflight, probes, sync uninstall,
   the update path.

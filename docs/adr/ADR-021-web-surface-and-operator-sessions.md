@@ -25,6 +25,15 @@ rest of fleet admin stays out. The round-10 answer is now in the
 repository: it is recorded under "The round-10 answers" below and in
 `docs/plan/web-ui.md`.
 
+Superseded on 2026-12-26 by ADR-025
+(`docs/adr/ADR-025-surface-write-boundary.md`), which the owner
+approved the same day: the clause quoted above - "Everything else in
+fleet admin stays out: no apply, no create, no delete and no lifecycle,
+ever" - and round-10 answer E ("Write only. The page shows the diff,
+and the operator runs plan then apply in the CLI.") no longer hold.
+Everything else this ADR decided stands. The scope ADR-025 approves is
+not built yet.
+
 Amended on 2026-12-26: three things in this ADR are superseded by what
 was built. The session model is the one ADR-020 decides, in
 `internal/session`; the surface keeps no second shape. The screen of a
