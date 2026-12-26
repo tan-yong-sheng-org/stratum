@@ -4,9 +4,13 @@ This directory is the maintained source for verifying the user-facing
 behavior of `stratum`. Read the index before driving the CLI, then use the
 matching feature file as the recipe.
 
-`stratum` is a CLI. There is no GUI, no server, no port. The harness is a
-shell script that runs the built binary against a disposable fleet config
-and captures stdout, stderr and exit codes as evidence.
+`stratum` is a CLI, and it has two more surfaces: an MCP server
+(`stratum mcp`, JSON-RPC 2.0 over stdio) and a local web UI
+(`stratum web`), which serves one page on 127.0.0.1 behind a one-time
+token printed in its link. There is no hosted GUI and no remote port: the
+web UI is served by the operator's own binary and dies with it. The
+harness is a shell script that runs the built binary against a disposable
+fleet config and captures stdout, stderr and exit codes as evidence.
 
 ## What this map is, and what it is not
 
