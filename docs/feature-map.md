@@ -44,12 +44,19 @@ own; "Done when" is the owner's.
 A check that could not run is reported as BLOCKED and never as PASS.
 
 Live mode is opt-in (`STRATUM_VERIFY_MODE=live` with
-`STRATUM_LIVE_FLEET` and `STRATUM_LIVE_HOST`) but no row is wired to a real
-fleet yet, so every live row reports BLOCKED. On 26 Dec 2026 no stratum
-live run happened: the instabox account's one machine slot is taken by
-dev-box, and no Sandscale credential is available to stratum.
+`STRATUM_LIVE_FLEET` and `STRATUM_LIVE_HOST`, plus the per-row
+`STRATUM_LIVE_HOST_*` overrides documented in the skill) and drives the
+rows that can reach a real provider; WEB rows stay BLOCKED and rows
+whose capability is not built yet FAIL, same as in fake mode. Sandscale
+credentials are configured for stratum (origins sandscale1-7 in
+auth.json, matching origin entries in config.toml), and stratum CLI live
+runs on Sandscale were recorded on 26 Dec 2026
+(docs/verification/cli-mcp.md, docs/design/proposals/ephemeral-bash.md,
+docs/quickstart/ephemeral-bash.md): apply, exec and an inventory check
+confirming the machine was gone after its TTL. No machine is currently
+provisioned on a Sandscale origin in config.toml.
 
-What did happen on 26 Dec 2026 is an MCP-level live pass, which is MCP
+What also happened on 26 Dec 2026 is an MCP-level live pass, which is MCP
 setup and not a stratum pass: machines named goal-test-* were created
 through the instabox MCP servers and deleted again the same day. instabox3
 (agent-browser template) proved the cloud-agent host (Debian 13, python3,

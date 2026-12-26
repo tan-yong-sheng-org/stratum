@@ -38,9 +38,17 @@
 # only the far side of the wire is a stand-in.
 #
 # Live mode is opt-in: STRATUM_VERIFY_MODE=live with STRATUM_LIVE_FLEET
-# and STRATUM_LIVE_HOST names a real fleet. No row is wired to a real
-# fleet yet, so live mode reports every surface BLOCKED rather than
-# running a stand-in and calling it live. CI runs the fake mode only.
+# and STRATUM_LIVE_HOST names a dedicated test fleet (never the
+# production config directory, which is refused). The CLI and MCP rows
+# then run against the real providers. DEP-2's CLI row deletes its host,
+# so it needs STRATUM_LIVE_HOST_DEP2: a disposable machine declared on
+# an owned origin, and never the same machine as STRATUM_LIVE_HOST.
+# Each row's host defaults to STRATUM_LIVE_HOST and can be overridden
+# with STRATUM_LIVE_HOST_DEP1, _DEP2, _AGENT, _BROWSER, _DEVICE or
+# _MCP; STRATUM_LIVE_AGENT_COMMAND overrides the agent session's
+# command (for example to run codex instead of pi). WEB rows stay
+# BLOCKED: the browser driver applies the fleet it is given, which a
+# live fleet must not do implicitly. CI runs the fake mode only.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,6 +63,17 @@ MAP=feature-map
 MODE="${STRATUM_VERIFY_MODE:-fake}"
 LIVE_FLEET="${STRATUM_LIVE_FLEET:-}"
 LIVE_HOST="${STRATUM_LIVE_HOST:-}"
+
+# Per-row live hosts. DEP-2's CLI row deletes its host, so DEP2 has no
+# default: it must be named on purpose, and it must differ from
+# LIVE_HOST.
+LIVE_HOST_DEP1="${STRATUM_LIVE_HOST_DEP1:-$LIVE_HOST}"
+LIVE_HOST_DEP2="${STRATUM_LIVE_HOST_DEP2:-}"
+LIVE_HOST_AGENT="${STRATUM_LIVE_HOST_AGENT:-$LIVE_HOST}"
+LIVE_HOST_BROWSER="${STRATUM_LIVE_HOST_BROWSER:-$LIVE_HOST}"
+LIVE_HOST_DEVICE="${STRATUM_LIVE_HOST_DEVICE:-$LIVE_HOST}"
+LIVE_HOST_MCP="${STRATUM_LIVE_HOST_MCP:-$LIVE_HOST}"
+LIVE_AGENT_COMMAND="${STRATUM_LIVE_AGENT_COMMAND:-}"
 
 # The three disposable fleets and the stand-in provider's fleet file for
 # each. The provider keeps one fleet per file, so each fleet here gets
@@ -155,6 +174,43 @@ map_provider_state() {
   fi
 }
 
+# map_live_remote <host> - the remote state stratum's inventory reports
+# for one machine on the live fleet, read through `inventory --json`
+# from the provider's own list. Prints running, stopped, present or
+# missing; prints error when the inventory itself failed.
+map_live_remote() {
+  local host="$1"
+  map_run live-inventory-remote -- "$STRATUM_BIN" inventory "$CLI_FLEET" \
+    --host "$host" --json
+  if [ "$MAP_CODE" != 0 ]; then
+    printf 'error'
+    return 0
+  fi
+  printf '%s\n' "$MAP_OUT" | grep -oE '"remote": *"[a-z]+"' | head -1 |
+    sed -E 's/.*"([a-z]+)"$/\1/'
+}
+
+# map_live_state <host> - the state stratum's own status report gives one
+# machine on the live fleet, from `status --live --json`.
+map_live_state() {
+  local host="$1"
+  map_run live-status-state -- "$STRATUM_BIN" status --live \
+    --host "$host" --json
+  if [ "$MAP_CODE" != 0 ]; then
+    printf 'error'
+    return 0
+  fi
+  printf '%s\n' "$MAP_OUT" | grep -oE '"state": *"[a-z]+"' | head -1 |
+    sed -E 's/.*"([a-z]+)"$/\1/'
+}
+
+# map_live_ref <pattern> - the first @eN ref on a snapshot line matching
+# the pattern, from the last command's output. Refs are re-issued on
+# each mutation, so this is read live before every action.
+map_live_ref() {
+  printf '%s\n' "$MAP_OUT" | grep -E "$1" | grep -oE '@e[0-9]+' | head -1
+}
+
 # map_write_agentdevice <dir> - the stand-in for the agent-device
 # component.
 #
@@ -253,7 +309,7 @@ map_session_open() {
   local kind="$1" name="$2"; shift 2
   STEP_N=$((STEP_N + 1))
   map_run "session-open-$kind-$STEP_N" -- "$STRATUM_BIN" session open \
-    --host "$CLI_HOST" --kind "$kind" --name "$name" "$@"
+    --host "${MAP_SESSION_HOST:-$CLI_HOST}" --kind "$kind" --name "$name" "$@"
   if [ "$MAP_CODE" != 0 ]; then
     return 1
   fi
@@ -269,13 +325,14 @@ map_session_input() {
     --holder "$holder" -- "$@"
 }
 
-# map_mcp <step> <fleet> - feed JSON-RPC requests (on stdin) to the MCP
-# server and keep the answers in MAP_OUT, one JSON object per line.
+# map_mcp <step> <fleet> [extra args...] - feed JSON-RPC requests (on
+# stdin) to the MCP server and keep the answers in MAP_OUT, one JSON
+# object per line. Extra args reach `stratum mcp` (for example --host).
 map_mcp() {
-  local step="$1" fleet="$2"
+  local step="$1" fleet="$2"; shift 2
   local req="$RUN_DIR/mcp-$step.req.jsonl"
   cat > "$req"
-  map_run "$step" -- "$STRATUM_BIN" mcp "$fleet" < "$req"
+  map_run "$step" -- "$STRATUM_BIN" mcp "$fleet" "$@" < "$req"
 }
 
 # mcp_answer <id> - the answer to request <id> from the last MCP run.
@@ -340,8 +397,40 @@ map_expected_rows() {
 # The rows.
 # ---------------------------------------------------------------------
 
+# DEP-1, CLI, live: plan, apply and status --live agree on one host of
+# the live fleet. The state is read from `status --live --json`, not
+# from a summary string shaped like the fake fleet's.
+row_dep1_cli_live() {
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_run dep1-plan -- "$STRATUM_BIN" plan "$CLI_FLEET" --host "$LIVE_HOST_DEP1"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "plan exited $MAP_CODE"
+    return
+  fi
+  if ! map_out_is "$LIVE_HOST_DEP1"; then
+    verdict_fail "plan did not name $LIVE_HOST_DEP1"
+    return
+  fi
+
+  map_run dep1-apply -- "$STRATUM_BIN" apply "$CLI_FLEET" --host "$LIVE_HOST_DEP1"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "apply exited $MAP_CODE"
+    return
+  fi
+
+  if [ "$(map_live_state "$LIVE_HOST_DEP1")" != ok ]; then
+    verdict_fail "status --live does not report $LIVE_HOST_DEP1 as ok after apply"
+    return
+  fi
+  verdict_pass "plan, apply and status --live agree on $LIVE_HOST_DEP1"
+}
+
 # DEP-1, CLI: plan then apply succeeds and status --live agrees.
 row_dep1_cli() {
+  if [ "$MODE" = live ]; then
+    row_dep1_cli_live
+    return
+  fi
   map_use "$CLI_FLEET" "$CLI_STATE"
   map_run dep1-plan -- "$STRATUM_BIN" plan "$CLI_FLEET"
   if [ "$MAP_CODE" != 0 ]; then
@@ -375,8 +464,72 @@ row_dep1_cli() {
   verdict_pass "plan, apply and status --live agree on $CLI_HOST"
 }
 
+# DEP-2, CLI, live: start, stop and delete, against the provider's own
+# list. The host is deleted, so it must be named on purpose
+# (STRATUM_LIVE_HOST_DEP2), be a different machine from the shared live
+# host, and sit on an owned origin; stratum itself refuses an adopted
+# machine, and that refusal is the verdict.
+row_dep2_cli_live() {
+  if [ -z "$LIVE_HOST_DEP2" ]; then
+    verdict_blocked "DEP-2 CLI needs STRATUM_LIVE_HOST_DEP2: a disposable machine on an owned origin, which the check deletes"
+    return
+  fi
+  if [ "$LIVE_HOST_DEP2" = "$LIVE_HOST" ]; then
+    verdict_blocked "STRATUM_LIVE_HOST_DEP2 must differ from STRATUM_LIVE_HOST: the check deletes it"
+    return
+  fi
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  map_run dep2-apply -- "$STRATUM_BIN" apply "$CLI_FLEET" --host "$LIVE_HOST_DEP2"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "apply exited $MAP_CODE"
+    return
+  fi
+
+  map_run dep2-start -- "$STRATUM_BIN" start "$CLI_FLEET" --host "$LIVE_HOST_DEP2"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "start exited $MAP_CODE"
+    return
+  fi
+  if [ "$(map_live_remote "$LIVE_HOST_DEP2")" != running ]; then
+    verdict_fail "the provider does not hold $LIVE_HOST_DEP2 as running after start"
+    return
+  fi
+
+  map_run dep2-stop -- "$STRATUM_BIN" stop "$CLI_FLEET" --host "$LIVE_HOST_DEP2" --yes
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "stop exited $MAP_CODE"
+    return
+  fi
+  if [ "$(map_live_remote "$LIVE_HOST_DEP2")" != stopped ]; then
+    verdict_fail "the provider does not hold $LIVE_HOST_DEP2 as stopped after stop"
+    return
+  fi
+
+  map_run dep2-inventory -- "$STRATUM_BIN" inventory "$CLI_FLEET" --host "$LIVE_HOST_DEP2"
+  if ! map_out_is "1 machine(s), 1 present"; then
+    verdict_fail "stratum's own inventory does not hold $LIVE_HOST_DEP2 as present"
+    return
+  fi
+
+  map_run dep2-delete -- "$STRATUM_BIN" delete "$CLI_FLEET" --host "$LIVE_HOST_DEP2" --yes
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "delete exited $MAP_CODE"
+    return
+  fi
+  map_run dep2-inventory-after -- "$STRATUM_BIN" inventory "$CLI_FLEET" --host "$LIVE_HOST_DEP2"
+  if ! map_out_is "1 machine(s), 1 missing."; then
+    verdict_fail "stratum's own inventory does not report $LIVE_HOST_DEP2 as missing"
+    return
+  fi
+  verdict_pass "start, stop and delete agree with the provider's own list on $LIVE_HOST_DEP2"
+}
+
 # DEP-2, CLI: start, stop and delete, against the provider's own list.
 row_dep2_cli() {
+  if [ "$MODE" = live ]; then
+    row_dep2_cli_live
+    return
+  fi
   map_use "$LIFE_FLEET" "$LIFE_STATE"
   map_run dep2-apply -- "$STRATUM_BIN" apply "$LIFE_FLEET"
   if [ "$MAP_CODE" != 0 ]; then
@@ -427,8 +580,90 @@ row_dep2_cli() {
   verdict_pass "start, stop and delete agree with the provider's own list"
 }
 
+# DEP-2, MCP, live: start and stop work, create and delete are refused,
+# and the host is put back the way it was found. The host's remote state
+# is read before the run and restored after it, so a host that was
+# stopped stays stopped.
+row_dep2_mcp_live() {
+  local tools started stopped created deleted restored before
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  before="$(map_live_remote "$LIVE_HOST_MCP")"
+  # Unquoted heredoc: LIVE_HOST_MCP expands into the request bodies.
+  map_mcp dep2-mcp-live "$CLI_FLEET" --host "$LIVE_HOST_MCP" <<EOF
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"start_machine","arguments":{"host":"$LIVE_HOST_MCP"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stop_machine","arguments":{"host":"$LIVE_HOST_MCP"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_machine","arguments":{"host":"$LIVE_HOST_MCP"}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"delete_machine","arguments":{"host":"$LIVE_HOST_MCP"}}}
+EOF
+  tools="$(mcp_answer 2)"
+  started="$(mcp_answer 3)"
+  stopped="$(mcp_answer 4)"
+  created="$(mcp_answer 5)"
+  deleted="$(mcp_answer 6)"
+
+  case "$tools" in
+    *start_machine*stop_machine*) ;;
+    *)
+      verdict_fail "the MCP server does not offer start and stop"
+      return
+      ;;
+  esac
+  case "$started" in
+    *'"isError":true'*) verdict_fail "start_machine came back as an error"; return ;;
+  esac
+  case "$stopped" in
+    *'"isError":true'*) verdict_fail "stop_machine came back as an error"; return ;;
+  esac
+  case "$created" in
+    *'"isError":true'*) ;;
+    *) verdict_fail "the MCP server answered create_machine instead of refusing it"; return ;;
+  esac
+  case "$deleted" in
+    *'"isError":true'*) ;;
+    *) verdict_fail "the MCP server answered delete_machine instead of refusing it"; return ;;
+  esac
+
+  # Restore the state the host was found in. A host that was running or
+  # present is started again; one that was stopped is stopped again. A
+  # host in any other state is left alone and the row says so.
+  restored=""
+  case "$before" in
+    running|present)
+      map_mcp dep2-mcp-live-restore "$CLI_FLEET" --host "$LIVE_HOST_MCP" <<EOF
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_machine","arguments":{"host":"$LIVE_HOST_MCP"}}}
+EOF
+      restored="$(mcp_answer 1)"
+      case "$restored" in
+        *'"isError":true'*)
+          verdict_fail "the host was running before the check and start_machine could not restore it"
+          return
+          ;;
+      esac
+      ;;
+    stopped)
+      map_mcp dep2-mcp-live-restore "$CLI_FLEET" --host "$LIVE_HOST_MCP" <<EOF
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"stop_machine","arguments":{"host":"$LIVE_HOST_MCP"}}}
+EOF
+      restored="$(mcp_answer 1)"
+      case "$restored" in
+        *'"isError":true'*)
+          verdict_fail "the host was stopped before the check and stop_machine could not restore it"
+          return
+          ;;
+      esac
+      ;;
+  esac
+  verdict_pass "start and stop work, create and delete are refused, and $LIVE_HOST_MCP is restored"
+}
+
 # DEP-2, MCP: start and stop work, create and delete are refused.
 row_dep2_mcp() {
+  if [ "$MODE" = live ]; then
+    row_dep2_mcp_live
+    return
+  fi
   local tools started stopped created deleted
   map_use "$CLI_FLEET" "$CLI_STATE"
   map_mcp dep2-mcp "$CLI_FLEET" <<'EOF'
@@ -469,8 +704,49 @@ EOF
   verdict_pass "start and stop work, and create and delete are refused"
 }
 
+# AGT-1, CLI, live: send a message, the agent on that machine replies.
+# The proof is a unique token in the prompt that must come back in the
+# session's recorded event stream, so the check can only pass when the
+# round trip really happened.
+row_agt1_cli_live() {
+  local pair id holder token extra=()
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  MAP_SESSION_HOST="$LIVE_HOST_AGENT"
+  token="STRATUM-LIVE-AGT-$(date +%s)"
+  if [ -n "$LIVE_AGENT_COMMAND" ]; then
+    extra=(--command "$LIVE_AGENT_COMMAND")
+  fi
+  pair="$(map_session_open agent "liveagt-$(date +%s)" "${extra[@]}")" || {
+    verdict_fail "the CLI refused to open an agent session"
+    return
+  }
+  id="${pair%% *}"
+  holder="${pair#* }"
+
+  map_session_input "$id" "$holder" "Reply with exactly the token $token and nothing else."
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the agent session's input exited $MAP_CODE"
+    return
+  fi
+
+  map_run agt1-show -- "$STRATUM_BIN" session show "$id" --json
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "session show exited $MAP_CODE"
+    return
+  fi
+  if ! map_out_is "$token"; then
+    verdict_fail "the agent did not reply with the token it was sent"
+    return
+  fi
+  verdict_pass "the agent on $LIVE_HOST_AGENT replied with the token, recorded in the session"
+}
+
 # AGT-1, CLI: send a message, the agent on that machine replies.
 row_agt1_cli() {
+  if [ "$MODE" = live ]; then
+    row_agt1_cli_live
+    return
+  fi
   local pair id holder
   map_use "$CLI_FLEET" "$CLI_STATE"
   pair="$(map_session_open agent mapagent)" || {
@@ -498,8 +774,84 @@ row_agt1_cli() {
   verdict_pass "the agent replied and the reply is recorded in the session"
 }
 
+# BRW-1, CLI, live: drive a real browser session on the named machine.
+# The proof is a data: URL whose button rewrites its heading to
+# "clicked:<typed text>", so the pass needs open, snapshot, click, type
+# and a re-read all to work against the real agent-device.
+row_brw1_cli_live() {
+  local pair id holder page token shot field btn ref
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  MAP_SESSION_HOST="$LIVE_HOST_BROWSER"
+  page='data:text/html,<html><body><h1 id=t>stratum-web-proof</h1><label for=f>msg</label><input id=f type=text><button id=b onclick="document.getElementById(%27t%27).textContent=%27clicked:%27+document.getElementById(%27f%27).value">Go</button></body></html>'
+  token="stratum-live-web-$(date +%s)"
+  pair="$(map_session_open browser "livebrw-$(date +%s)")" || {
+    verdict_fail "the CLI refused to open a browser session on $LIVE_HOST_BROWSER"
+    return
+  }
+  id="${pair%% *}"
+  holder="${pair#* }"
+
+  map_session_input "$id" "$holder" open "$page"
+  if ! map_out_is "Opened"; then
+    verdict_fail "the browser did not open the proof page"
+    return
+  fi
+
+  map_session_input "$id" "$holder" snapshot
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the browser snapshot exited $MAP_CODE"
+    return
+  fi
+  field="$(map_live_ref 'text-field')"
+  if [ -z "$field" ]; then
+    verdict_fail "the snapshot named no editable field on the proof page"
+    return
+  fi
+
+  map_session_input "$id" "$holder" click "$field"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the click on the text field exited $MAP_CODE"
+    return
+  fi
+  map_session_input "$id" "$holder" type "$token"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "typing the proof text exited $MAP_CODE"
+    return
+  fi
+
+  map_session_input "$id" "$holder" snapshot
+  btn="$(map_live_ref '\[button\]')"
+  if [ -z "$btn" ]; then
+    verdict_fail "the snapshot after typing named no button on the proof page"
+    return
+  fi
+  map_session_input "$id" "$holder" click "$btn"
+  map_session_input "$id" "$holder" snapshot
+  if ! map_out_is "clicked:$token"; then
+    verdict_fail "the page's own heading did not read back clicked:$token, so the click or the typed text did not land"
+    return
+  fi
+
+  shot="/tmp/stratum-map-brw1-$$.png"
+  map_session_input "$id" "$holder" screenshot "$shot"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the screenshot command exited $MAP_CODE"
+    return
+  fi
+  map_run brw1-shot -- "$STRATUM_BIN" exec "$CLI_FLEET" --host "$LIVE_HOST_BROWSER" -- sh -c "test -s $shot && echo SHOT-OK"
+  if ! map_out_is "SHOT-OK"; then
+    verdict_fail "the screenshot did not land on $LIVE_HOST_BROWSER at $shot"
+    return
+  fi
+  verdict_pass "open, click, type and screenshot all worked on $LIVE_HOST_BROWSER's real browser"
+}
+
 # BRW-1, CLI: see the screen, click, type and see the change.
 row_brw1_cli() {
+  if [ "$MODE" = live ]; then
+    row_brw1_cli_live
+    return
+  fi
   local pair id holder shot
   map_use "$CLI_FLEET" "$CLI_STATE"
   pair="$(map_session_open browser mapbrowse)" || {
@@ -565,8 +917,88 @@ EOF
   verdict_fail "the MCP server has no browser tool, so it cannot show or drive a screen"
 }
 
+# DEV-1, CLI, live: drive a real device session on the named machine.
+# The proof needs a booted Android target on the remote host, an app the
+# agent-device can open, and a snapshot ref that survives a tap and a
+# typed token read back from the screen's own text.
+row_dev1_cli_live() {
+  local pair id holder token ref shot
+  map_use "$CLI_FLEET" "$CLI_STATE"
+  MAP_SESSION_HOST="$LIVE_HOST_DEVICE"
+  token="stratum-live-device-$(date +%s)"
+  pair="$(map_session_open device "lifedev-$(date +%s)" --command agent-device)" || {
+    verdict_fail "the CLI refused to open a device session on $LIVE_HOST_DEVICE"
+    return
+  }
+  id="${pair%% *}"
+  holder="${pair#* }"
+
+  map_session_input "$id" "$holder" devices
+  if [ "$MAP_CODE" != 0 ] || ! map_out_is "booted=true" && ! printf '%s\n' "$MAP_OUT" | grep -qiE 'android|redroid'; then
+    verdict_fail "no booted Android device is visible on $LIVE_HOST_DEVICE"
+    return
+  fi
+
+  map_session_input "$id" "$holder" open com.android.settings
+  if ! map_out_is "Opened"; then
+    verdict_fail "the device did not open com.android.settings"
+    return
+  fi
+
+  map_session_input "$id" "$holder" snapshot
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the device snapshot exited $MAP_CODE"
+    return
+  fi
+  ref="$(map_live_ref 'editable|text-field')"
+  if [ -z "$ref" ]; then
+    verdict_fail "the snapshot named no editable field on the device screen"
+    return
+  fi
+
+  map_session_input "$id" "$holder" click "$ref"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the tap on $ref exited $MAP_CODE"
+    return
+  fi
+  map_session_input "$id" "$holder" type "$token"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "typing on the device exited $MAP_CODE"
+    return
+  fi
+
+  map_session_input "$id" "$holder" snapshot
+  if ! map_out_is "$token"; then
+    verdict_fail "the typed token did not come back on the device screen"
+    return
+  fi
+
+  map_session_input "$id" "$holder" "gesture pan 360 900 0 -500"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the swipe exited $MAP_CODE"
+    return
+  fi
+
+  shot="/tmp/stratum-map-dev1-$$.png"
+  map_session_input "$id" "$holder" screenshot "$shot"
+  if [ "$MAP_CODE" != 0 ]; then
+    verdict_fail "the screenshot command exited $MAP_CODE"
+    return
+  fi
+  map_run dev1-shot -- "$STRATUM_BIN" exec "$CLI_FLEET" --host "$LIVE_HOST_DEVICE" -- sh -c "test -s $shot && echo SHOT-OK"
+  if ! map_out_is "SHOT-OK"; then
+    verdict_fail "the screenshot did not land on $LIVE_HOST_DEVICE at $shot"
+    return
+  fi
+  verdict_pass "device list, open, tap, type, swipe and screenshot all worked on $LIVE_HOST_DEVICE"
+}
+
 # DEV-1, CLI: see the screen, tap, swipe, type and see the change.
 row_dev1_cli() {
+  if [ "$MODE" = live ]; then
+    row_dev1_cli_live
+    return
+  fi
   local pair id holder shot
   map_use "$CLI_FLEET" "$CLI_STATE"
   # The device surface drives the device with the same CLI as the browser
@@ -656,13 +1088,6 @@ row_dsk1_cli() {
   verdict_fail "there is no desktop verb in the CLI: the instabox origin plugin has one below the CLI, but nothing opens or links it"
 }
 
-# DSK-1, WEB: the whole desktop in a web view.
-row_dsk1_web() {
-  local detail
-  detail="$(web_detail DSK-1)"
-  verdict_fail "$detail"
-}
-
 # BOX-1, CLI: a throwaway bash sandbox, one action.
 row_box1_cli() {
   local usage
@@ -677,13 +1102,6 @@ row_box1_cli() {
     return
   fi
   verdict_fail "there is no sandbox verb in the CLI: plan, apply and exec all run on a machine that already exists"
-}
-
-# BOX-1, WEB: a throwaway sandbox, one action.
-row_box1_web() {
-  local detail
-  detail="$(web_detail BOX-1)"
-  verdict_fail "$detail"
 }
 
 # GUI-1, MCP: a screenshot returns as image content.
@@ -799,6 +1217,21 @@ if [ "$MODE" = live ]; then
     printf 'live mode needs STRATUM_LIVE_FLEET and STRATUM_LIVE_HOST\n'
     exit 2
   fi
+  # A live run never points at the operator's own config dir: DEP-2's CLI
+  # row deletes the machine it is given, and live sessions and records
+  # accumulate under the fleet it is given.
+  default_fleet="${XDG_CONFIG_HOME:-$HOME/.config}/stratum"
+  if [ "$LIVE_FLEET" = "$default_fleet" ]; then
+    printf 'live mode refuses the default config dir %s: name a dedicated test fleet\n' "$default_fleet"
+    exit 2
+  fi
+  CLI_FLEET="$LIVE_FLEET"
+  CLI_STATE="$MAP_ROOT/live.state"
+  CLI_HOST="$LIVE_HOST"
+  LIFE_FLEET="$LIVE_FLEET"
+  LIFE_STATE="$CLI_STATE"
+  LIFE_HOST="$LIVE_HOST_DEP2"
+  WEB_FLEET="$LIVE_FLEET"
 else
   map_fake_path "$MAP_ROOT/cli"
   map_build_fleet "$CLI_FLEET" "$CLI_HOST" marker || exit 2
@@ -810,20 +1243,6 @@ else
   map_use "$CLI_FLEET" "$CLI_STATE"
   map_run map-setup-apply -- "$STRATUM_BIN" apply "$CLI_FLEET" >/dev/null
 fi
-
-if [ "$MODE" = live ]; then
-  # No row is wired to a real fleet yet, so every surface reports
-  # BLOCKED. A stand-in run labeled live would be a false PASS, and a
-  # BLOCKED row never counts as one.
-  while read -r map_id map_surface; do
-    map_wanted "$map_id" "$map_surface" || continue
-    ROWS_ID+=("$map_id")
-    ROWS_SURFACE+=("$map_surface")
-    ROWS_VERDICT+=(BLOCKED)
-    ROWS_MODE+=("$MODE")
-    ROWS_NOTE+=("live mode is not wired to a real fleet yet")
-  done < <(map_pairs)
-else
 # The browser driver runs once, before the rows, and only when a WEB row
 # is wanted. Its report is read by every WEB row.
 WEB_RAN=0
@@ -934,7 +1353,6 @@ map_wanted BOX-1 WEB && {
 
 map_wanted GUI-1 MCP && { row_gui1_mcp; row GUI-1 MCP; }
 map_wanted UX-1 WEB && { row_ux1_web; row UX-1 WEB; }
-fi
 
 # The table.
 printf '\n%-7s %-8s %-8s %-6s %s\n' ID SURFACE VERDICT MODE NOTE

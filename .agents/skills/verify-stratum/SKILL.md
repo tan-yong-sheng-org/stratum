@@ -82,7 +82,8 @@ row it drives. The stand-ins stand in for a provider, not for the
 product: the checks drive the real CLI, the real MCP server and the
 real web surface, and only the far side of the wire is a stand-in.
 
-Live mode is opt-in and never runs in CI:
+Live mode runs the same script against a real fleet. It is opt-in,
+never runs in CI, and every row that can drive a real provider does:
 
 ```
 STRATUM_VERIFY_MODE=live STRATUM_LIVE_FLEET=<fleet dir> \
@@ -90,8 +91,22 @@ STRATUM_VERIFY_MODE=live STRATUM_LIVE_FLEET=<fleet dir> \
   .agents/skills/verify-stratum/scripts/verify-feature-map.sh
 ```
 
-A row that needs the stand-in says BLOCKED in live mode rather than
-pretending to have run. CI runs the fake mode only.
+`STRATUM_LIVE_FLEET` must name a dedicated test fleet, never the
+operator's own config dir - the script refuses the default config dir
+outright, because DEP-2's CLI row deletes the machine it is given and
+live sessions and records accumulate under the fleet. Each row may name
+its own host so one machine can carry more than one capability:
+`STRATUM_LIVE_HOST_DEP1`, `_DEP2`, `_AGENT`, `_BROWSER`, `_DEVICE` and
+`_MCP` all default to `STRATUM_LIVE_HOST`. DEP-2's CLI row needs
+`STRATUM_LIVE_HOST_DEP2` set on purpose - a disposable machine on an
+owned origin, never the same as `STRATUM_LIVE_HOST` - because the check
+deletes it. `STRATUM_LIVE_AGENT_COMMAND` overrides the agent session's
+command when the machine's agent is not `pi`. WEB rows stay BLOCKED in
+live mode: the browser driver applies the fleet it is given, which is a
+mutation a live fleet must not take. Rows whose capability is not built
+yet (DSK-1, BOX-1, the MCP session and device tools) run the same check
+they run in fake mode and report FAIL until the feature lands. CI runs
+the fake mode only.
 
 The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
