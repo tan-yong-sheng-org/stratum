@@ -1,0 +1,40 @@
+# origin.toml - manifest for the fakebox origin plugin.
+#
+# A fake provider that keeps its fleet in a file. It stands in for a
+# paid provider in a check: the kit calls the same verbs it calls for a
+# real origin, and the difference is entirely inside origin.sh, where
+# the fleet is a text file instead of a vendor API.
+#
+# There is nothing to install and no vendor to talk to, so cli = "none"
+# means origin.sh is self-contained.
+
+name = "fakebox"
+description = "A fake provider that keeps its fleet in a file."
+homepage = ""
+
+version = "1.0.0"
+min_kit_version = 1
+
+cli = "none"
+
+# Verbs this plugin implements.
+#
+#   exists <name>          is the machine in the fleet
+#   list                   the machines in the fleet
+#   create <name>          add a machine to the fleet
+#   start <name>           mark a machine running
+#   stop <name>            mark a machine stopped
+#   delete <name>          remove a machine from the fleet
+#   info <name>            the machine and its state
+#   exec <name> -- <cmd>   run a command
+#   push <name> <l> <r>    copy a file into place
+#   pull <name> <r> <l>    copy a file out
+#   url <name> <port>      a URL that resolves to nothing
+#
+# There is no `ssh-config`: the fleet is a file on this machine, so it
+# is reached without ssh.
+verbs = ["exists", "list", "create", "start", "stop", "delete", "info", "exec", "push", "pull", "url"]
+
+# What this plugin can do beyond the verbs: nothing. The exec verb runs
+# on this machine, where the kit already clears the loader variables.
+capabilities = []

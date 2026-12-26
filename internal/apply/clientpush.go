@@ -38,5 +38,9 @@ func pushClient(mc *ctx, localDir, remoteDir string) error {
 // the exit code, and any transport error.
 func (c *ctx) captureOutput(cmd string) (string, int, error) {
 	out, code, err := runCapture(c.script, append([]string{"exec", c.name, "--"}, c.remoteBashArgv(cmd)...), c.env)
-	return out, code, err
+	if err != nil {
+		return out, code, err
+	}
+	c.countVerb("exec")
+	return out, code, nil
 }

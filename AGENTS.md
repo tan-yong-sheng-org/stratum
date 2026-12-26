@@ -14,6 +14,14 @@ Module `github.com/tan-yong-sheng/stratum`.
 - `docs/design/implemented/` — **what the code does today.** Start at
   `docs/design/implemented.md` (index), then `implemented/components.md`
   or `implemented/fleet.md` for the subsystem you are changing.
+- `docs/design/capability-matrix.md` — **what works today, per domain**
+  (machines, applications, executions, access), each row marked
+  implemented, partial, planned or unsupported with the file that proves
+  it.
+- `docs/plan/` - the in-flight plan of record. Each plan is dated, states a
+  verdict per open pull request and the order the work goes in, and names
+  what is blocked on the owner. Read the plan for the work in front of you
+  before you start it. Read it before promising a capability.
 - `docs/process/worktrees.md` — **where to work.** This repo is worked on by
   several agents at once and they share one root checkout; read it before
   creating a worktree, and before removing one.
@@ -31,6 +39,16 @@ Module `github.com/tan-yong-sheng/stratum`.
 - `config validate` must accept the repo's own `config/` directory; run
   `go run ./cmd/stratum config validate config` after changing manifests
   or the schema.
+- The kit ships only apps that run on Linux, and stratum manages Linux
+  hosts only (`docs/adr/ADR-014-linux-only-hosts.md`). A component
+  whose upstream publishes no Linux build does not get shipped, whatever
+  else it offers.
+- An origin or a component lands in `config/` only after a live test on
+  the vendor's free plan (`docs/adr/ADR-015-live-verification-before-shipping.md`).
+  Sign up or sign in with the magpie-browser MCP, take the API key from
+  the vendor's console, never touch billing, and run the adapter that
+  is about to ship against that key. A key that does not work on the
+  free plan delays the provider; its code does not land first.
 - The config directory is the `[dir]` argument or `$STRATUM_CONFIG_DIR`;
   there is no `--config` flag. For a scratch config dir, `mkdir -p` it
   first, and point `STRATUM_KIT_DIR` at the repo's `config/` so the
@@ -45,7 +63,7 @@ Module `github.com/tan-yong-sheng/stratum`.
   false` — a new agent-contract field needs a schema property, a Go field
   on `AgentContract` (`internal/config/agentcontract.go`), validation in
   `ValidateAgentContract`, and a `{target.*}` entry in
-  `internal/apply/sync.go` if a sync destination should reach it.
+  `internal/config/syncdest.go` if a sync destination should reach it.
 - Agent contract directory fields today: `config_dir`, `config_path`,
   `extensions_dir`, `dotfiles_dir`, `skills_dir`, plus `route`/`package`
   command templates. Capabilities are free-form names (ADR-009); validation

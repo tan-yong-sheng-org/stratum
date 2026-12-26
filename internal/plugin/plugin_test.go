@@ -24,7 +24,7 @@ func makeKit(t *testing.T) string {
 	dir := t.TempDir()
 	writeFile(t, dir, "components/pi/component.toml", "name = \"pi\"\nkind = \"install\"\n")
 	writeFile(t, dir, "components/pi/install.sh", "#!/bin/sh\necho pi\n")
-	writeFile(t, dir, "components/pi/runtimes/podman/recipe.toml", "image = \"x\"\n")
+	writeFile(t, dir, "components/pi/runtimes/bare/recipe.toml", "image = \"x\"\n")
 	writeFile(t, dir, "origins/ssh/origin.toml", "name = \"ssh\"\n")
 	writeFile(t, dir, "origins/ssh/origin.sh", "#!/bin/sh\n")
 	writeFile(t, dir, "clients/t3/client.toml", "name = \"t3\"\n")
@@ -71,7 +71,7 @@ func TestEjectCopiesTheWholeBundle(t *testing.T) {
 		t.Errorf("Key = %q, want user/pi", res.Key)
 	}
 	// Every file must be there, including the nested recipe.
-	for _, rel := range []string{"component.toml", "install.sh", "runtimes/podman/recipe.toml"} {
+	for _, rel := range []string{"component.toml", "install.sh", "runtimes/bare/recipe.toml"} {
 		if _, err := os.Stat(filepath.Join(user, "components", "pi", rel)); err != nil {
 			t.Errorf("%s not copied: %v", rel, err)
 		}
@@ -222,7 +222,7 @@ func TestDiffReportsChanges(t *testing.T) {
 	}
 	writeFile(t, user, "components/pi/install.sh", "#!/bin/sh\necho changed\n")
 	writeFile(t, user, "components/pi/extra.sh", "#!/bin/sh\n")
-	if err := os.Remove(filepath.Join(user, "components", "pi", "runtimes", "podman", "recipe.toml")); err != nil {
+	if err := os.Remove(filepath.Join(user, "components", "pi", "runtimes", "bare", "recipe.toml")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -240,8 +240,8 @@ func TestDiffReportsChanges(t *testing.T) {
 	if states["extra.sh"] != StateOnlyUser {
 		t.Errorf("extra.sh = %q, want only-user", states["extra.sh"])
 	}
-	if states["runtimes/podman/recipe.toml"] != StateOnlyBuiltin {
-		t.Errorf("recipe.toml = %q, want only-builtin", states["runtimes/podman/recipe.toml"])
+	if states["runtimes/bare/recipe.toml"] != StateOnlyBuiltin {
+		t.Errorf("recipe.toml = %q, want only-builtin", states["runtimes/bare/recipe.toml"])
 	}
 }
 

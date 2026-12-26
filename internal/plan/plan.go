@@ -232,6 +232,30 @@ func agentHomeNote(d *config.Doc, m config.Machine, clientName string) string {
 	return "isolated agent home: " + strings.Join(homes, ", ")
 }
 
+// syncSkips names the agents a wildcard sync leaves out.
+//
+// A wildcard sync runs once per agent on the machine, and the agents do not
+// all declare the same directories. An agent with no skills_dir cannot take a
+// tree into one, so it is skipped, and the plan says so rather than leaving
+// the operator to find out when the apply fails.
+//
+// A named target is not listed: the operator asked for that agent by name,
+// so a destination it cannot take is an error to report, not to skip.
+func syncSkips(d *config.Doc, c *config.Component, m config.Machine) []string {
+	if c.Targets != config.TargetAllAgents {
+		return nil
+	}
+	var skipped []string
+	for _, agent := range d.AgentsOnMachine(m) {
+		_, missing, err := d.SyncDestination(c, agent)
+		if err != nil || missing == "" {
+			continue
+		}
+		skipped = append(skipped, agent+" (no "+missing+")")
+	}
+	return skipped
+}
+
 // componentDetail describes one component step in the kind's own terms.
 //
 // `targets` is shown resolved: the wildcard becomes the agent list of this
@@ -254,6 +278,9 @@ func componentDetail(d *config.Doc, c *config.Component, m config.Machine, fleet
 		detail := c.Source + " -> " + c.Destination + ", " + c.Mode
 		if targets != "" {
 			detail += ", via " + targets
+		}
+		if skipped := syncSkips(d, c, m); len(skipped) > 0 {
+			detail += "; skipped: " + strings.Join(skipped, ", ")
 		}
 		return detail
 	case config.KindConfigure:

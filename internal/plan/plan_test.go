@@ -80,6 +80,46 @@ func TestComponentDetailResolvesWildcardTargets(t *testing.T) {
 	}
 }
 
+// A wildcard sync runs once per agent on the machine, and the agents do not
+// all declare the same directories. The plan says which agents are left out,
+// so the operator sees it before the apply does it.
+func TestComponentDetailNamesTheSkippedAgents(t *testing.T) {
+	d := &config.Doc{Components: map[string]*config.Component{
+		"pi": {Name: "pi", Kind: config.KindAgent, Agent: &config.AgentContract{
+			SkillsDir: "~/.pi/agent/skills",
+			ConfigDir: "~/.pi/agent",
+		}},
+		"codex": {Name: "codex", Kind: config.KindAgent, Agent: &config.AgentContract{
+			ConfigDir: "~/.codex",
+		}},
+	}}
+	m := config.Machine{Components: []string{"pi", "codex"}}
+
+	c := &config.Component{Name: "team", Kind: config.KindSync, Source: "archive:team",
+		Destination: "{target.skills_dir}", Targets: config.TargetAllAgents, Mode: "copy"}
+
+	got := componentDetail(d, c, m, "bare")
+	if !strings.Contains(got, "skipped: codex (no skills_dir)") {
+		t.Fatalf("skipped agent not reported: %q", got)
+	}
+
+	// Every agent declares the place, so nothing is left out.
+	c.Destination = "{target.config_dir}"
+	got = componentDetail(d, c, m, "bare")
+	if strings.Contains(got, "skipped") {
+		t.Fatalf("agent skipped that declares the place: %q", got)
+	}
+
+	// A named target is not skipped: the operator asked for that agent, so a
+	// destination it cannot take is an error to report, not to paper over.
+	c.Destination = "{target.skills_dir}"
+	c.Targets = "codex"
+	got = componentDetail(d, c, m, "bare")
+	if strings.Contains(got, "skipped") {
+		t.Fatalf("named target skipped: %q", got)
+	}
+}
+
 func TestBuildReportsStackOwners(t *testing.T) {
 	dir := t.TempDir()
 	write := func(path, body string) {

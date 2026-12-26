@@ -31,6 +31,10 @@ Run all of it, cheapest first, and paste the output in the PR.
    that names a file must name a file that exists: `git ls-files` the path
    before you trust the sentence.
 
+A partner address, a partner compatibility claim or a support boundary is
+changed through the process in `docs/process/partners.md`. The merge gate
+above does not cover those.
+
 Items 2 and 3 apply to changes with executable behaviour. A PR that changes
 only docs, comments or prose cannot exercise a new path, so it records "no
 executable change" against items 2 and 3 instead of a regression test.
@@ -55,9 +59,9 @@ syntax check.
 
 "Declare bare runtime on configure components" looked right in config
 validation, then broke `dev-box` apply because configure components inherit
-a podman/docker machine runtime with no `[container]` recipe. It was
-reverted. Rule: a change to runtime or skip resolution needs `stratum plan`
-and one real apply on a host that has a runtime, before merge.
+a machine runtime with no recipe of their own. It was reverted. Rule: a
+change to runtime or skip resolution needs `stratum plan` and one real
+apply on a host that has a runtime, before merge.
 
 ### 3. A value that looks like a flag is not a value (2026-12-07, `994eb49`)
 

@@ -1,6 +1,10 @@
 package status
 
-import "github.com/tan-yong-sheng/stratum/internal/plan"
+import (
+	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/plan"
+	"github.com/tan-yong-sheng/stratum/internal/usage"
+)
 
 // State is the verdict for one row. The CLI colours it, counts it, and the
 // exit code follows the report's Problems, not the state word.
@@ -13,6 +17,21 @@ const (
 	StateMissing State = "missing"
 	StateSkipped State = "skipped"
 	StateFailed  State = "fail"
+)
+
+// Observed says how much of a machine the surface actually saw. It is a
+// separate axis from State on purpose: "the hosting provider did not answer"
+// is not the same fact as "the machine is gone", and the two must never be
+// collapsed into one word on screen.
+const (
+	// ObservedNotProbed means nobody asked the machine yet.
+	ObservedNotProbed = "not_probed"
+	// ObservedSeen means the machine answered and was probed.
+	ObservedSeen = "observed"
+	// ObservedUnreachable means the hosting provider did not answer.
+	ObservedUnreachable = "unreachable"
+	// ObservedProbeFailed means the machine answered but a probe failed.
+	ObservedProbeFailed = "probe_failed"
 )
 
 // Probe is one component health check run on the machine.
@@ -60,14 +79,17 @@ type ClientLinkHealth struct {
 // "which machine, what state"; Notes, Drift, Missing and Probes answer
 // "why" and stay out of the default table.
 type MachineRow struct {
-	Name       string   `json:"name"`
-	Origin     string   `json:"origin"`
-	Runtime    string   `json:"runtime"`
-	Components int      `json:"components"`
-	State      State    `json:"state"`
-	Remote     string   `json:"remote,omitempty"`
-	Missing    []string `json:"missing_secrets,omitempty"`
-	Drift      []string `json:"drift,omitempty"`
+	Name       string `json:"name"`
+	Origin     string `json:"origin"`
+	Runtime    string `json:"runtime"`
+	Components int    `json:"components"`
+	State      State  `json:"state"`
+	// Observed says how much of the machine was actually seen. It travels
+	// next to State and never replaces it.
+	Observed string   `json:"observed"`
+	Remote   string   `json:"remote,omitempty"`
+	Missing  []string `json:"missing_secrets,omitempty"`
+	Drift    []string `json:"drift,omitempty"`
 	// Unapplied is config that was never applied: no lockfile, or a
 	// component missing from it. Kept apart from Drift so "never ran"
 	// and "ran, then config changed" read differently.
@@ -89,9 +111,16 @@ type MachineRow struct {
 	// declares (e.g. "snapshots"), so a fleet that mixes origins is
 	// visible in one report.
 	OriginCapabilities []string `json:"origin_capabilities,omitempty"`
-	Env                []string `json:"env,omitempty"`
-	SecretEnv          []string `json:"secret_env,omitempty"`
-	Capabilities       []string `json:"capabilities,omitempty"`
+	// OriginVersion is the version the machine's origin plugin declares, so a
+	// fleet that mixes adapter versions is visible in one report.
+	OriginVersion string   `json:"origin_version,omitempty"`
+	Env           []string `json:"env,omitempty"`
+	SecretEnv     []string `json:"secret_env,omitempty"`
+	Capabilities  []string `json:"capabilities,omitempty"`
+	// ComponentCapabilities are the capabilities the machine's components
+	// declare (e.g. "device:agent-device"). They are kept apart from
+	// Capabilities, which stays the agent contract's capabilities.
+	ComponentCapabilities []string `json:"component_capabilities,omitempty"`
 }
 
 // Orphan is a machine the provider account has but the config does not
@@ -108,6 +137,32 @@ type GraphStep struct {
 	Name   string   `json:"name"`
 	Detail string   `json:"detail,omitempty"`
 	Edges  []string `json:"edges,omitempty"`
+
+	// Kind is the component's kind: install, agent, sync, configure or
+	// package. It is the manifest's own word, so a reader does not have to
+	// parse the detail to know what this step is. A client entry says
+	// "client".
+	Kind string `json:"kind,omitempty"`
+	// App marks an agent-kind component: an app the machine runs, not a
+	// plain component. It is always stated, so a reader never has to guess
+	// whether an absent field means "not an app" or "old data".
+	App bool `json:"app"`
+	// Depends names the components this one needs: the hard ordering and
+	// presence edges, deduplicated and in name order.
+	Depends []string `json:"depends,omitempty"`
+	// Optional names the components this one must go after when they are
+	// present, in name order. An optional edge is not a need.
+	Optional []string `json:"optional,omitempty"`
+	// Invalidates names the components whose cached state this one
+	// invalidates, in name order.
+	Invalidates []string `json:"invalidates,omitempty"`
+	// Targets names the agent this component acts on.
+	Targets string `json:"targets,omitempty"`
+	// Packages names the package components this app installs, in name
+	// order. The packages belong to the app, not to the machine.
+	Packages []string `json:"packages,omitempty"`
+	// Owner names the app that installs this package component.
+	Owner string `json:"owner,omitempty"`
 }
 
 // GraphRow is the graph for one machine.
@@ -135,12 +190,29 @@ type Report struct {
 	Orphans  []Orphan     `json:"orphans,omitempty"`
 	Graph    []GraphRow   `json:"graph,omitempty"`
 	Checks   []Check      `json:"checks,omitempty"`
+	// OriginUsage counts the origin verbs the fleet invoked, per origin
+	// instance. It is the number a partner prices an upkeep arrangement on.
+	OriginUsage []usage.Tally `json:"origin_usage,omitempty"`
 	// Steps carries the ordered plan for `plan`, so its JSON is the same
 	// envelope as every other read-only verb instead of a bare array.
 	Steps    []plan.Step `json:"steps,omitempty"`
 	Summary  string      `json:"summary"`
 	Next     string      `json:"next,omitempty"`
 	Problems []string    `json:"problems,omitempty"`
+}
+
+// attachOriginUsage puts the origin verb tallies on the report. The field
+// stays nil when nothing has been tallied, so the section stays out of the
+// JSON until there is something to show.
+func attachOriginUsage(r *Report, d *config.Doc) {
+	if r == nil || d == nil {
+		return
+	}
+	tallies, err := usage.Read(d.Dir)
+	if err != nil || len(tallies) == 0 {
+		return
+	}
+	r.OriginUsage = tallies
 }
 
 // Failed reports whether the verb found a problem. A machine-scoped failure

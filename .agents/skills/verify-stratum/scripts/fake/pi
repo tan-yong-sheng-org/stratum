@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# fake/pi - a stand-in for the `pi` cloud agent CLI.
+#
+# The real `pi` costs money and needs an account, so a check that opens an
+# agent session cannot use it. This script answers in its place: the kit
+# runs `pi --mode json -p <prompt words...>`, and this prints a reply that
+# says the prompt back, so a check can assert that the session carried the
+# operator's words to the agent and that the reply came back.
+#
+# Contract:
+#   $@ = the flags and the prompt words, in any order
+#   stdout = one JSON line, then one plain marker line
+#   stderr = nothing
+#   exit 0
+#
+# The flags are read, not obeyed: --mode names a format this script does
+# not implement and -p introduces the prompt, which arrives as the words
+# after it. Every other flag is ignored, and every word that is not a flag
+# is part of the prompt.
+#
+# This is a check fixture. It talks to nothing, spends nothing and reads
+# no secret.
+
+set -euo pipefail
+
+words=()
+
+while [ $# -gt 0 ]; do
+  arg="$1"
+  shift
+  case "$arg" in
+    --mode)
+      # The mode value is ignored; the argument after it is not part of
+      # the prompt.
+      if [ $# -gt 0 ]; then shift; fi
+      ;;
+    --mode=*)
+      # The mode value is ignored, and it is part of the same argument.
+      ;;
+    -*)
+      # Any other flag is ignored, and it takes no value: -p introduces
+      # the prompt, so the words after it are the prompt.
+      ;;
+    *)
+      words+=("$arg")
+      ;;
+  esac
+done
+
+prompt="${words[*]-}"
+
+# json_escape escapes a prompt for the JSON line. Only the two characters
+# that can end the string early are escaped; the fixture's prompt words are
+# plain text.
+json_escape() {
+  local s="$1"
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '%s' "$s"
+}
+
+reply="AGENT-REPLY: $prompt"
+
+printf '{"type":"reply","text":"%s"}\n' "$(json_escape "$reply")"
+printf '%s\n' "$reply"
