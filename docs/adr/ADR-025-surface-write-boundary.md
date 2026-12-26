@@ -298,7 +298,7 @@ Open issues this decision touches:
 - The surface-spec work tracked under `docs/design/surfaces/` and the
   web-ui plan (`docs/plan/web-ui.md`) names the screens this boundary
   lands on; the plan's "What stays in the CLI" table
-  (`docs/plan/web-ui.md:210-222`) is superseded in the same clause as
+  (`docs/plan/web-ui.md:300-305`) is superseded in the same clause as
   ADR-021's, pending the plan doc's own update.
 
 ## Out of scope
