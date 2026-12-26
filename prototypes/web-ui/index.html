@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stratum - surface prototype (throwaway)</title>
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="live.css">
+</head>
+<body data-screen="home">
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3.75 10.5 12 4l8.25 6.5"/>
+    <path d="M6 9.5V19a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9.5"/>
+  </symbol>
+  <symbol id="i-machines" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="4" width="18" height="6.5" rx="2"/>
+    <rect x="3" y="13.5" width="18" height="6.5" rx="2"/>
+    <path d="M7 7.25h.01M7 16.75h.01"/>
+  </symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3.75" y="3.75" width="7" height="7" rx="1.5"/>
+    <rect x="13.25" y="3.75" width="7" height="7" rx="1.5"/>
+    <rect x="3.75" y="13.25" width="7" height="7" rx="1.5"/>
+    <rect x="13.25" y="13.25" width="7" height="7" rx="1.5"/>
+  </symbol>
+  <symbol id="i-live" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5"/>
+    <path d="m7.5 10 2.5 2.5-2.5 2.5"/><path d="M13 15h4"/>
+  </symbol>
+  <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v8"/><path d="M17.5 6.8a8 8 0 1 1-11 0"/>
+  </symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 7h16"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l1 12.2h9L17.5 7"/><path d="M10.5 11v5M13.5 11v5"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 5v14M5 12h14"/>
+  </symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>
+  </symbol>
+</svg>
+
+<aside class="sidebar">
+  <div class="side-brand">
+    <span class="wordmark">stratum</span>
+    <span class="brand-sub">surface</span>
+  </div>
+
+  <nav class="screens" id="screens" aria-label="Views"></nav>
+
+  <div class="side-foot">
+    <div class="top-right" id="topRight"></div>
+    <p class="proto"><span class="proto-flag">PROTOTYPE</span>mock data, not wired</p>
+  </div>
+</aside>
+
+<main class="main" id="main"></main>
+
+<!-- one live region for the whole app. it sits outside the screen that gets
+     rebuilt, so the region is already there when the text lands in it and a
+     screen reader hears the line that arrived while you were elsewhere. -->
+<p class="lchat-status" data-live="chatstatus" role="status"></p>
+
+<!-- the pointer handoff lands a moment after the button is pressed, so the
+     result cannot ride on the transcript: that is a log with the live region
+     off. this region carries the result and nothing else. -->
+<p class="lchat-status" data-live="handoff" role="status"></p>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Machine detail"></aside>
+
+<!-- The envelope inspector and the backend-contract table used to live in a
+     dock pinned to the bottom of every screen. They were a debugger sitting
+     in the main surface: raw CLI JSON and the mock's own todo list, on top of
+     the thing a first-time user is trying to read. Removed. -->
+
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="data.js"></script>
+<script src="surfaces.js"></script>
+<script src="terminal.js"></script>
+<script src="live.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
