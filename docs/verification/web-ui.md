@@ -214,6 +214,9 @@ d324662a8494 agent    laptop | holder: free           | state: open
 cbb64f437a4b terminal work4  | holder: you            | state: open
 ```
 
+All six were the check's own sessions, and they were closed after that readback,
+so `stratum session list` now shows all six as closed.
+
 ## The run repeated by a first-time user
 
 With an empty fleet, the first screen says one thing to do next: "Add your
