@@ -399,7 +399,7 @@
     {
       "name": "config check refuses broken text",
       "ok": true,
-      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config3"
+      "detail": "This text does not pass the checks.\nconfig.toml: TOML parse error: toml: expected character =\n/tmp/stratum-webui-config1"
     },
     {
       "name": "save is off for broken text",
@@ -434,7 +434,7 @@
     {
       "name": "the settings file on disk holds the edit",
       "ok": true,
-      "detail": "/tmp/stratum-e2e-ENrzOj/fleet/components/agent-browser/config.toml"
+      "detail": "/tmp/stratum-e2e-VXv83n/fleet/components/agent-browser/config.toml"
     },
     {
       "name": "settings check refuses broken text",
@@ -584,12 +584,12 @@
     {
       "name": "the CLI prints the session it opened",
       "ok": true,
-      "detail": "03b9209d40b2"
+      "detail": "7a9b22a6d570"
     },
     {
       "name": "the CLI-opened session shows up in the web surface",
       "ok": true,
-      "detail": "03b9209d40b2"
+      "detail": "7a9b22a6d570"
     },
     {
       "name": "the CLI-opened session opens in the work surface",
@@ -609,12 +609,12 @@
     {
       "name": "input from a client that does not hold the session is refused",
       "ok": true,
-      "detail": "status 409 body {\"error\":\"session 03b9209d40b2 is held by another client: the input was ignored\"}\n"
+      "detail": "status 409 body {\"error\":\"session 7a9b22a6d570 is held by another client: the input was ignored\"}\n"
     },
     {
       "name": "the refusal says who holds the session",
       "ok": true,
-      "detail": "{\"error\":\"session 03b9209d40b2 is held by another client: the input was ignored\"}\n"
+      "detail": "{\"error\":\"session 7a9b22a6d570 is held by another client: the input was ignored\"}\n"
     },
     {
       "name": "the refused input writes no input event",
@@ -639,7 +639,7 @@
     {
       "name": "the input event carries the line that was typed",
       "ok": true,
-      "detail": "{\"seq\":3,\"time\":\"2026-12-25T23:05:43Z\",\"type\":\"input\",\"command\":[\"bash\",\"-lc\",\"echo hello-from-the-cli-holder\"],\"exit_code\":0,\"stdout\":\"FAKE-ORIGIN-READY\\nhello"
+      "detail": "{\"seq\":3,\"time\":\"2026-12-26T00:44:26Z\",\"type\":\"input\",\"command\":[\"bash\",\"-lc\",\"echo hello-from-the-cli-holder\"],\"exit_code\":0,\"stdout\":\"FAKE-ORIGIN-READY\\nhello"
     },
     {
       "name": "device sessions are blocked, not mocked",
