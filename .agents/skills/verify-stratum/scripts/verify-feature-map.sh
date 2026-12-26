@@ -17,6 +17,10 @@
 # script exits 0 whenever every row produced a verdict. It exits
 # non-zero only when the harness itself could not run.
 #
+# STRATUM_MAP_ONLY selects a subset of the rows: an ID on its own, or an
+# ID and a surface ("DEP-2 MCP"). A filtered run owes a verdict only for
+# the rows it selected, and it exits 0 when it produced all of them.
+#
 # How the rows are driven:
 #
 #   - the CLI rows run the binary against disposable fleets whose origin
@@ -292,6 +296,44 @@ map_live_or_blocked() {
     return 1
   fi
   return 0
+}
+
+# map_pairs - every ID and surface the map has a row for, one per line.
+# The live rows and the expected row count both come from here, so a
+# filter cannot leave the two out of step.
+map_pairs() {
+  cat <<'MAPPAIRS'
+DEP-1 CLI
+DEP-1 WEB
+DEP-2 CLI
+DEP-2 MCP
+DEP-2 WEB
+AGT-1 CLI
+AGT-1 WEB
+BRW-1 CLI
+BRW-1 MCP
+BRW-1 WEB
+DEV-1 CLI
+DEV-1 MCP
+DEV-1 WEB
+DSK-1 CLI
+DSK-1 WEB
+BOX-1 CLI
+BOX-1 WEB
+GUI-1 MCP
+UX-1 WEB
+MAPPAIRS
+}
+
+# map_expected_rows - how many rows this run owes a verdict for.
+map_expected_rows() {
+  local id surface n=0
+  while read -r id surface; do
+    if map_wanted "$id" "$surface"; then
+      n=$((n + 1))
+    fi
+  done < <(map_pairs)
+  printf '%s\n' "$n"
 }
 
 # ---------------------------------------------------------------------
@@ -780,27 +822,7 @@ if [ "$MODE" = live ]; then
     ROWS_VERDICT+=(BLOCKED)
     ROWS_MODE+=("$MODE")
     ROWS_NOTE+=("live mode is not wired to a real fleet yet")
-  done <<'MAPROWS'
-DEP-1 CLI
-DEP-1 WEB
-DEP-2 CLI
-DEP-2 MCP
-DEP-2 WEB
-AGT-1 CLI
-AGT-1 WEB
-BRW-1 CLI
-BRW-1 MCP
-BRW-1 WEB
-DEV-1 CLI
-DEV-1 MCP
-DEV-1 WEB
-DSK-1 CLI
-DSK-1 WEB
-BOX-1 CLI
-BOX-1 WEB
-GUI-1 MCP
-UX-1 WEB
-MAPROWS
+  done < <(map_pairs)
 else
 # The browser driver runs once, before the rows, and only when a WEB row
 # is wanted. Its report is read by every WEB row.
@@ -937,5 +959,11 @@ printf '\n%s: %s passed, %s failed, %s blocked\n' "$MAP" "$pass" "$fail" "$block
 
 # A FAIL here is a finding about stratum, so it does not fail the run.
 # Only a row that produced no verdict at all would mean the harness
-# itself did not run.
-[ "${#ROWS_VERDICT[@]}" -eq 19 ]
+# itself did not run. The count is the rows this run owes a verdict
+# for, so a filter that selects a subset is still a complete run.
+EXPECTED_ROWS="$(map_expected_rows)"
+if [ "${#ROWS_VERDICT[@]}" -ne "$EXPECTED_ROWS" ]; then
+  printf 'feature map: %s rows for this run, %s verdicts\n' \
+    "$EXPECTED_ROWS" "${#ROWS_VERDICT[@]}"
+  exit 2
+fi
