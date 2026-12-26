@@ -8,8 +8,9 @@ Status: written 2026-12-25 against the integration branch
 `integration/merges` at `8960875`. Repo facts come from GitHub
 (`tan-yong-sheng-org/stratum`, the canonical address; the shorter
 `tan-yong-sheng/stratum` address redirects to it), re-read on 2026-12-25: 28 pull
-requests and 12 issues are open, and the verdicts below cover that
-exact set.
+requests and 19 issues are open, and the verdicts below cover that
+exact set, except the seven surface questions opened since, which section 3f
+lists.
 
 ## 1. Scope
 
@@ -22,8 +23,20 @@ Four capabilities, each with a CLI path and an MCP path:
 | Remote browser use | Screen, click, type, through `agent-device --platform web`. Never call agent-browser directly. |
 | Ephemeral sandbox bash | A TTL-bound owned machine, run via `exec`, torn down afterwards. Per `docs/design/proposals/ephemeral-bash.md`. |
 
+Each capability has a feature map that says what each surface does with it
+today, one row per surface, every claim carrying a file and line. The index
+is `docs/design/surfaces.md`; the four maps are
+`docs/design/surfaces/cloud-agents.md`,
+`docs/design/surfaces/device-use.md`,
+`docs/design/surfaces/browser-use.md` and
+`docs/design/surfaces/ephemeral-terminal.md`. The maps are the detail this
+plan points at; where a map contradicts this plan, the map wins, because it
+was read against the code later.
+
 Non-goals: no new config axis, no new component kind, no new lifecycle state
-beyond what the session model adds, no web UI work beyond a green build.
+beyond what the session model adds, and no web UI work here - the web surface
+has its own plan (`docs/plan/web-ui.md`) and its own feature maps
+(`docs/design/surfaces/`).
 
 ## 2. Verdict per open PR
 
@@ -61,7 +74,7 @@ what should happen to it.
 | #178 | land | Merged into the branch. |
 | #179 | land | Cloud agent path. Merged into the branch. |
 | #181 | land | Read cap and secret redaction. Merged into the branch as `5a867c9`; its read-path semantics were ported onto #152's structured server in `c3fe92e`. |
-| #182 | rework | Local web surface, 66 files, ~11k lines. The duplicate ADR-015 is fixed: the web ADR is renumbered ADR-021 on the branch. It must still be rewired onto `internal/session` (ADR-020), because it still keeps its own session store and its own session schema. UI tier: a human reviews it. |
+| #182 | rework | Local web surface, 66 files, ~11k lines. The duplicate ADR-015 is fixed: the web ADR is renumbered ADR-021 on the branch. It is rewired onto `internal/session` (ADR-020) - the web surface drives the same package through `internal/sessionrun` (`internal/webui/sessions.go:139,212`) and keeps no session store of its own. UI tier: a human reviews it. |
 | #183 | rework | CI merge queue: `docs/process/merge-queue.md` plus a `ci.yml` change. The doc is fine; the CI change and the merge policy are the owner's call. |
 | #184 | land | This is the integration branch itself: the phase PRs, the ADR work, the evidence commits and the CI fix, on `develop` with `main` merged in. Open, mergeable, CI green at `56cbb45` (run `51793578187`). It waits for a human review, because it is above the LOW tier and an agent's approval does not count. |
 
@@ -221,6 +234,29 @@ These need the owner. The agent cannot settle them.
 The browser leg needs no approval. The npm package it installs is the web
 plugin of the CLI the component already installs, from the same registry,
 and the kit gap that blocked it is closed in this branch (ADR-024).
+
+### f) The seven surface questions opened since this plan was written
+
+The verdicts above cover the request set that existed when this plan was
+written. Seven surface questions were opened since, and every one of them
+asks the owner to decide something. None of them is settled by this
+rewrite, and none of them blocks the CLI or MCP work. What the rewrite
+does is give each one its place, its evidence and its decision owner, so
+the questions are answerable in order instead of in a queue.
+
+| Issue | Question | What this rewrite gives it | Still open |
+| --- | --- | --- | --- |
+| #190 | Where does the tailnet setup live in the surface? | The device map names the tailnet as the substrate the device and browser views sit on (`docs/design/surfaces/device-use.md`), and the web plan states where the setup step is absent today | Placement is the owner's call, blocked by #189 |
+| #191 | What does the tailnet setup flow do for the laptop and the VMs? | The web plan records the secret write path the fleet key would follow, and that ADR-007 makes the laptop a Machine through the `local` origin | The flow, and whether a fleet-scoped key is its own kind of secret |
+| #192 | What do the device and browser views show? | The device map and the browser map each state what their view can show today, and the browser map separates the operator's browser view from the agent-side browser control | The view contents and the provider and cost lines |
+| #193 | The vocabulary for the fleet-wide mesh | The maps use "tailnet" for the fleet mesh and "reachability" for the operator's own path to a machine, so the two words do not collide | The word, and whether a machine's membership is a state, a fact or nothing |
+| #194 | The decision spec: what lands in `docs/plan/web-ui.md` and which ADRs | This rewrite is that spec: the four feature maps under `docs/design/surfaces/`, the index `docs/design/surfaces.md`, the rewritten `docs/plan/web-ui.md`, and ADR-025 for the write boundary | The owner's approval of ADR-025, and whether the maps become ADRs |
+| #196 | What does the tailnet view show? | The device map says the tailnet has no surface of its own today, and says what a machine that cannot be reached looks like | The view's contents |
+| #197 | What happens when the fleet's auth key is replaced? | The web plan records that the gateway key value goes to `auth.json` and is never displayed, and what the page shows in its place | The replacement flow, and what the fleet's key does to machines already joined |
+
+The order to answer them in follows from the blockers the issues name:
+#189 before #190, #190 before #191, and #194's approval before the rest
+are written down as decisions. None of them waits on code.
 
 ## 4. Decisions taken this round
 
