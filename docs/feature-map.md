@@ -45,6 +45,23 @@ A check that could not run is reported as BLOCKED and never as PASS.
 
 Live mode is opt-in (`STRATUM_VERIFY_MODE=live` with
 `STRATUM_LIVE_FLEET` and `STRATUM_LIVE_HOST`) but no row is wired to a real
-fleet yet, so every live row reports BLOCKED. On 26 Dec 2026 no live run
-happened: the instabox account's one machine slot is taken by dev-box, and
-no Sandscale credential is available to stratum.
+fleet yet, so every live row reports BLOCKED. On 26 Dec 2026 no stratum
+live run happened: the instabox account's one machine slot is taken by
+dev-box, and no Sandscale credential is available to stratum.
+
+What did happen on 26 Dec 2026 is an MCP-level live pass, which is MCP
+setup and not a stratum pass: machines named goal-test-* were created
+through the instabox MCP servers and deleted again the same day. instabox3
+(agent-browser template) proved the cloud-agent host (Debian 13, python3,
+node, go, docker, ssh) and the remote browser (Chromium 154 headless
+rendered a page); instabox4 (omarchy) proved the remote desktop (hyprland,
+Xorg, chromium, an active seat0 session); instabox5 (agent-browser)
+proved the ephemeral terminal (bash 5.2 shell over MCP exec, 30-minute
+auto-suspend); instabox6 (android) proved the remote device (Android 14
+emulator booted, adb-connected). All four were deleted afterwards; no
+goal-test-* machine is left on any server. Stratum itself still cannot
+authenticate to those orgs: the instabox CLI is signed in to the personal
+org only, the MCP servers expose no key-minting tool, and SSH to an
+instabox machine needs a per-machine certificate the API mints. Sandscale
+has a stratum origin but its API key can only be minted in the Sandscale
+console by a person.
