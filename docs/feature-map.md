@@ -4,16 +4,16 @@ This is the list of what stratum must do. Goals and checks refer to these
 IDs. Agents may update "Today", with evidence. Only the owner changes "Done
 when".
 
-"Today" is as of 26 Dec 2026. The verify-stratum feature-map checks ran in
+"Today" is as of 27 Dec 2026. The verify-stratum feature-map checks ran in
 fake mode on 26 Dec 2026; "pass" and "fail" below are those check results,
-not live provider runs.
+not live provider runs, unless a row says that it ran live.
 
 | ID | I want to | Surfaces | Done when | Today |
 |----|-----------|----------|-----------|-------|
 | DEP-1 | Deploy what a machine should have | CLI; web shows the command | `plan` then `apply` succeeds and `status --live` agrees | Pass on the fake origin (26 Dec): plan, apply and status --live agree on CLI; the web page shows the deploy command and does not deploy |
 | DEP-2 | See, start, stop and delete machines | CLI; MCP start/stop; web view | State matches the provider's own list. MCP cannot create or delete | Pass on the fake origin (26 Dec): CLI start, stop and delete match the provider's own list; MCP start/stop work and create/delete are refused; the web view offers Open only |
 | AGT-1 | Use a cloud agent on a remote machine | CLI, web | Send a message, the agent on that machine replies | Pass on the fake origin (26 Dec): the CLI session and the web chat both show the agent's reply; the reply is recorded on the local machine only |
-| BRW-1 | Use a remote browser | CLI, MCP, web view | In a web view, see the browser screen, click, type and see the change; CLI and MCP can do the same actions | CLI passes on the fake origin (26 Dec): screen readable, click and typed text change it. MCP fails: no browser tool. Web fails: the view shows the screen but no transcript, so typed text never appears |
+| BRW-1 | Use a remote browser | CLI, MCP, web view | In a web view, see the browser screen, click, type and see the change; CLI and MCP can do the same actions | CLI passes on the fake origin (26 Dec) and on a real browser (27 Dec): agent-device opened a page, took a snapshot, clicked, typed and screenshotted on a real browser on this laptop, then the session was closed and the machine left with no session open. MCP fails: no browser tool. Web fails: the view shows the screen but no transcript, so typed text never appears |
 | DEV-1 | Use a remote Android device | CLI, MCP, web | See the screen, tap, swipe, type, see the change | CLI passes on the fake device (26 Dec). MCP fails: no device tool. Web fails: POST /api/sessions kind=device answers 501, the device screen is not built |
 | DSK-1 | Use a remote Linux desktop | CLI opens or links it, web view | In a web view, see the whole desktop, use mouse and keyboard, see the change; Stop ends access | Fail (26 Dec): no desktop verb in the CLI and no desktop view in the web UI |
 | BOX-1 | Run a throwaway bash sandbox | CLI, web | One action creates it, runs a command, shows expiry; it is gone after the TTL | Fail (26 Dec): no one-step sandbox command in the CLI and no sandbox action in the web UI |
@@ -72,3 +72,45 @@ org only, the MCP servers expose no key-minting tool, and SSH to an
 instabox machine needs a per-machine certificate the API mints. Sandscale
 has a stratum origin but its API key can only be minted in the Sandscale
 console by a person.
+
+### The accounts behind the MCP servers (27 Dec 2026)
+
+Read again on 27 Dec 2026 with list calls only, one per server:
+
+| MCP server | machine it holds | state | template |
+|------------|------------------|-------|----------|
+| instabox | dev-box | suspended | agent-browser |
+| instabox2 | ephemeral-term | running | android |
+| instabox3 | leg-device | suspended | android |
+| instabox4 | work4 | running | agent-browser |
+| instabox5 | leg-terminal | running | agent-browser |
+| instabox6 | leg-browser | suspended | agent-browser |
+| instabox7 | leg-agent | suspended | agent-browser |
+| sandscale | none | - | - |
+| sandscale2 | none | - | - |
+
+This corrects the 26 Dec paragraph above. The goal-test-* machines it
+describes were deleted the same day, and instabox3 to instabox7 hold leg-*
+machines now; the templates named there are not the templates these
+accounts hold. The plain instabox server holds the personal org, the only
+one the instabox CLI is signed into, and it holds dev-box, which is not to
+be deleted or repurposed.
+
+Three corrections to the origin names:
+
+- leg-terminal carries the probe metadata
+  "stratum_origin_probe": "work5-or-work6", because the two auth names
+  work5 and work6 reach the same account. One account is listed twice.
+- The accounts behind instabox3, instabox6 and instabox7 are not reached by
+  any stratum origin, so stratum cannot drive leg-device, leg-browser or
+  leg-agent. The accounts behind instabox2, instabox4 and instabox5 are
+  reached, as work2, work4 and work5.
+- The origins personal2 and personal3 are stale: their keys answer 401, so
+  they reach no account.
+
+The Sandscale claim in the 26 Dec paragraph is the one that was wrong.
+`docs/verification/cli-mcp.md` records a Sandscale CLI live run on 26 Dec
+against a working Sandscale origin (work8, free tier): a machine was
+created, applied, started, stopped and deleted, and the TTL probe was
+confirmed gone afterwards. The key was not minted in the console by a
+person that day.
