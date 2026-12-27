@@ -239,6 +239,12 @@ export STRATUM_MARKER_DIR="$MARKER_DIR"
 # later command at the fixture, and the EXIT trap would delete what
 # they wrote. The hand-driving recipe passes HOME per command instead.
 if [ "$VERIFY_HARNESS_MODE" = script ]; then
+  # The operator's own home, kept before HOME moves to the fixture. A
+  # live run drives the operator's real tools on this host, and those
+  # keep their state under the real home: agent-device holds its
+  # installed plugins there, and the agent CLIs hold their credentials
+  # there. A feature script's live mode puts the real home back.
+  export VERIFY_HARNESS_HOME="$HOME"
   export HOME="$FIXTURE_HOME"
 fi
 

@@ -119,6 +119,14 @@ MAP_OUT=""
 MAP_CODE=0
 STEP_N=0
 
+# What the row that is running opened, so it can be closed again. A
+# row can fail at any point, and a live run drives a real machine, so
+# the cleanup happens where every row passes through, not at the end of
+# a row body.
+MAP_SESSION_ID=""
+MAP_SESSION_HOLDER=""
+MAP_SESSION_KIND=""
+
 # The rows, collected as they are decided and printed at the end.
 ROWS_ID=()
 ROWS_SURFACE=()
@@ -142,6 +150,10 @@ row() {
   ROWS_NOTE+=("$NOTE")
   VERDICT=""
   NOTE=""
+  # The cleanup runs here, where every row passes through, so a row
+  # that failed half way still closes what it opened. It runs after the
+  # verdict is recorded, so closing the session cannot change it.
+  map_session_cleanup
 }
 
 # map_out_is <text> - true when the last command's stdout holds the text.
@@ -194,8 +206,8 @@ map_live_remote() {
 # machine on the live fleet, from `status --live --json`.
 map_live_state() {
   local host="$1"
-  map_run live-status-state -- "$STRATUM_BIN" status --live \
-    --host "$host" --json
+  map_run live-status-state -- "$STRATUM_BIN" status "$CLI_FLEET" \
+    --live --host "$host" --json
   if [ "$MAP_CODE" != 0 ]; then
     printf 'error'
     return 0
@@ -209,6 +221,35 @@ map_live_state() {
 # each mutation, so this is read live before every action.
 map_live_ref() {
   printf '%s\n' "$MAP_OUT" | grep -E "$1" | grep -oE '@e[0-9]+' | head -1
+}
+
+# map_live_ensure_running <host> - make sure the named machine is up and
+# print the state it is in. A machine the provider has suspended is
+# resumed; one that is already running, or the operator's own host, is
+# left alone. Prints the state it ended in, so a caller can say which.
+map_live_ensure_running() {
+  local host="$1" state
+  state="$(map_live_remote "$host")"
+  case "$state" in
+    running|local)
+      printf '%s' "$state"
+      return 0
+      ;;
+    stopped|present)
+      ;;
+    *)
+      printf '%s' "$state"
+      return 1
+      ;;
+  esac
+  map_run live-ensure-running -- "$STRATUM_BIN" start "$CLI_FLEET" --host "$host"
+  if [ "$MAP_CODE" != 0 ]; then
+    printf 'start-failed'
+    return 1
+  fi
+  state="$(map_live_remote "$host")"
+  printf '%s' "$state"
+  [ "$state" = running ]
 }
 
 # map_write_agentdevice <dir> - the stand-in for the agent-device
@@ -323,6 +364,34 @@ map_session_input() {
   STEP_N=$((STEP_N + 1))
   map_run "session-input-$STEP_N" -- "$STRATUM_BIN" session input "$id" \
     --holder "$holder" -- "$@"
+}
+
+# map_session_remember <id> <holder> <kind> - keep what a row opened.
+# map_session_open runs in a command substitution, so the ids it prints
+# have to be kept by the caller that read them.
+map_session_remember() {
+  MAP_SESSION_ID="$1"
+  MAP_SESSION_HOLDER="$2"
+  MAP_SESSION_KIND="$3"
+}
+
+# map_session_cleanup - close what the row that just ran left open.
+#
+# A browser or device session holds a real session on a real machine, so
+# that one is ended there first; then the stratum session itself is
+# closed. Nothing is left running on the machine the check drove.
+map_session_cleanup() {
+  [ -n "$MAP_SESSION_ID" ] || return 0
+  case "$MAP_SESSION_KIND" in
+    browser|device)
+      map_session_input "$MAP_SESSION_ID" "$MAP_SESSION_HOLDER" close
+      ;;
+  esac
+  map_run session-close -- "$STRATUM_BIN" session close "$MAP_SESSION_ID" \
+    --holder "$MAP_SESSION_HOLDER"
+  MAP_SESSION_ID=""
+  MAP_SESSION_HOLDER=""
+  MAP_SESSION_KIND=""
 }
 
 # map_mcp <step> <fleet> [extra args...] - feed JSON-RPC requests (on
@@ -709,9 +778,14 @@ EOF
 # session's recorded event stream, so the check can only pass when the
 # round trip really happened.
 row_agt1_cli_live() {
-  local pair id holder token extra=()
+  local pair id holder token state extra=()
   map_use "$CLI_FLEET" "$CLI_STATE"
   MAP_SESSION_HOST="$LIVE_HOST_AGENT"
+  state="$(map_live_ensure_running "$LIVE_HOST_AGENT")"
+  if [ "$state" != running ] && [ "$state" != local ]; then
+    verdict_fail "the agent machine $LIVE_HOST_AGENT is $state, not running"
+    return
+  fi
   token="STRATUM-LIVE-AGT-$(date +%s)"
   if [ -n "$LIVE_AGENT_COMMAND" ]; then
     extra=(--command "$LIVE_AGENT_COMMAND")
@@ -722,6 +796,7 @@ row_agt1_cli_live() {
   }
   id="${pair%% *}"
   holder="${pair#* }"
+  map_session_remember "$id" "$holder" agent
 
   map_session_input "$id" "$holder" "Reply with exactly the token $token and nothing else."
   if [ "$MAP_CODE" != 0 ]; then
@@ -755,6 +830,7 @@ row_agt1_cli() {
   }
   id="${pair%% *}"
   holder="${pair#* }"
+  map_session_remember "$id" "$holder" agent
 
   map_session_input "$id" "$holder" "hello from the map check"
   if [ "$MAP_CODE" != 0 ]; then
@@ -779,9 +855,14 @@ row_agt1_cli() {
 # "clicked:<typed text>", so the pass needs open, snapshot, click, type
 # and a re-read all to work against the real agent-device.
 row_brw1_cli_live() {
-  local pair id holder page token shot field btn ref
+  local pair id holder page token shot field btn ref state
   map_use "$CLI_FLEET" "$CLI_STATE"
   MAP_SESSION_HOST="$LIVE_HOST_BROWSER"
+  state="$(map_live_ensure_running "$LIVE_HOST_BROWSER")"
+  if [ "$state" != running ] && [ "$state" != local ]; then
+    verdict_fail "the browser machine $LIVE_HOST_BROWSER is $state, not running"
+    return
+  fi
   page='data:text/html,<html><body><h1 id=t>stratum-web-proof</h1><label for=f>msg</label><input id=f type=text><button id=b onclick="document.getElementById(%27t%27).textContent=%27clicked:%27+document.getElementById(%27f%27).value">Go</button></body></html>'
   token="stratum-live-web-$(date +%s)"
   pair="$(map_session_open browser "livebrw-$(date +%s)")" || {
@@ -790,6 +871,7 @@ row_brw1_cli_live() {
   }
   id="${pair%% *}"
   holder="${pair#* }"
+  map_session_remember "$id" "$holder" browser
 
   map_session_input "$id" "$holder" open "$page"
   if ! map_out_is "Opened"; then
@@ -860,6 +942,7 @@ row_brw1_cli() {
   }
   id="${pair%% *}"
   holder="${pair#* }"
+  map_session_remember "$id" "$holder" browser
 
   map_session_input "$id" "$holder" snapshot
   if [ "$MAP_CODE" != 0 ]; then
@@ -922,9 +1005,14 @@ EOF
 # agent-device can open, and a snapshot ref that survives a tap and a
 # typed token read back from the screen's own text.
 row_dev1_cli_live() {
-  local pair id holder token ref shot
+  local pair id holder token ref shot state
   map_use "$CLI_FLEET" "$CLI_STATE"
   MAP_SESSION_HOST="$LIVE_HOST_DEVICE"
+  state="$(map_live_ensure_running "$LIVE_HOST_DEVICE")"
+  if [ "$state" != running ] && [ "$state" != local ]; then
+    verdict_fail "the device machine $LIVE_HOST_DEVICE is $state, not running"
+    return
+  fi
   token="stratum-live-device-$(date +%s)"
   pair="$(map_session_open device "lifedev-$(date +%s)" --command agent-device)" || {
     verdict_fail "the CLI refused to open a device session on $LIVE_HOST_DEVICE"
@@ -932,6 +1020,7 @@ row_dev1_cli_live() {
   }
   id="${pair%% *}"
   holder="${pair#* }"
+  map_session_remember "$id" "$holder" device
 
   map_session_input "$id" "$holder" devices
   if [ "$MAP_CODE" != 0 ] || ! map_out_is "booted=true" && ! printf '%s\n' "$MAP_OUT" | grep -qiE 'android|redroid'; then
@@ -1009,6 +1098,7 @@ row_dev1_cli() {
   }
   id="${pair%% *}"
   holder="${pair#* }"
+  map_session_remember "$id" "$holder" device
 
   map_session_input "$id" "$holder" snapshot
   if [ "$MAP_CODE" != 0 ]; then
@@ -1217,6 +1307,16 @@ if [ "$MODE" = live ]; then
     printf 'live mode needs STRATUM_LIVE_FLEET and STRATUM_LIVE_HOST\n'
     exit 2
   fi
+  # The operator's own home, back. The harness moved HOME to the
+  # fixture so a fake run never touches the operator's ~/.stratum, but a
+  # live run drives the operator's real tools on this host, and those
+  # keep their state under the real home: agent-device holds its
+  # installed plugins there, and the agent CLIs hold their credentials
+  # there. Stratum itself still looks nowhere near it - the fleet, the
+  # kit and the user plugin home are all pointed elsewhere.
+  if [ -n "${VERIFY_HARNESS_HOME:-}" ]; then
+    export HOME="$VERIFY_HARNESS_HOME"
+  fi
   # A live run never points at the operator's own config dir: DEP-2's CLI
   # row deletes the machine it is given, and live sessions and records
   # accumulate under the fleet it is given.
@@ -1232,6 +1332,15 @@ if [ "$MODE" = live ]; then
   LIFE_STATE="$CLI_STATE"
   LIFE_HOST="$LIVE_HOST_DEP2"
   WEB_FLEET="$LIVE_FLEET"
+  # The kit the live run loads. The harness moves HOME away from the
+  # operator's, so the installed kit home is not there and the plugins
+  # would resolve to the fleet dir, which carries no plugin directories:
+  # every origin would report "origin plugin <type> manifest missing". The
+  # repo's own config/ is the kit of the tree under test, and pointing at
+  # it exercises that kit rather than whatever was installed earlier.
+  if [ -z "${STRATUM_KIT_DIR:-}" ]; then
+    export STRATUM_KIT_DIR="$STRATUM_REPO/config"
+  fi
 else
   map_fake_path "$MAP_ROOT/cli"
   map_build_fleet "$CLI_FLEET" "$CLI_HOST" marker || exit 2
@@ -1353,6 +1462,10 @@ map_wanted BOX-1 WEB && {
 
 map_wanted GUI-1 MCP && { row_gui1_mcp; row GUI-1 MCP; }
 map_wanted UX-1 WEB && { row_ux1_web; row UX-1 WEB; }
+
+# The last row's session is still open: the cleanup runs when a row ends,
+# and no row follows it. Nothing is left running on the machine.
+map_session_cleanup
 
 # The table.
 printf '\n%-7s %-8s %-8s %-6s %s\n' ID SURFACE VERDICT MODE NOTE
