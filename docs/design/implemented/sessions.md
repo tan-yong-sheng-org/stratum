@@ -132,6 +132,11 @@ One rule governs all of it, in `internal/session.Authorize`: a session
 with no holder is open to any client, and a session with a holder is
 open to that holder.
 
+A session that has expired is the exception: it is dead, so anybody may
+close it. Without that, a session whose holder is gone could never end:
+`take` and `release` refuse it because it reads closed, and `close`
+would refuse it because nobody can present the lost token.
+
 ## Watching from another process
 
 The stream is a file, so the process that watches it is not the process

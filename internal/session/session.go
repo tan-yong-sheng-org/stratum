@@ -488,17 +488,29 @@ func (s *Store) Append(id string, ev Event) (Event, error) {
 // disk stops saying open.
 //
 // The holder may close the session. A session that is already closed is
-// returned as it is, whoever asks.
+// returned as it is, whoever asks. An expired session may be closed by
+// anybody: it is dead, and the client that held it may be gone.
 func (s *Store) Close(id, holder string) (Record, error) {
-	rec, err := s.Get(id)
+	stored, err := s.read(id)
 	if err != nil {
 		return Record{}, err
 	}
-	if rec.State == StateClosed && rec.EndReason != EndReasonExpired {
+	rec := derive(stored)
+	// The check is against the record as it is on disk, not against the
+	// derived one: a record that expired reads as closed before it is
+	// closed, and that first close has to write the event. The second
+	// one finds the record closed and stops.
+	if stored.State == StateClosed {
 		return rec, nil
 	}
-	if err := Authorize(rec, holder); err != nil {
-		return Record{}, err
+	// The holder may close a session that is still live. An expired one
+	// is dead: nobody can drive it any more, and the client that held
+	// it may be gone, so requiring its token would leave the record on
+	// disk saying open for good.
+	if !stored.Expired(time.Now().UTC()) {
+		if err := Authorize(rec, holder); err != nil {
+			return Record{}, err
+		}
 	}
 	reason := rec.EndReason
 	if reason == "" {

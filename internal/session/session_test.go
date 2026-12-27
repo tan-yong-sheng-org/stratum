@@ -436,6 +436,60 @@ func TestExpiredSessionReadsAsClosed(t *testing.T) {
 	}
 }
 
+// TestCloseOfAnExpiredSessionIsIdempotent covers the expiry path: a
+// session that expired reads as closed, and closing it again must not
+// append a second close event.
+func TestCloseOfAnExpiredSessionIsIdempotent(t *testing.T) {
+	s := newStore(t)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, time.Millisecond)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	for i := 1; i <= 2; i++ {
+		if _, err := s.Close(rec.ID, rec.Holder); err != nil {
+			t.Fatalf("Close %d: %v", i, err)
+		}
+	}
+	events, err := s.Events(rec.ID)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 2 {
+		t.Errorf("events = %+v, want the open event and one close event", events)
+	}
+}
+
+// TestExpiredSessionCanBeClosedWithoutItsHolder covers the crash case:
+// the client that held the session is gone, so no client can present
+// its token. The session expired, so it is dead anyway, and the record
+// on disk must still be able to say that it ended.
+func TestExpiredSessionCanBeClosedWithoutItsHolder(t *testing.T) {
+	s := newStore(t)
+	rec, err := s.Create(KindBrowser, "demo", "box", nil, time.Millisecond)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if _, err := s.Close(rec.ID, ""); err != nil {
+		t.Fatalf("Close an expired session without its holder: %v", err)
+	}
+	stored, err := s.read(rec.ID)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if stored.State != StateClosed {
+		t.Errorf("state on disk = %q, want %q", stored.State, StateClosed)
+	}
+	events, err := s.Events(rec.ID)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 2 || events[1].Type != EventClose || events[1].EndReason != EndReasonExpired {
+		t.Fatalf("events = %+v, want the open event and one close event that says it expired", events)
+	}
+}
+
 // TestWatchFollowsTheStream covers a reader that starts at the
 // beginning and sees the later events as they arrive, and a reader that
 // starts at the end and sees nothing until there is something.
