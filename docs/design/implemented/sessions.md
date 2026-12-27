@@ -147,3 +147,22 @@ up after a duration.
 
 A second process that runs `stratum session watch <id>` sees the events
 as they are written, whether or not it is the client that made them.
+
+## What to model-check
+
+The guarded transitions are in one package, `internal/session`: `Create`,
+`Take`, `Release`, `Authorize`, `Append` and `Close`, over the holder
+token, the expiry and the end reason. The web surface adds no state of
+its own: `internal/webui/sessions.go` holds a `*session.Store` and keeps
+only the holder token and the view it hands the page, and
+`internal/webui/assets/app.js` renders what the API returns.
+
+So a model of this subsystem is a model of `internal/session`, and the
+properties worth stating are the holder rule and the closing rule: one
+holder at a time, `closed` is terminal, and a close is written once. A
+model of the browser code would re-derive those rules second-hand and
+drift from the record they describe.
+
+The page's own evidence is the end-to-end script,
+`internal/webui/e2e/webui_e2e.mjs`, which drives the built binary in a
+real browser. The model belongs to the store.

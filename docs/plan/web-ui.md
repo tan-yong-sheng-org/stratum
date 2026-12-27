@@ -236,11 +236,10 @@ machine.
 ## Session schema
 
 The CLI/MCP goal's session package is PR #175, `internal/session`, and it is
-not on `develop` yet. This branch does not port it. The web surface's own
-`internal/webui/session.go` is the in-memory driver for the live sessions,
-and the tests use a fake with the record shape that package defines
-(`id`, `kind`, `name`, `host`, `command`, `state`), so the contract is
-pinned without a second session model being invented here.
+not on `develop` yet. This branch ports it. The web surface drives the live
+sessions through `internal/session` and runs the command through
+`internal/sessionrun`, the same layer the CLI uses, so there is no second
+session model and no mock data behind the page.
 
 ## How this is verified
 
@@ -264,3 +263,7 @@ pinned without a second session model being invented here.
   on disk.
 - Live: `docs/verification/web-ui.md` records what was driven against real
   machines, and what stayed fake-only or blocked, with the reason.
+- Formal verification: the state machine to model is `internal/session`,
+  not the browser code, which renders server state and holds none of its
+  own. The properties to state are the holder rule and the closing rule.
+  See `docs/design/implemented/sessions.md`.
