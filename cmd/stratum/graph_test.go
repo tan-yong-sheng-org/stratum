@@ -37,6 +37,27 @@ func TestPrintGraphShowsTheListingOfAppsPackagesAndDependencies(t *testing.T) {
 	}
 }
 
+// A package that claims an owner but that no installed app lists must not
+// disappear: there is no app to print it under, so it is printed on its own.
+func TestPrintGraphKeepsAnOwnedPackageThatNoAppLists(t *testing.T) {
+	row := status.GraphRow{
+		Machine: "box",
+		Steps: []status.GraphStep{
+			{Index: 1, Name: "pi", Detail: "agent/bare", Kind: "agent", App: true},
+			{Index: 2, Name: "pi-packages", Detail: "package/bare", Kind: "package", Depends: []string{"pi"}, Targets: "pi", Owner: "pi"},
+		},
+	}
+	var buf bytes.Buffer
+	printGraph(&buf, row)
+	out := buf.String()
+	if n := strings.Count(out, "pi-packages"); n != 1 {
+		t.Fatalf("printGraph printed the package %d times, want 1:\n%q", n, out)
+	}
+	if !strings.Contains(out, "  2  pkg pi-packages") {
+		t.Fatalf("printGraph did not print the package on its own:\n%q", out)
+	}
+}
+
 // A component and a client can share a name - dev-box has both a t3
 // component and a t3 client. The package lookup must not mix the two up.
 func TestPrintGraphKeepsAClientThatSharesANameWithAComponent(t *testing.T) {

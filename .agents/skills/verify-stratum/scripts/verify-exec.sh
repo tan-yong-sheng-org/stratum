@@ -206,10 +206,18 @@ expect_stdout "$F" ssh-stdin-old "^a line of input$"
 # exec is one-shot command execution, not an interactive session: the
 # adapter passes -T, so a user ssh config that forces a pty cannot make the
 # remote side process the forwarded input as terminal bytes. The fake
-# client records its arguments; every exec invocation must carry the flag,
-# and there must be at least one exec invocation to check.
+# client records its arguments; every exec invocation must carry the flag.
+#
+# The two ssh cases above each run one remote command, so the client must
+# have been called twice. A case that never reached the client would leave
+# the log short, and a check that only asks whether every recorded call
+# carries -T would pass on one call that should have been two.
+exec_count="$(grep -c '^exec ' "$RUN_DIR/fake-ssh-args.log" 2>/dev/null || true)"
 exec_args="$(grep '^exec ' "$RUN_DIR/fake-ssh-args.log" 2>/dev/null || true)"
-if [ -n "$exec_args" ] && ! printf '%s\n' "$exec_args" | grep -v ' -T ' | grep -q .; then
+exec_count="${exec_count:-0}"
+if [ "$exec_count" -ne 2 ]; then
+  bad "$F" ssh-no-pty "the ssh client was called $exec_count times, not the 2 the two ssh cases make"
+elif ! printf '%s\n' "$exec_args" | grep -v ' -T ' | grep -q .; then
   ok "$F" ssh-no-pty "every exec invocation carries -T"
 else
   bad "$F" ssh-no-pty "an exec invocation is missing -T"

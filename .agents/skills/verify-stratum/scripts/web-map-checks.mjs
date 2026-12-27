@@ -102,6 +102,31 @@ function resolveBinary() {
   return bin;
 }
 
+// fleetConfig - the fleet's own config.toml, or "" when it cannot be read.
+function fleetConfig() {
+  try {
+    return readFileSync(path.join(fleetDir, "config.toml"), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+// fleetMachines - the machines the fleet declares, in the order the
+// config declares them. A check that names a machine reads it from here
+// rather than from a word the driver made up.
+function fleetMachines(cfg) {
+  const names = [];
+  for (const m of (cfg || "").matchAll(/^\[machines\.([^\]\n]+)\]/gm)) names.push(m[1]);
+  return names;
+}
+
+// isFakeFleet - the fleet runs on the harness's own fake provider. A
+// fake fleet is the driver's to change; any other fleet belongs to the
+// operator.
+function isFakeFleet() {
+  return /type\s*=\s*"fakebox"/.test(fleetConfig());
+}
+
 // The fake provider keeps its fleet in a file next to the fleet directory,
 // named after the machine. The harness lays it out that way, so the driver
 // finds it from the fleet's own config.toml. A fakebox origin writes that
@@ -111,14 +136,8 @@ function resolveBinary() {
 function fakeStateFile() {
   if (process.env.STRATUM_FAKE_FLEET_STATE) return process.env.STRATUM_FAKE_FLEET_STATE;
   const parent = path.dirname(fleetDir);
-  let cfg = "";
-  try {
-    cfg = readFileSync(path.join(fleetDir, "config.toml"), "utf8");
-  } catch {
-    return "";
-  }
-  const names = [];
-  for (const m of cfg.matchAll(/^\[machines\.([^\]\n]+)\]/gm)) names.push(m[1]);
+  const cfg = fleetConfig();
+  const names = fleetMachines(cfg);
   if (!names.length) return "";
   if (/type\s*=\s*"fakebox"/.test(cfg)) return path.join(parent, names[0] + ".state");
   for (const n of names) {
@@ -134,6 +153,15 @@ function serverEnv() {
     STRATUM_CONFIG_DIR: fleetDir,
     STRATUM_KIT_DIR: kitDir,
   };
+  // The marker and the device state live in the driver's own scratch
+  // directory, so the caller's own files are left for the caller's
+  // checks. The web server and the apply that precedes it read the same
+  // two paths: if they did not, the server would look for a marker the
+  // apply never wrote.
+  if (work) {
+    env.STRATUM_MARKER_DIR = path.join(work, "marker");
+    env.STRATUM_FAKE_DEVICE_STATE = path.join(work, "device.state");
+  }
   const state = fakeStateFile();
   if (state) env.STRATUM_FAKE_FLEET_STATE = state;
   return env;
@@ -144,11 +172,21 @@ function serverEnv() {
 // a machine that was never applied is gone there, so no session on it can
 // start. The marker and device state files go to the driver's own scratch
 // directory, so the caller's own files are left for the caller's checks.
+//
+// Applying a fleet changes real machines. The harness's own fake fixture is
+// the driver's to change; any other fleet is applied only when the
+// operator says so with STRATUM_WEB_APPLY=1.
 function ensureFleetLive(bin) {
   const env = { ...serverEnv() };
-  env.STRATUM_MARKER_DIR = path.join(work, "marker");
-  env.STRATUM_FAKE_DEVICE_STATE = path.join(work, "device.state");
-  mkdirSync(env.STRATUM_MARKER_DIR, { recursive: true });
+  if (env.STRATUM_MARKER_DIR) mkdirSync(env.STRATUM_MARKER_DIR, { recursive: true });
+  if (!isFakeFleet() && process.env.STRATUM_WEB_APPLY !== "1") {
+    return {
+      ok: false,
+      why:
+        "the fleet is not the harness's fake fixture, so it was not applied; " +
+        "set STRATUM_WEB_APPLY=1 to let the driver apply it",
+    };
+  }
   const run = (args) => {
     const r = spawnSync(bin, args, { env, encoding: "utf8" });
     const out = (r.stdout || "") + (r.stderr || "");
@@ -459,6 +497,13 @@ async function checkDep2(cdp) {
       detail: "the fleet was not applied, so there is no machine row to read: " + fleetLive.why,
     };
   }
+  // The machine the row is about is the one the fleet declares. A name
+  // written into the driver would be right for one fleet and wrong for
+  // every other.
+  const machine = fleetMachines(fleetConfig())[0] || "";
+  if (!machine) {
+    return { ok: false, detail: "the fleet declares no machine, so there is no machine row to read" };
+  }
   await gotoScreen(cdp, "apps", `!!document.getElementById("app-cards")`);
   const appActs = await evaluate(
     cdp,
@@ -469,7 +514,7 @@ async function checkDep2(cdp) {
     const rows = Array.from(document.querySelectorAll(".mrow.machine"));
     const r = rows.find((x) => {
       const h = x.querySelector("h3");
-      return h && h.textContent.trim() === "mapbox";
+      return h && h.textContent.trim() === ${JSON.stringify(machine)};
     });
     if (!r) return null;
     return {
@@ -482,10 +527,10 @@ async function checkDep2(cdp) {
   const appBad = (appActs || []).filter((a) => bad.includes(a));
   const ok = !!row && rowBad.length === 0 && appBad.length === 0;
   let detail;
-  if (!row) detail = "no machine row for 'mapbox' on the Machines screen";
+  if (!row) detail = "no machine row for '" + machine + "' on the Machines screen";
   else if (rowBad.length || appBad.length)
     detail = "the machine row or the app list offers " + [...rowBad, ...appBad].join(", ");
-  else detail = "the 'mapbox' row offers only Open; no start, stop or delete anywhere";
+  else detail = "the '" + machine + "' row offers only Open; no start, stop or delete anywhere";
   return { ok, detail };
 }
 
@@ -638,11 +683,13 @@ async function checkDev1(cdp) {
     cdp,
     `!document.querySelector('button[data-act="start"][data-kind="device"]')`,
   );
+  // The probe asks for a device session on a machine the fleet declares.
+  const machine = fleetMachines(fleetConfig())[0] || "";
   const probe = await evaluate(cdp, `(async () => {
     const r = await fetch("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "device", machine: "mapbox", name: "x" }),
+      body: JSON.stringify({ kind: "device", machine: ${JSON.stringify(machine)}, name: "x" }),
     });
     const text = await r.text();
     return { status: r.status, text: text };

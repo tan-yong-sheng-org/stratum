@@ -515,6 +515,7 @@ func graphLines(row status.GraphRow) []graphLine {
 		}
 	}
 	var lines []graphLine
+	listed := map[string]bool{}
 	for _, s := range row.Steps {
 		if s.Kind == config.KindPackage && owned[s.Name] {
 			continue
@@ -529,7 +530,16 @@ func graphLines(row status.GraphRow) []graphLine {
 				continue
 			}
 			lines = append(lines, graphLine{step: pkg, role: graphRole(pkg), indent: "  ", relations: graphRelations(pkg)})
+			listed[name] = true
 		}
+	}
+	// A package that claims an owner but that no app lists is printed on
+	// its own: it is not lost, and the report never drops a component.
+	for _, s := range row.Steps {
+		if s.Kind != config.KindPackage || !owned[s.Name] || listed[s.Name] {
+			continue
+		}
+		lines = append(lines, graphLine{step: s, role: graphRole(s), relations: graphRelations(s)})
 	}
 	return lines
 }

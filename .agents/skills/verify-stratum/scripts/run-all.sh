@@ -233,9 +233,15 @@ done
 # stratum, not a broken check, so it is shown but never fails the run.
 # The map script exits non-zero only when the harness itself could not
 # run, and that is the one case that does fail the run.
+#
+# A filtered run asked for named features only. The map is a different
+# axis and is not one of the names, so it is not run: a caller that asked
+# for one feature does not get the whole fleet driven behind it.
 printf '\n=== feature map\n'
 map_script="$SCRIPT_DIR/verify-feature-map.sh"
-if [ -x "$map_script" ]; then
+if [ -n "$want" ]; then
+  printf 'feature map: skipped, this run asked for named features only\n'
+elif [ -x "$map_script" ]; then
   "$map_script" || overall=1
 else
   printf 'feature map: MISSING (%s is not executable)\n' "$map_script"

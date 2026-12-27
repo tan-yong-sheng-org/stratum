@@ -414,6 +414,115 @@ mcp_answer() {
   esac
 }
 
+# mcp_tool_names <answer> - the tool names in a tools/list answer, one per
+# line. The name is read from the tool definition itself: the answer also
+# holds the schema properties, and a property called "name" is not a tool.
+mcp_tool_names() {
+  printf '%s\n' "$1" |
+    grep -o '"name":"[a-z0-9_]*","description"' |
+    sed 's/"name":"//; s/","description"//'
+}
+
+# mcp_ok <answer> - the answer is a tool call that worked: it is there, it
+# is not an error, and it carries the tool's typed answer.
+mcp_ok() {
+  case "$1" in
+    '') return 1 ;;
+    *'"isError":true'*) return 1 ;;
+    *'"structuredContent"'*) return 0 ;;
+  esac
+  return 1
+}
+
+# mcp_refused <answer> <tool> - the answer is a refusal that names the
+# tool it refused. A refusal that names no tool says nothing about that
+# tool, so it does not count as one.
+mcp_refused() {
+  case "$1" in
+    *'"isError":true'*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *"unknown tool"*"$2"*) return 0 ;;
+  esac
+  return 1
+}
+
+# mcp_dep2_check <tools> <started> <stopped> <created> <deleted> - the
+# DEP-2 MCP row's judgement, shared by the fake row and the live row.
+#
+# The tools are read from the tool definitions, not from a word somewhere
+# in the answer: the schema properties and the descriptions are in there
+# too, and a word in a description is not a tool. A call that worked
+# carries its typed answer; a call that was refused says which tool it
+# refused. Anything else is not evidence either way.
+mcp_dep2_check() {
+  local tools="$1" started="$2" stopped="$3" created="$4" deleted="$5" names
+  names="$(mcp_tool_names "$tools")"
+  case "$names" in
+    *start_machine*) ;;
+    *) verdict_fail "the MCP server does not offer start_machine"; return 1 ;;
+  esac
+  case "$names" in
+    *stop_machine*) ;;
+    *) verdict_fail "the MCP server does not offer stop_machine"; return 1 ;;
+  esac
+  case "$names" in
+    *create_machine*|*delete_machine*)
+      verdict_fail "the MCP server offers a tool that creates or deletes a machine"
+      return 1
+      ;;
+  esac
+  if ! mcp_ok "$started"; then
+    verdict_fail "start_machine did not come back as a result"
+    return 1
+  fi
+  if ! mcp_ok "$stopped"; then
+    verdict_fail "stop_machine did not come back as a result"
+    return 1
+  fi
+  if ! mcp_refused "$created" create_machine; then
+    verdict_fail "the MCP server answered create_machine instead of refusing it"
+    return 1
+  fi
+  if ! mcp_refused "$deleted" delete_machine; then
+    verdict_fail "the MCP server answered delete_machine instead of refusing it"
+    return 1
+  fi
+  return 0
+}
+
+# mcp_browser_tool <name> - the tool name is a browser tool: it names a
+# browser and it does not name a device.
+#
+# The browser row and the device row must not cross: a tool that takes a
+# screenshot of a phone's screen is a device tool, and a tool that drives
+# a browser is not one. Each row therefore refuses a name that the other
+# row would accept.
+mcp_browser_tool() {
+  case "$1" in
+    *browser*|*playwright*|*chromium*|*chrome*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *device*|*adb*|*android*|*emulator*|*phone*) return 1 ;;
+  esac
+  return 0
+}
+
+# mcp_device_tool <name> - the tool name is a device tool: it names a
+# device and it does not name a browser.
+mcp_device_tool() {
+  case "$1" in
+    *device*|*adb*|*android*|*emulator*|*phone*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *browser*|*playwright*|*chromium*|*chrome*) return 1 ;;
+  esac
+  return 0
+}
+
 # map_live_or_blocked <what> - in live mode a row that needs the
 # stand-in says so and stops. It never counts as a pass.
 map_live_or_blocked() {
@@ -575,7 +684,7 @@ row_dep2_cli_live() {
   fi
 
   map_run dep2-inventory -- "$STRATUM_BIN" inventory "$CLI_FLEET" --host "$LIVE_HOST_DEP2"
-  if ! map_out_is "1 machine(s), 1 present"; then
+  if ! map_out_is "1 machine(s)" || ! map_out_is "1 present"; then
     verdict_fail "stratum's own inventory does not hold $LIVE_HOST_DEP2 as present"
     return
   fi
@@ -627,7 +736,11 @@ row_dep2_cli() {
   fi
 
   map_run dep2-inventory -- "$STRATUM_BIN" inventory "$LIFE_FLEET" --host "$LIFE_HOST"
-  if ! map_out_is "1 machine(s), 1 present."; then
+  # The summary names the machine and says how many are present. The two
+  # are read apart: a provider that also counts running or stopped
+  # machines adds a third part, and the row is about the presence of
+  # this one, not about the shape of the whole line.
+  if ! map_out_is "1 machine(s)" || ! map_out_is "1 present"; then
     verdict_fail "stratum's own inventory does not hold $LIFE_HOST as present"
     return
   fi
@@ -672,27 +785,9 @@ EOF
   created="$(mcp_answer 5)"
   deleted="$(mcp_answer 6)"
 
-  case "$tools" in
-    *start_machine*stop_machine*) ;;
-    *)
-      verdict_fail "the MCP server does not offer start and stop"
-      return
-      ;;
-  esac
-  case "$started" in
-    *'"isError":true'*) verdict_fail "start_machine came back as an error"; return ;;
-  esac
-  case "$stopped" in
-    *'"isError":true'*) verdict_fail "stop_machine came back as an error"; return ;;
-  esac
-  case "$created" in
-    *'"isError":true'*) ;;
-    *) verdict_fail "the MCP server answered create_machine instead of refusing it"; return ;;
-  esac
-  case "$deleted" in
-    *'"isError":true'*) ;;
-    *) verdict_fail "the MCP server answered delete_machine instead of refusing it"; return ;;
-  esac
+  if ! mcp_dep2_check "$tools" "$started" "$stopped" "$created" "$deleted"; then
+    return
+  fi
 
   # Restore the state the host was found in. A host that was running or
   # present is started again; one that was stopped is stopped again. A
@@ -749,27 +844,9 @@ EOF
   created="$(mcp_answer 5)"
   deleted="$(mcp_answer 6)"
 
-  case "$tools" in
-    *start_machine*stop_machine*) ;;
-    *)
-      verdict_fail "the MCP server does not offer start and stop"
-      return
-      ;;
-  esac
-  case "$started" in
-    *'"isError":true'*) verdict_fail "start_machine came back as an error"; return ;;
-  esac
-  case "$stopped" in
-    *'"isError":true'*) verdict_fail "stop_machine came back as an error"; return ;;
-  esac
-  case "$created" in
-    *'"isError":true'*) ;;
-    *) verdict_fail "the MCP server answered create_machine instead of refusing it"; return ;;
-  esac
-  case "$deleted" in
-    *'"isError":true'*) ;;
-    *) verdict_fail "the MCP server answered delete_machine instead of refusing it"; return ;;
-  esac
+  if ! mcp_dep2_check "$tools" "$started" "$stopped" "$created" "$deleted"; then
+    return
+  fi
   verdict_pass "start and stop work, and create and delete are refused"
 }
 
@@ -984,19 +1061,20 @@ row_brw1_cli() {
 
 # BRW-1, MCP: the same actions, over MCP.
 row_brw1_mcp() {
-  local tools
+  local tools names name
   map_use "$CLI_FLEET" "$CLI_STATE"
   map_mcp brw1-mcp "$CLI_FLEET" <<'EOF'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
 EOF
   tools="$(mcp_answer 2)"
-  case "$tools" in
-    *browser*|*screenshot*|*screen*)
-      verdict_pass "the MCP server offers a tool that drives the browser"
+  names="$(mcp_tool_names "$tools")"
+  for name in $names; do
+    if mcp_browser_tool "$name"; then
+      verdict_pass "the MCP server offers the tool $name, which drives the browser"
       return
-      ;;
-  esac
+    fi
+  done
   verdict_fail "the MCP server has no browser tool, so it cannot show or drive a screen"
 }
 
@@ -1146,19 +1224,20 @@ row_dev1_cli() {
 
 # DEV-1, MCP: the same actions, over MCP.
 row_dev1_mcp() {
-  local tools
+  local tools names name
   map_use "$CLI_FLEET" "$CLI_STATE"
   map_mcp dev1-mcp "$CLI_FLEET" <<'EOF'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
 EOF
   tools="$(mcp_answer 2)"
-  case "$tools" in
-    *device*|*adb*|*screenshot*|*screen*)
-      verdict_pass "the MCP server offers a tool that drives a device"
+  names="$(mcp_tool_names "$tools")"
+  for name in $names; do
+    if mcp_device_tool "$name"; then
+      verdict_pass "the MCP server offers the tool $name, which drives a device"
       return
-      ;;
-  esac
+    fi
+  done
   verdict_fail "the MCP server has no device tool, so it cannot show or drive a device screen"
 }
 
@@ -1264,10 +1343,17 @@ web_run() {
   [ -s "$WEB_TSV" ]
 }
 
+# web_line <id> - the driver's line for one row. The report is
+# "id<TAB>ok<TAB>detail", so the id is read from the first field alone:
+# a detail that names another id must not answer for this one.
+web_line() {
+  awk -F'\t' -v id="$1" '$1==id { print; exit }' "$WEB_TSV" 2>/dev/null || true
+}
+
 # web_detail <id> - what the browser driver saw for one row.
 web_detail() {
   local id="$1" line
-  line="$(grep -F "$id" "$WEB_TSV" 2>/dev/null | head -1 || true)"
+  line="$(web_line "$id")"
   if [ -z "$line" ]; then
     printf 'the browser driver did not report this row'
     return
@@ -1280,7 +1366,7 @@ web_detail() {
 # only needs the id and the driver report.
 web_row() {
   local id="$1" line ok detail
-  line="$(grep -F "$id" "$WEB_TSV" 2>/dev/null | head -1 || true)"
+  line="$(web_line "$id")"
   if [ -z "$line" ]; then
     verdict_fail "the browser driver did not reach this row"
     return
