@@ -292,3 +292,74 @@ Naming trap: the instabox TEMPLATE `agent-browser` and our COMPONENT
 reader conflate them.
 
 ---
+
+## 6. Browser-driven live testing
+
+Question: should a fleet machine be able to run a browser against its own
+service, and if the browser is remote, how does it reach that service?
+
+### What the kit does now
+
+`agent-browser` is a component (`kind = "install"`, pinned to 0.36.0) with
+`per_machine = []` and an empty `[config]`. `dev-box` carries it beside
+`t3`, so the browser and the dev server sit on the same host and reach
+each other over `localhost`. Nothing is published.
+
+The pinned build already speaks to five cloud browser providers
+(browserbase, browserless, browser-use, kernel, agentcore) through
+`-p <provider>` / `AGENT_BROWSER_PROVIDER`, and to any remote browser over
+CDP through `--cdp` / `AGENT_BROWSER_CDP`. `agent-browser mcp` runs as a
+subprocess, so it inherits the machine environment. A provider and its key
+are therefore a `[machines.<name>.env]` entry for the provider name plus a
+`secret_env` and `[secrets]` entry for the key - a config change, not a
+code change.
+
+### The gap: `url` is an origin verb, and `altare` does not have one
+
+`config/schema/origin.schema.json` lists `url` among the canonical verbs,
+and the client-link contract resolves a public URL through it: the client
+`public_url` override wins, else a `port` override asks the origin's
+`url` verb, else the remote half discovers one on the tailnet.
+`instabox` implements it (`verb_url` in
+`config/origins/instabox/verbs/remote.sh`). `altare` does not - its
+`verbs` list stops at `ssh-config` and `snapshot` - so a client link to
+an altare machine cannot resolve a published URL.
+
+That gap is real and it has nothing to do with browsers. Fix, when wanted:
+mirror `verb_url` in the altare adapter.
+
+### Not a new axis
+
+"Local to public URL" is not a fourth axis. The origin is what knows how
+to publish a port, so the granularity is per-origin, not per-machine, and
+the concept already has a home: the `url` verb. ADR-001 (three axes) and
+the `runtimes/` precedent in section 1 both say a new concern folds into
+an existing axis rather than becoming one.
+
+### Ruled out, and why (2026-12-28)
+
+Researched on 2026-12-28: remote browser services with free monthly
+credits, code sandboxes that publish a service over a public URL, and
+tunnels (Cloudflare Tunnel, Tailscale Funnel, ngrok).
+
+Ruled out as a work item: a browser reaching the fleet through a public
+tunnel. `dev-box` already runs the browser beside the dev server, so a
+tunnel would add a public exposure surface, an auth proxy in front of
+it, and a second transport to debug, to solve a problem the fleet does
+not have. ngrok Free is not a pick either: it puts an interstitial
+warning page in front of HTML traffic, so a headless browser sees the
+warning instead of the app.
+
+Kept as options, not commitments:
+
+- A cloud browser provider for the pinned `agent-browser` - config only,
+  as above.
+- A code sandbox that runs the service and the browser in one place.
+  Upstash Box ships a shell, git, a preview URL and a Chromium in the
+  same box, with a free tier.
+
+### Open
+
+- Should an origin publish a port at all, beyond `instabox`?
+- If a remote browser is wanted: which provider, and who holds the key?
+- If the browser stays local on the host, is anything missing today?
