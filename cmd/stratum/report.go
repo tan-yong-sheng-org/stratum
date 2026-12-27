@@ -500,23 +500,35 @@ type graphLine struct {
 // graphLines turns the flat step list into the printed order: the apps keep
 // their place, and each app is followed by the packages it installs.
 //
-// A package that no installed app owns has no app to sit under, so it stays
-// in the list on its own rather than disappearing.
+// A package that no app row claims has no app to sit under, so it stays in
+// the list on its own rather than disappearing. A package is dropped from
+// its own place only when it is printed under the app that claims it.
 func graphLines(row status.GraphRow) []graphLine {
 	byName := map[string]status.GraphStep{}
-	owned := map[string]bool{}
 	for _, s := range row.Steps {
 		if s.Kind != config.KindPackage {
 			continue
 		}
 		byName[s.Name] = s
-		if s.Owner != "" {
-			owned[s.Name] = true
+	}
+	// The packages an app row claims. The owner field and the app's own
+	// list are two ways of naming the same thing, and they can disagree;
+	// a package is only dropped from its own place when an app row claims
+	// it, so a disagreement cannot lose it.
+	claimed := map[string]bool{}
+	for _, s := range row.Steps {
+		if !s.App {
+			continue
+		}
+		for _, name := range s.Packages {
+			if _, ok := byName[name]; ok {
+				claimed[name] = true
+			}
 		}
 	}
 	var lines []graphLine
 	for _, s := range row.Steps {
-		if s.Kind == config.KindPackage && owned[s.Name] {
+		if s.Kind == config.KindPackage && claimed[s.Name] {
 			continue
 		}
 		lines = append(lines, graphLine{step: s, role: graphRole(s), relations: graphRelations(s)})

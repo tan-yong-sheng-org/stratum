@@ -79,3 +79,23 @@ func TestPrintGraphKeepsThePackageInTheListing(t *testing.T) {
 		t.Fatalf("the package is missing from the listing:\n%s", out)
 	}
 }
+
+// A package whose owner names an app row that does not claim it stays in
+// the listing as well: a package is dropped from its own place only when
+// it is printed under the app that has it. An owner that names an app and
+// a package list that disagrees must not lose the package between them.
+func TestPrintGraphKeepsAPackageItsOwnerDoesNotClaim(t *testing.T) {
+	row := status.GraphRow{
+		Machine: "box",
+		Steps: []status.GraphStep{
+			{Index: 1, Name: "pi", Detail: "agent/bare", Kind: "agent", App: true},
+			{Index: 2, Name: "pi-packages", Detail: "package/bare", Kind: "package", Targets: "pi", Owner: "pi"},
+		},
+	}
+	var buf bytes.Buffer
+	printGraph(&buf, row)
+	out := buf.String()
+	if !strings.Contains(out, "pi-packages") {
+		t.Fatalf("the package is missing from the listing:\n%s", out)
+	}
+}

@@ -189,6 +189,39 @@ func TestExecJSONTellsARemoteExit124FromATimeout(t *testing.T) {
 	}
 }
 
+// A remote command killed by a signal ends without an exit status. The
+// object says so, the CLI still exits 1, and the plain mode's line about a
+// missing status is not printed beside the object: a script reading the
+// object must not find plain text on the other stream.
+func TestExecJSONSaysTheRunEndedWithoutAStatus(t *testing.T) {
+	sessionFixture(t)
+	stdout, stderr, err := runExecJSON(t, []string{
+		"--host", "testbox", "--json", "--", "sh", "-c", "kill -TERM $$",
+	})
+	if err == nil {
+		t.Fatal("runExec returned no error, want the status of a run without an exit status")
+	}
+	if got := exitCode(err); got != 1 {
+		t.Errorf("exit code = %d, want 1", got)
+	}
+	if msg := err.Error(); msg != "" {
+		t.Errorf("message = %q, want empty so main prints no line of its own", msg)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty: the JSON object is the only output", stderr)
+	}
+	got, rest := decodeExecJSON(t, stdout)
+	if rest != "" {
+		t.Errorf("stdout carries more than the one object: %q", rest)
+	}
+	if got.ExitCode != -1 {
+		t.Errorf("exit_code = %d, want -1: the run ended without an exit status", got.ExitCode)
+	}
+	if got.TimedOut {
+		t.Error("timed_out = true, want false")
+	}
+}
+
 // The flag is a switch: it takes no value, and the parser refuses one
 // rather than reading it as the flag with a value nobody looks at.
 func TestParseExecArgsJSON(t *testing.T) {

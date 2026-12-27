@@ -95,13 +95,14 @@ func runExec(args []string) error {
 // The file itself is the test for that, not its size: a procfs file
 // such as /proc/cpuinfo reports a size of zero and still reads as
 // text, so a size of zero proves nothing. One byte is read and the
-// position is put back, and a read that finds nothing means the file
-// is empty or spent.
+// position is put back, and a read that ends at the end of the file
+// means the file is empty or spent.
 //
 // A read that fails says nothing about whether the file has bytes
 // left, so it is not read as emptiness: the input is handed over
-// instead. The same holds for a position that could not be put back,
-// which costs the one byte already read and nothing more.
+// instead. A read that reports no bytes without saying end of file
+// says the same. The same holds for a position that could not be put
+// back, which costs the one byte already read and nothing more.
 //
 // A pipe, a socket or a file with content is forwarded, and the remote
 // command reads it to its end the way ssh reads it.
@@ -131,7 +132,14 @@ func execStdin() *os.File {
 			return os.Stdin
 		}
 		if n == 0 {
-			return nil
+			// Only an explicit end of file proves the input is empty. A
+			// read that reported no bytes without saying why says nothing
+			// about the bytes left, so the input is handed over rather
+			// than dropped on a guess.
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return os.Stdin
 		}
 		if _, err := os.Stdin.Seek(offset, io.SeekStart); err != nil {
 			// The position could not be put back, so the input is
@@ -188,9 +196,9 @@ type execJSONResult struct {
 // returns the CLI's error for it.
 //
 // The exit code is the one the plain mode gives: the remote's own code, 124
-// on a timeout, 1 when the run ended without a status. The timeout line is
-// dropped: the object already says the run timed out, and a script reads
-// the object.
+// on a timeout, 1 when the run ended without a status. The plain mode's
+// line about a timeout or a missing status is dropped: the object already
+// says how the run ended, and a script reads the object.
 func execJSONOutcome(host string, timeout time.Duration, res apply.ExecResult) error {
 	out := execJSONResult{
 		Host:      host,
@@ -208,7 +216,11 @@ func execJSONOutcome(host string, timeout time.Duration, res apply.ExecResult) e
 		return fmt.Errorf("write the exec result: %w", err)
 	}
 	code, msg := execExit(host, timeout, res)
-	if res.TimedOut {
+	if res.TimedOut || res.ExitCode < 0 {
+		// The object already says how the run ended: the timeout, or the
+		// missing status. The plain mode's line about it is for a reader
+		// at the terminal, and a script reading the object must not find
+		// plain text on the other stream.
 		msg = ""
 	}
 	if code == 0 {

@@ -70,7 +70,10 @@ fi
 for arg in "$@"; do
   if [ "$arg" = "-G" ]; then
     printf 'probe %s\n' "$*" >> "${FAKE_SSH_ARGS_LOG:-/dev/null}"
-    echo "stinnul no"
+    # The effective configuration, the way OpenSSH prints it. The adapter
+    # reads the probe's exit status, not this text, so the line stands in
+    # for the real client's output rather than being parsed.
+    echo "stdinnull no"
     exit 0
   fi
 done
@@ -209,10 +212,12 @@ expect_stdout "$F" ssh-stdin-old "^a line of input$"
 # client records its arguments; every exec invocation must carry the flag,
 # and there must be at least one exec invocation to check.
 exec_args="$(grep '^exec ' "$RUN_DIR/fake-ssh-args.log" 2>/dev/null || true)"
-if [ -n "$exec_args" ] && ! printf '%s\n' "$exec_args" | grep -v ' -T ' | grep -q .; then
-  ok "$F" ssh-no-pty "every exec invocation carries -T"
-else
+if [ -z "$exec_args" ]; then
+  bad "$F" ssh-no-pty "no exec invocation was recorded"
+elif printf '%s\n' "$exec_args" | grep -v ' -T ' | grep -q .; then
   bad "$F" ssh-no-pty "an exec invocation is missing -T"
+else
+  ok "$F" ssh-no-pty "every exec invocation carries -T"
 fi
 
 # Local errors: bad flags, unknown machine. Each exits 1 with a stratum line.
