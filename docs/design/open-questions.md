@@ -305,12 +305,14 @@ service, and if the browser is remote, how does it reach that service?
 `t3`, so the browser and the dev server sit on the same host and reach
 each other over `localhost`. Nothing is published.
 
-The pinned build already speaks to five cloud browser providers
-(browserbase, browserless, browser-use, kernel, agentcore) through
-`-p <provider>` / `AGENT_BROWSER_PROVIDER`, and to any remote browser over
-CDP through `--cdp` / `AGENT_BROWSER_CDP`. `agent-browser mcp` runs as a
-subprocess, so it inherits the machine environment. A provider and its key
-are therefore a `[machines.<name>.env]` entry for the provider name plus a
+The pinned build's upstream README for 0.36.0 (read 2026-12-28, not
+executed) documents five cloud browser providers - browserbase,
+browserless, browseruse, kernel, agentcore - selected with
+`-p <provider>` / `AGENT_BROWSER_PROVIDER`, and a remote browser over CDP
+with `--cdp`; it documents no `AGENT_BROWSER_CDP` env var. `agent-browser
+mcp` starts an MCP server over stdio, so as a subprocess of its client it
+would inherit the machine environment. On that interface, a provider and
+its key are a `[machines.<name>.env]` entry for the provider name plus a
 `secret_env` and `[secrets]` entry for the key - a config change, not a
 code change.
 
