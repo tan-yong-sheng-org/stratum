@@ -104,6 +104,11 @@ for f in "${selected[@]}"; do
     printf 'MISSING %s (%s is not executable)\n' "$f" "$script"
     overall=1
     failed_features=$((failed_features + 1))
+    # The results table and the verdicts table list the same features, so
+    # a feature whose script is missing is in both. A verdict with no
+    # result row is a feature the reader cannot find.
+    line="missing: $script is not executable"
+    results+=("FAIL  $f  $line")
     verdicts+=("FAIL $f")
     continue
   fi
