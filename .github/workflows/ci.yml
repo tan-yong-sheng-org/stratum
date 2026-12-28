@@ -21,10 +21,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The file size check compares a commit with the commit it is
+          # based on, so it needs the history.
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
+      - name: file size
+        env:
+          GITHUB_ACTIONS: 'true'
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$base" ]; then base="${{ github.event.merge_group.base_sha }}"; fi
+          if [ -z "$base" ]; then base="${{ github.event.before }}"; fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base=$(git rev-parse HEAD^ 2>/dev/null || true)
+          fi
+          if [ -z "$base" ]; then
+            echo "No base commit to compare against, nothing to check."
+            exit 0
+          fi
+          python3 .githooks/check-filesize.py range "$base" HEAD
       - name: gofmt
         run: |
           unformatted=$(git ls-files -z '*.go' | xargs -0 -r gofmt -l)

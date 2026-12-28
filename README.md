@@ -95,6 +95,36 @@ understands:
 stratum v0.1.0-89-g0c3de9a (config format 1)
 ```
 
+## File size gate
+
+Every file in the repository has a token budget of 5000 tokens (20000
+bytes). 4000 tokens is the warning line. The thresholds and the
+bytes-per-token divisor live in `.filesize.json`.
+
+Enable the pre-commit hook once per checkout:
+
+```
+git config core.hooksPath .githooks
+```
+
+The hook measures the staged blob, so a partially staged file is judged
+on what the commit would contain and not on the working tree. A file
+that was already over the line at HEAD may shrink but must not grow.
+Generated and vendored files are skipped, marked `linguist-generated` or
+`linguist-vendored` in `.gitattributes`; the ignore globs and the
+per-file exceptions are in `.filesize.json`. An exception needs a
+reason, so it shows up in code review.
+
+The same script runs in CI over the changed files of a pull request, so
+a commit made with `--no-verify` is caught too. `FILESIZE_SKIP=1` skips
+the local hook with a loud warning; CI ignores it.
+
+To check a range by hand:
+
+```
+python3 .githooks/check-filesize.py range <base> HEAD
+```
+
 ## Design record
 
 Current behavior is recorded under
