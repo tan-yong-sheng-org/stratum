@@ -148,8 +148,10 @@ while IFS=$'\t' read -r path base_bytes; do
 	fi
 
 	if [ "$size" -le "$MAX_BYTES" ]; then
-		warned="$warned$path
+		if [ "$size" -gt "$WARN_BYTES" ]; then
+			warned="$warned$path
 "
+		fi
 		continue
 	fi
 

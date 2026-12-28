@@ -99,6 +99,25 @@ func TestHookBudgetBlocksGrowthOverTheLimit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the hook rejected a 100 byte file: %v\n%s", err, out)
 		}
+		// A file under the warning line is not worth a mention. A hook
+		// that names every file it looks at teaches the reader to
+		// ignore it.
+		if strings.Contains(out, "small.md") {
+			t.Errorf("the hook reported a file under the warning line, output:\n%s", out)
+		}
+	})
+
+	t.Run("a file over the warning line is reported but not blocked", func(t *testing.T) {
+		gitRun(t, repo, "reset", "-q")
+		writeFile(t, repo, "warn.md", strings.Repeat("c", 17000))
+		gitRun(t, repo, "add", "warn.md")
+		out, err := runHook(t, repo, script, "staged")
+		if err != nil {
+			t.Fatalf("the hook blocked a file under the limit: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "warn.md") {
+			t.Errorf("the hook did not report a file over the warning line, output:\n%s", out)
+		}
 	})
 
 	t.Run("a legacy file that grows is blocked", func(t *testing.T) {
