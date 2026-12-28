@@ -107,8 +107,10 @@ contract is [config/README.md](config/README.md).
 
 Proposals and design rationale that are not built behavior live under
 [docs/design/proposals/](docs/design/proposals/): headless pairing,
-stacks, component update, CLI surface, runtime secrets, and
-accounts-and-origins. Decisions live in [docs/adr/](docs/adr/).
+stacks, component update, CLI surface, runtime secrets,
+accounts-and-origins, and the
+[source axis](docs/design/proposals/source-axis.md). Decisions live in
+[docs/adr/](docs/adr/).
 
 ## Verified
 
