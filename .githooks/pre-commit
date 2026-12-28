@@ -1,0 +1,20 @@
+#!/bin/sh
+# The file size gate.
+#
+# The script measures the staged content, so a file staged in part
+# (`git add -p`) is measured by what is being committed, not by what is
+# in the working tree. The same script runs in CI over the changed files
+# of a pull request, so a commit made with --no-verify is still checked.
+#
+# Activate the hooks once per clone:
+#   git config core.hooksPath .githooks
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+
+if ! command -v python3 >/dev/null 2>&1; then
+	echo "pre-commit: python3 is required by the file size gate." >&2
+	exit 1
+fi
+
+exec python3 "$root/.githooks/check-filesize.py" staged

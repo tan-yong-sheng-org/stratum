@@ -1,0 +1,13 @@
+# Files that are not written by an agent, or that are build output rather
+# than source. The file size gate skips them: .githooks/check-filesize.py
+# reads these attributes through `git check-attr`, so marking a file here
+# is the explicit way to keep it out of the measurement.
+*_generated.go linguist-generated
+*.pb.go linguist-generated
+*.pb.cc linguist-generated
+*.pb.h linguist-generated
+*.gen.go linguist-generated
+zz_generated* linguist-generated
+vendor/** linguist-vendored
+node_modules/** linguist-vendored
+third_party/** linguist-vendored
