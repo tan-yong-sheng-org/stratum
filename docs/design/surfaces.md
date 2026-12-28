@@ -55,6 +55,10 @@ Apply, create, delete and lifecycle stay in the CLI.
 
 ## Where these sit
 
+- [`web-surface.md`](web-surface.md) - the journey-level contract for the
+  web UI: entry, happy path, failure paths and end state per journey, the
+  state inventory, and the acceptance criteria that prove each journey
+  finished (visible result and persisted value both).
 - `docs/design/capability-matrix.md` - what works today per domain, with
   the file that proves it.
 - `docs/plan/cli-mcp.md` - the plan of record for the CLI and the MCP
