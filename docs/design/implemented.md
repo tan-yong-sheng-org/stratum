@@ -20,6 +20,12 @@ responsibility so each part can grow on its own:
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
+The web surface has a redesign research archive in
+[`docs/design/redesign/`](redesign/README.md). It is an archive, not a
+proposal to build: it names what was wrong with a throwaway prototype and
+what would replace it. Its baseline does not score the surface that ships,
+and it changes nothing above.
+
 ## Entries
 
 | Entry | Where | Why |
