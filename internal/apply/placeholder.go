@@ -19,10 +19,13 @@ var placeholderValues = map[string]bool{
 	"your-api-key": true,
 }
 
-// isPlaceholder reports whether v is a template value rather than a real
+// IsPlaceholder reports whether v is a template value rather than a real
 // credential. Comparison is case-insensitive and ignores surrounding
 // whitespace, because these are typed by hand into JSON.
-func isPlaceholder(v string) bool {
+//
+// It is exported so the web surface can tell "still the template" from
+// "missing", using the same list the CLI applies.
+func IsPlaceholder(v string) bool {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if v == "" {
 		return false

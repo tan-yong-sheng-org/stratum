@@ -319,7 +319,7 @@ func updateComponent(mc *ctx, c *config.Component, runDir, secretsDir string) (b
 func buildUpdateScript(compDir string, c *config.Component, secretsDir string) string {
 	var sb strings.Builder
 	sb.WriteString("set -e\n")
-	sb.WriteString("export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n")
+	sb.WriteString(kitPathExport + "\n")
 	sb.WriteString("cd '" + compDir + "'\n")
 	sb.WriteString("if [ -f '" + secretsDir + "/exec.env' ]; then . '" + secretsDir + "/exec.env'; fi\n")
 	sb.WriteString("bash '" + c.Update + "'")

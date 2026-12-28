@@ -212,6 +212,20 @@ else
     "the status was $rp_status, not 124; the runner could not start the probe"
 fi
 
+# 5. A feature whose script is missing is a FAIL in BOTH tables.
+#
+# The results table and the verdicts table list the same features. A
+# verdict with no result row is a feature the reader cannot find, and
+# the tally says the run failed without saying which feature did.
+run_runner ghost "$RW/ghost.out"
+if grep -q '^FAIL  ghost' "$RW/ghost.out" &&
+   grep -q '^FAIL ghost$' "$RW/ghost.out"; then
+  check 'a missing feature script fails in both tables' 0 ''
+else
+  check 'a missing feature script fails in both tables' 1 \
+    "the runner said: $(grep -E 'ghost' "$RW/ghost.out" | tr '\n' ' ')"
+fi
+
 printf '\n=== runner regression: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

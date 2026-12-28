@@ -57,11 +57,20 @@ func Live(d *config.Doc, host string) (*Report, error) {
 			r.Problems = append(r.Problems, msg)
 			r.Machines[idx].Notes = append(r.Machines[idx].Notes, "live: "+err.Error())
 			r.Machines[idx].State = StateFailed
+			// The hosting provider did not answer, or it answered and the
+			// probe failed. They are different facts, so they get different
+			// words.
+			if strings.HasPrefix(err.Error(), "unreachable:") {
+				r.Machines[idx].Observed = ObservedUnreachable
+			} else {
+				r.Machines[idx].Observed = ObservedProbeFailed
+			}
 			r.Machines[idx].settle()
 			failed[name] = true
 			continue
 		}
 		r.Machines[idx].Probes = probes
+		r.Machines[idx].Observed = ObservedSeen
 		for _, p := range probes {
 			if p.OK {
 				continue
@@ -81,6 +90,7 @@ func Live(d *config.Doc, host string) (*Report, error) {
 				r.Machines[idx].Notes = append(r.Machines[idx].Notes, note)
 				continue
 			}
+			r.Machines[idx].Observed = ObservedProbeFailed
 			r.Problems = append(r.Problems, name+": probe "+p.Component+" failed")
 		}
 		r.Machines[idx].settle()
@@ -306,7 +316,15 @@ const originCaptureOutputCap = 64 * 1024
 // probe's is. The output is bounded in size and by the same 30s wait, so
 // a wedged machine cannot hang the report or fill its memory.
 func runOriginCapture(script string, args []string, extraEnv map[string]string) (string, int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	return runOriginCaptureTimeout(script, args, extraEnv, 30*time.Second)
+}
+
+// runOriginCaptureTimeout is runOriginCapture with a deadline the caller
+// picks. A credential check talks to a vendor over the network, and it
+// runs once per origin instance, so it needs a shorter leash than the
+// 30s a host probe gets.
+func runOriginCaptureTimeout(script string, args []string, extraEnv map[string]string, timeout time.Duration) (string, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...)
 	cmd.Env = os.Environ()
@@ -337,7 +355,7 @@ func runOriginCapture(script string, args []string, extraEnv map[string]string) 
 		return out.String(), ee.ExitCode(), nil
 	}
 	if ctx.Err() != nil {
-		return out.String(), -1, fmt.Errorf("timed out after 30s")
+		return out.String(), -1, fmt.Errorf("timed out after %s", timeout)
 	}
 	return out.String(), -1, err
 }

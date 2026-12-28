@@ -28,6 +28,7 @@ set -euo pipefail
 
 PASS=0
 FAIL=0
+BLOCKED=0
 
 log() { printf '%s\n' "$*"; }
 
@@ -44,6 +45,18 @@ ok() {
 bad() {
   FAIL=$((FAIL + 1))
   printf '  [FAIL] %s %s - %s\n' "$1" "$2" "$3"
+  return 0
+}
+
+# blocked <feature-id> <step> <detail>
+# Records a check that could not run here.
+#
+# It is neither a pass nor a failure: the case did not run, and the detail
+# says why. A blocked case is never counted as a passed case, so a feature
+# that reports one is reported as BLOCKED and never as PASS.
+blocked() {
+  BLOCKED=$((BLOCKED + 1))
+  printf '  [BLOCKED] %s %s - %s\n' "$1" "$2" "$3"
   return 0
 }
 
@@ -182,6 +195,13 @@ expect_no_file() {
 
 # summary <feature-id> - prints the feature's pass/fail tally.
 summary() {
-  printf '%s: %s passed, %s failed\n' "$1" "$PASS" "$FAIL"
+  if [ "$BLOCKED" -gt 0 ]; then
+    # The blocked count is in the tally only when there is one, so a
+    # feature with nothing blocked prints exactly the tally it always
+    # printed, and every reader of that line keeps working.
+    printf '%s: %s passed, %s failed, %s blocked\n' "$1" "$PASS" "$FAIL" "$BLOCKED"
+  else
+    printf '%s: %s passed, %s failed\n' "$1" "$PASS" "$FAIL"
+  fi
   [ "$FAIL" -eq 0 ]
 }

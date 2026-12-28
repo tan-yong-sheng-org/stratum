@@ -53,6 +53,11 @@ func snapshot(d *config.Doc, opts SnapshotOptions, sub string) error {
 	if err != nil {
 		return fmt.Errorf("%s: origin snapshot %s: %w", t.name, sub, err)
 	}
+	// Only a snapshot that stores something moves the provider's meter; the
+	// list sub-command is a read.
+	if sub == "save" {
+		countInstanceVerb(d, t.instance, "snapshot")
+	}
 	if code != 0 {
 		return fmt.Errorf("%s: origin snapshot %s exited %d: %s", t.name, sub, code, strings.TrimSpace(out))
 	}

@@ -22,7 +22,7 @@ func TestDriftHashesComponentCodeOncePerComponent(t *testing.T) {
 	extra := `
 [machines.box2]
 origin = "work"
-runtime = "podman"
+runtime = "bare"
 components = ["pi", "magpie", "routing"]
 clients = ["t3"]
 `

@@ -14,7 +14,6 @@
 //	auth.go       the auth file (secret values) and its helpers
 //	sync.go       kind = "sync": make a tree match a source
 //	client.go     kind = "client": link a control-plane app to a host
-//	container.go  container runtimes (podman, docker)
 //	delete.go     tearing a machine down
 package apply
 

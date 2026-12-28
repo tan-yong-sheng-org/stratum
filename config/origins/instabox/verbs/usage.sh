@@ -23,9 +23,12 @@ verb_usage() {
     # maxRunning 0 when it does not answer.
     #
     # api_fail exits the script, so /me gets its own call here: a
-    # failure has to leave the verb usable.
-    ME_CODE="$(curl -sS -o "$ME_BODY" -w '%{http_code}' -X GET \
-      -H "Authorization: Bearer $INSTABOX_API_KEY" "$API_BASE/me" 2>/dev/null)" || ME_CODE="000"
+    # failure has to leave the verb usable. api_run keeps the credential
+    # out of curl's command line, same as api().
+    ME_CODE="000"
+    if api_run GET "/me" "$ME_BODY" 2>/dev/null; then
+        ME_CODE="$API_CODE"
+    fi
     if [ "$ME_CODE" != "200" ]; then
         echo '{}' > "$ME_BODY"
     fi

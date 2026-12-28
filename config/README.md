@@ -83,7 +83,7 @@ Verbs: `stratum config` prints the fleet, `plan` the ordered steps,
 `apply` executes them, `update` upgrades components that ship `update.sh`,
 `delete` removes a machine, `graph` prints the component ordering without
 secrets, `status` reports config-level and lockfile drift, and `doctor`
-validates config, origin CLIs, runtimes, client binaries and secret
+validates config, origin CLIs, client binaries and secret
 availability. `status`/`doctor`/`graph` are read-only.
 
 Components shipped in this drop:
@@ -96,11 +96,11 @@ Components shipped in this drop:
 | `magpie-agent-routing` | configure | Points the coding agents at the hub's routing group |
 | `pi` | agent | Installs the pi coding agent via its upstream installer |
 | `codex` | agent | Installs the OpenAI Codex CLI from its release asset |
-| `pi-packages` | package | Pi packages Pi installs itself (git sources, own postinstall) |
 | `t3` | install | Installs T3 Code, runs `t3 serve` as a systemd user service |
 | `t3-transport` | install | Host-preserving reverse proxy that publishes a loopback-bound `t3 serve` |
 | `herdr-core` | install | Installs the herdr-core CLI (`hc`) and its headless server |
-| `agent-browser` | install | Headless Chromium + browser MCP (container recipe) |
+| `agent-browser` | install | Headless Chromium + browser MCP |
+| `agent-device` | install | Installs the agent-device CLI for driving a phone, tablet or TV |
 
 Clients shipped in this drop (`clients/<name>/`):
 
@@ -164,10 +164,6 @@ Clients shipped in this drop (`clients/<name>/`):
    | `auth.json://secrets.<name>` | the kit's own store (default) |
    | `env://VAR` | an environment variable on the kit host |
    | `file:///abs/path` | a file on the kit host |
-   | `op://vault/item/field` | 1Password |
-   | `bw://item-id[/field]` | Bitwarden |
-   | `apple-password://server/account` | macOS Keychain |
-   | `keychain://account` | system keystore |
 
    `when = "linux"`, `"macos:>=15"`, `"!linux:nixos"` gates a secret to
    a platform. `required = false` downgrades a missing value to a
@@ -204,13 +200,10 @@ Clients shipped in this drop (`clients/<name>/`):
    `/tmp/stratum-<id>` scratch dir (staged secrets) when it ends, on
    success and on failure.
 
-6. **Runtime per service.** `component.toml runtime` = bare | podman |
-   docker; the SERVICE's runtime wins, then the machine's, then
-   `[kit].default_runtime` as the floor. A service that must run on
-   the host (tailscale, t3) says `bare` and is not moved into a
-   container by a machine-level default. Container runtimes read
-   `[container]` and own pull/run/stop/remove - install.sh is only
-   the bare fallback.
+6. **Runtime per service.** `component.toml runtime` is `bare`, and
+   `bare` is the only value the kit accepts (ADR-016).
+   `[kit].default_runtime` is the floor and it is `bare` too. Every
+   service runs on the host; there is no container runtime.
 
 7. **Environment is filtered, not inherited blindly.**
    `[machines.<name>.env]` holds plain values only. `env_policy` has
@@ -219,9 +212,28 @@ Clients shipped in this drop (`clients/<name>/`):
    names (`PATH`, `HOME`, `SHELL`, `LD_PRELOAD`, `NONO_*`) regardless.
 
 8. **Output is redacted.** `[kit].redact_env` lists env var name
-   patterns whose values are replaced with `[REDACTED]` in kit output.
+   patterns whose values are replaced with `[redacted]` in kit output.
    This is output hygiene, not enforcement: it changes what the kit
    prints, never what the process can read.
+
+   The origin environment is redacted on the same rule, because an
+   adapter that prints its environment on a bad request would
+   otherwise put the operator's key into the agent transcript. The
+   rule holds on the path where the call worked too: the transcript
+   is the durable copy, and the operator never asked for a setting
+   to be written down. Every value of the origin environment is
+   replaced wherever it appears - a credential from `auth.json`, a
+   setting, and a host variable exported under a name that says it
+   holds a secret (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`,
+   `CREDENTIAL`).
+
+   What the name does not decide is how short a value may be. A
+   credential is replaced from three characters on. An ordinary
+   setting - a region, a port - is replaced from eight characters on,
+   because a shorter one is an ordinary word often enough ("auto",
+   "us-iad", "22") that replacing it would rewrite the text around it.
+   Name it in `[kit].redact_env` to have it replaced however short it
+   is.
 
 9. **Provenance is derived, not declared.** A plugin's origin is
    whichever source resolved its name - built-in or a named entry in
@@ -260,7 +272,7 @@ fails (not installed or unhealthy - run `apply` first).
 - `$1` = verb, remaining args verb-specific
 - `STRATUM_ORIGIN_<KEY>` env = instance settings, with the machine's
   `origin_settings` merged over them
-- Credentials via the vendor's own env vars (e.g. `INSTABOX_API_KEY`)
+- Credentials via the vendor CLI's own env vars (e.g. `INSTABOX_API_KEY`)
 - stdout = result, stderr = diagnostics, exit 0 = ok
 - `exists` returns **2** when the API failed, distinct from 1 (absent) -
   the kit must never create a duplicate because a network blinked.
@@ -321,7 +333,7 @@ has to carry secrets safely:
 | Nono | Adopted here |
 |---|---|
 | `env_credentials` maps a secret to an env var | `[secrets.<n>]` registry + `[secret_bindings]` |
-| `source` URIs (`env://`, `file://`, `op://`, `bw://`, `apple-password://`) | `secrets.<n>.source` - the same URI set |
+| `source` URIs (`env://`, `file://`) | `secrets.<n>.source` - the same URI set |
 | `env_var` must be explicit when a URI cannot be uppercased into a name | `secret_bindings.<n>.env` is always explicit |
 | `when` platform predicates (`macos:>=15`, `!linux:nixos`) | `secrets.<n>.when` |
 | `environment.allow_vars` / `deny_vars` glob filtering | `machines.<n>.env_policy.allow` / `.deny` |
@@ -353,7 +365,7 @@ key lives in.
 | Key | File | Meaning |
 |---|---|---|
 | `kit.version` | config.toml | Config format version |
-| `kit.default_runtime` | config.toml | Runtime floor: bare/podman/docker |
+| `kit.default_runtime` | config.toml | Runtime floor: bare |
 | `kit.origin_sources` / `component_sources` / `client_sources` | config.toml | Named plugin sources (`source/name`) |
 | `kit.redact_env` | config.toml | Env patterns redacted in output |
 | `origins.<i>.type` | config.toml | Which plugin this instance uses |
@@ -377,16 +389,17 @@ key lives in.
 | `name` / `description` | both manifests | Identity |
 | `version` / `min_kit_version` | both manifests | Plugin version + kit compatibility floor |
 | `cli` / `verbs` / `capabilities` | origin.toml | What the adapter can do |
-| `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings |
-| `runtime` / `per_machine` | component.toml | Runtime default, overridable keys |
+| `auth` / `settings` | origin.toml | Credential env vars, login cmd, instance settings, signup URL |
+| `auth-check` verb | origin.toml | Optional: is this origin instance's credential still accepted? Exit 0 accepted, 1 rejected (expired, revoked, wrong scope), any other code means the plugin could not tell. `stratum doctor` runs it and fails the check on a rejected credential. An instance with no credential is named in the details but not checked - `stratum apply` preflight is what stops a deploy there |
+| `runtime` / `per_machine` | component.toml | Runtime (bare only), overridable keys |
 | `install` / `uninstall` / `install_version` / `update` | component.toml | Bare-runtime scripts + upstream version + optional upgrade path |
 | `daemon` / `probe` / `after` | component.toml | Background service, health check, ordering |
-| `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, receipt+backup |
+| `source` / `destination` / `mode` / `receipt` / `backup` / `targets` | component.toml | Sync components: archive/git/s3 source, target path, mirror/copy, per-target receipt+backup |
 | `targets` / `source` | component.toml | Package components: the agent that installs it, and the spec it installs |
 | `program` / `agent` | component.toml | Configure program and agent contract |
+| `capabilities` | component.toml | What the component offers a machine; free-form names (ADR-013) |
 | `config` | component.toml | Setting defaults |
 | `secret_bindings` | component.toml | Where each secret lands (env/file) |
-| `container` | component.toml | Image, command, volumes, ports, env |
 | `scripts` / `local_bin` / `per_machine` | client.toml | Local/remote link scripts, operator CLI, overridable keys |
 | `[[preflight]]` | client.toml | Read-only checks run before the link and by doctor: `binary` (on PATH) or `min_version` (reports at least `min_version`), `severity` blocking or warning |
 
@@ -428,8 +441,8 @@ key lives in.
 - `magpie-agent-routing`'s uninstall does not unroute: magpie's verb for
   removing a routing group is not known, so it reports that the
   routing is left in place rather than guessing.
-- `agent-browser`'s bare-runtime install is a stub - it fails with a
-  message pointing at the container runtimes.
+- `agent-browser`'s install needs `npm` on PATH; it fails with a message
+  saying so when npm is missing.
 - `instabox provider rm` is unverified: it appears in a comment in the
   old kit's `scripts/provider.sh`, but the CLI's own help was not
   confirmed against it.

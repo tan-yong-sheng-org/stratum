@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/usage"
 )
 
 // invFixture declares box and ghost on one cloud origin. The adapter reports
@@ -108,6 +109,71 @@ func TestInventoryUnknownWhenOriginCannotList(t *testing.T) {
 	}
 	if len(r.Orphans) != 0 {
 		t.Errorf("orphans = %+v, want none without a list verb", r.Orphans)
+	}
+}
+
+// localInvFixture declares laptop on a local origin. The local origin script
+// answers the account-wide list verb with a placeholder name, because the kit
+// asks for the account and there is no machine to name.
+func localInvFixture(t *testing.T) *config.Doc {
+	t.Helper()
+	dir := t.TempDir()
+	pluginDir := filepath.Join(dir, "origins", "local")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/usr/bin/env bash\nverb=\"${1:-}\"; shift\nname=\"${1:-local}\"\n" +
+		"if [ \"$verb\" = list ]; then\n  echo \"$name\"\nfi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(pluginDir, "origin.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"origins":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	here := "here"
+	return &config.Doc{
+		Dir: dir,
+		Config: &config.Config{
+			Origins: map[string]config.Origin{here: {Type: "local"}},
+			Machines: map[string]config.Machine{
+				"laptop": {Origin: &here},
+			},
+		},
+		Origins: map[string]*config.OriginPlugin{
+			"local": {Name: "local", Verbs: []string{"exists", "list", "exec"}},
+		},
+	}
+}
+
+// TestLocalOriginMachineIsNotGone proves the machine on a local origin is
+// reported as present. The origin here is this computer, so the machine is
+// here; a placeholder answer from its list verb must not call it gone.
+func TestLocalOriginMachineIsNotGone(t *testing.T) {
+	d := localInvFixture(t)
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Machines) != 1 {
+		t.Fatalf("machines = %+v, want laptop", r.Machines)
+	}
+	row := r.Machines[0]
+	if row.Name != "laptop" {
+		t.Fatalf("machine = %q, want laptop", row.Name)
+	}
+	if row.State == StateMissing {
+		t.Errorf("laptop state = %q, want it to be present", row.State)
+	}
+	if row.Remote != "local" {
+		t.Errorf("laptop remote = %q, want local", row.Remote)
+	}
+	for _, p := range r.Problems {
+		if strings.Contains(p, "laptop") {
+			t.Errorf("problem = %q, want none about laptop", p)
+		}
+	}
+	if len(r.Orphans) != 0 {
+		t.Errorf("orphans = %+v, want none for a local origin", r.Orphans)
 	}
 }
 
@@ -270,5 +336,29 @@ func TestInventoryMissingMachineIsAProblem(t *testing.T) {
 	}
 	if !r.Failed() {
 		t.Fatal("inventory with a missing machine should fail")
+	}
+}
+
+// The report carries the origin verb counts, and the orphan report drops
+// them: the tally is fleet-wide, and an orphan scan is about stray
+// machines.
+func TestInventoryCarriesTheOriginUsageAndOrphanReportDropsIt(t *testing.T) {
+	d := invFixture(t)
+	if err := usage.Count(d.Dir, "acct", "push"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.OriginUsage) != 1 {
+		t.Fatalf("origin usage = %+v, want one instance", r.OriginUsage)
+	}
+	if got := r.OriginUsage[0].Verbs["push"]; got != 1 {
+		t.Fatalf("push count = %d, want 1", got)
+	}
+	OrphanReport(r)
+	if len(r.OriginUsage) != 0 {
+		t.Fatalf("orphan report kept %d origin usage rows, want none", len(r.OriginUsage))
 	}
 }

@@ -280,20 +280,15 @@ type Auth struct {
 	Env   []string `toml:"env"`
 	Login string   `toml:"login"`
 	Keys  []string `toml:"keys"`
+	// SignupURL is where an operator creates the account these keys belong
+	// to. The origin manifest carries it so a missing credential can point
+	// at the page that fixes it.
+	SignupURL string `toml:"signup_url"`
 }
 
 type Binding struct {
 	Env  string `toml:"env"`
 	File string `toml:"file"`
-}
-
-// Container is the container recipe a podman/docker runtime reads.
-type Container struct {
-	Image       string            `toml:"image"`
-	Command     []string          `toml:"command"`
-	Volumes     []string          `toml:"volumes"`
-	Ports       []any             `toml:"ports"`
-	Environment map[string]string `toml:"environment"`
 }
 
 // Doc is a fully loaded configuration directory.

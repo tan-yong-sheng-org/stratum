@@ -150,7 +150,7 @@ func restartComponent(mc *ctx, c *config.Component, runDir string) error {
 // broken component, not a component to skip.
 func buildRestartScript(remoteDir string, c *config.Component) string {
 	return "set -e\n" +
-		"export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.magpie/bin:$PATH\"\n" +
+		kitPathExport + "\n" +
 		"cd '" + remoteDir + "'\n" +
 		"bash '" + c.Restart + "'\n"
 }

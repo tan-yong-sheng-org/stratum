@@ -47,6 +47,67 @@ GNU/Linux cannot pass unnoticed:
 .agents/skills/verify-stratum/scripts/verify-probe-portability.sh
 ```
 
+The `ssh` feature drives the interactive terminal with the operator's own
+ssh client, against a fake ssh client on `PATH`: the point is the
+contract - the command line, the config file, the exit code - not a
+real session.
+
+```
+.agents/skills/verify-stratum/scripts/verify-ssh.sh
+```
+
+The feature map is the owner's list of what stratum should do, one row
+per ID with the surfaces it is used from and the end state that proves
+it. `scripts/verify-feature-map.sh` turns every row into a check that
+runs here and prints a table: ID, surface, PASS / FAIL / BLOCKED, and
+whether the check ran against a real provider (live) or a stand-in on
+this host (fake). A BLOCKED row is a case that did not run, and it never
+counts as a PASS.
+
+```
+.agents/skills/verify-stratum/scripts/verify-feature-map.sh
+```
+
+`run-all.sh` runs the feature scripts and then the map, and prints the
+map's table after the feature verdicts. A FAIL row in the map is a
+finding about stratum, not a broken check, so it is shown but never
+fails the run. The map script exits non-zero only when the harness
+itself could not run.
+
+The CLI and MCP rows run the built binary against disposable fleets
+whose origin is a stand-in provider (`scripts/fake/fakebox`). The web
+rows are driven by `scripts/web-map-checks.mjs`, which opens a real
+browser against the real web surface and saves a screenshot for every
+row it drives. The stand-ins stand in for a provider, not for the
+product: the checks drive the real CLI, the real MCP server and the
+real web surface, and only the far side of the wire is a stand-in.
+
+Live mode runs the same script against a real fleet. It is opt-in,
+never runs in CI, and every row that can drive a real provider does:
+
+```
+STRATUM_VERIFY_MODE=live STRATUM_LIVE_FLEET=<fleet dir> \
+  STRATUM_LIVE_HOST=<machine name> \
+  .agents/skills/verify-stratum/scripts/verify-feature-map.sh
+```
+
+`STRATUM_LIVE_FLEET` must name a dedicated test fleet, never the
+operator's own config dir - the script refuses the default config dir
+outright, because DEP-2's CLI row deletes the machine it is given and
+live sessions and records accumulate under the fleet. Each row may name
+its own host so one machine can carry more than one capability:
+`STRATUM_LIVE_HOST_DEP1`, `_DEP2`, `_AGENT`, `_BROWSER`, `_DEVICE` and
+`_MCP` all default to `STRATUM_LIVE_HOST`. DEP-2's CLI row needs
+`STRATUM_LIVE_HOST_DEP2` set on purpose - a disposable machine on an
+owned origin, never the same as `STRATUM_LIVE_HOST` - because the check
+deletes it. `STRATUM_LIVE_AGENT_COMMAND` overrides the agent session's
+command when the machine's agent is not `pi`. WEB rows stay BLOCKED in
+live mode: the browser driver applies the fleet it is given, which is a
+mutation a live fleet must not take. Rows whose capability is not built
+yet (DSK-1, BOX-1, the MCP session and device tools) run the same check
+they run in fake mode and report FAIL until the feature lands. CI runs
+the fake mode only.
+
 The scripts are the harness. They build the binary from the working
 tree, lay out a disposable fixture, drive the CLI, and write proof
 artifacts. There is nothing to install first. The fixture lives in a
@@ -232,8 +293,9 @@ Every run starts from a fresh fixture. Nothing carries over.
 
 ## What this skill does not cover
 
-Real hosts (`instabox`, `ssh`, `sandscale`), the components that install
-real software, the client axis (`t3`, `herdr-app`), and `stratum delete`.
+Real hosts (`instabox`, `sandscale`, and the hosts the `ssh` origin points
+at), the components that install real software, the client axis (`t3`,
+`herdr-app`), and `stratum delete`.
 Those need credentials, a provider account or a prompt, so they are not
 part of the local pass. Drive them by hand when a change touches them,
 and say in the report that the local pass did not cover them.

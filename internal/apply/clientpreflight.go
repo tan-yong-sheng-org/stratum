@@ -92,7 +92,13 @@ func (c *ctx) capturePreflight(cmd string) (string, int, error) {
 	// remoteexec.LoginArgv keeps that login shell and, for shell-parsed
 	// origins, applies the issue #109 env-clearing program.
 	args := append([]string{"exec", c.name, "--"}, remoteexec.LoginArgv(c.originType, clientcheck.RemotePathExport+cmd)...)
-	return runCapture(c.script, args, c.env)
+	out, code, err := runCapture(c.script, args, c.env)
+	// The script ran, so the origin saw the call: count it whatever the exit
+	// code was. The provider metered the invocation either way.
+	if err == nil {
+		c.countVerb("exec")
+	}
+	return out, code, err
 }
 
 // reportPreflight prints each finding and returns an error naming every

@@ -21,8 +21,8 @@ func TestIsPlaceholder(t *testing.T) {
 		{"prefix_REPLACE_ME", false},
 	}
 	for _, c := range cases {
-		if got := isPlaceholder(c.in); got != c.want {
-			t.Errorf("isPlaceholder(%q) = %v, want %v", c.in, got, c.want)
+		if got := IsPlaceholder(c.in); got != c.want {
+			t.Errorf("IsPlaceholder(%q) = %v, want %v", c.in, got, c.want)
 		}
 	}
 }
