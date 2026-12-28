@@ -21,6 +21,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The budget step measures the range between a commit and its
+          # parent, so the parent has to be in the checkout.
+          fetch-depth: 0
+      - name: token budget
+        run: |
+          bash .githooks/check-file-budget.sh range "$(git rev-parse HEAD^1)" HEAD
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod

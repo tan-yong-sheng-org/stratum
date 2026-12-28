@@ -69,7 +69,9 @@ Module `github.com/tan-yong-sheng/stratum`.
   Activate them once per clone with `git config core.hooksPath
   .githooks`. The gate is a ratchet: a file already over the limit may
   shrink but may not grow, so a legacy file is split when it is next
-  touched rather than all at once. See `README.md` under "Git hooks".
+  touched rather than all at once. CI runs the same check, so the
+  budget holds even for a commit that skipped the hooks. See `README.md`
+  under "Git hooks".
 - `.agents/skills/verify-stratum/` drives the CLI and the local origin's
   shell verbs end to end without a real host, and is the scripted proof
   for a change that touches the CLI or a plugin's exit codes. Run

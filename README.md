@@ -122,6 +122,11 @@ Both hooks read the staged or committed content rather than the working
 tree, so an unstaged edit cannot make a hook fail on a file it is not
 committing.
 
+The `test` job in CI runs the same budget script over the range between a
+commit and its parent. A local hook can be skipped with `--no-verify`;
+the server cannot, so the budget holds even for a commit that skipped the
+hooks.
+
 The token budget is 5000 tokens (20000 bytes) per file, with 4000
 tokens as the warning line. A file that is already over the limit may
 shrink, but it may not grow, so the gate can start without every legacy

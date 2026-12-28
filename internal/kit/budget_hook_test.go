@@ -227,6 +227,64 @@ func TestHookBudgetBlocksGrowthInARange(t *testing.T) {
 	})
 }
 
+// TestHookBudgetMatchesTheCICommand runs the budget gate the way the CI
+// workflow runs it: over the range between a commit and its parent. If
+// the workflow and the script ever disagree about what a range is, the
+// server would enforce something other than what the local hooks do.
+func TestHookBudgetMatchesTheCICommand(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	script, err := filepath.Abs(hookScriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	gitRun(t, repo, "config", "user.email", "hook@example.com")
+	gitRun(t, repo, "config", "user.name", "hook test")
+	writeFile(t, repo, "small.md", strings.Repeat("a", 100))
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-q", "-m", "small")
+
+	// The command the CI workflow runs.
+	command := `bash "` + script + `" range "$(git rev-parse HEAD^1)" HEAD`
+	run := func() (string, error) {
+		t.Helper()
+		cmd := exec.Command("bash", "-c", command)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	writeFile(t, repo, "big.md", strings.Repeat("b", 25000))
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-q", "-m", "big")
+
+	out, err := run()
+	if err == nil {
+		t.Fatalf("the CI command accepted a commit with a 25000 byte file, output:\n%s", out)
+	}
+	if !strings.Contains(out, "big.md") {
+		t.Errorf("the failure does not name the file, output:\n%s", out)
+	}
+
+	// Shrinking the file back under the limit has to pass. The gate is a
+	// ratchet, not a ban on the file.
+	writeFile(t, repo, "big.md", strings.Repeat("b", 100))
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-q", "-m", "small again")
+
+	out, err = run()
+	if err != nil {
+		t.Fatalf("the CI command rejected a commit that shrank the file: %v\n%s", err, out)
+	}
+}
+
 // TestHookPrePushMeasuresOnlyThePushedCommits covers the base the
 // pre-push hook computes. It is the commit the pushed commits sit on,
 // not the tip the remote had: for a branch that does not exist on the
