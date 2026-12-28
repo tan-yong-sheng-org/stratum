@@ -18,19 +18,36 @@ set -euo pipefail
 
 hook_dir=$(cd "$(dirname "$0")" && pwd)
 
-# The empty tree, used as the base when the push creates a branch: every
-# file in the range is then a new file.
-empty_tree=$(git hash-object -t tree /dev/null)
+# Refresh the remote tracking refs, so "what the remote already has" is
+# not answered from a stale copy. A failed fetch is not fatal: the stale
+# refs are still the best answer available.
+git fetch --quiet origin 2>/dev/null || true
 
 # The pushed ranges arrive on stdin, one per line:
 #   <local ref> <local sha> <remote ref> <remote sha>
 while read -r local_ref local_sha remote_ref remote_sha; do
 	[ -n "$local_sha" ] || continue
-	if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
-		base=$empty_tree
-	else
-		base=$remote_sha
+
+	# The base of the range is the commit the pushed commits sit on: the
+	# parent of the oldest commit the remote does not have yet. That is
+	# exactly the set of changes the push carries.
+	#
+	# The remote SHA on stdin is not that base. For a branch that already
+	# exists it is the tip the remote had, and for a branch that does not
+	# exist yet it is all zeros. Using either directly would make a new
+	# branch look like it added every file in the repository, and the
+	# files that are already over the budget would block the push.
+	if ! oldest=$(git rev-list --reverse "$local_sha" --not --remotes 2>/dev/null | sed -n '1p'); then
+		echo "pre-push: cannot read the commits being pushed" >&2
+		exit 1
 	fi
+	if [ -z "$oldest" ]; then
+		# The remote already has every one of these commits.
+		continue
+	fi
+	# A root commit has no parent, so the empty tree is its base.
+	base=$(git rev-parse "$oldest^" 2>/dev/null || git hash-object -t tree /dev/null)
+
 	bash "$hook_dir/check-file-budget.sh" range "$base" "$local_sha"
 done
 

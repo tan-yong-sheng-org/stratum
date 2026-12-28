@@ -185,6 +185,79 @@ func TestHookBudgetBlocksGrowthInARange(t *testing.T) {
 	}
 }
 
+// TestHookPrePushMeasuresOnlyThePushedCommits covers the base the
+// pre-push hook computes. It is the commit the pushed commits sit on,
+// not the tip the remote had: for a branch that does not exist on the
+// remote yet the remote SHA is all zeros, and using it would make the
+// push look like it added every file in the repository.
+func TestHookPrePushMeasuresOnlyThePushedCommits(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not installed")
+	}
+	script, err := filepath.Abs("../../.githooks/pre-push")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q", "-b", "develop")
+	gitRun(t, repo, "config", "user.email", "hook@example.com")
+	gitRun(t, repo, "config", "user.name", "hook test")
+	// A Go module, so the build and vet steps of the hook have something
+	// to work with. A library package, so the build leaves no binary
+	// behind.
+	writeFile(t, repo, "go.mod", "module scratch\n\ngo 1.24.0\n")
+	writeFile(t, repo, "scratch.go", "package scratch\n\nfunc Value() int { return 1 }\n")
+	// A file that is already over the budget, committed before the hook
+	// existed. The push below does not touch it.
+	writeFile(t, repo, "legacy.md", strings.Repeat("a", 25000))
+	gitRun(t, repo, "add", "go.mod", "scratch.go", "legacy.md")
+	gitRun(t, repo, "commit", "-q", "-m", "legacy")
+	// The remote tracking ref, so the hook can tell what the remote has.
+	gitRun(t, repo, "update-ref", "refs/remotes/origin/develop", gitRevParse(t, repo, "HEAD"))
+
+	gitRun(t, repo, "checkout", "-q", "-b", "feature")
+	writeFile(t, repo, "small.md", strings.Repeat("b", 100))
+	gitRun(t, repo, "add", "small.md")
+	gitRun(t, repo, "commit", "-q", "-m", "small")
+	head := gitRevParse(t, repo, "HEAD")
+
+	// A branch that does not exist on the remote yet: the remote SHA is
+	// all zeros.
+	push := "refs/heads/feature " + head + " refs/heads/feature " + strings.Repeat("0", 40)
+
+	t.Run("a new branch does not drag the legacy files in", func(t *testing.T) {
+		out, err := runHookStdin(t, repo, script, push+"\n")
+		if err != nil {
+			t.Fatalf("the hook blocked a push that did not touch the legacy file: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "legacy.md") {
+			t.Errorf("the hook measured a file the push did not change, output:\n%s", out)
+		}
+	})
+
+	t.Run("a push that grows a legacy file is blocked", func(t *testing.T) {
+		writeFile(t, repo, "legacy.md", strings.Repeat("a", 26000))
+		gitRun(t, repo, "add", "legacy.md")
+		gitRun(t, repo, "commit", "-q", "-m", "grow")
+		grown := gitRevParse(t, repo, "HEAD")
+		out, err := runHookStdin(t, repo, script,
+			"refs/heads/feature "+grown+" refs/heads/feature "+strings.Repeat("0", 40)+"\n")
+		if err == nil {
+			t.Fatalf("the hook accepted a push that grew a legacy file, output:\n%s", out)
+		}
+		if !strings.Contains(out, "legacy.md") {
+			t.Errorf("the failure does not name the file, output:\n%s", out)
+		}
+	})
+}
+
 // gitRevParse returns the commit a ref points at.
 func gitRevParse(t *testing.T, dir, ref string) string {
 	t.Helper()
@@ -212,6 +285,17 @@ func runHook(t *testing.T, dir, script string, args ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command("bash", append([]string{script}, args...)...)
 	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// runHookStdin runs the hook script in dir with stdin set to input, the
+// way git runs the pre-push hook.
+func runHookStdin(t *testing.T, dir, script, input string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("bash", script)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
