@@ -5,8 +5,7 @@ A file may not exceed 5000 estimated tokens; 4000 tokens is the warning
 line. Tokens are estimated at 4 bytes each, the ratio internal/kit/budget.go
 uses. The numbers live in .filesize.json.
 
-A file already over the limit may shrink, but it may not grow: the gate stops
-new oversized files and stops growth.
+A file already over the limit may shrink, but it may not grow.
 
 Usage:
     check-filesize.py staged              # the files in the index
@@ -35,7 +34,7 @@ SPLIT_STEPS = """How to split {path}:
   5. If there is no natural seam, stop and ask the human to add a reasoned exception to the config instead of forcing a split."""
 
 # A top-level declaration, whatever the language. Loose on purpose: the
-# gate only needs a rough idea of where the weight in a file sits.
+# gate only needs a rough idea of where the weight sits.
 DECL_RE = re.compile(
     r"^(?:func\s|type\s|var\s|const\s)"
     r"|(?:async\s+)?def\s|class\s"
@@ -102,9 +101,8 @@ def glob_to_regex(pattern):
 def glob_matcher(pattern):
     """Build a matcher for a path pattern.
 
-    A pattern without a slash matches a path component at any depth, the
-    way a glob in .gitignore reads. A pattern with a slash matches the
-    whole path from the repository root.
+    A pattern without a slash matches a path component at any depth, the way
+    a glob in .gitignore reads. One with a slash matches the whole path.
     """
     if "/" in pattern.rstrip("/"):
         regex = glob_to_regex(pattern)
@@ -394,8 +392,7 @@ def main(argv):
                 )
             continue
         if change.base_size > 0 and change.size <= change.base_size:
-            # A legacy file that did not grow keeps its place, with a
-            # request to shrink it.
+            # A legacy file that did not grow keeps its place.
             warned.append(
                 f"{change.path}: {tokens} estimated tokens (limit {config.block_tokens}), but "
                 f"it did not grow (base {config.tokens(change.base_size)} tokens). Allowed by "
