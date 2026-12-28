@@ -141,11 +141,13 @@ field (the instabox shape) or plain lines, one name each. Any other shape
 is an error, not an empty list.
 
 That shape is a contract every origin plugin must meet, and today only
-instabox has been checked against it. altare's `list` wraps `altr
-servers --json`, whose output shape is unverified: if it emits an
-object, JSON-lines or a table, every create on an altare origin is
-refused. That fails closed, but it breaks the feature for that plugin.
-Verifying each bundled origin against the parser is a follow-up.
+instabox has been checked against it. `sandscale` prints a JSON array of
+objects with a `name` field and `local` prints plain lines, one name
+each; both match the shape by inspection but have not been run through
+the parser. A plugin that emits an object, JSON-lines or a table has
+every create on that origin refused. That fails closed, but it breaks
+the feature for that plugin. Verifying each origin that ships a `list`
+verb against the parser is a follow-up.
 
 The guard reads stdout only. A plugin that prints its answer on stderr
 leaves stdout empty, which the guard treats as unknown - not as an
@@ -167,7 +169,7 @@ machines. No machine was created.
 - `stratum inventory`: vendor-side machines per origin, diffed against
   config, reporting match, missing and unlisted. Closes the `plan` blind
   spot and gives the intended web UI its first view.
-- Verify every bundled origin's `list` output against the parser
-  contract above (altare first).
+- Verify every origin that ships a `list` verb against the parser
+  contract above (sandscale and local first).
 - Components whose `probe` checks the outcome rather than the binary, so a
   declared `daemon = true` that never installed reports drift.
