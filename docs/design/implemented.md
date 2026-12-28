@@ -12,6 +12,9 @@ responsibility so each part can grow on its own:
 - [`implemented/systemd-env.md`](implemented/systemd-env.md) - the machine
   environment reaching `systemd --user` services: the opt-in list, the
   env file, the drop-ins, the restart rule and the state.
+- [`implemented/cloud-agents.md`](implemented/cloud-agents.md) - the path
+  from a declared machine to a coding agent running on it: the config, the
+  steps, the proof test, and what is still missing.
 - [`implemented/create-pacing.md`](implemented/create-pacing.md) - create
   pacing per provider type and provider cooldowns.
 - [`implemented/client-links.md`](implemented/client-links.md) - reading
