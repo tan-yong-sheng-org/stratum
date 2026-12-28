@@ -4,11 +4,6 @@
     "work": {
       "type": "instabox",
       "api_key": "REPLACE_ME"
-    },
-    "personal": {
-      "type": "altare",
-      "token": "REPLACE_ME",
-      "team": "personal"
     }
   },
   "secrets": {

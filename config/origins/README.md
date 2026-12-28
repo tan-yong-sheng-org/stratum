@@ -77,7 +77,6 @@ from argv, where they would show in the process table.
 | Plugin | Wraps | Verbs | Notes |
 |---|---|---|---|
 | `instabox` | `instabox` CLI 0.8.x | all | snapshots, secrets, gpu, metrics |
-| `altare` | `altr` CLI 0.8.x | most | no push/pull, no secrets; manages `server`, not `go` |
 | `ssh` | nothing | exists, exec, push, pull, ssh-config | the default; no lifecycle |
 
 ## Adding an origin
