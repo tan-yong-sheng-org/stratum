@@ -56,6 +56,22 @@ is_binary() {
 	[ "$size" -ne "$text" ]
 }
 
+# is_generated PATH reports whether the file is one no agent authors. A
+# lockfile is a generated index of other people's packages, and splitting
+# one means nothing. Generated code is build output: the generator owns
+# its size, not the author. The names below are the conventions the Go,
+# JavaScript and Python ecosystems use, so a file has to be named as
+# generated to be treated as generated.
+is_generated() {
+	case "$1" in
+	*go.sum | *package-lock.json | *pnpm-lock.yaml | *.lock) return 0 ;;
+	*_generated.go | *zz_generated*.go | *.pb.go | *.g.dart | *.pb.cc | *.pb.h) return 0 ;;
+	*.pyc | *.pyo) return 0 ;;
+	dist/* | */dist/* | vendor/* | */vendor/*) return 0 ;;
+	esac
+	return 1
+}
+
 # Each collector prints one "PATH<TAB>BASE_BYTES" line per file under
 # consideration. PATH is the file after the change and BASE_BYTES is its
 # size before the change.
@@ -140,6 +156,12 @@ warned=""
 
 while IFS=$'\t' read -r path base_bytes; do
 	[ -n "$path" ] || continue
+
+	# A file no agent authors is not measured at all.
+	if is_generated "$path"; then
+		continue
+	fi
+
 	size=$(new_size "$path")
 	[ "$size" -gt 0 ] || continue
 
@@ -187,8 +209,9 @@ if [ -n "$failed" ]; then
 	echo "token budget: these files are over ${MAX_TOKENS} tokens (${MAX_BYTES} bytes) and grew:"
 	printf '%s' "$failed" | sed 's/^/  /'
 	echo ""
-	echo "Split the file rather than trimming it. A file past the budget"
-	echo "costs more context than it is worth to read."
+	echo "Split the file at a module boundary rather than trimming it."
+	echo "The pieces have to be usable on their own: a split that leaves"
+	echo "them changing together has only moved the cost around."
 	exit 1
 fi
 

@@ -130,7 +130,14 @@ hooks.
 The token budget is 5000 tokens (20000 bytes) per file, with 4000
 tokens as the warning line. A file that is already over the limit may
 shrink, but it may not grow, so the gate can start without every legacy
-file being split at once. Split a file rather than trimming it.
+file being split at once. Split a file at a module boundary rather than
+trimming it.
+
+Files no agent authors are not measured at all: lockfiles (`go.sum`,
+`*.lock`, `package-lock.json`), generated code (`*_generated.go`,
+`*.pb.go` and the rest of the conventions), and build output (`dist/`,
+`vendor/`, `*.pyc`). A file has to be named as generated to count as
+generated.
 
 ## Design record
 

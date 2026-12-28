@@ -91,6 +91,24 @@ func TestHookBudgetBlocksGrowthOverTheLimit(t *testing.T) {
 		}
 	})
 
+	t.Run("a file no agent authors is not measured", func(t *testing.T) {
+		// A lockfile is a generated index of other people's packages, and
+		// generated code is build output. Neither is authored by an
+		// agent, and splitting one means nothing.
+		for _, name := range []string{"go.sum", "api.pb.go", "types_generated.go", "Cargo.lock"} {
+			gitRun(t, repo, "reset", "-q")
+			writeFile(t, repo, name, strings.Repeat("b", 25000))
+			gitRun(t, repo, "add", name)
+			out, err := runHook(t, repo, script, "staged")
+			if err != nil {
+				t.Errorf("the hook blocked %s: %v\n%s", name, err, out)
+			}
+			if strings.Contains(out, name) {
+				t.Errorf("the hook reported %s, output:\n%s", name, out)
+			}
+		}
+	})
+
 	t.Run("a file under the limit is accepted", func(t *testing.T) {
 		gitRun(t, repo, "reset", "-q")
 		writeFile(t, repo, "small.md", strings.Repeat("c", 100))
