@@ -316,19 +316,19 @@ its key are a `[machines.<name>.env]` entry for the provider name plus a
 `secret_env` and `[secrets]` entry for the key - a config change, not a
 code change.
 
-### The gap: `url` is an origin verb, and `altare` does not have one
+### The gap: `url` is an origin verb, and only `instabox` has one
 
 `config/schema/origin.schema.json` lists `url` among the canonical verbs,
 and the client-link contract resolves a public URL through it: the client
 `public_url` override wins, else a `port` override asks the origin's
 `url` verb, else the remote half discovers one on the tailnet.
 `instabox` implements it (`verb_url` in
-`config/origins/instabox/verbs/remote.sh`). `altare` does not - its
-`verbs` list stops at `ssh-config` and `snapshot` - so a client link to
-an altare machine cannot resolve a published URL.
+`config/origins/instabox/verbs/remote.sh`). `ssh` and `local` do not -
+neither lists `url` in its `verbs` - so a client link to a machine on
+those origins cannot resolve a published URL.
 
 That gap is real and it has nothing to do with browsers. Fix, when wanted:
-mirror `verb_url` in the altare adapter.
+mirror `verb_url` in the `ssh` and `local` adapters.
 
 ### Not a new axis
 
