@@ -1418,7 +1418,7 @@ the weakest-evidenced product in the study.
   Kubernetes Dashboard project is archived and deprecated by k8s.io in favour
   of Headlamp, the Daytona OSS repository is archived, and DevPod's own
   repository says the team does not have the bandwidth
-  (`research/comparable-platforms.md:2074-2091`). Findings drawn from a
+  (`research/comparable-platforms.md:2074-2090`). Findings drawn from a
   declining product are treated in this report as evidence about the failure
   mode, not as evidence about the future of the category.
 - **Firebase Test Lab is being shut down** after September 30, 2027, so its

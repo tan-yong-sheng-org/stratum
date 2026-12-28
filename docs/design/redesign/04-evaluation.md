@@ -25,14 +25,24 @@ Where this file says a score is "projected", it means the score is what the
 design intends and what the source supports. It is not a measurement, and it
 must not be reported as one.
 
-Two scorecards are given. Section 2 scores **today's UI**, which is the
-baseline. Section 3 scores **the proposed redesign**, projected against the
-same six criteria. The gap between them is the argument for doing the work;
-it is not proof that the work succeeded.
+Two scorecards are given. Section 2 scores **the prototype that was audited**,
+which is the baseline. Section 3 scores **the proposed redesign**, projected
+against the same six criteria. The gap between them is the argument for doing
+the work; it is not proof that the work succeeded. Neither scorecard describes
+the surface that ships.
 
 ---
 
-## 2. The baseline: today's UI
+## 2. The baseline: the prototype (not the shipped surface)
+
+> **Superseded on 2026-12-29.** This section scores the throwaway prototype in
+> `prototypes/web-ui/` (PR 158), which was closed unmerged on 2026-12-27. It
+> does not score the surface that ships (PR 182, branch `feat/web-ui`). The
+> same six criteria and the same weights, re-scored against the shipping code
+> on 2026-12-29, give **77 / 100**, not the 50 / 100 below: 19, 15, 12, 11,
+> 12 and 8. The re-score is a judgement, not a measurement, and it is recorded
+> on the audit page of the design canvas, not in this folder. **Do not cite
+> 50 / 100 as the current score of the Stratum web surface.**
 
 ### 2.1 The scorecard
 
@@ -49,7 +59,7 @@ The brief's weights, unchanged:
 | **Total** | **100** | **50** | |
 
 Baseline: **50 / 100**. The brief's bar is 85 overall and no dimension below
-70%. Today's UI fails both: it is 35 points short overall, and four of six
+70%. The prototype fails both: it is 35 points short overall, and four of six
 dimensions are under half of their weight.
 
 The findings behind the nine audit subsections in `02-product-design.md`

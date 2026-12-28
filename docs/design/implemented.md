@@ -20,10 +20,11 @@ responsibility so each part can grow on its own:
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
-A redesign of the web surface is proposed in
-[`docs/design/redesign/`](redesign/README.md). It is a proposal: it names the
-surface this record describes, what is wrong with it, and what would replace
-it. Nothing in it has been built, and it does not change anything above.
+The web surface has a redesign research archive in
+[`docs/design/redesign/`](redesign/README.md). It is an archive, not a
+proposal to build: it names what was wrong with a throwaway prototype and
+what would replace it. Its baseline does not score the surface that ships,
+and it changes nothing above.
 
 ## Entries
 
