@@ -12,6 +12,12 @@ cost, and the steps that are left.
   until the queue is enabled; it is there so the queue has a check to wait
   on the day it is enabled. The trigger reaches `develop` when this pull
   request merges, and `main` gets it when `develop` is promoted.
+- A `merge_group` run happens for a merge group that targets a branch, and
+  the workflow file it runs comes from the merge group's own commit, which
+  carries the target branch. The trigger therefore has to be on the branch
+  the queue targets, and a `branches` filter on the trigger has to match
+  that branch. `main` needs the trigger as well, because `main` is the
+  default branch and the branch a queue on `main` would target.
 - The merge gate is live: two repository level rulesets, one for `develop`
   and one for `main`. Each requires the `test` check to pass before any
   pull request merges into that branch, and requires every change to
@@ -19,6 +25,14 @@ cost, and the steps that are left.
   committed to this repo, so the payloads are recorded below, to be
   recreated if they are lost. Read them back with
   `gh api repos/tan-yong-sheng-org/stratum/rulesets`.
+- The gate is not tamper-proof. `.github/workflows/ci.yml` is not itself
+  protected, so a pull request can change the `test` job and have it
+  report success on its own changes, which satisfies the required check
+  without running the checks. The ruleset cannot close this on its own: a
+  required status check has no path scope, and the path scoped review
+  rules need a team with write access, which this repository does not
+  have. Step 6 of "What is left" below is the way out that does not need
+  a second maintainer.
 
 The rulesets close a real gap. The Go checks only started running on
 `main` on 2026-12-22 and on `develop` on 2026-12-23. Of the 19 pull
@@ -96,7 +110,7 @@ and their ids survived the transfer to the organization unchanged.
 from a workflow run rather than from a status posted by a script. It does
 not pin the check to this file: a pull request that edits `ci.yml` changes
 what `test` runs. Until the workflow file is protected, that is a hole in
-the gate.
+the gate, and it is recorded as one under "In place now" above.
 
 ### Turning the queue on
 
@@ -238,20 +252,38 @@ so read the diff.
 ## What is left
 
 1. Merge the pull request that adds the `merge_group` trigger to
-   `.github/workflows/ci.yml`. A queue on a branch needs the trigger on that
-   branch, so the trigger has to reach `develop` before a queue can run
-   there, and `main` needs it before a queue on `main` is enabled.
-2. Add the `merge_queue` rule to the `require-test-on-develop` ruleset, as
+   `.github/workflows/ci.yml`. The trigger reaches `develop` when that pull
+   request merges.
+2. Get the trigger onto `main` as well. `develop` is the branch the queue
+   targets and gets the trigger when that pull request merges; `main` is
+   the default branch and the branch a queue on `main` would target, so it
+   needs the trigger too. Either promote `develop` to `main`, or open a
+   pull request that adds the trigger to `main` directly. Do this before
+   the queue is enabled, so the queue has a workflow to run on either
+   branch.
+3. Add the `merge_queue` rule to the `require-test-on-develop` ruleset, as
    in "Turning the queue on" above. The rule is not available on a ruleset
    created at the organization level, and the required check has to sit in
    the same ruleset as the queue. The queue stays scoped to `develop` on
    purpose: `main` is the release view, and a queue there would change how
    its pull requests land.
-3. Put a pull request in the queue and watch it: the `merge_group` run in
-   `.github/workflows/ci.yml` is the check the queue waits on, so a missing
-   `merge_group` run means the trigger is missing.
-4. Expect the rebase step to disappear. A pull request no longer has to be
+4. Put a pull request in the queue and watch it: the `merge_group` run in
+   `.github/workflows/ci.yml` is the check the queue waits on. If no
+   `merge_group` run appears at all, the trigger is not on the branch the
+   queue targets, or a `branches` filter on the trigger excludes it. A
+   run that starts and then reports failure is the checks themselves, not
+   the trigger.
+5. Expect the rebase step to disappear. A pull request no longer has to be
    up to date with `develop`; the queue builds the group commit itself.
+6. Close the hole in the gate. The required check comes from a workflow
+   file inside the repository it guards, so a pull request can change what
+   `test` runs. The way out that does not need a second maintainer is the
+   `required_workflows` rule: keep the CI workflow in another repository
+   in the organization and require it by source repository and workflow
+   name, so a pull request here cannot change what it runs. The other way
+   out is to add a second maintainer and set
+   `required_approving_review_count` to 1, which covers this and every
+   other rule. Until one of them happens, the gate is not tamper-proof.
 
 ## What to measure after
 
