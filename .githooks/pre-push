@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#
+# Pre-push. Runs once per push, not once per commit.
+#
+#   1. token budget over the range being pushed.
+#   2. go build ./...
+#   3. go vet ./...
+#
+# The tests are not here. `go test ./...` takes about 12 seconds, and CI
+# already runs it with the race detector; the `test` check has to be
+# green before a pull request merges, so the server is the gate for it.
+# The hook is for the fast half: if the build or the vet breaks, find it
+# here rather than at the pull request.
+#
+# `git push --no-verify` skips this hook.
+
+set -euo pipefail
+
+hook_dir=$(cd "$(dirname "$0")" && pwd)
+
+# The empty tree, used as the base when the push creates a branch: every
+# file in the range is then a new file.
+empty_tree=$(git hash-object -t tree /dev/null)
+
+# The pushed ranges arrive on stdin, one per line:
+#   <local ref> <local sha> <remote ref> <remote sha>
+while read -r local_ref local_sha remote_ref remote_sha; do
+	[ -n "$local_sha" ] || continue
+	if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
+		base=$empty_tree
+	else
+		base=$remote_sha
+	fi
+	bash "$hook_dir/check-file-budget.sh" range "$base" "$local_sha"
+done
+
+go build ./...
+go vet ./...

@@ -95,6 +95,38 @@ understands:
 stratum v0.1.0-89-g0c3de9a (config format 1)
 ```
 
+## Git hooks
+
+The hooks live in `.githooks/`. Point git at them once per clone:
+
+```
+git config core.hooksPath .githooks
+```
+
+That setting is stored in the repository, so it applies to every
+worktree of this clone.
+
+- **pre-commit** runs on the staged files only. It checks that the
+  staged Go files are gofmt clean, and that no staged file is over the
+  token budget. It fails the commit rather than reformatting: rewriting
+  the index from under a commit changes what gets committed, and the
+  author did not ask for that.
+- **pre-push** runs once per push. It checks the token budget over the
+  range being pushed, then runs `go build ./...` and `go vet ./...`. The
+  tests are not here: `go test ./...` takes about 12 seconds, and CI
+  already runs it with the race detector. The `test` check has to be
+  green before a pull request merges, so the server is the gate for the
+  slow half.
+
+Both hooks read the staged or committed content rather than the working
+tree, so an unstaged edit cannot make a hook fail on a file it is not
+committing.
+
+The token budget is 5000 tokens (20000 bytes) per file, with 4000
+tokens as the warning line. A file that is already over the limit may
+shrink, but it may not grow, so the gate can start without every legacy
+file being split at once. Split a file rather than trimming it.
+
 ## Design record
 
 Current behavior is recorded under

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+#
+# Pre-commit. Fast, and only about the files being committed.
+#
+#   1. gofmt: the staged Go files must be gofmt clean.
+#   2. token budget: no staged file may be over the budget.
+#
+# Both checks read the staged content rather than the working tree, so an
+# unstaged edit cannot make this hook fail on a file it is not
+# committing, and a formatted working tree cannot hide an unformatted
+# staged file.
+#
+# The hook fails the commit rather than reformatting the file. Rewriting
+# the index from under a commit changes what gets committed, and the
+# author did not ask for that. Run `gofmt -w <file>` and stage it again.
+#
+# `git commit --no-verify` skips this hook. The token budget also runs in
+# CI, so skipping it does not make an oversize file mergeable.
+
+set -euo pipefail
+
+hook_dir=$(cd "$(dirname "$0")" && pwd)
+
+unformatted=""
+unparseable=""
+while IFS= read -r -d '' file; do
+	[ -n "$file" ] || continue
+	# gofmt -l lists a file it would change, and exits non-zero on a
+	# file it cannot parse. Both are a failure, and the two need
+	# different messages: a file that does not parse is not a formatting
+	# problem.
+	if out=$(git show ":$file" 2>/dev/null | gofmt -l 2>/dev/null); then
+		if [ -n "$out" ]; then
+			unformatted="$unformatted$file
+"
+		fi
+	else
+		unparseable="$unparseable$file
+"
+	fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.go')
+
+if [ -n "$unparseable" ]; then
+	echo "gofmt: these staged Go files do not parse:"
+	printf '%s' "$unparseable" | sed 's/^/  /'
+	echo ""
+	exit 1
+fi
+
+if [ -n "$unformatted" ]; then
+	echo "gofmt: these staged Go files are not gofmt clean:"
+	printf '%s' "$unformatted" | sed 's/^/  /'
+	echo ""
+	echo "Run: gofmt -w <file> && git add <file>"
+	exit 1
+fi
+
+bash "$hook_dir/check-file-budget.sh" staged

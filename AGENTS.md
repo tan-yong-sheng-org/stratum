@@ -62,6 +62,14 @@ Module `github.com/tan-yong-sheng/stratum`.
   into a sibling module, do not trim it** - see
   `config/components/agent-context/` for the worked example. Run
   `go run ./cmd/stratum kit budget config` to see the current standings.
+- **The same budget applies to every file in the repo, enforced by git
+  hooks.** `.githooks/` holds a pre-commit hook (gofmt on the staged Go
+  files, token budget on the staged files) and a pre-push hook (token
+  budget over the pushed range, `go build ./...`, `go vet ./...`).
+  Activate them once per clone with `git config core.hooksPath
+  .githooks`. The gate is a ratchet: a file already over the limit may
+  shrink but may not grow, so a legacy file is split when it is next
+  touched rather than all at once. See `README.md` under "Git hooks".
 - `.agents/skills/verify-stratum/` drives the CLI and the local origin's
   shell verbs end to end without a real host, and is the scripted proof
   for a change that touches the CLI or a plugin's exit codes. Run

@@ -1,0 +1,217 @@
+package kit
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The git hook in .githooks/ enforces the same token budget this package
+// enforces. If the two drift, the repository answers "how big may a
+// file be" in two different ways, and whichever one an agent reads, it
+// disagrees with the other. The tests below pin them together.
+
+// hookScriptPath is the path of the hook script, relative to this
+// package.
+const hookScriptPath = "../../.githooks/check-file-budget.sh"
+
+// TestHookBudgetMatchesKitBudget pins the budget the hook enforces to
+// the constants the kit enforces.
+func TestHookBudgetMatchesKitBudget(t *testing.T) {
+	src, err := os.ReadFile(hookScriptPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", hookScriptPath, err)
+	}
+
+	got := map[string]int{}
+	for _, name := range []string{"MAX_TOKENS", "WARN_TOKENS", "BYTES_PER_TOKEN"} {
+		re := regexp.MustCompile(`(?m)^` + name + `=(\d+)$`)
+		m := re.FindSubmatch(src)
+		if m == nil {
+			t.Fatalf("%s does not set %s", hookScriptPath, name)
+		}
+		n, err := strconv.Atoi(string(m[1]))
+		if err != nil {
+			t.Fatalf("%s is not a number: %v", name, err)
+		}
+		got[name] = n
+	}
+
+	if got["BYTES_PER_TOKEN"] != BudgetBytesPerToken {
+		t.Errorf("hook bytes per token = %d, kit = %d",
+			got["BYTES_PER_TOKEN"], BudgetBytesPerToken)
+	}
+	if max := got["MAX_TOKENS"] * got["BYTES_PER_TOKEN"]; max != BudgetMaxBytes {
+		t.Errorf("hook max = %d bytes, kit = %d", max, BudgetMaxBytes)
+	}
+	if warn := got["WARN_TOKENS"] * got["BYTES_PER_TOKEN"]; warn != BudgetWarnBytes {
+		t.Errorf("hook warn = %d bytes, kit = %d", warn, BudgetWarnBytes)
+	}
+}
+
+// TestHookBudgetBlocksGrowthOverTheLimit drives the hook script against
+// a scratch repository. A gate that has never been seen to fail is not
+// a gate.
+func TestHookBudgetBlocksGrowthOverTheLimit(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	script, err := filepath.Abs(hookScriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	gitRun(t, repo, "config", "user.email", "hook@example.com")
+	gitRun(t, repo, "config", "user.name", "hook test")
+
+	// A file that is already over the limit, committed before the hook
+	// existed. It may shrink, but it may not grow.
+	writeFile(t, repo, "legacy.md", strings.Repeat("a", 25000))
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-q", "-m", "legacy")
+
+	t.Run("a new file over the limit is blocked", func(t *testing.T) {
+		writeFile(t, repo, "big.md", strings.Repeat("b", 25000))
+		gitRun(t, repo, "add", "big.md")
+		out, err := runHook(t, repo, script, "staged")
+		if err == nil {
+			t.Fatalf("the hook accepted a new 25000 byte file, output:\n%s", out)
+		}
+		if !strings.Contains(out, "big.md") {
+			t.Errorf("the failure does not name the file, output:\n%s", out)
+		}
+	})
+
+	t.Run("a file under the limit is accepted", func(t *testing.T) {
+		gitRun(t, repo, "reset", "-q")
+		writeFile(t, repo, "small.md", strings.Repeat("c", 100))
+		gitRun(t, repo, "add", "small.md")
+		out, err := runHook(t, repo, script, "staged")
+		if err != nil {
+			t.Fatalf("the hook rejected a 100 byte file: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("a legacy file that grows is blocked", func(t *testing.T) {
+		gitRun(t, repo, "reset", "-q")
+		writeFile(t, repo, "legacy.md", strings.Repeat("a", 26000))
+		gitRun(t, repo, "add", "legacy.md")
+		out, err := runHook(t, repo, script, "staged")
+		if err == nil {
+			t.Fatalf("the hook accepted a legacy file that grew, output:\n%s", out)
+		}
+	})
+
+	t.Run("a legacy file that shrinks is accepted", func(t *testing.T) {
+		gitRun(t, repo, "reset", "-q")
+		writeFile(t, repo, "legacy.md", strings.Repeat("a", 24000))
+		gitRun(t, repo, "add", "legacy.md")
+		out, err := runHook(t, repo, script, "staged")
+		if err != nil {
+			t.Fatalf("the hook rejected a legacy file that shrank: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("a binary file is not measured", func(t *testing.T) {
+		gitRun(t, repo, "reset", "-q")
+		// NUL bytes: build output or an image, where a byte count says
+		// nothing about the context it costs.
+		writeFile(t, repo, "blob.bin", strings.Repeat("\x00", 25000))
+		gitRun(t, repo, "add", "blob.bin")
+		out, err := runHook(t, repo, script, "staged")
+		if err != nil {
+			t.Fatalf("the hook rejected a binary file: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "blob.bin") {
+			t.Errorf("the hook measured a binary file, output:\n%s", out)
+		}
+	})
+}
+
+// TestHookBudgetBlocksGrowthInARange covers the mode the pre-push hook
+// and CI use: the files that changed between two commits, rather than
+// the files in the index.
+func TestHookBudgetBlocksGrowthInARange(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	script, err := filepath.Abs(hookScriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	gitRun(t, repo, "config", "user.email", "hook@example.com")
+	gitRun(t, repo, "config", "user.name", "hook test")
+	writeFile(t, repo, "small.md", strings.Repeat("a", 100))
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-q", "-m", "small")
+	base := gitRevParse(t, repo, "HEAD")
+
+	writeFile(t, repo, "big.md", strings.Repeat("b", 25000))
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-q", "-m", "big")
+	head := gitRevParse(t, repo, "HEAD")
+
+	out, err := runHook(t, repo, script, "range", base, head)
+	if err == nil {
+		t.Fatalf("the hook accepted a range with a new 25000 byte file, output:\n%s", out)
+	}
+	if !strings.Contains(out, "big.md") {
+		t.Errorf("the failure does not name the file, output:\n%s", out)
+	}
+
+	// The same range without the oversize file has to pass.
+	writeFile(t, repo, "small.md", strings.Repeat("a", 200))
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-q", "-m", "small again")
+	clean := gitRevParse(t, repo, "HEAD")
+	out, err = runHook(t, repo, script, "range", head, clean)
+	if err != nil {
+		t.Fatalf("the hook rejected a range of small files: %v\n%s", err, out)
+	}
+}
+
+// gitRevParse returns the commit a ref points at.
+func gitRevParse(t *testing.T, dir, ref string) string {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", ref)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git rev-parse %s: %v", ref, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// gitRun runs a git command in dir and fails the test when it fails.
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
+// runHook runs the hook script in dir and returns its output and error.
+func runHook(t *testing.T, dir, script string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("bash", append([]string{script}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
