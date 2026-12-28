@@ -23,8 +23,8 @@ Today the kit has no way to express this. `stratum delete --purge` behaves the s
 type = "instabox"
 lifecycle = "owned"   # default when omitted
 
-[origins.personal]
-type = "altare"
+[origins.laptop]
+type = "ssh"
 lifecycle = "adopted"
 ```
 

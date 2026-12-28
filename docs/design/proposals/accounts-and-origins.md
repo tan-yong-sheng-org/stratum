@@ -12,7 +12,7 @@ another axis?"
 
 | Concept | Where it lives |
 |---|---|
-| origin (the service: Instabox, Altare) | `origins/<plugin>/` |
+| origin (the service: Instabox, Sandscale) | `origins/<plugin>/` |
 | account (one login on one origin) | `[origins.<instance>]` |
 | machines | `[machines.<name>]` with `origin = "<instance>"` |
 
@@ -28,16 +28,16 @@ new axis.
 ### Defect: structure duplicated into auth.json
 
 `auth.json` is documented as "secret values only", but it also carries
-`type` for each origin, and `team` for altare - structure, not secrets.
-The validator never reads `auth.json`, so the two copies drift silently.
+`type` for each origin - structure, not secrets. The validator never
+reads `auth.json`, so the two copies drift silently.
 
 ```
 # config.toml says instabox
 [origins.work]
 type = "instabox"
 
-# auth.json says altare - validator: ok
-"work": { "type": "altare", "api_key": "REPLACE_ME" }
+# auth.json says ssh - validator: ok
+"work": { "type": "ssh", "api_key": "REPLACE_ME" }
 ```
 
 The account's plugin belongs in one place: `config.toml`. `auth.json`
