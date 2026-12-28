@@ -159,6 +159,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /app.js", s.asset("app.js", "text/javascript; charset=utf-8"))
+	// PROTOTYPE (throwaway branch): the machine-list variants, loaded only
+	// when the URL asks for them.
+	mux.HandleFunc("GET /prototype-variants.js", s.asset("prototype-variants.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /api/home", s.apiHome)
 	mux.HandleFunc("GET /api/apps", s.apiApps)
 	mux.HandleFunc("GET /api/machines", s.apiMachines)
