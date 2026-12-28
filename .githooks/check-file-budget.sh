@@ -116,6 +116,17 @@ range)
 	[ $# -eq 3 ] || usage
 	base=$2
 	head=$3
+	# A base or head that does not resolve must fail loudly. A script
+	# that finds no files to measure and reports success is worse than no
+	# check at all: it looks like the gate ran.
+	git cat-file -e "$base" 2>/dev/null || {
+		echo "check-file-budget: unknown base: $base" >&2
+		exit 2
+	}
+	git cat-file -e "$head^{commit}" 2>/dev/null || {
+		echo "check-file-budget: unknown head: $head" >&2
+		exit 2
+	}
 	collect=collect_range
 	new_size() { git cat-file -s "$head:$1" 2>/dev/null || echo 0; }
 	;;

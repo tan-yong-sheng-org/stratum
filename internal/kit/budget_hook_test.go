@@ -202,6 +202,29 @@ func TestHookBudgetBlocksGrowthInARange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the hook rejected a range of small files: %v\n%s", err, out)
 	}
+
+	// A base or head that does not resolve has to fail. A hook that
+	// measures nothing and reports success is worse than no hook: it
+	// looks like the gate ran.
+	t.Run("a base that does not resolve fails", func(t *testing.T) {
+		out, err := runHook(t, repo, script, "range", "nosuchref", head)
+		if err == nil {
+			t.Fatalf("the hook accepted a base that does not resolve, output:\n%s", out)
+		}
+		if !strings.Contains(out, "unknown base") {
+			t.Errorf("the failure does not name the problem, output:\n%s", out)
+		}
+	})
+
+	t.Run("a head that does not resolve fails", func(t *testing.T) {
+		out, err := runHook(t, repo, script, "range", base, "nosuchref")
+		if err == nil {
+			t.Fatalf("the hook accepted a head that does not resolve, output:\n%s", out)
+		}
+		if !strings.Contains(out, "unknown head") {
+			t.Errorf("the failure does not name the problem, output:\n%s", out)
+		}
+	})
 }
 
 // TestHookPrePushMeasuresOnlyThePushedCommits covers the base the
