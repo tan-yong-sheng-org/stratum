@@ -95,7 +95,7 @@ func (s *scratch) run(env []string, args ...string) (string, string, int) {
 	}
 	cmd := exec.Command("python3", append([]string{script}, args...)...)
 	cmd.Dir = s.dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(withoutCI(), env...)
 	var out, errors bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errors
@@ -109,6 +109,19 @@ func (s *scratch) run(env []string, args ...string) (string, string, int) {
 		s.t.Fatalf("run hook: %v", err)
 	}
 	return out.String(), errors.String(), code
+}
+
+// withoutCI drops the CI markers of the machine the test runs on, so the
+// hook sees only the environment the test sets up.
+func withoutCI() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "CI=") || strings.HasPrefix(entry, "GITHUB_ACTIONS=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return env
 }
 
 // wantExit fails when the hook did not exit with the expected code.
