@@ -1,0 +1,158 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://stratum.local/schema/session.schema.json",
+  "title": "stratum session record and event",
+  "description": "Schema for the local session records and the session event streams under <config>/sessions. One record per session, in <id>.json, and one event per line in <id>.events.jsonl. The same record shape serves the CLI, the MCP server and the web surface.",
+  "oneOf": [
+    { "$ref": "#/definitions/record" },
+    { "$ref": "#/definitions/event" }
+  ],
+  "definitions": {
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "schema_version",
+        "kind",
+        "name",
+        "host",
+        "state",
+        "holder",
+        "end_reason",
+        "expires_at",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The session's id. It is the record's file name, so it is unique in the config directory."
+        },
+        "schema_version": {
+          "type": "string",
+          "const": "v1",
+          "description": "The version of this shape. A reader that does not know the version refuses the record rather than guessing what the fields mean."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "terminal",
+            "agent",
+            "browser",
+            "device"
+          ],
+          "description": "What the session is for. terminal: a command line on the machine. agent: a cloud agent that answers messages. browser: a remote browser the session drives. device: a remote device the session drives."
+        },
+        "name": {
+          "type": "string",
+          "description": "The operator's label for the session."
+        },
+        "host": {
+          "type": "string",
+          "description": "The machine the session is on, by the name the fleet config gives it."
+        },
+        "command": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The argv an input is appended to. Empty when the session carries no command of its own."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ],
+          "description": "Whether the session is still open."
+        },
+        "holder": {
+          "type": "string",
+          "description": "The token of the client that may drive the session. Empty when nobody holds it. The token is not in the event stream, so a log reader cannot take the session over."
+        },
+        "end_reason": {
+          "type": "string",
+          "enum": [
+            "",
+            "closed",
+            "expired"
+          ],
+          "description": "Why a closed session stopped. Empty while the session is open."
+        },
+        "expires_at": {
+          "type": "string",
+          "description": "When the session expires, as RFC 3339. Empty when it never expires."
+        },
+        "created_at": {
+          "type": "string",
+          "description": "When the record was written, as RFC 3339."
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "When the record last changed, as RFC 3339."
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "time",
+        "type"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The event's place in the stream, counting from 1. A reader that missed one can tell which one it missed."
+        },
+        "time": {
+          "type": "string",
+          "description": "When the event happened, as RFC 3339."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "open",
+            "input",
+            "take",
+            "release",
+            "close",
+            "error"
+          ],
+          "description": "What happened. open: the session was recorded. input: a command ran. take: the holder changed. release: the holder was dropped. close: the session stopped. error: a command could not run."
+        },
+        "command": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The argv that ran. Absent on an event that carries no command."
+        },
+        "exit_code": {
+          "type": "integer",
+          "description": "The remote's exit code. Absent when no command ran, so \"no command ran\" and \"the command exited 0\" stay different on the wire."
+        },
+        "stdout": {
+          "type": "string",
+          "description": "What the command printed on its standard output."
+        },
+        "stderr": {
+          "type": "string",
+          "description": "What the command printed on its standard error."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether the output was cut short at the read cap."
+        },
+        "end_reason": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "expired"
+          ],
+          "description": "Why the session stopped. Carried on a close."
+        }
+      }
+    }
+  }
+}

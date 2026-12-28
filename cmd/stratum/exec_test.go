@@ -1,6 +1,10 @@
 package main
 
 import (
+	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +159,191 @@ func TestExecOutcome(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestExecStdinForwardsOnlyRealInput: a pipe, a socket or a file with
+// content carries the operator's input to the remote command; a terminal,
+// /dev/null, an empty file and a file already read to its end do not. A
+// terminal is where the operator types, and the other three carry
+// nothing, so an origin that cannot carry input is not asked to.
+func TestExecStdinForwardsOnlyRealInput(t *testing.T) {
+	dir := t.TempDir()
+
+	filled := filepath.Join(dir, "filled")
+	if err := os.WriteFile(filled, []byte("a line of input\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+
+	// A file the operator has already read to its end carries nothing:
+	// the descriptor sits at the end, so there is no byte left to read.
+	spent := mustOpen(t, filled)
+	if _, err := io.Copy(io.Discard, spent); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		file *os.File
+		want bool
+	}{
+		{"pipe", r, true},
+		{"socket", socketFile(t, dir), true},
+		{"file with content", mustOpen(t, filled), true},
+		{"empty file", mustOpen(t, empty), false},
+		{"file already read", spent, false},
+		{"null device", null, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := os.Stdin
+			os.Stdin = tc.file
+			t.Cleanup(func() { os.Stdin = old })
+
+			got := execStdin()
+			if (got != nil) != tc.want {
+				t.Errorf("execStdin() = %v, want forwarded = %t", got, tc.want)
+			}
+		})
+	}
+}
+
+// mustOpen opens a file for the test and fails the test when it cannot.
+func mustOpen(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// TestExecStdinForwardsAFileWhoseSizeLies: a procfs file reports a size
+// of zero and still reads as text, so the size cannot be the test for
+// "is there anything to read". A rule that believes the size drops the
+// input on the floor, and the remote command reads nothing.
+func TestExecStdinForwardsAFileWhoseSizeLies(t *testing.T) {
+	const path = "/proc/self/cmdline"
+	f, err := os.Open(path)
+	if err != nil {
+		t.Skipf("no procfs to test with: %v", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Skipf("cannot stat the procfs file: %v", err)
+	}
+	if info.Size() != 0 {
+		t.Skipf("the procfs file reports a size of %d, not the zero this case is about", info.Size())
+	}
+	content, err := os.ReadFile(path)
+	if err != nil || len(content) == 0 {
+		t.Skipf("the procfs file reads as nothing here: %v", err)
+	}
+
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old })
+
+	got := execStdin()
+	if got == nil {
+		t.Fatal("execStdin() = nil, want the procfs input forwarded")
+	}
+	// The byte the check read was put back, so the remote command still
+	// reads the file from its start.
+	var one [1]byte
+	n, err := got.Read(one[:])
+	if err != nil || n != 1 {
+		t.Fatalf("read from the forwarded input = %d bytes, %v; want 1 byte", n, err)
+	}
+	if one[0] != content[0] {
+		t.Errorf("first forwarded byte = %q, want %q", one[0], content[0])
+	}
+}
+
+// TestExecStdinHandsOverInputThatFailsToRead: a read that fails says
+// nothing about whether the file has bytes left, so it is not read as
+// emptiness. An input dropped on that guess never reaches the remote
+// command and the operator is not told. /proc/self/mem is a regular
+// file that reports a size of zero and fails the read outside the
+// mapped memory, which is exactly this case.
+func TestExecStdinHandsOverInputThatFailsToRead(t *testing.T) {
+	const path = "/proc/self/mem"
+	f, err := os.Open(path)
+	if err != nil {
+		t.Skipf("no procfs to test with: %v", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Skipf("cannot stat the procfs file: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Skip("the procfs file is not a regular file here")
+	}
+	// Far past the end of this process's memory, so the read fails.
+	const beyond = 1 << 40
+	if _, err := f.Seek(beyond, io.SeekStart); err != nil {
+		t.Skipf("cannot seek the procfs file: %v", err)
+	}
+	var one [1]byte
+	if n, err := f.Read(one[:]); err == nil || n != 0 {
+		t.Skipf("the read here does not fail: %d bytes, %v", n, err)
+	}
+	if _, err := f.Seek(beyond, io.SeekStart); err != nil {
+		t.Skipf("cannot seek the procfs file: %v", err)
+	}
+
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old })
+
+	if got := execStdin(); got == nil {
+		t.Fatal("execStdin() = nil, want the input handed over rather than dropped")
+	}
+}
+
+// socketFile returns one end of a connected unix socket as a file, so the
+// test can stand a socket in for the operator's stdin.
+func socketFile(t *testing.T, dir string) *os.File {
+	t.Helper()
+	path := filepath.Join(dir, "sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			c.Close()
+		}
+	}()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	f, err := conn.(*net.UnixConn).File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
 }
 
 // run("exec", ...) goes through the same parser, so a bad invocation fails

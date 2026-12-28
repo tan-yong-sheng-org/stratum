@@ -204,6 +204,112 @@ func TestClientSSHConfigHonoursTheDeclaredVerbs(t *testing.T) {
 	}
 }
 
+// TestClientSSHConfigRefusesABlockThatLeavesTheHostKeyUnverified: the
+// client writes the block into a file it hands to ssh, so the same rule
+// as the ssh path applies here - a block that turns the host key check
+// off is refused by name.
+func TestClientSSHConfigRefusesABlockThatLeavesTheHostKeyUnverified(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\n" +
+		"printf 'Host fake-box\\n'\n" +
+		"printf '  HostName 10.0.0.1\\n'\n" +
+		"printf '  StrictHostKeyChecking %s\\n' "
+	if err := os.WriteFile(script, []byte(body+"no\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{}, originType: "instabox",
+	}
+
+	_, err := clientSSHConfig(mc)
+	if err == nil {
+		t.Fatal("a block that leaves the host key unverified must be refused")
+	}
+	if !strings.Contains(err.Error(), "stricthostkeychecking") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the directive", err.Error())
+	}
+	if !strings.Contains(err.Error(), "instabox") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the origin", err.Error())
+	}
+	if !strings.Contains(err.Error(), "build-runner") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the machine", err.Error())
+	}
+
+	// The same block with the value a shipped origin sends is kept.
+	if err := os.WriteFile(script, []byte(body+"yes\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := clientSSHConfig(mc)
+	if err != nil {
+		t.Fatalf("clientSSHConfig failed: %v", err)
+	}
+	if !strings.Contains(got, "StrictHostKeyChecking yes") {
+		t.Errorf("clientSSHConfig = %q, want it to hold the block", got)
+	}
+}
+
+// TestClientSSHConfigRefusesAQuotedNullKnownHostsFile: the client path
+// reads the block the same way the ssh path does, so a known hosts file
+// named in quotes is caught as well.
+func TestClientSSHConfigRefusesAQuotedNullKnownHostsFile(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\n" +
+		"printf 'Host fake-box\\n'\n" +
+		"printf '  HostName 10.0.0.1\\n'\n" +
+		"printf '  UserKnownHostsFile \"/dev/null\"\\n'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{}, originType: "instabox",
+	}
+
+	_, err := clientSSHConfig(mc)
+	if err == nil {
+		t.Fatal("a block that turns a known hosts source off must be refused")
+	}
+	if !strings.Contains(err.Error(), "userknownhostsfile") {
+		t.Errorf("clientSSHConfig error = %q, want it to name the directive", err.Error())
+	}
+}
+
+// TestClientSSHConfigRefusesAHostAliasThatIsNotAPlainName: the client
+// passes the Host alias on the ssh command line, where ssh reads an
+// alias that starts with a dash as an option. The ssh path refuses such
+// an alias; the link path refuses it the same way.
+func TestClientSSHConfigRefusesAHostAliasThatIsNotAPlainName(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "origin.sh")
+	body := "#!/usr/bin/env bash\n" +
+		"printf 'Host -oStrictHostKeyChecking=no\\n'\n" +
+		"printf '  HostName 10.0.0.1\\n'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := testDoc(t)
+	d.Origins["instabox"].Verbs = []string{"ssh-config"}
+	mc := &ctx{
+		d: d, name: "build-runner", m: d.Config.Machines["build-runner"],
+		script: script, env: map[string]string{}, originType: "instabox",
+	}
+
+	_, err := clientSSHConfig(mc)
+	if err == nil {
+		t.Fatal("a Host alias that ssh would read as an option must be refused")
+	}
+	if !strings.Contains(err.Error(), "Host alias") {
+		t.Errorf("clientSSHConfig error = %q, want it to mention the alias", err.Error())
+	}
+}
+
 // The override table for a name that is both a component and a client
 // feeds both sides, so the client has to ACCEPT the component's keys.
 // But the client never reads them, so they must stay out of the merged

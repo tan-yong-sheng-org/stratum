@@ -28,16 +28,16 @@
         "enum": [
           "exists", "list", "create", "start", "stop", "delete", "info",
           "exec", "push", "pull", "ssh-config", "url", "snapshot", "secrets",
-          "usage"
+          "usage", "auth-check"
         ]
       },
-      "description": "Canonical verbs this plugin implements. The kit refuses a verb that is absent here."
+      "description": "Canonical verbs this plugin implements. The kit refuses a verb that is absent here. auth-check is optional: it verifies the credential for one origin instance, with exit 0 accepted, 1 rejected (expired, revoked or wrong scope) and any other code meaning the kit could not tell."
     },
     "capabilities": {
       "type": "array",
       "items": { "type": "string" },
       "default": [],
-      "description": "Informational extras: snapshots, secrets, gpu, metrics, logs, fork, locations, templates, teams."
+      "description": "Informational extras: snapshots, secrets, gpu, metrics, logs, fork, locations, templates, teams. One name is the kit's to read: exec-stdin, which says the exec verb can carry the command's input."
     },
     "auth": {
       "type": "object",
@@ -56,6 +56,10 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Credential key names expected in auth.json under origins.<instance>.<key>."
+        },
+        "signup_url": {
+          "type": "string",
+          "description": "Where to create the account the credentials belong to."
         }
       }
     },

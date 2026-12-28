@@ -4,6 +4,11 @@ Design proposal, not built. Give components an upgrade path so `stratum` can
 move a host from "installed at X" to "installed at Y", which `apply` cannot do
 today.
 
+> **Historical (2026-12-26).** The `pi-packages` component was removed from the
+> kit at the owner's request, so the `pi-packages` rows below describe a
+> component that no longer ships. The `update` path itself was built; see
+> `docs/design/implemented/components.md`.
+
 ## The gap
 
 `install.sh` is written to skip when the component is already present:

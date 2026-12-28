@@ -85,6 +85,39 @@ func TestResolveAgent(t *testing.T) {
 			t.Fatalf("expected no-agent error, got %v", err)
 		}
 	})
+
+	t.Run("default_agent may name the agent by its CLI name", func(t *testing.T) {
+		// The machine installs an ejected plugin, so the built-in "pi"
+		// component is not on it even though the doc knows it.
+		d := &Doc{Components: map[string]*Component{
+			"pi":      {Name: "pi", Kind: KindAgent},
+			"user/pi": {Name: "pi", Kind: KindAgent, Agent: &AgentContract{CLI: "pi"}},
+		}}
+		m := Machine{Components: []string{"user/pi"}, DefaultAgent: "pi"}
+		got, err := d.ResolveAgent(m, "")
+		if err != nil || got != "user/pi" {
+			t.Fatalf("got %q, %v", got, err)
+		}
+	})
+
+	t.Run("a default agent that names no agent says which forms it takes", func(t *testing.T) {
+		m := Machine{Components: []string{"pi"}, DefaultAgent: "gemini"}
+		_, err := d.ResolveAgent(m, "")
+		if err == nil {
+			t.Fatal("expected an error for a default agent that names no agent")
+		}
+		if !strings.Contains(err.Error(), "component key") || !strings.Contains(err.Error(), "CLI name") {
+			t.Fatalf("error = %v, want it to name both accepted forms", err)
+		}
+	})
+
+	t.Run("a default agent the machine does not install is an error", func(t *testing.T) {
+		m := Machine{Components: []string{"pi"}, DefaultAgent: "codex"}
+		_, err := d.ResolveAgent(m, "")
+		if err == nil || !strings.Contains(err.Error(), "not installed on this machine") {
+			t.Fatalf("expected not-installed error, got %v", err)
+		}
+	})
 }
 
 func TestResolveTargets(t *testing.T) {

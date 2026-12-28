@@ -120,8 +120,12 @@ func preflightOrigin(d *config.Doc, name string, m config.Machine) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("origin %s (%s) is missing credential(s) %s in auth.json origins.%s",
-			*m.Origin, inst.Type, strings.Join(missing, ", "), *m.Origin)
+		hint := ""
+		if plugin.Auth.SignupURL != "" {
+			hint = fmt.Sprintf("; get credentials at %s", plugin.Auth.SignupURL)
+		}
+		return fmt.Errorf("origin %s (%s) is missing credential(s) %s in auth.json origins.%s%s",
+			*m.Origin, inst.Type, strings.Join(missing, ", "), *m.Origin, hint)
 	}
 	if len(placeholders) > 0 {
 		return fmt.Errorf("origin %s (%s) credential(s) %s in auth.json origins.%s are still the template placeholder, not real credentials (config dir: %s)",

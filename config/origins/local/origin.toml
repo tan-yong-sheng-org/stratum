@@ -30,3 +30,12 @@ cli = "none"
 # `ssh-config`: it is reached without ssh. There is no `url`: there is no
 # published port.
 verbs = ["exists", "list", "exec", "push", "pull", "info"]
+
+# What this plugin can do beyond the verbs.
+#
+#   exec-stdin   the exec verb can carry the command's input
+#
+# The command runs here with the kit's own stdin, so the input reaches
+# it. An origin without this capability is refused when the operator
+# gives a command something to read.
+capabilities = ["exec-stdin"]

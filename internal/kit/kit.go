@@ -27,6 +27,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 // Axes are the plugin axes a kit carries. The order is the report order.
@@ -36,12 +38,23 @@ var Axes = []string{"origins", "components", "clients"}
 // not a plugin axis: it has no manifests of its own.
 const SchemaAxis = "schema"
 
+// manifestNames maps a plugin axis to the manifest file a plugin directory
+// holds.
+var manifestNames = map[string]string{
+	"origins":    "origin.toml",
+	"components": "component.toml",
+	"clients":    "client.toml",
+}
+
 // Plugin describes one installed plugin and how it compares to its source.
 type Plugin struct {
 	// Axis is the plugin axis: origins, components or clients.
 	Axis string
 	// Name is the plugin's directory name under the axis.
 	Name string
+	// Version is the version the plugin's manifest declares. It is empty
+	// when the manifest declares none.
+	Version string
 	// State is one of: added, changed, removed, same.
 	State string
 	// SourceHash is the hash of the plugin's files in the source.
@@ -123,34 +136,43 @@ func Status(source, installed string) (*Report, error) {
 
 		names := union(srcPlugins, instPlugins)
 		for _, name := range names {
-			srcHash, srcErr := dirHash(filepath.Join(source, axis, name))
-			instHash, instErr := dirHash(filepath.Join(installed, axis, name))
+			srcDir := filepath.Join(source, axis, name)
+			instDir := filepath.Join(installed, axis, name)
+			srcHash, srcErr := dirHash(srcDir)
+			instHash, instErr := dirHash(instDir)
 			switch {
 			case srcErr != nil && instErr != nil:
 				// Neither side has it; nothing to report.
 				continue
 			case srcErr != nil:
 				// In the installed kit but not the source: the source is
-				// newer, so a sync would drop it.
+				// newer, so a sync would drop it. The version is the one
+				// still on disk.
 				rep.Plugins = append(rep.Plugins, Plugin{
 					Axis: axis, Name: name, State: StateRemoved,
 					InstalledHash: instHash,
+					Version:       manifestVersion(axis, instDir),
 				})
 			case instErr != nil:
 				// In the source but not the installed kit.
 				rep.Plugins = append(rep.Plugins, Plugin{
 					Axis: axis, Name: name, State: StateAdded,
 					SourceHash: srcHash,
+					Version:    manifestVersion(axis, srcDir),
 				})
 			case srcHash != instHash:
+				// The source is newer, so its version is the one a sync
+				// would install.
 				rep.Plugins = append(rep.Plugins, Plugin{
 					Axis: axis, Name: name, State: StateChanged,
 					SourceHash: srcHash, InstalledHash: instHash,
+					Version: manifestVersion(axis, srcDir),
 				})
 			default:
 				rep.Plugins = append(rep.Plugins, Plugin{
 					Axis: axis, Name: name, State: StateSame,
 					SourceHash: srcHash, InstalledHash: instHash,
+					Version: manifestVersion(axis, srcDir),
 				})
 			}
 		}
@@ -258,6 +280,28 @@ func pluginDirs(axisDir string) ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+// manifestVersion reads the version a plugin's manifest declares. It returns
+// an empty string when the manifest is missing, unreadable or declares no
+// version: the version is extra detail in a status report, not a reason to
+// fail the report.
+func manifestVersion(axis, dir string) string {
+	name, ok := manifestNames[axis]
+	if !ok {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return ""
+	}
+	var manifest struct {
+		Version string `toml:"version"`
+	}
+	if err := toml.Unmarshal(data, &manifest); err != nil {
+		return ""
+	}
+	return manifest.Version
 }
 
 // dirHash hashes a directory's contents: every file's relative path and
@@ -383,7 +427,7 @@ func FormatReport(rep *Report) string {
 				fmt.Fprintf(&sb, "\n%s\n", axis)
 				shown = true
 			}
-			fmt.Fprintf(&sb, "  %-24s %-8s %s\n", p.Name, p.State, shortHash(p.SourceHash, p.InstalledHash))
+			fmt.Fprintf(&sb, "  %-24s %-8s %-8s %s\n", p.Name, p.State, versionText(p.Version), shortHash(p.SourceHash, p.InstalledHash))
 		}
 	}
 	if rep.SchemasChanged {
@@ -393,6 +437,15 @@ func FormatReport(rep *Report) string {
 		sb.WriteString("\nkit is in sync with its source\n")
 	}
 	return sb.String()
+}
+
+// versionText renders a plugin's version for the report, or "-" when its
+// manifest declares none.
+func versionText(v string) string {
+	if v == "" {
+		return "-"
+	}
+	return v
 }
 
 // shortHash renders the hashes of a plugin, one per line, shortened.

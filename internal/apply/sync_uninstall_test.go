@@ -1,6 +1,8 @@
 package apply
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,5 +45,86 @@ func TestUninstallSyncSkipsMirror(t *testing.T) {
 	mc := &ctx{d: &config.Doc{}}
 	if err := uninstallSync(mc, c); err != nil {
 		t.Fatalf("uninstallSync mirror = %v, want nil (no-op)", err)
+	}
+}
+
+// A wildcard sync component that reaches every agent gives each agent its
+// own receipt, so removing one agent's files leaves the other agent's files
+// in place. A shared receipt would be deleted by the first uninstall and the
+// second agent's files would be left behind with nothing naming them.
+func TestUninstallSyncRemovesEachTargetIndependently(t *testing.T) {
+	f := newSyncTargetFixture(t)
+	mc, err := newCtx(f.doc, "box", f.machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both agents declare a config directory, so both receive the bundle.
+	c := bundleComponent(config.TargetAllAgents)
+	c.Destination = "{target.config_dir}/bundle"
+	if err := applySync(mc, c, f.runDir); err != nil {
+		t.Fatal(err)
+	}
+	piFile := filepath.Join(f.dir, "agents", "pi", "bundle", "SKILL.md")
+	codexFile := filepath.Join(f.dir, "agents", "codex", "bundle", "SKILL.md")
+	piReceipt := filepath.Join(f.dir, "agents", "pi", ".stratum", "bundle.receipt")
+	codexReceipt := filepath.Join(f.dir, "agents", "codex", ".stratum", "bundle.receipt")
+	for _, p := range []string{piFile, codexFile, piReceipt, codexReceipt} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected %s after apply: %v", p, err)
+		}
+	}
+
+	piPaths, err := resolveSyncPaths(f.doc, c, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallSyncTo(mc, c, "pi", piPaths); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(piFile); !os.IsNotExist(err) {
+		t.Errorf("pi's file survived the uninstall: %v", err)
+	}
+	if _, err := os.Stat(piReceipt); !os.IsNotExist(err) {
+		t.Errorf("pi's receipt survived the uninstall: %v", err)
+	}
+	if _, err := os.Stat(codexFile); err != nil {
+		t.Errorf("codex's file was removed with pi's: %v", err)
+	}
+	if _, err := os.Stat(codexReceipt); err != nil {
+		t.Errorf("codex's receipt was removed with pi's: %v", err)
+	}
+
+	codexPaths, err := resolveSyncPaths(f.doc, c, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallSyncTo(mc, c, "codex", codexPaths); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(codexFile); !os.IsNotExist(err) {
+		t.Errorf("codex's file survived the uninstall: %v", err)
+	}
+	if _, err := os.Stat(codexReceipt); !os.IsNotExist(err) {
+		t.Errorf("codex's receipt survived the uninstall: %v", err)
+	}
+}
+
+// An agent that could not host the component was never synced into, so the
+// uninstall skips it too instead of failing.
+func TestUninstallSyncSkipsAnAgentThatCannotHostTheComponent(t *testing.T) {
+	f := newSyncTargetFixture(t)
+	mc, err := newCtx(f.doc, "box", f.machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := bundleComponent(config.TargetAllAgents)
+	if err := applySync(mc, c, f.runDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallSync(mc, c); err != nil {
+		t.Fatalf("uninstallSync = %v, want the codex target skipped", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "agents", "pi", "skills", "bundle", "SKILL.md")); !os.IsNotExist(err) {
+		t.Errorf("pi's file survived the uninstall: %v", err)
 	}
 }

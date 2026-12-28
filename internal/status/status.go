@@ -51,8 +51,9 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 			for _, dep := range c.Invalidates {
 				edges = append(edges, "invalidates="+dep)
 			}
+			targets := ""
 			if c.Targets != "" {
-				targets := c.Targets
+				targets = c.Targets
 				if c.Targets == config.TargetAllAgents {
 					if agents := d.AgentsOnMachine(m); len(agents) > 0 {
 						targets = strings.Join(agents, ",")
@@ -69,10 +70,30 @@ func Graph(d *config.Doc, host string) (*Report, error) {
 			if c.Daemon {
 				detail += "/daemon"
 			}
-			row.Steps = append(row.Steps, GraphStep{Index: i + 1, Name: compName, Detail: detail, Edges: edges})
+			step := GraphStep{
+				Index:       i + 1,
+				Name:        compName,
+				Detail:      detail,
+				Edges:       edges,
+				Kind:        c.Kind,
+				App:         c.Kind == config.KindAgent,
+				Depends:     c.Dependencies(),
+				Optional:    c.OptionalDependencies(),
+				Invalidates: c.InvalidatedComponents(),
+				Targets:     targets,
+			}
+			if step.App {
+				// An app owns the packages it installs, so they are listed
+				// under the app rather than as loose entries of their own.
+				step.Packages = d.PackagesOfAgent(m, compName)
+			}
+			if owners := d.PackageOwners(m, c); len(owners) > 0 {
+				step.Owner = strings.Join(owners, ",")
+			}
+			row.Steps = append(row.Steps, step)
 		}
 		for _, clientName := range m.Clients {
-			row.Steps = append(row.Steps, GraphStep{Index: len(row.Steps) + 1, Name: clientName, Detail: "client"})
+			row.Steps = append(row.Steps, GraphStep{Index: len(row.Steps) + 1, Name: clientName, Detail: "client", Kind: "client"})
 		}
 		r.Graph = append(r.Graph, row)
 	}
@@ -135,6 +156,7 @@ func statusReport(d *config.Doc, host string, includeLiveLinks bool) (*Report, e
 	}
 	r.Problems = append(r.Problems, problems...)
 	r.Machines = rows
+	attachOriginUsage(r, d)
 	r.Summary, r.Next = statusSummary(rows)
 	return r, nil
 }
@@ -157,11 +179,15 @@ func statusRow(d *config.Doc, name string) (MachineRow, error) {
 	// snapshot-capable and plain origins is visible in one report.
 	if plugin := d.MachineOriginPlugin(m); plugin != nil {
 		row.OriginCapabilities = append(row.OriginCapabilities, plugin.Capabilities...)
+		row.OriginVersion = plugin.Version
 	}
 
 	row.Clients = append(row.Clients, m.Clients...)
 	for _, c := range d.AgentCapabilities(m) {
 		row.Capabilities = append(row.Capabilities, c.Capability+":"+strings.Join(c.Providers, ","))
+	}
+	for _, c := range d.ComponentCapabilities(m) {
+		row.ComponentCapabilities = append(row.ComponentCapabilities, c.Capability+":"+strings.Join(c.Providers, ","))
 	}
 	row.Env = sortedKeys(m.Env)
 	for _, k := range sortedKeys(m.SecretEnv) {
@@ -263,6 +289,9 @@ func Doctor(dir string, host string) (*Report, error) {
 		r.Checks = append(r.Checks, check)
 	}
 	if check, found := doctorAgentHomesCheck(d, machines); found {
+		r.Checks = append(r.Checks, check)
+	}
+	if check, found := doctorAuthCheck(d); found {
 		r.Checks = append(r.Checks, check)
 	}
 	ok := 0
@@ -367,14 +396,12 @@ func doctorKitVersion(d *config.Doc, machines []string) (Check, bool) {
 
 func doctorTools(d *config.Doc, machines []string) Check {
 	usedOrigins := map[string]bool{}
-	usedRuntimes := map[string]bool{}
 	usedClients := map[string]bool{}
 	for _, name := range machines {
 		m := d.Config.Machines[name]
 		if m.Origin != nil {
 			usedOrigins[d.Config.Origins[*m.Origin].Type] = true
 		}
-		usedRuntimes[runtimeOf(d, m)] = true
 		for _, c := range m.Clients {
 			usedClients[c] = true
 		}
@@ -405,21 +432,6 @@ func doctorTools(d *config.Doc, machines []string) Check {
 			found = append(found, p.CLI)
 		} else {
 			fail("origin %s: cli %s not on PATH", typ, p.CLI)
-		}
-	}
-	for _, rt := range sortedKeysBool(usedRuntimes) {
-		switch rt {
-		case "", "bare":
-			continue
-		case "podman", "docker":
-			if path, err := exec.LookPath(rt); err == nil {
-				c.Details = append(c.Details, "runtime "+rt+": "+path)
-				found = append(found, rt)
-			} else {
-				fail("runtime %s: not on PATH", rt)
-			}
-		default:
-			fail("runtime %s: unknown", rt)
 		}
 	}
 	for _, name := range sortedKeysBool(usedClients) {

@@ -147,12 +147,14 @@ order.
 | [status-doctor.md](status-doctor.md) | see fleet state, run the checks, find the orphans |
 | [plugins-kit.md](plugins-kit.md) | take ownership of a plugin, compare it, put it back |
 | [origin-verbs.md](origin-verbs.md) | the local origin's shell verbs and their exit codes |
+| [ssh.md](ssh.md) | open a terminal on one machine with the operator's own ssh client |
 
 ## Not covered here
 
-- Real hosts: the `instabox`, `ssh` and `sandscale` origins, and the
-  components that install real software. Those need credentials and a
-  provider account, so they are not part of the local pass.
+- Real hosts: the `instabox` and `sandscale` origins, the hosts the `ssh`
+  origin points at, and the components that install real software. Those
+  need credentials and a provider account, so they are not part of the
+  local pass.
 - The client axis (`t3`, `herdr-app`): linking needs the vendor CLI and a
   Labs gate, so it is not part of the local pass.
 - `stratum delete`: it prompts, and it destroys a machine. It is driven by

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tan-yong-sheng/stratum/internal/config"
+	"github.com/tan-yong-sheng/stratum/internal/usage"
 )
 
 // invFixture declares box and ghost on one cloud origin. The adapter reports
@@ -270,5 +271,29 @@ func TestInventoryMissingMachineIsAProblem(t *testing.T) {
 	}
 	if !r.Failed() {
 		t.Fatal("inventory with a missing machine should fail")
+	}
+}
+
+// The report carries the origin verb counts, and the orphan report drops
+// them: the tally is fleet-wide, and an orphan scan is about stray
+// machines.
+func TestInventoryCarriesTheOriginUsageAndOrphanReportDropsIt(t *testing.T) {
+	d := invFixture(t)
+	if err := usage.Count(d.Dir, "acct", "push"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Inventory(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.OriginUsage) != 1 {
+		t.Fatalf("origin usage = %+v, want one instance", r.OriginUsage)
+	}
+	if got := r.OriginUsage[0].Verbs["push"]; got != 1 {
+		t.Fatalf("push count = %d, want 1", got)
+	}
+	OrphanReport(r)
+	if len(r.OriginUsage) != 0 {
+		t.Fatalf("orphan report kept %d origin usage rows, want none", len(r.OriginUsage))
 	}
 }

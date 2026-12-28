@@ -27,12 +27,10 @@
     "default_runtime": {
      "type": "string",
      "enum": [
-      "bare",
-      "podman",
-      "docker"
+      "bare"
      ],
      "default": "bare",
-     "description": "Floor for runtime selection. A component's runtime wins, then the machine's."
+     "description": "Runtime floor. Bare is the only runtime stratum runs (ADR-016)."
     },
     "origin_sources": {
      "type": "array",
@@ -68,7 +66,7 @@
       "$ref": "#/$defs/env_pattern"
      },
      "default": [],
-     "description": "Env var name patterns whose values are replaced with [REDACTED] in kit output. Output hygiene, not enforcement."
+     "description": "Env var name patterns whose values are replaced with [redacted] in kit output. Output hygiene, not enforcement."
     }
    }
   },
@@ -246,11 +244,9 @@
     "runtime": {
      "type": "string",
      "enum": [
-      "bare",
-      "podman",
-      "docker"
+      "bare"
      ],
-     "description": "Used when a component does not declare its own runtime; [kit].default_runtime is the floor."
+     "description": "Runtime used when a component does not declare its own; [kit].default_runtime is the floor. Bare is the only runtime stratum runs (ADR-016)."
     },
     "components": {
      "type": "array",
@@ -356,7 +352,7 @@
     "source": {
      "type": "string",
      "minLength": 1,
-     "description": "Where the value comes from: auth.json://path, env://VAR, file:///abs/path, op://vault/item/field, bw://item-id[/field], apple-password://server/account, keychain://account. Default: auth.json://secrets.<name>."
+     "description": "Where the value comes from: auth.json://path, env://VAR, file:///abs/path. Default: auth.json://secrets.<name>."
     },
     "when": {
      "type": [

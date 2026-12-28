@@ -2,13 +2,10 @@
 #
 # kind = "install". Bare-metal install: install.sh puts the npm package
 # on PATH and `agent-browser install` fetches the browser binaries into
-# the user's home. The [container] recipe below is kept for a podman/
-# docker runtime but is not used while runtime = "bare".
+# the user's home.
 #
 # The bare install also registers the browser's MCP server with the
-# agents on the machine (see [config] below). A container runtime runs
-# the [container] recipe instead, so it registers nothing: an agent
-# outside the container cannot start a process inside it.
+# agents on the machine (see [config] below).
 
 name = "agent-browser"
 description = "Headless Chromium over CDP for agents, plus the browser MCP server."
@@ -28,7 +25,7 @@ per_machine = []
 
 daemon = false
 
-# For container runtimes the kit translates this into an exec probe.
+# The kit runs this command on the machine to check the component is alive.
 probe = "agent-browser --version"
 
 # Ordering hint: install after the coding agent it serves. The agents that
@@ -42,6 +39,11 @@ uninstall = "uninstall.sh"
 
 # Version of the UPSTREAM artifact to install, passed to install.sh as $1.
 install_version = "0.36.0"
+
+# What this component offers a machine (ADR-013): the ability to drive a
+# real browser. Another component asks for "browser" by name instead of
+# naming chromium.
+capabilities = ["browser"]
 
 # The tunables of the service: which agents get the browser's MCP server,
 # and the command that starts it. Override them in the component's
@@ -69,13 +71,3 @@ mcp_server_name = "agent-browser"
 #   [secret_bindings.some-name]
 #   env  = "SOME_ENV_VAR"
 #   file = "agent-browser/some_file"
-
-# --- container recipe ------------------------------------------------------
-# Read by podman/docker runtimes. A bare runtime ignores this table.
-
-[container]
-image = "docker.io/library/chrome-headless"
-command = ["agent-browser", "mcp"]
-volumes = [".config/agent-browser:/home/agent/.config/agent-browser"]
-ports = []
-environment = { HEADLESS = "true" }

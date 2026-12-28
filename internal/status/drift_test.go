@@ -130,7 +130,7 @@ type = "instabox"
 
 [machines.box]
 origin = "work"
-runtime = "podman"
+runtime = "bare"
 components = ["pi", "magpie"]
 clients = ["t3"]
 `)
