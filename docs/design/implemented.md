@@ -10,9 +10,19 @@ responsibility so each part can grow on its own:
 - [`implemented/components.md`](implemented/components.md) - the component
   model: kinds, the ported baseline, preflight, probes, sync uninstall,
   the update path.
+- [`implemented/t3-component.md`](implemented/t3-component.md) - the T3
+  component: the service unit upstream owns, and the project a provisioned
+  host serves.
+- [`implemented/component-declarations.md`](implemented/component-declarations.md) -
+  what a component declares: capabilities, and the sync paths it writes per
+  target agent.
 - [`implemented/fleet.md`](implemented/fleet.md) - fleet state and the CLI:
-  applying and recording, drift, the kit and plugin homes, capabilities,
+  applying and recording, the kit and plugin homes, capabilities,
   skipping unchanged components.
+- [`implemented/fleet-exec.md`](implemented/fleet-exec.md) - code drift, the
+  origin credential check, and `stratum exec`.
+- [`implemented/fleet-remote.md`](implemented/fleet-remote.md) - `stratum
+  ssh` and `stratum mcp`, the two verbs that reach one machine directly.
 - [`implemented/systemd-env.md`](implemented/systemd-env.md) - the machine
   environment reaching `systemd --user` services: the opt-in list, the
   env file, the drop-ins, the restart rule and the state.
@@ -45,6 +55,9 @@ responsibility so each part can grow on its own:
 - [`implemented/sessions.md`](implemented/sessions.md) - the session record
   and its event stream: what another process reads to watch a machine's
   sessions and send input to them.
+- [`implemented/web-surface.md`](implemented/web-surface.md) - the web
+  surface: how a screen is put together, where its state comes from, the
+  token's lifecycle, and the rules of the fleet config edit.
 
 Design decisions behind the code live in [`docs/adr/`](../adr/).
 
@@ -59,13 +72,13 @@ Design decisions behind the code live in [`docs/adr/`](../adr/).
 | Sync uninstall | [components](implemented/components.md#sync-uninstall-2026-07) | a sync component cleans up what it copied |
 | Dotfiles dropped | [components](implemented/components.md#dotfiles-dropped-2026-07) | one component per concern, not per file tree |
 | Component update path | [components](implemented/components.md#component-update-path-2026-07) | `stratum update` wraps the vendor updater |
-| Component capabilities | [components](implemented/components.md#component-capabilities-2026-12) | a component says what it brings, so it can be asked for by name |
+| Component capabilities | [component-declarations](implemented/component-declarations.md#component-capabilities-2026-12) | a component says what it brings, so it can be asked for by name |
 | `secret_env` and apply | [fleet](implemented/fleet.md#9-secret_env-and-stratum-apply---implemented-live-tested-on-build-runner) | secrets reach a host without being written to config |
 | Kit landings | [fleet](implemented/fleet.md#10-kit-landings-receipt-teardown-scratch-cleanup-implemented-2026-12-02) | receipt, teardown, scratch cleanup |
 | Overnight port | [fleet](implemented/fleet.md#12-overnight-port-read-only-verbs-sync-clients-containers-sources-implemented-2026-12-03) | read-only verbs, sync, clients, containers, sources |
-| `stratum exec` | [fleet](implemented/fleet.md#stratum-exec-one-command-on-one-machine-2026-12-22) | run one command on one machine, pass on its output and exit code |
-| `stratum ssh` | [fleet](implemented/fleet.md#stratum-ssh-an-interactive-terminal-2026-12-23) | open a terminal on one machine with the operator's own ssh client |
-| `stratum mcp` | [fleet](implemented/fleet.md#stratum-mcp-the-machine-tools-over-stdio-2026-12-22) | the machine tools over stdio, filtered by what the origins in scope can do |
+| `stratum exec` | [fleet-exec](implemented/fleet-exec.md#stratum-exec-one-command-on-one-machine-2026-12-22) | run one command on one machine, pass on its output and exit code |
+| `stratum ssh` | [fleet-remote](implemented/fleet-remote.md#stratum-ssh-an-interactive-terminal-2026-12-23) | open a terminal on one machine with the operator's own ssh client |
+| `stratum mcp` | [fleet-remote](implemented/fleet-remote.md#stratum-mcp-the-machine-tools-over-stdio-2026-12-22) | the machine tools over stdio, filtered by what the origins in scope can do |
 | Auto-tick MCP bridge | [fleet](implemented/fleet.md#13-auto-tick-mcp-bridge-agents-on-fresh-install-implemented-2026-12-03) | bridge agents tick on a fresh install |
 | kit status / kit sync, plugin verbs, capabilities | [kit-and-plugins](implemented/kit-and-plugins.md#kit-status--kit-sync-plugin-ejectdiffreset-capabilities-in-status-2026-12-05) | kit drift, user plugin overrides, per-machine capabilities |
 | Skip unchanged components | [fleet](implemented/fleet.md#skip-unchanged-components-on-apply-2026-12-05) | `apply` stops reinstalling what is already there (ADR-010) |

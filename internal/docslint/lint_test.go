@@ -215,7 +215,7 @@ func TestOriginVerbsMatchTheSchema(t *testing.T) {
 // TestConfigKeysMatchTheSchema checks the field reference against the
 // config schema, and the schema against the loader.
 func TestConfigKeysMatchTheSchema(t *testing.T) {
-	readme := readRepoFile(t, "config/README.md")
+	readme := readRepoFile(t, "config/field-reference.md")
 	schema := loadSchema(t, "config/schema/config.schema.json")
 
 	fields := findTable(t, readme, "Key", "File", "Meaning")
