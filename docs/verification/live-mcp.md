@@ -55,7 +55,7 @@ there did answer. A message sent through the web surface came back as a
 `reply` event with the text `PONG`. The block above is about the remote
 vendor machines, where no provider credential is configured; it is not a
 statement that the agent runner or the conversation view is broken. The
-transcript is in `docs/verification/web-ui.md`.
+transcript is in `docs/verification/web-ui-live.md`.
 
 Vendor witnesses:
 
