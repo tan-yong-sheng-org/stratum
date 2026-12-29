@@ -11,3 +11,5 @@ zz_generated* linguist-generated
 vendor/** linguist-vendored
 node_modules/** linguist-vendored
 third_party/** linguist-vendored
+internal/webui/assets/xterm.js linguist-vendored
+docs/verification/e2e-report.json linguist-generated
