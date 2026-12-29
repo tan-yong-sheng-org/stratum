@@ -250,12 +250,14 @@ func sessionIDArg(verb string, words []string) (string, error) {
 // words of an input invocation.
 //
 // The id comes first. After it the flags may come, and everything that
-// is not a flag is argv: the words are the input, not flags. A leading
-// "--" ends the flags and is dropped.
+// is not a flag is argv: the words are the input, not flags.
 //
-// A "--json" that comes after the words is still the caller's flag: it
-// is taken back out of the words, so it does not reach the command. A
-// command that needs "--json" as one of its own words says so with "--".
+// The caller's flags are the caller's wherever they come. A "--holder"
+// or a "--json" that comes after the words is still the caller's flag:
+// it is taken back out of the words, so it never reaches the command by
+// accident. A "--" ends the caller's flags and hands the rest of the
+// line to the command, so a command that needs "--json" or "--holder" as
+// one of its own words says so with "--".
 func parseSessionInputArgs(args []string) (sessionArgs, error) {
 	var a sessionArgs
 	if len(args) == 0 {
@@ -266,41 +268,42 @@ func parseSessionInputArgs(args []string) (sessionArgs, error) {
 	}
 	a.id = args[0]
 	rest := args[1:]
+	var words []string
 	for i := 0; i < len(rest); i++ {
 		arg := rest[i]
 		if arg == "--" {
-			a.argv = append(a.argv, rest[i+1:]...)
-			break
-		}
-		if !strings.HasPrefix(arg, "-") {
-			// The words start here and run to the end of the line.
-			a.argv = append(a.argv, rest[i:]...)
-			// A trailing "--json" is the caller's flag, not a word for
-			// the command, so it comes back out of the words.
-			if n := len(a.argv); n > 0 && a.argv[n-1] == "--json" {
-				a.asJSON = true
-				a.argv = a.argv[:n-1]
-			}
-			break
+			// The separator ends the caller's flags: the rest of the
+			// line is the command's own, flags and all.
+			a.argv = append(words, rest[i+1:]...)
+			return a, nil
 		}
 		name, inline, hasInline := strings.Cut(arg, "=")
 		switch name {
 		case "--json":
 			a.asJSON = true
+			continue
 		case "--holder":
 			v := inline
 			if !hasInline {
-				if i+1 >= len(rest) {
+				if i+1 >= len(rest) || strings.HasPrefix(rest[i+1], "-") {
 					return a, fmt.Errorf("--holder needs a value")
 				}
 				i++
 				v = rest[i]
 			}
 			a.holder = v
-		default:
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(words) == 0 {
+			// An unknown flag before the words is a mistake: the words
+			// have not started, so this is not one of them.
 			return a, fmt.Errorf("unexpected argument %q", arg)
 		}
+		// Everything else is a word for the command, flag or not: a
+		// command that takes "-l" needs it.
+		words = append(words, arg)
 	}
+	a.argv = words
 	return a, nil
 }
 

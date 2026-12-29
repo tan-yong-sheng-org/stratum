@@ -132,6 +132,11 @@ func TestParseSessionInputArgs(t *testing.T) {
 		{"a dash leading word after the separator", []string{id, "--", "-x"}, []string{"-x"}, "", false},
 		{"the json flag after the words", []string{id, "hello", "--json"}, []string{"hello"}, "", true},
 		{"the json flag after the separator", []string{id, "--", "hello", "--json"}, []string{"hello", "--json"}, "", false},
+		{"the holder token after the words", []string{id, "hello", "--holder", "tok"}, []string{"hello"}, "tok", false},
+		{"an inline holder token after the words", []string{id, "hello", "--holder=tok"}, []string{"hello"}, "tok", false},
+		{"the json flag between the words", []string{id, "hello", "--json", "world"}, []string{"hello", "world"}, "", true},
+		{"a command flag after the words", []string{id, "ls", "-la"}, []string{"ls", "-la"}, "", false},
+		{"a flag after the separator is the command's own", []string{id, "hello", "--", "--holder", "tok"}, []string{"hello", "--holder", "tok"}, "", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,6 +173,7 @@ func TestParseSessionInputArgsRefuses(t *testing.T) {
 		{"an id that is not an id", []string{"../../etc/passwd", "hello"}, "is not a session id"},
 		{"an unknown flag", []string{"abc123", "-x"}, "unexpected argument"},
 		{"a holder token with no value", []string{"abc123", "--holder"}, "--holder needs a value"},
+		{"a flag as the holder token", []string{"abc123", "--holder", "--json", "hello"}, "--holder needs a value"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
