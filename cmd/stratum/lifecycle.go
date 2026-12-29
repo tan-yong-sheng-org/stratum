@@ -13,7 +13,10 @@ import (
 // something nobody asked.
 func runStart(args []string) error {
 	dirArg, rest := splitDir(args)
-	opts, unknown := parseLifecycleArgs(rest)
+	opts, unknown, err := parseLifecycleArgs(rest)
+	if err != nil {
+		return err
+	}
 	if err := rejectUnknown(unknown); err != nil {
 		return err
 	}
@@ -28,7 +31,10 @@ var stopRunner = apply.Stop
 // runStop stops the fleet. It asks for confirmation, so it takes --yes.
 func runStop(args []string) error {
 	dirArg, rest := splitDir(args)
-	opts, unknown := parseLifecycleArgs(rest)
+	opts, unknown, err := parseLifecycleArgs(rest)
+	if err != nil {
+		return err
+	}
 	opts.Yes, unknown = takeYes(unknown)
 	if err := rejectUnknown(unknown); err != nil {
 		return err
@@ -54,12 +60,18 @@ func runLifecycle(dirArg string, opts apply.LifecycleOptions, run func(*config.D
 // An argument that is not one of those options is returned, not
 // rejected: which flags a verb takes is the verb's own business, and
 // only stop takes --yes.
-func parseLifecycleArgs(args []string) (apply.LifecycleOptions, []string) {
+//
+// A --host with no value is refused with the message the other parsers
+// give, so the operator is told what is missing.
+func parseLifecycleArgs(args []string) (apply.LifecycleOptions, []string, error) {
 	opts := apply.LifecycleOptions{}
 	var unknown []string
 	for i := 0; i < len(args); i++ {
 		switch {
-		case args[i] == "--host" && i+1 < len(args):
+		case args[i] == "--host":
+			if i+1 >= len(args) {
+				return opts, unknown, fmt.Errorf("--host needs a value")
+			}
 			opts.Host = args[i+1]
 			i++
 		case strings.HasPrefix(args[i], "--host="):
@@ -70,7 +82,7 @@ func parseLifecycleArgs(args []string) (apply.LifecycleOptions, []string) {
 			unknown = append(unknown, args[i])
 		}
 	}
-	return opts, unknown
+	return opts, unknown, nil
 }
 
 // takeYes claims the confirmation flag from the arguments the other

@@ -36,7 +36,10 @@ func TestParseLifecycleArgs(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, unknown := parseLifecycleArgs(tc.args)
+			got, unknown, err := parseLifecycleArgs(tc.args)
+			if err != nil {
+				t.Fatalf("parseLifecycleArgs(%v): %v", tc.args, err)
+			}
 			if got != tc.want {
 				t.Fatalf("parseLifecycleArgs(%v) = %+v, want %+v", tc.args, got, tc.want)
 			}
@@ -47,10 +50,26 @@ func TestParseLifecycleArgs(t *testing.T) {
 	}
 }
 
+// A --host with no value is refused with the message the other parsers
+// give, so the operator is told what is missing and not that the
+// argument was unexpected.
+func TestParseLifecycleArgsRefusesAHostWithNoValue(t *testing.T) {
+	_, _, err := parseLifecycleArgs([]string{"--host"})
+	if err == nil {
+		t.Fatal("parseLifecycleArgs accepted a --host with no value")
+	}
+	if !strings.Contains(err.Error(), "--host needs a value") {
+		t.Fatalf("error = %q, want it to say %q", err.Error(), "--host needs a value")
+	}
+}
+
 // An argument the shared parser does not know is left for the verb to
 // claim: which flags a verb takes is the verb's own business.
 func TestParseLifecycleArgsLeavesUnknownArgs(t *testing.T) {
-	got, unknown := parseLifecycleArgs([]string{"--yes", "--host", "box"})
+	got, unknown, err := parseLifecycleArgs([]string{"--yes", "--host", "box"})
+	if err != nil {
+		t.Fatalf("parseLifecycleArgs: %v", err)
+	}
 	if got.Host != "box" {
 		t.Errorf("parseLifecycleArgs read the host as %q, want %q", got.Host, "box")
 	}
