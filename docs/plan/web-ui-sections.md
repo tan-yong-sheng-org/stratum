@@ -7,19 +7,48 @@ The four screens in that plan stay the source of truth. This is how the
 agreed skeleton lands on them, not a second set of screens: Home and
 Sessions are not touched.
 
-| Section | Subsection | Lands on | Status |
-| --- | --- | --- | --- |
-| Apps | the screen itself | the Apps screen, three views: Apps, Setup, Code | built on this branch |
-| Apps | wizard | the Apps and Machines forms | the proposal flow is built; a guided step wizard is not |
-| Apps | update | a component's version | `internal/apply/update.go` has `RunUpdate`; the page does not surface it |
-| Apps | rollback | - | not built; snapshot restore is deliberately absent |
-| Machines | the screen itself | the Machines screen | built on this branch |
-| Machines | Resources | a subsection of Machines | proposed; origin and account usage only |
-| Machines | Backups | a subsection of Machines | snapshot save and list exist in the CLI; restore does not |
-| Machines | Terminal | a subsection of Machines | in flight on this branch, via `internal/session` and the WebSocket route |
-| Machines | Security check | a subsection of Machines | `stratum doctor` exists in the CLI; there is no page route for it |
-| Panel | Settings | the config editor | built on this branch |
-| Panel | Private access | client links | `internal/clientcheck` and `ssh-config` exist in the CLI; there is no page route for them |
+| Section | Subsection | From gocker | Lands on | Call | Status |
+| --- | --- | --- | --- | --- | --- |
+| Apps | the screen itself | Apps, Code | the Apps screen, three views: Apps, Setup, Code | ADOPT | built on this branch |
+| Apps | wizard | Apps, the new app flow | the Apps and Machines forms | ADAPT | the proposal flow is built; a guided step wizard is not |
+| Apps | update | Apps, the versions tab | a component's version | ADOPT | `internal/apply/update.go` has `RunUpdate`; the page does not surface it |
+| Apps | rollback | Apps, the versions tab | - | ADOPT | not built; snapshot restore is deliberately absent |
+| Machines | the screen itself | Machine, Servers | the Machines screen | ADAPT | built on this branch |
+| Machines | Resources | Machine, Resources | a subsection of Machines | PIVOT | proposed; origin and account usage only |
+| Machines | Backups | Machine, Backups | a subsection of Machines | ADOPT | snapshot save and list exist in the CLI; restore does not |
+| Machines | Terminal | Machine, Terminal | a subsection of Machines | ADOPT | in flight on this branch, via `internal/session` and the WebSocket route |
+| Machines | Security check | Machine, Security check | a subsection of Machines | ADOPT | `stratum doctor` exists in the CLI; there is no page route for it |
+| Panel | Settings | Panel, Settings | the config editor | ADOPT | built on this branch |
+| Panel | Private access | Panel, Private access | client links | PIVOT | `internal/clientcheck` and `ssh-config` exist in the CLI; there is no page route for them |
+
+## Where the skeleton comes from
+
+The section list is read off gocker (https://github.com/boracomet/gocker), a
+self-hosted PaaS panel: Apps and Code, a Machine with Resources, Servers,
+Sites, Security check, Firewall, Backups and Terminal, and a Panel with
+Private access and Settings. Gocker is a reference implementation of the
+stack stratum already runs - one Go binary serving a zero-build vanilla-JS
+panel - so its patterns port. Its information architecture does not, because
+gocker's pages are about domains, TLS and firewall rules, and stratum has no
+such surface. The section names transfer; the pages behind them do not.
+
+`Call` says what happens to the pattern:
+
+- **ADOPT** - take the pattern as it is. The Apps screen, the version and
+  rollback flow, Backups, Terminal, Security check and Settings are gocker
+  patterns that stratum's own verbs already back.
+- **ADAPT** - take the pattern, change the shape to fit stratum's screens and
+  its proposal flow. The wizard and the Machine screen are the two.
+- **PIVOT** - keep the name, answer a different question. Resources answers
+  "is there headroom on this origin or account"; Private access answers "how
+  does the operator's own client reach this host", which is client links and
+  `ssh-config`.
+- **SKIP** - nothing to take. Sites, Firewall and the VPN mesh have no
+  backend verb, a capability or a config field in stratum, which is in "What
+  the skeleton leaves out" below.
+
+Gocker ships no journey map, no usability test and no acceptance-criteria
+doc, so there is nothing to port from those dimensions: stratum owns them.
 
 The two forms on the Apps and Machines screens are a proposal flow, not a
 wizard. Each asks the server for the text it would write, shows the line

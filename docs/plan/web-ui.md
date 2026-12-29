@@ -211,8 +211,9 @@ kit's portable tree can turn the category back on.
 
 Proposed 2026-12-29, not built. The section skeleton is in
 `docs/plan/web-ui-sections.md`: the agreed Apps, Machines and Panel
-sections, where each one lands on the screens above, and what is left out
-of it. The four screens here stay the source of truth.
+sections, which gocker section each one comes from, where each one lands on
+the screens above, and what is left out of it. The four screens here stay
+the source of truth.
 
 ## What stays in the CLI
 
