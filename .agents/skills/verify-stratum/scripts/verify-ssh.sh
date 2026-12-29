@@ -165,7 +165,7 @@ if command -v ssh >/dev/null 2>&1; then
   else
     bad "$F" real-client "the machine's own ssh client refused the block"
   fi
-  expect_file "$F" real-client "$FAKE_DIR/resolved" '^hostname remotebox$'
+  expect_file "$F" real-client-resolved "$FAKE_DIR/resolved" '^hostname remotebox$'
 else
   skip "real-client" "there is no ssh client on PATH, so the block cannot be read by one"
 fi
