@@ -24,13 +24,15 @@ Sessions are not touched.
 ## Where the skeleton comes from
 
 The section list is read off gocker (https://github.com/boracomet/gocker), a
-self-hosted PaaS panel: Apps and Code, a Machine with Resources, Servers,
-Sites, Security check, Firewall, Backups and Terminal, and a Panel with
-Private access and Settings. Gocker is a reference implementation of the
-stack stratum already runs - one Go binary serving a zero-build vanilla-JS
-panel - so its patterns port. Its information architecture does not, because
-gocker's pages are about domains, TLS and firewall rules, and stratum has no
-such surface. The section names transfer; the pages behind them do not.
+self-hosted PaaS panel: Overview, Apps and Code, then a Machine group with
+Resources, Servers, Sites, Security check, Firewall, Backups, Logs, Terminal
+and Files, then a Panel group with Private access, People and roles, Mail
+and alerts, Extensions and Settings. Gocker is a reference implementation
+of the stack stratum already runs - one Go binary serving a zero-build
+vanilla-JS panel - so its patterns port. Its information architecture does
+not, because gocker's pages are about domains, TLS and firewall rules, and
+stratum has no such surface. The section names transfer; the pages behind
+them do not.
 
 `Call` says what happens to the pattern:
 
@@ -48,7 +50,8 @@ such surface. The section names transfer; the pages behind them do not.
   `ssh-config`.
 - **SKIP** - nothing to take. Sites, Firewall and the VPN mesh have no
   backend verb, a capability or a config field in stratum, which is in "What
-  the skeleton leaves out" below.
+  the skeleton leaves out" below. Gocker's Logs, Files, People and roles,
+  Mail and alerts and Extensions are not in the skeleton either.
 
 One word does not carry over. Gocker's "app" is a container deployed from a
 git repository, and stratum's app is one of the things stratum puts on a
