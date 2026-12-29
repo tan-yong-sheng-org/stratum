@@ -1,0 +1,218 @@
+/* apps.css - the apps screen and the sheet that adds a machine. */
+
+/* ---------- apps ---------- */
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
+
+/* The machine the Apps screen is looking at. Each pill says how many apps
+ * are on that machine, so choosing is a comparison, not a guess. */
+
+.picker-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+}
+.picker-label {
+  font-size: 12px;
+  font-weight: 620;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--fg);
+}
+.picker-hint { font-size: 13.5px; color: var(--dim); }
+.picker-now { margin: -10px 0 22px; font-size: 13.5px; color: var(--dim); }
+.picker-now b { color: var(--fg); font-weight: 580; }
+
+.mpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 13.5px;
+  color: var(--dim);
+}
+.mpill:hover { border-color: var(--faint); color: var(--fg); }
+.mpill-i { width: 15px; height: 15px; flex: 0 0 15px; opacity: 0.65; }
+.mpill.on .mpill-i { opacity: 0.9; }
+.mpill.on {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--panel);
+}
+.mpill.on .mpill-n { color: var(--panel); opacity: 0.75; }
+.mpill-n {
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mpill.on .mpill-n { color: var(--panel); }
+
+.block-note { margin: 0 0 12px; font-size: 13.5px; color: var(--dim); }
+
+.search {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  padding: 9px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--panel);
+  font: inherit;
+  font-size: 14px;
+  color: var(--fg);
+}
+.search::placeholder { color: var(--faint); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter {
+  padding: 7px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 13.5px;
+  color: var(--dim);
+}
+.filter:hover { border-color: var(--faint); color: var(--fg); }
+.filter[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--panel); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.card:hover { border-color: var(--line2); }
+
+.card-top { display: flex; gap: 12px; align-items: flex-start; }
+.tile {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--panel2);
+  border: 1px solid var(--line2);
+  font-size: 15px;
+  font-weight: 640;
+  color: var(--dim);
+  text-transform: uppercase;
+}
+.card h3 { font-size: 15.5px; }
+.card .cat { margin: 1px 0 0; font-size: 12.5px; color: var(--faint); }
+.card-desc { margin: 12px 0 0; font-size: 14px; color: var(--dim); min-height: 42px; }
+.card-src { margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
+.card-src:hover { text-decoration: underline; }
+
+.facts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
+.fact {
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 7px;
+}
+/* A machine on a card is a link to that machine. */
+.fact.link {
+  cursor: pointer;
+  color: var(--accent);
+  font-family: inherit;
+}
+.fact.link:hover { border-color: var(--accent); }
+.where { margin: 12px 0 0; font-size: 13px; color: var(--faint); }
+.card .btn { margin-top: 14px; align-self: flex-start; }
+
+/* The gateway form sits on the provider's own card, under the facts about
+ * the app, so a line separates the two. */
+.gwblock {
+  margin: 16px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.gwblock .block-title { margin-bottom: 8px; }
+.gwblock .cfgbar .btn { margin-top: 0; }
+
+/* The machine filter on the apps screen is a row of pills, not a list of
+ * rows. A list pushed every app card off the bottom of a phone screen. */
+.chiprow { display: flex; flex-wrap: wrap; gap: 6px; }
+.mchip {
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--dim);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 11px;
+}
+.mchip:hover { border-color: var(--line2); color: var(--fg); }
+.mchip.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------- the add-a-machine sheet ---------- */
+
+.sheet-back {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 20, 24, 0.32);
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.sheet {
+  width: 100%;
+  max-width: 460px;
+  background: var(--panel);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 24px;
+}
+.sheet h2 { font-size: 18px; margin-bottom: 6px; }
+.sheet p { margin: 0 0 16px; color: var(--dim); font-size: 14px; }
+
+.field { margin-bottom: 16px; }
+.field label { display: block; font-size: 13px; font-weight: 560; margin-bottom: 5px; }
+.field input, .field select {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--panel);
+  font: inherit;
+  font-size: 14px;
+  color: var(--fg);
+}
+.field .hint { margin: 5px 0 0; font-size: 12.5px; color: var(--faint); }
+.pickers { display: flex; flex-direction: column; gap: 8px; }
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: left;
+}
+.pick:hover { border-color: var(--faint); }
+.pick[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.pick b { font-weight: 580; }
+.pick span { color: var(--dim); font-size: 13px; }
+
+.sheet-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+

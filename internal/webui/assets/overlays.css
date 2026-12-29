@@ -1,0 +1,86 @@
+/* overlays.css - the full screen overlays, the odds and ends and the small screens. */
+
+/* ---------- full screen overlays ----------
+ * The terminal and the session replay take the whole window. The user opened
+ * them to look at one thing: a shell on a machine, or what an agent is doing.
+ */
+
+.sheet.full {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  border-radius: 0;
+  border: 0;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+}
+/* The work surface takes the whole window, so the operator looks at one
+ * thing: what the session is doing right now. */
+
+/* ---------- misc ---------- */
+
+.empty {
+  padding: 26px;
+  border: 1px dashed var(--line2);
+  border-radius: var(--r);
+  color: var(--dim);
+  text-align: center;
+  background: var(--panel);
+}
+.count-note { font-size: 13px; color: var(--faint); margin: 0 0 14px; }
+
+.sr {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ic { width: 18px; height: 18px; }
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 900px) {
+  /* On a narrow screen the sidebar is a header. The brand and the theme
+   * toggle share the top row and the navigation sits under them, so the
+   * toggle is not left alone on a row of its own. */
+  .side {
+    position: static;
+    width: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 12px;
+    padding: 10px 16px 12px;
+  }
+  .brand { grid-column: 1; grid-row: 1; padding: 0; }
+  .nav { grid-column: 1 / -1; grid-row: 2; padding: 6px 0 0; flex-direction: row; flex-wrap: wrap; }
+  .nav button { width: auto; }
+  .side-foot { grid-column: 2; grid-row: 1; margin-top: 0; padding: 0; border-top: 0; }
+  .main { margin-left: 0; padding: 28px 20px 60px; }
+  .page-head { flex-direction: column; align-items: stretch; }
+  .cards { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+  .headline { font-size: 23px; }
+  .step { flex-direction: column; align-items: flex-start; }
+  .step-action { align-self: flex-start; }
+  .mrow, .srow { flex-wrap: wrap; }
+  .search { max-width: none; }
+  .sheet.full { padding: 16px 14px; gap: 12px; }
+}
+
+

@@ -1,0 +1,71 @@
+/* apps-views.css - the three views on the apps screen. */
+
+/* ---------- the apps screen: three views on one screen ---------- */
+
+/* The view switcher. One screen holds three views, so the switcher has to
+ * read as a switcher and not as three more nav buttons. */
+.viewtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 22px;
+  padding: 4px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.viewtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 560;
+}
+.viewtab:hover { color: var(--fg); }
+.viewtab.on {
+  background: var(--panel);
+  border-color: var(--line2);
+  color: var(--fg);
+}
+.viewtab .vcount {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--panel2);
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 560;
+  text-align: center;
+}
+.viewtab.on .vcount { background: var(--accent-soft); color: var(--accent); }
+
+/* The packages that hang under an agent. They are not apps on their own,
+ * so they sit inside the agent card rather than in the list beside it. */
+.pkgs {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pkgs-title {
+  margin-bottom: 8px;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.pkg {
+  padding: 8px 10px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pkg + .pkg { margin-top: 6px; }
+.pkg h4 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.pkg p { margin: 3px 0 0; color: var(--dim); font-size: 13px; }
+

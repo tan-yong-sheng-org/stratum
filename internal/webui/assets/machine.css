@@ -1,0 +1,23 @@
+/* machine.css - the machine page's next step. */
+
+/* ---------- the machine page: what to do next ---------- */
+
+/* The next step is the line the operator came for, so it gets its own
+ * weight rather than sitting in the run of small notes. */
+.nextstep {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: 14.5px;
+}
+
+/* A plan step can belong to more than one owner. */
+.owners {
+  margin: 3px 0 0;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+

@@ -1,0 +1,161 @@
+/* lists.css - the session cards, the blocks, the issue list and the rows. */
+
+/* ---------- session cards with what they are doing now ---------- */
+
+.scard {
+  padding: 16px 18px 18px;
+  border-top: 1px solid var(--line);
+}
+.scard:first-child { border-top: 0; }
+.scard-top { display: flex; align-items: center; gap: 12px; }
+.scard-top h3 { flex: 1 1 auto; font-size: 15px; }
+.scard-meta { margin: 4px 0 0; font-size: 13px; color: var(--dim); }
+.scard-hero { margin: 10px 0 0; font-size: 14px; color: var(--fg); }
+
+.live { margin-top: 12px; }
+.live-cap {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  color: var(--dim);
+}
+.live-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 620;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.live-screen {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+.live-screen.dim { opacity: 0.75; }
+.live-line { margin: 0; color: var(--dim); white-space: pre; }
+.live-line.on { color: var(--fg); font-weight: 560; }
+
+/* ---------- blocks ---------- */
+
+.block { margin-bottom: 34px; }
+.block-title {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--faint);
+  font-weight: 620;
+  margin-bottom: 10px;
+}
+
+/* ---------- issue list ---------- */
+
+.issues { display: flex; flex-direction: column; gap: 8px; }
+.issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: 8px;
+}
+.issue[data-kind="bad"] { border-left-color: var(--bad); }
+.issue[data-kind="warn"] { border-left-color: var(--warn); }
+.issue-body { flex: 1 1 auto; min-width: 0; }
+.issue-body p { margin: 0; font-size: 14px; }
+.issue-body .why { color: var(--dim); font-size: 13px; margin-top: 2px; }
+
+/* ---------- machine and session rows ---------- */
+
+.mlist, .slist, .plist {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+/* A row is a button, so it needs the browser's button chrome taken away:
+ * a row must fill the list and must not carry a grey button face, which
+ * would show in the dark theme as a pale block. */
+.mrow, .srow, .prow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 18px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--fg);
+  text-align: left;
+}
+.mrow:first-child, .srow:first-child, .prow:first-child { border-top: 0; }
+
+/* A chosen machine is marked, so the operator can see the filter is on. */
+.mrow.on { background: var(--panel2); }
+.mrow.on .mrow-main h3 { color: var(--accent); }
+
+.block-hint { margin: -2px 0 10px; font-size: 12.5px; color: var(--faint); }
+
+.dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+
+.mrow-main, .srow-main { flex: 1 1 auto; min-width: 0; }
+.mrow-main h3, .srow-main h3 { font-size: 14.5px; font-weight: 580; }
+/* A session title is the name of the session, so it reads like a heading. */
+.srow-main h3 { font-size: 15px; font-weight: 620; }
+.mrow-main p, .srow-main p { margin: 1px 0 0; color: var(--dim); font-size: 13.5px; }
+/* The question that asks before a session is ended. */
+.srow-main .why { margin-top: 5px; color: var(--fg); font-size: 13px; }
+
+/* A machine name is a link to that machine's apps, so it is a button and
+ * looks like one. */
+.mname {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14.5px;
+  font-weight: 580;
+  color: var(--fg);
+  text-align: left;
+}
+.mname:hover { color: var(--accent); }
+
+.scard-top .btn { flex: 0 0 auto; }
+.mhint {
+  font-size: 11px;
+  font-weight: 560;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--faint);
+}
+.mname:hover .mhint { color: var(--accent); }
+
+.kind {
+  flex: 0 0 auto;
+  min-width: 74px;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--faint);
+  font-weight: 600;
+}
+.side-note { flex: 0 0 auto; font-size: 13px; color: var(--dim); }
+.side-note.live { color: var(--ok); font-weight: 560; }
+

@@ -1,0 +1,93 @@
+/* shipped.css - dark mode and the overrides the shipped surface needs. */
+
+/* ---------- the shipped surface ---------- */
+
+/* Dark mode. The toggle writes data-theme on the root element and the choice
+ * is remembered, so the same page reads correctly on either background. */
+[data-theme="dark"] {
+  --bg: #14161a;
+  --panel: #1b1e23;
+  --panel2: #22262c;
+  --line: #2c3138;
+  --line2: #3a4048;
+  --fg: #e6e8ec;
+  --dim: #a2a9b3;
+  --faint: #7d858f;
+  --accent: #7aa9ff;
+  --accent-fg: #0d1117;
+  --accent-soft: #1d2a3d;
+  --ok: #56b870;
+  --ok-soft: #16301f;
+  --warn: #d9a441;
+  --warn-soft: #33280f;
+  --bad: #e0645c;
+  --bad-soft: #341a19;
+}
+
+/* The theme toggle sits at the foot of the rail. */
+.theme-toggle {
+  border: 1px solid var(--line2);
+  background: var(--panel);
+  color: var(--dim);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.theme-toggle:hover { border-color: var(--faint); color: var(--fg); }
+
+/* A row carries its own action on the right. */
+.row-act { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+.row-act > span { font-size: 13px; color: var(--dim); }
+.mrow, .srow { align-items: flex-start; }
+.mrow-main p, .srow-main p { overflow-wrap: anywhere; }
+
+/* A machine row keeps its button in one place. The button used to drop
+   under the text on the rows whose text was long, so it jumped from row
+   to row and the operator had to hunt for it. The text column now takes
+   what is left and the button stays on the right, at every width. */
+.mrow.machine { flex-wrap: nowrap; }
+.mrow.machine .mrow-main { flex: 1 1 0; min-width: 0; }
+
+/* A plain select: the machine a session runs on, or the element to type
+   into. */
+.picker {
+  border: 1px solid var(--line2);
+  background: var(--panel);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  max-width: 100%;
+}
+
+/* Chips: who has control, and how much time is left. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line2);
+  background: var(--panel2);
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.chip.operator { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.chip.agent { border-color: var(--line2); background: var(--panel2); color: var(--fg); }
+
+/* A short line that reports the last action. */
+.flash { font-size: 13.5px; color: var(--dim); }
+.flash:empty { display: none; }
+.flash.err { color: var(--bad); }
+
+/* The issue list on the home screen carries a heading. */
+.issue-body h3 { margin: 0 0 2px; font-size: 14px; font-weight: 580; }
+
+/* The next action on the home screen leads with its title. */
+.step-body h2 { margin: 0; font-size: 16px; font-weight: 600; }
+

@@ -36,6 +36,39 @@ import (
 //go:embed assets
 var assetFS embed.FS
 
+// assetNames are the files under assets/ the surface serves, each under its
+// own name. The names come from this list, so there is no path to walk out
+// of. TestEveryAssetThePageAsksForIsServed keeps the list in step with the
+// page: a script or a stylesheet that the page names and the surface does
+// not serve is a 404 in the browser, and the page draws nothing.
+var assetNames = []string{
+	"actions.js",
+	"app.css",
+	"app.js",
+	"apps-views.css",
+	"apps.css",
+	"apps.js",
+	"boot.js",
+	"chrome.js",
+	"component-settings.js",
+	"config-editor.css",
+	"config-editor.js",
+	"fleet-edits.js",
+	"gateway.js",
+	"home.js",
+	"lists.css",
+	"machine.css",
+	"machines.js",
+	"overlays.css",
+	"session-events.js",
+	"session-transport.js",
+	"session-view.js",
+	"sessions.js",
+	"shipped.css",
+	"wording.js",
+	"work.css",
+}
+
 const (
 	// DefaultAddr is where the surface listens. Loopback only.
 	DefaultAddr = "127.0.0.1:8790"
@@ -157,8 +190,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
-	mux.HandleFunc("GET /app.css", s.asset("app.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /app.js", s.asset("app.js", "text/javascript; charset=utf-8"))
+	for _, name := range assetNames {
+		mux.HandleFunc("GET /"+name, s.asset(name, assetContentType(name)))
+	}
 	mux.HandleFunc("GET /api/home", s.apiHome)
 	mux.HandleFunc("GET /api/apps", s.apiApps)
 	mux.HandleFunc("GET /api/machines", s.apiMachines)
@@ -206,6 +240,19 @@ func (s *Server) asset(name, contentType string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.serveAsset(w, name, contentType)
 	}
+}
+
+// assetContentType is the type the browser expects for one asset. A
+// stylesheet served as text/plain is refused by the browser, so the type has
+// to follow the name.
+func assetContentType(name string) string {
+	switch {
+	case strings.HasSuffix(name, ".css"):
+		return "text/css; charset=utf-8"
+	case strings.HasSuffix(name, ".js"):
+		return "text/javascript; charset=utf-8"
+	}
+	return "application/octet-stream"
 }
 
 // serveAsset writes one embedded file. The names come from the routes
@@ -340,438 +387,6 @@ func mintToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
-}
-
-// snapshot reloads the config and returns it with the current list of
-// machines. The config is reloaded on every read, so a fleet the operator
-// just edited on disk is the fleet the next click sees.
-func (s *Server) snapshot() (*config.Doc, *status.Report, error) {
-	doc, err := config.Load(s.dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	inv, err := s.inventory(doc)
-	if err != nil {
-		return nil, nil, err
-	}
-	return doc, inv, nil
-}
-
-// inventory asks the hosting providers once and reuses the answer for a
-// short while.
-//
-// The cached answer belongs to one config. When the config changes, the
-// fingerprint changes with it, and the fleet is asked again.
-func (s *Server) inventory(doc *config.Doc) (*status.Report, error) {
-	key := inventoryKey(doc)
-	if inv := s.cachedInventory(key); inv != nil {
-		return inv, nil
-	}
-	// One fetch at a time. Two requests that miss the cache must not both
-	// ask the providers, and the second one can use what the first one
-	// fetched.
-	s.invMu.Lock()
-	defer s.invMu.Unlock()
-	if inv := s.cachedInventory(key); inv != nil {
-		return inv, nil
-	}
-	inv, err := status.Inventory(doc, "")
-	if err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	s.inv = inv
-	s.invKey = key
-	s.invAt = time.Now()
-	s.mu.Unlock()
-	return inv, nil
-}
-
-// cachedInventory returns the report when it is still fresh and still
-// belongs to this config.
-func (s *Server) cachedInventory(key string) *status.Report {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.inv == nil || s.invKey != key || time.Since(s.invAt) >= inventoryTTL {
-		return nil
-	}
-	return s.inv
-}
-
-// inventoryKey is a fingerprint of the fleet the inventory is built from.
-//
-// It covers the machines and the components they carry, because both decide
-// what the report says. A fingerprint that cannot be built is empty, and an
-// empty fingerprint never matches a cached report, so the fleet is simply
-// asked again.
-func inventoryKey(doc *config.Doc) string {
-	raw, err := json.Marshal(struct {
-		Config     *config.Config
-		Components map[string]*config.Component
-		Origins    map[string]*config.OriginPlugin
-	}{doc.Config, doc.Components, doc.Origins})
-	if err != nil {
-		return ""
-	}
-	return hashBytes(raw)
-}
-
-// sessionCounts says how many live sessions each machine has.
-func (s *Server) sessionCounts() (map[string]int, error) {
-	counts := map[string]int{}
-	list, err := s.sess.list()
-	if err != nil {
-		return nil, err
-	}
-	for _, sess := range list {
-		counts[sess.Machine]++
-	}
-	return counts, nil
-}
-
-func (s *Server) apiHome(w http.ResponseWriter, r *http.Request) {
-	doc, inv, err := s.snapshot()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	list, err := s.sess.list()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, homePayload(doc, inv, list))
-}
-
-func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
-	doc, err := config.Load(s.dir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, appsPayload(doc))
-}
-
-func (s *Server) apiMachines(w http.ResponseWriter, r *http.Request) {
-	doc, inv, err := s.snapshot()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	counts, err := s.sessionCounts()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, machinesPayload(doc, inv, counts))
-}
-
-func (s *Server) apiMachine(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	doc, inv, err := s.snapshot()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	live, err := status.Live(doc, name)
-	if err != nil {
-		// The probe could not run at all. The list fact still stands and
-		// the machine page shows it with the probe marked as not run.
-		detail, ok := machineDetail(inv, nil, name)
-		if !ok {
-			writeError(w, http.StatusNotFound, "no machine named "+name+" in this fleet")
-			return
-		}
-		fillMachine(&detail, doc, s.dir, name)
-		writeJSON(w, detail)
-		return
-	}
-	detail, ok := machineDetail(inv, live, name)
-	if !ok {
-		writeError(w, http.StatusNotFound, "no machine named "+name+" in this fleet")
-		return
-	}
-	fillMachine(&detail, doc, s.dir, name)
-	writeJSON(w, detail)
-}
-
-// fillMachine adds the plan, the checks and the next step to one machine.
-func fillMachine(d *MachineDetail, doc *config.Doc, dir, name string) {
-	d.Plan = planItems(doc, name)
-	d.Doctor = doctorItems(dir, name)
-	d.Next = machineNext(*d)
-}
-
-func (s *Server) apiSessions(w http.ResponseWriter, r *http.Request) {
-	doc, err := config.Load(s.dir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// The picker marks machines that do not answer, so the operator finds
-	// out before starting a session rather than after.
-	inv, err := s.inventory(doc)
-	if err != nil {
-		inv = nil
-	}
-	list, err := s.sess.list()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, sessionsPayload(doc, inv, list))
-}
-
-type startRequest struct {
-	Kind    string   `json:"kind"`
-	Machine string   `json:"machine"`
-	Name    string   `json:"name"`
-	Command []string `json:"command"`
-}
-
-func (s *Server) apiStartSession(w http.ResponseWriter, r *http.Request) {
-	var req startRequest
-	if err := readJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	kind := session.Kind(req.Kind)
-	if !session.ValidKind(kind) {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("%q is not a kind of session", req.Kind))
-		return
-	}
-	// The device kind is a separate goal. It is named here so the
-	// operator is told what is missing instead of being handed a session
-	// that could never show a screen.
-	if kind == session.KindDevice {
-		writeError(w, http.StatusNotImplemented,
-			"A device screen is not built yet, so a device session cannot be opened.")
-		return
-	}
-	doc, err := config.Load(s.dir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// A machine whose origin did not answer, or that the origin does not
-	// list any more, cannot run a session. Saying so here is cheaper than
-	// letting the operator wait for a shell that never comes.
-	if inv, err := s.inventory(doc); err == nil {
-		switch machineReach(inv, req.Machine) {
-		case "gone":
-			writeError(w, http.StatusConflict,
-				"That machine is gone: its origin does not list it any more.")
-			return
-		case "no_answer":
-			writeError(w, http.StatusConflict,
-				"That machine did not answer: its origin did not reply. Check the origin, then try again.")
-			return
-		}
-	}
-	view, err := s.sess.create(kind, req.Name, req.Machine, req.Command, s.ttl)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, view)
-}
-
-type inputRequest struct {
-	Args []string `json:"args"`
-}
-
-// apiSessionInput puts the operator's words into the session.
-//
-// The words run on the machine, in the session's own command, and the result
-// lands in the session's event stream. A session held by another client
-// refuses the input and leaves no event behind.
-func (s *Server) apiSessionInput(w http.ResponseWriter, r *http.Request) {
-	var req inputRequest
-	if err := readJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	doc, err := config.Load(s.dir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	ev, err := s.sess.input(doc, r.PathValue("id"), req.Args)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-	writeJSON(w, ev)
-}
-
-type controlRequest struct {
-	Action string `json:"action"`
-}
-
-// apiSessionControl hands the session over or gives it back.
-//
-// One client drives a session at a time: taking rotates the holder token, so
-// the client that held it before cannot drive it any more.
-func (s *Server) apiSessionControl(w http.ResponseWriter, r *http.Request) {
-	var req controlRequest
-	if err := readJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	var (
-		view sessionView
-		err  error
-	)
-	switch req.Action {
-	case "take":
-		view, err = s.sess.take(r.PathValue("id"))
-	case "release":
-		view, err = s.sess.release(r.PathValue("id"))
-	default:
-		writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("%q is not something you can do to a session", req.Action))
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-	writeJSON(w, view)
-}
-
-// apiStopSession ends a session.
-func (s *Server) apiStopSession(w http.ResponseWriter, r *http.Request) {
-	view, err := s.sess.close(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	writeJSON(w, view)
-}
-
-// apiSessionPicture serves the screen of a browser session.
-//
-// The picture is taken on the machine, where the browser is, and the bytes
-// come back to the page. The page never talks to the browser itself.
-func (s *Server) apiSessionPicture(w http.ResponseWriter, r *http.Request) {
-	doc, err := config.Load(s.dir)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	data, err := s.sess.picture(doc, r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", "image/png")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	w.Write(data)
-}
-
-// wsSession streams one session to one page.
-//
-// The page gets the history first, so nothing that happened before it opened
-// is missed, and then every event as it happens.
-func (s *Server) wsSession(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := s.sess.get(id); err != nil {
-		http.Error(w, "there is no session with that id", http.StatusNotFound)
-		return
-	}
-	conn, err := upgrade(w, r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	defer conn.Close()
-
-	// The watcher starts first, so an event that lands while the history is
-	// being read is not lost.
-	watcher, err := s.sess.watch(id, 0)
-	if err != nil {
-		return
-	}
-	history, err := s.sess.events(id)
-	if err != nil {
-		return
-	}
-	if err := writeHistory(conn, history); err != nil {
-		return
-	}
-	var seen int64
-	if len(history) > 0 {
-		seen = history[len(history)-1].Seq
-	}
-
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		for {
-			op, _, err := conn.ReadMessage()
-			if err != nil {
-				return
-			}
-			if op == opClose {
-				return
-			}
-		}
-	}()
-
-	poll := time.NewTicker(sessionPollInterval)
-	defer poll.Stop()
-	ping := time.NewTicker(30 * time.Second)
-	defer ping.Stop()
-	for {
-		select {
-		case <-closed:
-			return
-		case <-poll.C:
-			fresh, err := watcher.Next()
-			if err != nil {
-				return
-			}
-			for _, ev := range fresh {
-				if ev.Seq <= seen {
-					continue
-				}
-				seen = ev.Seq
-				if err := writeEvent(conn, ev); err != nil {
-					return
-				}
-			}
-		case <-ping.C:
-			if err := conn.WriteMessage(opPing, nil); err != nil {
-				return
-			}
-		}
-	}
-}
-
-// writeHistory sends what happened before the page opened.
-func writeHistory(conn *wsConn, events []session.Event) error {
-	b, err := json.Marshal(struct {
-		Type   string          `json:"type"`
-		Events []session.Event `json:"events"`
-	}{Type: "history", Events: events})
-	if err != nil {
-		return err
-	}
-	return conn.WriteMessage(opText, b)
-}
-
-// writeEvent sends one event as it happens.
-func writeEvent(conn *wsConn, ev session.Event) error {
-	b, err := json.Marshal(struct {
-		Type  string        `json:"type"`
-		Event session.Event `json:"event"`
-	}{Type: "event", Event: ev})
-	if err != nil {
-		return err
-	}
-	return conn.WriteMessage(opText, b)
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
