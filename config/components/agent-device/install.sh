@@ -79,7 +79,15 @@ else
     echo "    [OK] the agent-device web plugin is installed: $cli_version"
   else
     echo "    [..] installing the agent-device web plugin"
-    agent-device plugins add "@agent-device/web@${cli_version}"
+    # The plugin comes from the same download host as the backend, and an
+    # origin whose egress does not carry it must still get the device
+    # platform: a failure here is a warning and not a failed install
+    # (ADR-024).
+    if agent-device plugins add "@agent-device/web@${cli_version}" >/dev/null 2>&1; then
+      echo "    [OK] the agent-device web plugin is installed: $cli_version"
+    else
+      echo "    [WARN] the agent-device web plugin could not be installed; the browser platform is skipped and the device platform still works" >&2
+    fi
   fi
 
   # A daemon that was running before the plugin landed keeps the old
