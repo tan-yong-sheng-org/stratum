@@ -84,7 +84,7 @@ func (c *ctx) push(local, remote string) error {
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
-		out, code, err = runCapture(c.script, []string{"push", c.name, local, remote}, c.env)
+		out, code, err = c.captureOrigin([]string{"push", c.name, local, remote})
 		if err == nil && code == 0 {
 			return nil
 		}
@@ -103,7 +103,52 @@ func (c *ctx) push(local, remote string) error {
 	if cerr := c.cooldownErr(out, "push "+remote); cerr != nil {
 		return cerr
 	}
+	// The origin's own output says why the push failed ("no such
+	// directory", a permission error). Keeping the exit code as the
+	// prefix leaves the message readable for a caller that only wants to
+	// know the transfer did not happen.
+	if msg := strings.TrimSpace(out); msg != "" {
+		return fmt.Errorf("origin push exited %d: %s", code, msg)
+	}
 	return fmt.Errorf("origin push exited %d", code)
+}
+
+// pull copies a file from the machine to a local path.
+//
+// There is no retry here, unlike push: the push retry exists because the
+// origin's files API is briefly inconsistent with the mkdir that precedes
+// it, and a pull has no such race. A file that is not there fails the same
+// way every time, so the origin's message is what the caller needs.
+func (c *ctx) pull(remote, local string) error {
+	out, code, err := c.captureOrigin([]string{"pull", c.name, remote, local})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		if cerr := c.cooldownErr(out, "pull "+remote); cerr != nil {
+			return cerr
+		}
+		return errors.New(pullMessage(code, out))
+	}
+	return nil
+}
+
+// captureOrigin runs one origin verb and keeps what the origin said.
+//
+// The origin's own words are how the operator learns why a transfer
+// failed, so they are kept. They are bounded all the same: each stream
+// keeps execOutputCap bytes and gets a truncation marker, the same cap
+// Exec uses, so an origin that prints without limit cannot grow the
+// error without limit.
+func (c *ctx) captureOrigin(args []string) (string, int, error) {
+	var stdout, stderr cappedBuffer
+	stdout.cap = execOutputCap
+	stderr.cap = execOutputCap
+	code, err := runCaptureSplitTo(c.script, args, c.env, 0, &stdout, &stderr)
+	if err != nil {
+		return "", code, err
+	}
+	return stdout.text() + stderr.text(), code, nil
 }
 
 // cooldownErr turns an origin's failed output into a cooldown when the

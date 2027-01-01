@@ -451,3 +451,75 @@ per-stream caps and the refusals.
 binary against the local origin in the harness fixture and checks the
 whole contract end to end (39 checks, including a byte-for-byte check of
 the truncated stream and a control proving that check can fail).
+
+## `stratum mcp`: the machine tools over stdio (2026-12-22)
+
+`stratum mcp [dir] [--host NAME]...` serves stratum's machine work to an MCP
+client over stdio. It speaks newline-delimited JSON-RPC 2.0 on stdin and
+stdout, and it is hand-rolled: the official MCP Go SDK would pull in a
+dependency this repository does not carry, and the protocol a client needs
+here is small enough to read in one file.
+
+stdout is the protocol channel and nothing else. Every diagnostic, a
+config the server refuses to serve included, goes to stderr, so a client
+that reads stdout as JSON-RPC never meets a stray line.
+
+The seven tools are the fleet's machine use, and each one is backed by an
+origin verb that already exists: `list_machines` (no verb), `exec_command`
+(`exec`), `read_file` (`pull`), `write_file` (`push`), `port_url` (`url`),
+`start_machine` (`start`) and `stop_machine` (`stop`).
+
+The tool list is filtered by the scope. A tool is offered only when every
+machine in scope that takes part declares the verb it needs, so a client
+never sees a tool the fleet cannot run. A machine with no origin, or one
+whose origin plugin is not loaded, does not take part: stratum cannot
+reach it, so it decides nothing. `--host` repeats: naming two machines
+scopes the server to those two, and naming the same machine twice still
+serves it once. Without the flag, the scope is every machine in the
+config document.
+
+What the tools promise:
+
+- stdout, stderr and the remote exit code stay apart, and a command that
+  fails or times out comes back as a tool result with `isError` set, not
+  as a protocol error. A tool the scope cannot run is the same kind of
+  answer: a result that names the missing verb.
+- A timeout is its own outcome: the answer says the command timed out
+  after its limit, and the exit code line reads -1.
+- Output is bounded at 64 KiB per stream, with the same truncation marker
+  the CLI writes.
+- Every tool carries an output schema, and a tool that answers comes back
+  with structured content next to the text: the exit code, the stdout and
+  the stderr of a command, the bytes of a file, the machines of the
+  fleet. The text stays the same for a client that reads only the text.
+- Every tool states its annotations, because the protocol reads an absent
+  hint as the risky value: the reads are read-only, the calls that reach
+  a machine are open-world, and the tools that can take something away
+  are destructive. A tool that runs an arbitrary command and a tool that
+  overwrites the file at a path are destructive, because neither only
+  adds.
+- `read_file` carries text only. A file that is not UTF-8 is refused, a
+  file over 1 MiB is refused, and a file between 256 KiB and 1 MiB is
+  trimmed to 256 KiB with a marker that names the file's real size.
+- `write_file` carries text only. Content that is not UTF-8 or is over
+  1 MiB is refused before the origin is called, and the file is written
+  without the executable bit.
+
+Files: `cmd/stratum/mcp.go` (the flags and the config it serves),
+`internal/mcp/server.go` (the JSON-RPC loop, the handshake and the
+errors), `internal/mcp/tools.go` (the seven tools and the scope rules),
+`internal/apply/transfer.go` (the push and pull helpers the file tools
+use).
+
+Verified: `internal/mcp/server_test.go` drives the server over an
+in-memory config and a fake origin, and checks the handshake, the
+notification rule, the malformed-message path, the tool filter, the scope
+refusal, the exec round trip and the file round trip. The live check is
+the repo's own config: `stratum mcp config` answers the handshake and
+lists four of the seven tools, `list_machines`, `exec_command`,
+`read_file` and `write_file`. The three that are missing need a verb the
+fleet does not have in common: `dev-box` and `build-runner` run on the
+instabox origin, which declares `url`, `start` and `stop`, but `laptop`
+runs on the local origin, which declares `exec`, `push` and `pull` and
+not those three. A tool is offered only when every machine in scope
+declares the verb, so the laptop is what drops them.

@@ -40,7 +40,7 @@ login = "ssh-add"
 keys = []
 
 [settings]
-# The host comes from the machine entry itself, not from instance
-# settings: [machines.<name>] address = "user@host".
+# The host is the machine name itself, passed to the adapter as the
+# first argument; SSH resolves it through the operator's ssh config.
 port = "22"
 identity_file = ""

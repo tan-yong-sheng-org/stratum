@@ -34,6 +34,11 @@ type ExecOptions struct {
 	Timeout time.Duration // wall-clock limit; zero means no limit
 	Command []string      // argv: the program first, then its arguments
 
+	// LoginShell runs the command through a login shell, so the PATH a
+	// login shell sets is the PATH the command sees. A caller that wants
+	// the tools a component installed found needs this.
+	LoginShell bool
+
 	// stdoutCap and stderrCap override execOutputCap for this call (a nil
 	// pointer means the package default).
 	stdoutCap, stderrCap *int
@@ -118,7 +123,14 @@ func Exec(d *config.Doc, opts ExecOptions) (ExecResult, error) {
 		}
 		b.WriteString(shellQuote(w))
 	}
-	argv := append([]string{"exec", opts.Host, "--"}, remoteexec.Argv(inst.Type, b.String())...)
+	// The login shell keeps the profile, so a tool a component installed
+	// is on the PATH the command sees. It still runs the loader-clearing
+	// program first, so the shell itself is born unmapped.
+	shellArgv := remoteexec.Argv(inst.Type, b.String())
+	if opts.LoginShell {
+		shellArgv = remoteexec.LoginArgv(inst.Type, b.String())
+	}
+	argv := append([]string{"exec", opts.Host, "--"}, shellArgv...)
 
 	outCap, errCap := execOutputCap, execOutputCap
 	if opts.stdoutCap != nil {
