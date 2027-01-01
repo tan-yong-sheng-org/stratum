@@ -84,9 +84,9 @@ from argv, where they would show in the process table.
 | Plugin | Wraps | Verbs | Notes |
 |---|---|---|---|
 | `instabox` | `instabox` CLI 0.8.x | all | snapshots, secrets, gpu, metrics |
-| `altare` | `altr` CLI 0.8.x | most | no push/pull, no secrets; manages `server`, not `go` |
 | `sandscale` | Sandscale REST API | all | no CLI; pause/resume not stop/start; delete destroys disk |
 | `ssh` | nothing | exists, exec, push, pull, ssh-config | the default; no lifecycle |
+| `local` | nothing | exists, list, exec, push, pull, info | the operator's own machine; no lifecycle, delete is refused |
 
 ## Adding an origin
 

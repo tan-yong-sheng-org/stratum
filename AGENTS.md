@@ -62,7 +62,19 @@ Module `github.com/tan-yong-sheng/stratum`.
   into a sibling module, do not trim it** - see
   `config/components/agent-context/` for the worked example. Run
   `go run ./cmd/stratum kit budget config` to see the current standings.
+- **Every file in the repository has the same token budget: 5000 tokens
+  (20000 bytes) max, 4000 tokens is the warning line.** The pre-commit
+  hook (`.githooks/`, enable it with
+  `git config core.hooksPath .githooks`) blocks a staged file over the
+  limit, and CI runs the same check on a pull request, so a commit made
+  with `--no-verify` is caught too. A file that was already over the
+  line at HEAD may shrink but must not grow. **Split it along a
+  responsibility seam, do not trim it** - the hook prints how. The
+  thresholds live in `.filesize.json`.
 - `.agents/skills/verify-stratum/` drives the CLI and the local origin's
   shell verbs end to end without a real host, and is the scripted proof
   for a change that touches the CLI or a plugin's exit codes. Run
   `.agents/skills/verify-stratum/scripts/run-all.sh`.
+- The server checks part of the merge gate: the `test` check has to be
+  green before a pull request can merge into `develop` or `main`. See
+  `docs/process/merge-queue.md`.
