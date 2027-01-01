@@ -134,10 +134,11 @@ printf '%s' "${@: -1}" > "$SSH_CAPTURE"
 func TestInstaboxExecJoinSurvivesPosixSh(t *testing.T) {
 	dir := t.TempDir()
 	capture := filepath.Join(dir, "body.json")
-	// The fake curl records the --data body and answers the exec endpoint
-	// with a successful empty result.
+	// The fake curl answers the version check the origin makes before it
+	// sends the API key, records the --data body and answers the exec
+	// endpoint with a successful empty result.
 	shim := `#!/usr/bin/env bash
-out=""
+` + curlVersionProbe + `out=""
 prev=""
 data=""
 for a in "$@"; do

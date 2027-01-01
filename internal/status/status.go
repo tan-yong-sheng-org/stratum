@@ -265,6 +265,9 @@ func Doctor(dir string, host string) (*Report, error) {
 	if check, found := doctorAgentHomesCheck(d, machines); found {
 		r.Checks = append(r.Checks, check)
 	}
+	if check, found := doctorAuthCheck(d); found {
+		r.Checks = append(r.Checks, check)
+	}
 	ok := 0
 	drift := 0
 	for _, c := range r.Checks {
